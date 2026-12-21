@@ -374,6 +374,7 @@ SPECTACULAR_SETTINGS = {
         "FeedbackStatusEnum": "core.models.FeedbackRequest.Status",
         "WikiPageKindEnum": "membership.models.WikiPage.Kind",
         "WikiPageWritableKindEnum": "hub.forms.WIKI_WRITABLE_KIND_CHOICES",
+        "ClassOfferingStatusEnum": "classes.models.ClassOffering.Status",
     },
 }
 

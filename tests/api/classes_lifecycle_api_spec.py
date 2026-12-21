@@ -27,7 +27,7 @@ from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
 from billing.models import PaymentRefund
-from classes.authoring_api import NOT_WRITABLE, class_form, composer_post, faq_rows, session_rows
+from classes.authoring_api import NO_REFUND_AUTHORITY, NOT_WRITABLE, class_form, composer_post, faq_rows, session_rows
 from classes.factories import (
     READY_DESCRIPTION,
     CategoryFactory,
@@ -38,11 +38,12 @@ from classes.factories import (
     UserFactory,
     daytime,
 )
+from classes import lifecycle_actions
 from classes.lifecycle_actions import ONLY_A_DRAFT_PUBLISHES
-from classes.models import ClassApproval, ClassOffering, Registration
+from classes.models import ClassApproval, ClassOffering, LifecycleRefused, Registration, RegistrationSource
 from core.integrations.eventbrite import EventbriteClient, EventbriteError
 from core.models import Notification
-from membership.models import Member
+from membership.models import AdminCapability, Member
 from tests.membership.factories import GuildFactory, MemberFactory
 
 pytestmark = pytest.mark.django_db
@@ -53,6 +54,7 @@ Status = ClassOffering.Status
 LIST = "/api/v1/classes/manage/"
 TITLE = "Spoon Carving"
 TEACHER = "teacher-1794@example.com"
+NOTICE = "class_cancelled_admin_notice"
 PAID = "paid-1794@example.com"
 FREE = "free-1794@example.com"
 
@@ -427,6 +429,7 @@ def describe_cancel():
 
         assert sent.answer.status_code == 200
         assert sent.answer.json()["status"] == "cancelled"
+        assert sent.answer.json()["refunds"] == {"refunded": 1, "left_for_refunders": 0}
         assert any(PAID in to for to, _subject in sent.mail)
         assert any(FREE in to for to, _subject in sent.mail)
         _same(clicked, sent, by_portal, by_api)
@@ -457,9 +460,75 @@ def describe_cancel():
             )
 
         assert sent.answer.json()["status"] == "cancelled"
+        assert sent.answer.json()["refunds"] == {"refunded": 0, "left_for_refunders": 1}
         assert refund.call_count == 0
         assert not paid_portal.refunds.exists() and not paid_api.refunds.exists()
-        assert (sent.mail, sent.bells) == (clicked.mail, clicked.bells)
+        # The same notices, plus the refunders' one: the admin who clicked is on the page, nobody is here.
+        assert NOTICE not in clicked.bells
+        assert [bell for bell in sent.bells if bell != NOTICE] == clicked.bells
+        assert NOTICE in sent.bells
+        assert all(message in sent.mail for message in clicked.mail)
+
+    def it_refunds_the_site_signups_and_leaves_the_rest_to_the_refunders(
+        api: APIClient, make: Any, django_capture_on_commit_callbacks: Any
+    ):
+        offering = make(Status.PUBLISHED)
+        paid = _signups(offering)
+        ticket = RegistrationFactory(
+            class_offering=offering,
+            email="ticket-1794@example.com",
+            status=Registration.Status.CONFIRMED,
+            amount_paid_cents=5000,
+            source=RegistrationSource.EVENTBRITE,
+        )
+
+        with patch("billing.stripe_utils.create_refund", side_effect=_succeeded) as refund:
+            sent = Sent(
+                django_capture_on_commit_callbacks,
+                None,
+                lambda: _step(api, offering, "cancel", {"reason": "The kiln broke.", "refund_paid": True}),
+            )
+
+        assert sent.answer.json()["refunds"] == {"refunded": 1, "left_for_refunders": 1}
+        assert refund.call_count == 1
+        assert paid.refunds.get().status == PaymentRefund.Status.SUCCEEDED
+        assert not ticket.refunds.exists()
+        assert Notification.objects.filter(trigger=NOTICE).count() == 1
+
+    def it_tells_the_refunders_once_when_the_canceller_teaches_the_class(
+        api: APIClient, make: Any, admin: Member, teacher: Member, django_capture_on_commit_callbacks: Any
+    ):
+        offering = make(Status.PUBLISHED)
+        offering.set_instructors([teacher, admin])
+        _signups(offering)
+
+        sent = Sent(
+            django_capture_on_commit_callbacks,
+            None,
+            lambda: _step(api, offering, "cancel", {"reason": "The kiln broke.", "refund_paid": False}),
+        )
+
+        assert sent.answer.json()["refunds"] == {"refunded": 0, "left_for_refunders": 1}
+        assert Notification.objects.filter(trigger=NOTICE).count() == 1
+
+    def it_tells_the_refunders_when_a_superuser_with_no_member_cancels(
+        admin: Member, make: Any, django_capture_on_commit_callbacks: Any
+    ):
+        with mute_signals(post_save):
+            root = User.objects.create(
+                username="root-1794", email="root-1794@example.com", is_superuser=True, first_name="Rae"
+            )
+        offering = make(Status.PUBLISHED)
+        _signups(offering)
+
+        sent = Sent(
+            django_capture_on_commit_callbacks,
+            None,
+            lambda: _step(_token_client(root), offering, "cancel", {"reason": "The kiln broke.", "refund_paid": False}),
+        )
+
+        assert sent.answer.status_code == 200
+        assert Notification.objects.filter(trigger=NOTICE, user=admin.user).count() == 1
 
     @pytest.mark.parametrize(
         "body", [{"refund_paid": True}, {"reason": "   ", "refund_paid": True}, {"reason": "", "refund_paid": False}]
@@ -474,6 +543,16 @@ def describe_cancel():
         offering.refresh_from_db()
         assert offering.status == Status.PUBLISHED
         assert mail.outbox == []
+
+    def it_refuses_a_blank_reason_from_any_caller_as_a_lifecycle_refusal(admin: Member, make: Any):
+        offering = make(Status.PUBLISHED)
+
+        with pytest.raises(LifecycleRefused, match="A cancellation reason is required."):
+            lifecycle_actions.cancel(
+                offering, admin.user, "   ", refund_ticked=False, may_refund=True, full_refunder=True
+            )
+        offering.refresh_from_db()
+        assert offering.status == Status.PUBLISHED
 
     def it_refuses_a_cancel_that_does_not_say_whether_to_refund(
         api: APIClient, make: Any, sync: MagicMock, django_capture_on_commit_callbacks: Any
@@ -529,6 +608,93 @@ def describe_cancel():
 
         assert response.status_code == 409
         assert response.json() == {"detail": "This class has already happened."}
+
+
+def describe_refund_authority_on_cancel():
+    """Refund all through the API follows the portal's rule for who may refund, read from the token's user."""
+
+    def _paid(offering: ClassOffering) -> Registration:
+        return RegistrationFactory(
+            class_offering=offering,
+            email=PAID,
+            status=Registration.Status.CONFIRMED,
+            amount_paid_cents=5000,
+            stripe_payment_id=f"pi_1794_{offering.pk}",
+            confirmed_at=timezone.now(),
+        )
+
+    @pytest.mark.parametrize("status", [Member.Status.SUSPENDED, Member.Status.FORMER, Member.Status.INVITED])
+    def it_refuses_refund_all_from_an_admin_whose_membership_is_not_active(
+        api: APIClient, admin: Member, make: Any, status: str
+    ):
+        Member.objects.filter(pk=admin.pk).update(status=status)
+        offering = make(Status.PUBLISHED)
+        paid = _paid(offering)
+
+        with patch("billing.stripe_utils.create_refund", side_effect=_succeeded) as refund:
+            response = _step(api, offering, "cancel", {"reason": "The kiln broke.", "refund_paid": True})
+
+        assert response.status_code == 403
+        assert response.json() == {"detail": NO_REFUND_AUTHORITY}
+        offering.refresh_from_db()
+        assert (offering.status, offering.cancellation_reason) == (Status.PUBLISHED, "")
+        assert refund.call_count == 0
+        assert not paid.refunds.exists()
+        assert mail.outbox == []
+
+    @pytest.mark.parametrize("status", [Member.Status.SUSPENDED, Member.Status.FORMER, Member.Status.INVITED])
+    def it_lets_that_admin_cancel_and_leave_the_refunds(api: APIClient, admin: Member, make: Any, status: str):
+        Member.objects.filter(pk=admin.pk).update(status=status)
+        offering = make(Status.PUBLISHED)
+        paid = _paid(offering)
+
+        with patch("billing.stripe_utils.create_refund", side_effect=_succeeded) as refund:
+            response = _step(api, offering, "cancel", {"reason": "The kiln broke.", "refund_paid": False})
+
+        assert response.status_code == 200
+        assert response.json()["refunds"] == {"refunded": 0, "left_for_refunders": 1}
+        assert refund.call_count == 0
+        assert not paid.refunds.exists()
+
+    def it_refunds_for_an_active_admin(api: APIClient, admin: Member, make: Any):
+        assert Member.objects.get(pk=admin.pk).status == Member.Status.ACTIVE
+        offering = make(Status.PUBLISHED)
+        paid = _paid(offering)
+
+        with patch("billing.stripe_utils.create_refund", side_effect=_succeeded):
+            response = _step(api, offering, "cancel", {"reason": "The kiln broke.", "refund_paid": True})
+
+        assert response.json()["refunds"] == {"refunded": 1, "left_for_refunders": 0}
+        assert paid.refunds.get().share_decision == PaymentRefund.ShareDecision.NOT_APPLICABLE
+
+    def it_refunds_for_a_superuser_whatever_their_membership(make: Any):
+        member = _with_user(MemberFactory(status=Member.Status.FORMER), "root")
+        User.objects.filter(pk=member.user.pk).update(is_superuser=True)
+        offering = make(Status.PUBLISHED)
+        paid = _paid(offering)
+
+        with patch("billing.stripe_utils.create_refund", side_effect=_succeeded):
+            response = _step(
+                _token_client(User.objects.get(pk=member.user.pk)),
+                offering,
+                "cancel",
+                {"reason": "The kiln broke.", "refund_paid": True},
+            )
+
+        assert response.json()["refunds"] == {"refunded": 1, "left_for_refunders": 0}
+        assert paid.refunds.get().status == PaymentRefund.Status.SUCCEEDED
+
+    def it_keeps_a_refunds_holder_who_is_not_an_admin_out_of_the_api(make: Any):
+        member = _with_user(MemberFactory(), "refunder")
+        member.admin_capabilities.create(capability=AdminCapability.Capability.REFUNDS)
+        offering = make(Status.PUBLISHED)
+
+        response = _step(_token_client(member.user), offering, "cancel", {"reason": "Sick", "refund_paid": True})
+
+        assert response.status_code == 403
+        assert response.json() != {"detail": NO_REFUND_AUTHORITY}
+        offering.refresh_from_db()
+        assert offering.status == Status.PUBLISHED
 
 
 def describe_unpublish():

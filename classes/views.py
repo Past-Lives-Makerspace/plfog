@@ -144,6 +144,7 @@ from classes.models import (
     ClassRecord,
     ClassSession,
     ClassSettings,
+    LifecycleRefused,
     CmsActivity,
     FoldedClass,
     DiscountCode,
@@ -3462,7 +3463,7 @@ def teach_class_submit(request: HttpRequest, pk: int) -> HttpResponse:
     except ClassNotReadyError as exc:
         messages.error(request, exc.messages[0])
         return _unready_redirect("classes:teach_class_edit", offering, exc.items)
-    except ValueError as exc:
+    except LifecycleRefused as exc:
         messages.info(request, str(exc))
         return redirect("classes:teach_class_detail", pk=offering.pk)
     messages.success(request, _submitted_message(offering))
@@ -5253,7 +5254,7 @@ def _admin_composer(request: HttpRequest, pk: int) -> HttpResponse:
             except ClassNotReadyError as exc:
                 messages.error(request, exc.messages[0])
                 return _unready_redirect("classes:teach_class_edit", offering, exc.items)
-            except ValueError as exc:
+            except LifecycleRefused as exc:
                 messages.error(request, str(exc))
                 return _composer_redirect("classes:teach_class_edit", offering.pk, request)
             messages.success(request, f"{offering.title} is published.")
@@ -5421,7 +5422,7 @@ def admin_class_approve(request: HttpRequest, pk: int) -> HttpResponse:
     if request.method == "POST":
         try:
             lifecycle_actions.approve(offering, cast("User", request.user))
-        except ValueError as exc:
+        except LifecycleRefused as exc:
             messages.error(request, str(exc))
             return redirect("classes:teach_class_detail", pk=offering.pk)
         except ValidationError as exc:
@@ -5935,7 +5936,7 @@ def admin_class_delete(request: HttpRequest, pk: int) -> HttpResponse:
             lifecycle_actions.delete(
                 offering, remedy="Archive it instead." if access.can_administer else "Ask an admin to archive it."
             )
-        except ValueError as exc:
+        except LifecycleRefused as exc:
             messages.error(request, str(exc))
             return redirect("classes:teach_class_detail", pk=offering.pk)
         messages.success(request, f"Deleted ‘{title}’.")

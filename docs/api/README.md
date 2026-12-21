@@ -352,7 +352,7 @@ stands.
 | `submit` | draft | Goes to its one reviewer: the guild lead when its Class Type's guild has one, else the admins, who are emailed. |
 | `approve` | pending | An admin's approval: the class goes live, an open guild lead review closes, every instructor is emailed that the class is live. |
 | `publish` | draft | Live with no review, as the admin composer's Publish. Nobody is emailed. |
-| `cancel` | published, not yet happened | Everyone registered is emailed the `reason` and refunded (see below); every member gets the notice. |
+| `cancel` | published, not yet happened | Everyone registered is emailed the `reason`, and paid site signups are refunded when asked (see below); every member gets the notice. |
 | `unpublish` | published | Back to draft, quietly: registrations stand and nobody is emailed. Needs review again to go live. |
 | `archive` | any | Out of every list and the catalog; nobody is told, registrations stay. |
 | `restore` | archived | Back to draft, needing review again. |
@@ -383,10 +383,24 @@ Any other step its status does not allow answers `409` with the portal's words, 
 `{"detail": "Only published classes can be cancelled; got draft."}`.
 
 `cancel` takes a body: `reason` (required, at most 300 characters, emailed to everyone registered)
-and `refund_paid` (required): send `true` to refund every paid student in full, `false` to handle
-refunds one by one from the roster; there is no default, so a cancel always says which. A blank
-reason is a `400`, `{"reason": ["Please tell people why."]}`, and a cancel without `refund_paid` is
-a `400`, `{"refund_paid": ["This field is required."]}`; neither cancels anything.
+and `refund_paid` (required; there is no default, so a cancel always says which):
+
+- `true` is the Cancel class box's Refund all: every site signup paid by card or credit is
+  refunded in full. An Eventbrite ticket, or money paid by hand, is not refunded by the cancel;
+  it is left to the people who issue refunds.
+- `false` refunds nothing; every paid signup is left to the people who issue refunds, to handle
+  one by one from the roster.
+
+Either way the people who issue refunds are told how many paid signups are left to them, and the
+answer is the class with a `refunds` object saying what happened:
+`"refunds": {"refunded": 4, "left_for_refunders": 1}`.
+
+`refund_paid: true` needs refund authority, as on the page: an admin whose membership is active,
+a superuser, a holder of the Refunds permission, or the class's instructor. An admin token whose
+member is suspended, former or still invited gets a `403` and nothing is cancelled; it may still
+cancel with `refund_paid: false`. A blank reason is a `400`,
+`{"reason": ["Please tell people why."]}`, and a cancel without `refund_paid` is a `400`,
+`{"refund_paid": ["This field is required."]}`; neither cancels anything.
 
 ```
 curl -X POST https://members.pastlives.space/api/v1/classes/manage/101/cancel/ \

@@ -34,10 +34,12 @@ from classes.models import (
     ClassNotReadyError,
     ClassOffering,
     ClassOfferingQuerySet,
+    LifecycleRefused,
     ReadinessItem,
     RegistrationQuestion,
 )
 from classes.serializers import (
+    ManagedCancelledClassSerializer,
     ManagedCancelSerializer,
     ManagedClassSerializer,
     ManagedClassWriteSerializer,
@@ -308,14 +310,14 @@ class ManagedClassViewSet(viewsets.GenericViewSet):
         except DjangoValidationError as exc:
             # Approve's readiness refusal carries no checklist of its own; read it.
             return _refused(exc.messages[0], offering.readiness())
-        except ValueError as exc:
+        except LifecycleRefused as exc:
             return _refused(str(exc))
         return self._answer(offering.pk)
 
     def destroy(self, request: Request, pk: str | None = None) -> Response:
         try:
             lifecycle_actions.delete(self._offering(pk), remedy="Archive it instead.")
-        except ValueError as exc:
+        except LifecycleRefused as exc:
             return _refused(str(exc))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -353,23 +355,41 @@ class ManagedClassViewSet(viewsets.GenericViewSet):
         "Cancel a live class, telling everyone registered.",
         ADMIN_TOKEN,
         "The Cancel class box: everyone registered is emailed the `reason` and every member gets the "
-        "notice. `refund_paid` is required, with no default: true refunds every paid student in full, "
-        "false leaves refunds to the roster. The Eventbrite listing ends. A blank reason or a missing "
-        "`refund_paid` is a 400 and cancels nothing; a class that is not live or has already happened is a 409.",
+        "notice. `refund_paid` is required, with no default. True queues a full refund for each site "
+        "signup paid by card or credit; an Eventbrite ticket or money paid by hand is left to the "
+        "refunders. False leaves every refund to the refunders. Either way the refunders are told what is "
+        "left, and the answer's `refunds` says how many were refunded and how many were left. True needs "
+        "refund authority, as on the page: an admin whose membership is active, a superuser, a Refunds "
+        "holder or the class's instructor; anyone else is a 403 and nothing is cancelled. The Eventbrite "
+        "listing ends. A blank reason or a missing `refund_paid` is a 400 and cancels nothing; a class "
+        "that is not live or has already happened is a 409.",
         request=ManagedCancelSerializer,
-        responses={200: ManagedClassSerializer, 409: _CONFLICT},
+        responses={200: ManagedCancelledClassSerializer, 409: _CONFLICT},
         examples=[
             OpenApiExample(
                 "A reason",
                 value={"reason": "The instructor is unwell and we could not find a date.", "refund_paid": True},
                 request_only=True,
             ),
-            *_class(),
+            OpenApiExample(
+                "Cancelled",
+                value={**_CLASS_EXAMPLE, "status": "cancelled", "refunds": {"refunded": 4, "left_for_refunders": 1}},
+                response_only=True,
+            ),
         ],
     )
     @action(detail=True, methods=["post"], url_path="cancel")
     def cancel(self, request: Request, pk: str | None = None) -> Response:
-        return self._take(pk, lambda offering, user: authoring_api.cancel_class(offering, user, request.data))
+        offering = self._offering(pk)
+        try:
+            cancelled = authoring_api.cancel_class(offering, self._user(), request.data)
+        except LifecycleRefused as exc:
+            return _refused(str(exc))
+        context = {
+            **self.get_serializer_context(),
+            "refunds": {"refunded": cancelled.refunds_queued, "left_for_refunders": cancelled.left_for_refunders},
+        }
+        return Response(ManagedCancelledClassSerializer(self.get_queryset().get(pk=offering.pk), context=context).data)
 
     @_step(
         "Take a live class back to draft.",
