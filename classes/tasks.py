@@ -225,6 +225,26 @@ def enforce_class_minimums() -> int:
     return cancel_classes_under_minimum(timezone.now())
 
 
+# --- Eventbrite ------------------------------------------------------------------
+
+
+@task
+def sync_published_class_to_eventbrite(offering_id: int) -> None:
+    """Send a class that just went live to Eventbrite, out of the request that published it.
+
+    Queued on commit by :meth:`ClassOffering.publish`. A first listing uploads every gallery
+    photo, three Eventbrite calls each, and inside the approval request ten photos passed the
+    web worker's 30 second limit, which killed the approval with it. Safe to run twice: the
+    second run updates the event the first one made. A failed push is recorded on the class
+    (``sync_listing`` never raises), so ``retry_eventbrite_pushes`` picks it up from there. A
+    class deleted since has nothing to list.
+    """
+    offering = ClassOffering.objects.filter(pk=offering_id).first()
+    if offering is None:
+        return
+    offering.sync_eventbrite_listing()
+
+
 # --- Google Calendar (#1512) ----------------------------------------------------
 
 #: How long a refused delete of a gone date's Google copy waits before the next try, and how many tries it gets.

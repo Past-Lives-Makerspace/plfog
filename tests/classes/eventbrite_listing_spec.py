@@ -16,6 +16,7 @@ from unittest.mock import patch
 import pytest
 from django.contrib.auth.models import User
 from django.core.management import call_command
+from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -36,12 +37,12 @@ from classes.forms import (
     build_class_faq_formset,
     eventbrite_fee_help,
 )
-from classes.models import LOCKED_CLASS_FAQS, ClassImage, ClassOffering
+from classes.models import LOCKED_CLASS_FAQS, ClassApproval, ClassImage, ClassOffering
 from classes.spec.live_edit import live_facts
 from core.integrations.eventbrite import EventbriteClient, EventbriteError, EventbriteSync, _listing_text
 from core.models import SiteConfiguration
 from membership.models import Member
-from tests.membership.factories import MembershipPlanFactory
+from tests.membership.factories import GuildFactory, MemberFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -54,6 +55,12 @@ _EVENTBRITE_LOCKED = [
     for faq in LOCKED_CLASS_FAQS
     if "cancel" not in faq["question"].lower()
 ]
+
+
+def _publish(offering: ClassOffering, actor: User | None = None) -> None:
+    """Publish and run what it queues on commit, as the task worker does right after the request."""
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        offering.publish(actor)
 
 
 class FakeEventbrite:
@@ -205,7 +212,7 @@ def describe_publishing_an_opted_in_class():
         offering = _opted_in(title="Intro to Welding", capacity=8)
         session = offering.sessions.get()
 
-        offering.publish(None)
+        _publish(offering)
 
         assert eventbrite.names() == [
             "upload_logo",
@@ -236,14 +243,14 @@ def describe_publishing_an_opted_in_class():
     def it_folds_the_fee_into_the_price_when_the_instructor_absorbs_it(eventbrite: FakeEventbrite):
         offering = _opted_in(eventbrite_fee_payer=ClassOffering.EventbriteFeePayer.INCLUDED)
 
-        offering.publish(None)
+        _publish(offering)
 
         ticket = eventbrite.args("create_ticket_class")[1]["ticket_class"]
         assert ticket["include_fee"] is True
         assert ticket["cost"] == "USD,5000"
 
     def it_lists_a_free_class_as_a_free_ticket(eventbrite: FakeEventbrite):
-        _opted_in(price_cents=0).publish(None)
+        _publish(_opted_in(price_cents=0))
 
         ticket = eventbrite.args("create_ticket_class")[1]["ticket_class"]
         assert ticket["free"] is True
@@ -253,7 +260,7 @@ def describe_publishing_an_opted_in_class():
         offering = SeriesClassOfferingFactory(session_count=3, ready=True, eventbrite_enabled=True)
         last = offering.sessions.order_by("starts_at").last()
 
-        offering.publish(None)
+        _publish(offering)
 
         event = eventbrite.args("create_event")[0]["event"]
         assert event["end"]["utc"] == last.ends_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -263,7 +270,7 @@ def describe_publishing_an_opted_in_class():
     def it_ends_ticket_sales_at_the_registration_cutoff(eventbrite: FakeEventbrite):
         offering = _opted_in(registration_cutoff_hours=24)
 
-        offering.publish(None)
+        _publish(offering)
 
         sales_end = eventbrite.args("create_ticket_class")[1]["ticket_class"]["sales_end"]
         closes = offering.registration_closes_at
@@ -275,14 +282,14 @@ def describe_classes_that_are_never_listed():
     def it_pushes_nothing_for_a_class_not_opted_in(eventbrite: FakeEventbrite):
         offering = ClassOfferingFactory(ready=True)
 
-        offering.publish(None)
+        _publish(offering)
 
         assert eventbrite.calls == []
         offering.refresh_from_db()
         assert offering.eventbrite_sync_state == State.IDLE
 
     def it_never_lists_a_demo_class(eventbrite: FakeEventbrite):
-        _opted_in(slug="demo-welding").publish(None)
+        _publish(_opted_in(slug="demo-welding"))
 
         assert eventbrite.calls == []
 
@@ -292,7 +299,7 @@ def describe_classes_that_are_never_listed():
         config.save(update_fields=["display_demo_classes"])
         offering = _opted_in(slug="demo-welding")
 
-        offering.publish(None)
+        _publish(offering)
 
         assert ClassOffering.objects.public().filter(pk=offering.pk).exists()
         assert eventbrite.calls == []
@@ -302,12 +309,12 @@ def describe_classes_that_are_never_listed():
         config.display_demo_classes = True
         config.save(update_fields=["display_demo_classes"])
 
-        _opted_in(title="[DEMO] Intro to Welding", slug="intro-welding").publish(None)
+        _publish(_opted_in(title="[DEMO] Intro to Welding", slug="intro-welding"))
 
         assert eventbrite.calls == []
 
     def it_never_lists_a_private_class(eventbrite: FakeEventbrite):
-        _opted_in(is_private=True).publish(None)
+        _publish(_opted_in(is_private=True))
 
         assert eventbrite.calls == []
 
@@ -371,7 +378,7 @@ def describe_the_main_photo_following_the_class_photo():
     def it_remembers_which_photo_it_sent_when_it_creates_the_event(eventbrite: FakeEventbrite):
         offering = _opted_in()
 
-        offering.publish(None)
+        _publish(offering)
 
         offering.refresh_from_db()
         assert eventbrite.args("create_event")[0]["event"]["logo_id"] == "logo-1"
@@ -431,7 +438,7 @@ def describe_the_main_photo_following_the_class_photo():
         eventbrite.fail["create_event"] = EventbriteError("server error", 500)
         offering = _opted_in()
 
-        offering.publish(None)
+        _publish(offering)
         offering.refresh_from_db()
         assert offering.eventbrite_logo_image == ""
 
@@ -536,7 +543,7 @@ def describe_an_event_taken_down_outside_plfog():
     def it_publishes_a_never_published_draft_and_remembers_it(eventbrite: FakeEventbrite):
         offering = _opted_in()
 
-        offering.publish(None)
+        _publish(offering)
 
         assert eventbrite.names()[-1] == "publish"
         offering.refresh_from_db()
@@ -643,7 +650,7 @@ def describe_when_a_push_fails():
         eventbrite.fail["create_event"] = EventbriteError("POST /events/: 500 down", 500)
         offering = _opted_in()
 
-        offering.publish(None)
+        _publish(offering)
 
         offering.refresh_from_db()
         assert offering.status == ClassOffering.Status.PUBLISHED
@@ -660,7 +667,7 @@ def describe_when_a_push_fails():
         eventbrite.created_event = {}
         offering = _opted_in()
 
-        offering.publish(None)
+        _publish(offering)
 
         offering.refresh_from_db()
         assert offering.status == ClassOffering.Status.PUBLISHED
@@ -689,7 +696,7 @@ def describe_when_a_push_fails():
     def it_still_lists_the_class_when_the_photo_will_not_upload(eventbrite: FakeEventbrite):
         eventbrite.fail["upload_logo"] = EventbriteError("bad image", 400)
 
-        _opted_in().publish(None)
+        _publish(_opted_in())
 
         assert "logo_id" not in eventbrite.args("create_event")[0]["event"]
 
@@ -703,7 +710,7 @@ def describe_when_sync_is_off():
         offering = _opted_in()
 
         with patch("core.integrations.eventbrite.httpx.request") as request:
-            offering.publish(None)
+            _publish(offering)
 
         request.assert_not_called()
         offering.refresh_from_db()
@@ -909,6 +916,113 @@ def _photo(offering: ClassOffering, name: str, sort_order: int, **kwargs: Any) -
     )
 
 
+def describe_approving_a_class_with_a_gallery():
+    """A first listing uploads every gallery photo; inside the approval request ten of them outlasted
+    the web worker's 30 second limit, which killed the approval with it. The listing goes on the task
+    queue after the approval commits instead.
+    """
+
+    def _pending_guild_class() -> tuple[ClassOffering, ClassApproval]:
+        offering = _opted_in(
+            gallery=0,
+            status=ClassOffering.Status.PENDING,
+            category=CategoryFactory(guild=GuildFactory(name="Ceramics Guild", guild_lead=MemberFactory())),
+        )
+        for order in range(10):
+            _photo(offering, f"photo{order}", order)
+        gate = ClassApproval.objects.create(class_offering=offering, role=ClassApproval.Role.GUILD_LEAD)
+        return offering, gate
+
+    def it_records_a_guild_lead_approval_without_calling_eventbrite_in_the_request(
+        client: Client, eventbrite: FakeEventbrite, django_capture_on_commit_callbacks: Any
+    ):
+        offering, gate = _pending_guild_class()
+        # Every call Eventbrite gets in the request fails, as a slow upload past the timeout would.
+        eventbrite.fail = {name: EventbriteError("timed out", 504) for name in _EVERY_CALL}
+
+        with django_capture_on_commit_callbacks(execute=False) as queued:
+            response = client.post(
+                reverse("classes:class_review", kwargs={"token": gate.token}),
+                {"decision": ClassApproval.Decision.APPROVED, "notes": ""},
+            )
+
+        assert response.status_code == 302
+        assert eventbrite.calls == []
+        gate.refresh_from_db()
+        offering.refresh_from_db()
+        assert gate.decision == ClassApproval.Decision.APPROVED
+        assert offering.status == ClassOffering.Status.PUBLISHED
+        assert offering.eventbrite_event_id == ""
+
+        eventbrite.fail = {}
+        for callback in queued:
+            callback()
+
+        offering.refresh_from_db()
+        assert offering.eventbrite_sync_state == State.LISTED
+        assert offering.eventbrite_event_id == "ev-1"
+        assert eventbrite.names().count("upload_content_image") == 10
+
+    def it_records_an_admin_approval_without_calling_eventbrite_in_the_request(
+        client: Client, eventbrite: FakeEventbrite, django_capture_on_commit_callbacks: Any
+    ):
+        offering, _gate = _pending_guild_class()
+        admin = Member.objects.get(user=UserFactory())
+        admin.fog_role = Member.FogRole.ADMIN
+        admin.save(update_fields=["fog_role"])
+        client.force_login(admin.user)
+
+        with django_capture_on_commit_callbacks(execute=False) as queued:
+            response = client.post(reverse("classes:admin_class_approve", kwargs={"pk": offering.pk}))
+
+        assert response.status_code == 302
+        assert eventbrite.calls == []
+        offering.refresh_from_db()
+        assert offering.status == ClassOffering.Status.PUBLISHED
+        for callback in queued:
+            callback()
+        offering.refresh_from_db()
+        assert offering.eventbrite_sync_state == State.LISTED
+
+    def it_leaves_a_failed_queued_listing_for_the_retry_job(eventbrite: FakeEventbrite):
+        offering = _opted_in()
+        eventbrite.fail["create_event"] = EventbriteError("POST events: 503", 503)
+
+        _publish(offering)
+
+        offering.refresh_from_db()
+        assert offering.status == ClassOffering.Status.PUBLISHED
+        assert offering.eventbrite_sync_state == State.FAILED
+        assert list(ClassOffering.objects.needs_eventbrite_push()) == [offering]
+
+    def it_lists_nothing_for_a_class_deleted_before_the_task_ran(eventbrite: FakeEventbrite):
+        from classes.tasks import sync_published_class_to_eventbrite
+
+        offering = _opted_in()
+        gone = offering.pk
+        offering.delete()
+
+        sync_published_class_to_eventbrite.call(gone)
+
+        assert eventbrite.calls == []
+
+
+#: Every FakeEventbrite method that reaches Eventbrite.
+_EVERY_CALL = [
+    "upload_logo",
+    "create_event",
+    "update_event",
+    "create_ticket_class",
+    "update_ticket_class",
+    "get_ticket_class",
+    "upload_content_image",
+    "set_description",
+    "publish",
+    "unpublish",
+    "get_event",
+]
+
+
 def describe_gallery_photos_on_the_listing():
     def it_sends_every_gallery_photo_in_gallery_order_after_the_description(eventbrite: FakeEventbrite):
         offering = _opted_in(gallery=0)
@@ -916,7 +1030,7 @@ def describe_gallery_photos_on_the_listing():
         _photo(offering, "first", 0)
         _photo(offering, "second", 1)
 
-        offering.publish(None)
+        _publish(offering)
 
         uploaded = [args[0] for name, args in eventbrite.calls if name == "upload_content_image"]
         assert [PurePosixPath(n).stem.split("_")[0] for n in uploaded] == ["first", "second", "third"]
@@ -969,7 +1083,7 @@ def describe_a_photo_eventbrite_refuses():
         _photo(offering, "good", 0)
         _photo(offering, "bad", 1)
 
-        offering.publish(None)
+        _publish(offering)
 
         assert eventbrite.args("set_description")[2] == ["img-1"]
         assert "publish" in eventbrite.names()
@@ -1025,7 +1139,7 @@ def describe_a_description_eventbrite_refuses_with_its_photos():
         offering = _opted_in(gallery=0)
         _photo(offering, "one", 0)
 
-        offering.publish(None)
+        _publish(offering)
 
         # With widgets, then without (the request verified before #716), then without the photos.
         assert [(args[2], args[3]) for args in eventbrite.descriptions()] == [
@@ -1195,7 +1309,7 @@ def describe_a_listing_eventbrite_refuses_with_its_faq_and_its_photos():
         offering = _opted_in()
         ClassFaqFactory(class_offering=offering, question="Is the kiln vented?", answer="Yes.")
 
-        offering.publish(None)
+        _publish(offering)
 
         attempts = eventbrite.descriptions()
         assert [(bool(images), faqs is not None) for _, _, images, faqs in attempts] == [
@@ -2001,7 +2115,7 @@ def describe_a_copied_class():
         ClassOffering.objects.filter(pk=offering.pk).update(eventbrite_logo_image=offering.image.name)
         offering.refresh_from_db()
 
-        offering.publish(None)
+        _publish(offering)
 
         assert eventbrite.args("create_event")[0]["event"]["logo_id"] == "logo-1"
 
@@ -2024,7 +2138,7 @@ def describe_a_queued_class_going_live():
     def it_lists_a_passing_class_when_it_publishes_and_emails_nobody(eventbrite: FakeEventbrite):
         offering = _queued()
 
-        offering.publish(UserFactory())
+        _publish(offering, UserFactory())
 
         assert "publish" in eventbrite.names()
         assert offering.eventbrite_sync_state == State.LISTED
@@ -2033,7 +2147,7 @@ def describe_a_queued_class_going_live():
     def it_sends_nothing_and_emails_the_instructor_the_problems_with_the_class_link(eventbrite: FakeEventbrite):
         offering = _described(_queued(), f"<p>{_KATE}</p>")
 
-        offering.publish(UserFactory())
+        _publish(offering, UserFactory())
 
         assert eventbrite.calls == []
         offering.refresh_from_db()
@@ -2049,7 +2163,7 @@ def describe_a_queued_class_going_live():
 
     def it_does_not_email_again_when_a_retry_finds_the_same_failure(eventbrite: FakeEventbrite):
         offering = _described(_queued(), f"<p>{_KATE}</p>")
-        offering.publish(UserFactory())
+        _publish(offering, UserFactory())
 
         offering.sync_eventbrite_listing()
         call_command("retry_eventbrite_pushes")
@@ -2058,7 +2172,7 @@ def describe_a_queued_class_going_live():
 
     def it_does_not_email_again_after_a_save_that_changes_nothing_on_the_listing(eventbrite: FakeEventbrite):
         offering = _described(_queued(), f"<p>{_KATE}</p>")
-        offering.publish(UserFactory())
+        _publish(offering, UserFactory())
 
         offering.mark_eventbrite_edit_saved()  # what a sale modal save does
         assert offering.eventbrite_sync_state == State.PENDING
@@ -2070,7 +2184,7 @@ def describe_a_queued_class_going_live():
 
     def it_lists_a_failed_class_on_the_next_tick_once_it_is_fixed(eventbrite: FakeEventbrite):
         offering = _described(_queued(), f"<p>{_KATE}</p>")
-        offering.publish(UserFactory())
+        _publish(offering, UserFactory())
         _described(offering, f"<p>{_INCLUDED}</p>")
 
         offering.mark_eventbrite_edit_saved()  # the fix saved through the class editor
@@ -2083,7 +2197,7 @@ def describe_a_queued_class_going_live():
 
     def it_emails_again_for_a_different_failure(eventbrite: FakeEventbrite):
         offering = _described(_queued(), f"<p>{_KATE}</p>")
-        offering.publish(UserFactory())
+        _publish(offering, UserFactory())
         _described(offering, f"<p>{_LAB_FEES}</p>")
 
         offering.sync_eventbrite_listing()
