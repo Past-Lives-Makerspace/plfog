@@ -250,6 +250,18 @@ def describe_the_live_edit_page():
         assert resp.status_code == 200
         assert resp.context["form"].errors["minimum_signups"] == [MINIMUM_SIGNUPS_NEEDS_CUTOFF_MESSAGE]
 
+    def it_shows_a_minimum_that_is_not_a_number_its_own_error(instructor: Member, client: Client):
+        offering = _live(instructor, registration_cutoff_hours=48, minimum_signups=2)
+        client.force_login(instructor.user)
+
+        resp = client.post(_edit_url(offering), _post(offering, minimum_signups="lots"))
+
+        assert resp.status_code == 200
+        assert resp.context["form"].errors["minimum_signups"] == ["Enter a whole number."]
+        assert "data-minimum-errors" in resp.content.decode()
+        offering.refresh_from_db()
+        assert offering.minimum_signups == 2
+
     def it_reopens_registration_after_it_has_closed(instructor: Member, client: Client):
         # Closed 8 hours ago (48 hour cutoff, first date 40 hours out); 24 hours reopens it.
         offering = _live(instructor, hours_out=40, registration_cutoff_hours=48, minimum_signups=2, confirmed=3)
