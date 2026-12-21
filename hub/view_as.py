@@ -452,13 +452,23 @@ def user_has_refund_authority(user: "AbstractBaseUser | AnonymousUser") -> bool:
 
     The same rule: an actual admin (:func:`compute_actual_roles`, which the middleware puts on
     ``request.view_as``: an ACTIVE member with the admin role, or a superuser) or a ``REFUNDS``
-    holder. An admin whose membership is suspended, former or still invited is neither.
+    holder. An admin whose membership is suspended, former or still invited is neither. An account
+    the portal locks out (:func:`core.member_lockout.lockout_reason`: Former, Guest, Suspended)
+    has none, whatever its roles, as it reaches no members page to refund from.
     """
+    from core.member_lockout import lockout_reason
+
+    if lockout_reason(user) is not None:
+        return False
     return ROLE_ADMIN in compute_actual_roles(user) or _holds_refunds(user)
 
 
 def user_has_class_refund_authority(user: "AbstractBaseUser | AnonymousUser", offering: "ClassOffering") -> bool:
-    """:func:`has_class_refund_authority` for a user with no browser request (#1794)."""
+    """:func:`has_class_refund_authority` for a user with no browser request (#1794); none for a locked-out account."""
+    from core.member_lockout import lockout_reason
+
+    if lockout_reason(user) is not None:
+        return False
     return user_has_refund_authority(user) or _teaches(user, offering)
 
 

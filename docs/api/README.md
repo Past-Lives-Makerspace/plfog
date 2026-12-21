@@ -27,7 +27,9 @@ Authorization: Token 0123456789abcdef0123456789abcdef01234567
 ```
 
 A call with no token, or a token that is not allowed, answers `401` or `403` with a
-`{"detail": "..."}` body. A refused write answers `400` with the reasons by field, for example
+`{"detail": "..."}` body. A token whose account the portal locks out (a Former, Suspended or
+Guest member) answers `403` on every token operation, reads included, whatever its role: the
+API refuses it exactly as the portal refuses that account every members page. A refused write answers `400` with the reasons by field, for example
 `{"title": ["This field is required."]}`.
 
 A token is a password: anyone who reads it acts as its account. Keep it out of any page the
@@ -393,12 +395,15 @@ and `refund_paid` (required; there is no default, so a cancel always says which)
 
 Either way the people who issue refunds are told how many paid signups are left to them, and the
 answer is the class with a `refunds` object saying what happened:
-`"refunds": {"refunded": 4, "left_for_refunders": 1}`.
+`"refunds": {"refunded": 4, "left_for_refunders": 1}`. A signup paid partly by card and partly
+by hand can count in both numbers: its card part is refunded, its hand-paid part is left.
 
 `refund_paid: true` needs refund authority, as on the page: an admin whose membership is active,
-a superuser, a holder of the Refunds permission, or the class's instructor. An admin token whose
-member is suspended, former or still invited gets a `403` and nothing is cancelled; it may still
-cancel with `refund_paid: false`. A blank reason is a `400`,
+a superuser, a holder of the Refunds permission, or the class's instructor. An admin whose
+membership is still invited is not locked out, so its token reaches `cancel`, but it has no
+refund authority: `refund_paid: true` is a `403` and nothing is cancelled, while
+`refund_paid: false` cancels. A Former, Suspended or Guest account is refused before that,
+like every token operation (see [Auth](#auth)), superusers included. A blank reason is a `400`,
 `{"reason": ["Please tell people why."]}`, and a cancel without `refund_paid` is a `400`,
 `{"refund_paid": ["This field is required."]}`; neither cancels anything.
 

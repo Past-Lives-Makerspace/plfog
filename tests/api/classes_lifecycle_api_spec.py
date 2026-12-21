@@ -26,11 +26,13 @@ from factory.django import mute_signals
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
+from api.permissions import LOCKED_OUT
 from billing.models import PaymentRefund
 from classes.authoring_api import NO_REFUND_AUTHORITY, NOT_WRITABLE, class_form, composer_post, faq_rows, session_rows
 from classes.factories import (
     READY_DESCRIPTION,
     CategoryFactory,
+    ClassFaqFactory,
     ClassOfferingFactory,
     ClassSessionFactory,
     InstructorFactory,
@@ -40,9 +42,17 @@ from classes.factories import (
 )
 from classes import lifecycle_actions
 from classes.lifecycle_actions import ONLY_A_DRAFT_PUBLISHES
-from classes.models import ClassApproval, ClassOffering, LifecycleRefused, Registration, RegistrationSource
+from classes.models import (
+    ClassApproval,
+    ClassOffering,
+    LifecycleRefused,
+    Registration,
+    RegistrationQuestion,
+    RegistrationSource,
+)
 from core.integrations.eventbrite import EventbriteClient, EventbriteError
 from core.models import Notification
+from hub.view_as import user_has_class_refund_authority, user_has_refund_authority
 from membership.models import AdminCapability, Member
 from tests.membership.factories import GuildFactory, MemberFactory
 
@@ -623,11 +633,8 @@ def describe_refund_authority_on_cancel():
             confirmed_at=timezone.now(),
         )
 
-    @pytest.mark.parametrize("status", [Member.Status.SUSPENDED, Member.Status.FORMER, Member.Status.INVITED])
-    def it_refuses_refund_all_from_an_admin_whose_membership_is_not_active(
-        api: APIClient, admin: Member, make: Any, status: str
-    ):
-        Member.objects.filter(pk=admin.pk).update(status=status)
+    def it_refuses_refund_all_from_an_invited_admin_who_is_not_locked_out(api: APIClient, admin: Member, make: Any):
+        Member.objects.filter(pk=admin.pk).update(status=Member.Status.INVITED)
         offering = make(Status.PUBLISHED)
         paid = _paid(offering)
 
@@ -642,9 +649,8 @@ def describe_refund_authority_on_cancel():
         assert not paid.refunds.exists()
         assert mail.outbox == []
 
-    @pytest.mark.parametrize("status", [Member.Status.SUSPENDED, Member.Status.FORMER, Member.Status.INVITED])
-    def it_lets_that_admin_cancel_and_leave_the_refunds(api: APIClient, admin: Member, make: Any, status: str):
-        Member.objects.filter(pk=admin.pk).update(status=status)
+    def it_lets_an_invited_admin_cancel_and_leave_the_refunds(api: APIClient, admin: Member, make: Any):
+        Member.objects.filter(pk=admin.pk).update(status=Member.Status.INVITED)
         offering = make(Status.PUBLISHED)
         paid = _paid(offering)
 
@@ -667,20 +673,18 @@ def describe_refund_authority_on_cancel():
         assert response.json()["refunds"] == {"refunded": 1, "left_for_refunders": 0}
         assert paid.refunds.get().share_decision == PaymentRefund.ShareDecision.NOT_APPLICABLE
 
-    def it_refunds_for_a_superuser_whatever_their_membership(make: Any):
-        member = _with_user(MemberFactory(status=Member.Status.FORMER), "root")
-        User.objects.filter(pk=member.user.pk).update(is_superuser=True)
+    def it_refunds_for_a_superuser_with_no_member(make: Any):
+        with mute_signals(post_save):
+            root = User.objects.create(username="root-nomember-1794", is_superuser=True)
         offering = make(Status.PUBLISHED)
         paid = _paid(offering)
 
         with patch("billing.stripe_utils.create_refund", side_effect=_succeeded):
             response = _step(
-                _token_client(User.objects.get(pk=member.user.pk)),
-                offering,
-                "cancel",
-                {"reason": "The kiln broke.", "refund_paid": True},
+                _token_client(root), offering, "cancel", {"reason": "The kiln broke.", "refund_paid": True}
             )
 
+        assert response.status_code == 200
         assert response.json()["refunds"] == {"refunded": 1, "left_for_refunders": 0}
         assert paid.refunds.get().status == PaymentRefund.Status.SUCCEEDED
 
@@ -695,6 +699,122 @@ def describe_refund_authority_on_cancel():
         assert response.json() != {"detail": NO_REFUND_AUTHORITY}
         offering.refresh_from_db()
         assert offering.status == Status.PUBLISHED
+
+
+LOCKED = [Member.Status.FORMER, Member.Status.SUSPENDED, Member.Status.GUEST]
+
+
+def describe_a_locked_out_account():
+    """The portal locks a Former, Suspended or Guest member out of every members page; the API refuses their token."""
+
+    @pytest.fixture
+    def routes(make: Any) -> list[tuple[str, str, dict[str, Any]]]:
+        offering = make(Status.PUBLISHED)
+        session = offering.sessions.get()
+        faq = ClassFaqFactory(class_offering=offering)
+        question = RegistrationQuestion.objects.create(prompt="Anything else?")
+        one = _one(offering)
+        questions = f"{LIST}questions/"
+        manage = [
+            ("get", LIST, {}),
+            ("post", LIST, {}),
+            ("get", one, {}),
+            ("patch", one, {}),
+            ("delete", one, {}),
+            ("post", f"{one}sessions/", {}),
+            ("patch", f"{one}sessions/{session.pk}/", {}),
+            ("delete", f"{one}sessions/{session.pk}/", {}),
+            ("post", f"{one}faqs/", {}),
+            ("patch", f"{one}faqs/{faq.pk}/", {}),
+            ("delete", f"{one}faqs/{faq.pk}/", {}),
+            ("post", f"{one}faqs/reorder/", {}),
+            ("get", questions, {}),
+            ("post", questions, {}),
+            ("get", f"{questions}{question.pk}/", {}),
+            ("patch", f"{questions}{question.pk}/", {}),
+            ("delete", f"{questions}{question.pk}/", {}),
+            ("post", f"{questions}reorder/", {}),
+            ("post", f"{one}cancel/", {"reason": "The kiln broke.", "refund_paid": True}),
+            ("post", f"{one}cancel/", {"reason": "The kiln broke.", "refund_paid": False}),
+        ]
+        steps = [("post", f"{one}{name}/", {}) for name in STEPS if name != "cancel"]
+        others = [("post", "/api/v1/members/", {}), ("get", "/api/v1/guilds/", {})]
+        return [*manage, *steps, *others]
+
+    def _refused(client: APIClient, routes: list[tuple[str, str, dict[str, Any]]], status: str) -> None:
+        for method, url, body in routes:
+            response = getattr(client, method)(url, body, format="json")
+            assert response.status_code == 403, (method, url)
+            assert response.json() == {"detail": LOCKED_OUT.format(status=status)}, (method, url)
+
+    @pytest.mark.parametrize("status", LOCKED)
+    def it_refuses_an_admins_token_on_every_route_reads_included(
+        admin: Member, routes: list[tuple[str, str, dict[str, Any]]], status: str
+    ):
+        Member.objects.filter(pk=admin.pk).update(status=status)
+        _paid_signup = RegistrationFactory(
+            class_offering=ClassOffering.objects.get(),
+            email=PAID,
+            status=Registration.Status.CONFIRMED,
+            amount_paid_cents=5000,
+            stripe_payment_id="pi_1794_locked",
+            confirmed_at=timezone.now(),
+        )
+
+        with patch("billing.stripe_utils.create_refund", side_effect=_succeeded) as refund:
+            _refused(_token_client(User.objects.get(pk=admin.user.pk)), routes, status)
+
+        assert refund.call_count == 0
+        assert ClassOffering.objects.get().status == Status.PUBLISHED
+        assert ClassOffering.objects.count() == 1
+        assert mail.outbox == []
+
+    @pytest.mark.parametrize("status", LOCKED)
+    def it_refuses_a_superuser_whose_member_is_locked_out(routes: list[tuple[str, str, dict[str, Any]]], status: str):
+        member = _with_user(MemberFactory(status=status), "root")
+        User.objects.filter(pk=member.user.pk).update(is_superuser=True)
+
+        _refused(_token_client(User.objects.get(pk=member.user.pk)), routes, status)
+
+        assert ClassOffering.objects.get().status == Status.PUBLISHED
+
+    def it_refuses_a_locked_out_members_guild_read(make: Any):
+        member = _with_user(MemberFactory(status=Member.Status.FORMER), "former")
+
+        response = _token_client(member.user).get("/api/v1/guilds/")
+
+        assert response.status_code == 403
+        assert response.json() == {"detail": LOCKED_OUT.format(status=Member.Status.FORMER)}
+
+    def it_lets_a_superuser_with_no_member_in(make: Any):
+        with mute_signals(post_save):
+            root = User.objects.create(username="root-free-1794", is_superuser=True)
+
+        assert _token_client(root).get(LIST).status_code == 200
+        assert _token_client(root).get("/api/v1/guilds/").status_code == 200
+
+
+def describe_refund_authority_helpers():
+    """The API's refund authority gives a locked-out account none, whatever else it holds."""
+
+    @pytest.mark.parametrize("status", LOCKED)
+    def it_gives_a_locked_out_superuser_refunds_holder_and_instructor_none(make: Any, teacher: Member, status: str):
+        offering = make(Status.PUBLISHED)
+        Member.objects.filter(pk=teacher.pk).update(status=status)
+        teacher.refresh_from_db()
+        teacher.admin_capabilities.create(capability=AdminCapability.Capability.REFUNDS)
+        User.objects.filter(pk=teacher.user.pk).update(is_superuser=True)
+        user = User.objects.get(pk=teacher.user.pk)
+
+        assert offering.teaches(teacher)
+        assert user_has_refund_authority(user) is False
+        assert user_has_class_refund_authority(user, offering) is False
+
+    def it_gives_an_active_instructor_their_own_class_only(make: Any, teacher: Member):
+        offering = make(Status.PUBLISHED)
+
+        assert user_has_refund_authority(teacher.user) is False
+        assert user_has_class_refund_authority(teacher.user, offering) is True
 
 
 def describe_unpublish():
