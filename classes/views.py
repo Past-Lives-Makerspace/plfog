@@ -95,6 +95,7 @@ from classes.composer import (
     first_unready_step,
     step_marks,
 )
+from classes.composer_saves import accepts_class_edit, accepts_new_class, save_class_edit, save_new_class
 from classes.grouping import CatalogGroup, admin_group_rows, catalog_key, grouped_catalog
 from classes.lifecycle import ADMIN_FACETS, INSTRUCTOR_FACETS, facet_rows, resolve_facet
 from classes.questions import prefill_answers
@@ -5063,26 +5064,12 @@ def admin_class_create(request: HttpRequest) -> HttpResponse:
     form = ClassOfferingForm(request.POST or None, request.FILES or None)
     session_formset = ClassSessionFormSet(request.POST or None, prefix="sessions")
     preflight: list[ReadinessItem] = []
-    if (
-        request.method == "POST"
-        and form.is_valid()
-        and session_formset.is_valid()
-        and form.accepts_eventbrite_listing(cast("User", request.user))
-    ):
+    if request.method == "POST" and accepts_new_class(form, session_formset, cast("User", request.user)):
         gallery_files = request.FILES.getlist("gallery_images")
         publish_now = request.POST.get("action") == "publish"
         preflight = _create_form_readiness(form, session_formset, gallery_files) if publish_now else []
         if all(item.ok for item in preflight):
-            offering = form.save(commit=False)
-            offering.status = ClassOffering.Status.DRAFT
-            offering.save()
-            form.save_m2m()  # the Also listed under Class Types (#1375)
-            form.save_instructors(offering)
-            form.save_search_text(offering)
-            session_formset.instance = offering
-            session_formset.save()
-            offering.apply_scheduling_model()
-            offering.finalize_recurring_slug()
+            offering = save_new_class(form, session_formset)
             try:
                 offering.add_gallery_images(gallery_files)
                 if publish_now:
@@ -5265,26 +5252,9 @@ def _admin_composer(request: HttpRequest, pk: int) -> HttpResponse:
     # A live class's dates as its registrants read them before this save (#1740), so an admin's
     # date change is announced and opens the refund exactly like an instructor's.
     dates_before = offering.date_lines if request.method == "POST" else []
-    if (
-        request.method == "POST"
-        and form.is_valid()
-        and session_formset.is_valid()
-        and faq_formset.is_valid()
-        and form.accepts_eventbrite_listing(cast("User", request.user), faq_formset)
-        and form.accepts_registration_close(session_formset)
-    ):
-        form.save()
-        runs: list[ClassOffering] = []
-        # One transaction: a split that fails leaves no new dates on an unsplit live class.
-        with transaction.atomic():
-            session_formset.save()
-            offering.apply_scheduling_model()
-            faq_formset.save()
-            if offering.status == ClassOffering.Status.PUBLISHED:
-                # A live single class given several dates becomes one run per date on this save (#823).
-                runs = offering.split_dates_into_runs(cast("User", request.user))
-                offering.announce_new_dates(dates_before, actor=cast("User", request.user))
-        offering.mark_eventbrite_edit_saved()
+    user = cast("User", request.user)
+    if request.method == "POST" and accepts_class_edit(form, session_formset, faq_formset, user):
+        runs = save_class_edit(form, session_formset, faq_formset, actor=user, dates_before=dates_before)
         _mark_composer_saved(request, offering)
         if request.POST.get("action") == "publish":
             # publish() checks readiness, not status: a crafted publish on a live class would

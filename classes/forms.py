@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
@@ -873,6 +873,7 @@ class _EventbriteRulesMixin:
     fields: dict[str, forms.Field]
     instance: ClassOffering
     cleaned_data: dict[str, Any]
+    initial: MutableMapping[str, Any]
     is_bound: bool
     eventbrite_rules_text = EVENTBRITE_RULES
     eventbrite_check: ListingCheck | None = None
@@ -1017,6 +1018,7 @@ class _EventbriteMixin(_EventbriteRulesMixin, _EventbriteCategoryMixin):
     fields: dict[str, forms.Field]
     instance: ClassOffering
     cleaned_data: dict[str, Any]
+    initial: MutableMapping[str, Any]
 
     def setup_eventbrite_fields(self) -> None:
         from core.integrations.eventbrite import EventbriteClient
@@ -2072,7 +2074,8 @@ class ClassReviewDecisionForm(forms.Form):
         super().__init__(*args, **kwargs)
         if decisions is not None:
             decision_field = cast(forms.ChoiceField, self.fields["decision"])
-            decision_field.choices = [c for c in decision_field.choices if c[0] in decisions]
+            offered = cast(list[tuple[str, str]], decision_field.choices)
+            decision_field.choices = [c for c in offered if c[0] in decisions]
 
     def clean(self) -> dict:
         data = super().clean() or {}
@@ -2436,10 +2439,11 @@ class DiscountCodeReassignForm(forms.Form):
         self.code = code
         classes = cast(forms.ModelChoiceField, self.fields["class_offering"])
         classes.queryset = ClassOffering.objects.discount_code_targets(keep_pk=code.class_offering_id)
-        classes.label_from_instance = lambda offering: _reassign_class_label(offering, code.class_offering_id)
+        # Django's documented way to relabel one field's options; mypy reads the method as fixed.
+        classes.label_from_instance = lambda offering: _reassign_class_label(offering, code.class_offering_id)  # type: ignore[method-assign, assignment]
         teachers = cast(forms.ModelChoiceField, self.fields["instructor"])
         teachers.queryset = ClassOffering.objects.teaching_members(keep_pk=code.instructor_id)
-        teachers.label_from_instance = lambda member: (
+        teachers.label_from_instance = lambda member: (  # type: ignore[method-assign, assignment]
             f"{member.staff_label} (current)" if member.pk == code.instructor_id else member.staff_label
         )
 
@@ -3940,7 +3944,7 @@ class TeachWelcomeEmailForm(forms.ModelForm):
         return clean_rich_html(self.cleaned_data.get("welcome_email_body") or "")
 
     def clean(self) -> dict[str, object]:
-        cleaned = super().clean()
+        cleaned = super().clean() or {}
         if cleaned.get("welcome_email_enabled"):
             if not (cleaned.get("welcome_email_subject") or "").strip():
                 self.add_error("welcome_email_subject", "Add a subject before turning the welcome email on.")
