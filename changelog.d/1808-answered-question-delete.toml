@@ -1,0 +1,7 @@
+bump = "patch"
+audience = ["admins"]
+date = "2026-12-21"
+title = "Deleting an answered registration question explains itself"
+changes = [
+  "Deleting a registration question that people have already answered no longer shows a server error. The question stays, and the page says to retire it by unchecking Active, which keeps its answers and stops asking it.",
+]

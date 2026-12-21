@@ -24,6 +24,7 @@ from django.db.models import (
     Min,
     OuterRef,
     Prefetch,
+    ProtectedError,
     Q,
     QuerySet,
     Subquery,
@@ -99,6 +100,7 @@ from classes.composer_saves import accepts_class_edit, accepts_new_class, save_c
 from classes.grouping import CatalogGroup, admin_group_rows, catalog_key, grouped_catalog
 from classes.lifecycle import ADMIN_FACETS, INSTRUCTOR_FACETS, facet_rows, resolve_facet
 from classes import class_images, lifecycle_actions
+from classes.authoring_api import QUESTION_ANSWERED
 from classes.questions import prefill_answers
 from classes.table import prepare_table, table_search
 from classes.forms import (
@@ -173,6 +175,11 @@ _ViewFunc = Callable[..., HttpResponse]
 # bound (all upcoming). Kept in one named place so the three magic numbers
 # don't scatter across the view and templates.
 WITHIN_DAYS = {"30": 30, "90": 90, "180": 180}
+
+#: Delete Question on an answered question (#1808); the API says the same first sentence (#1793).
+QUESTION_HAS_ANSWERS_ON_PAGE = (
+    f"{QUESTION_ANSWERED} Retire it instead: edit it and uncheck Active, which keeps its answers and stops asking it."
+)
 
 #: How long a browser may keep a redirect whose target follows a class's state (#1260): a day.
 STATE_REDIRECT_MAX_AGE = 86400
@@ -7123,8 +7130,13 @@ def admin_registration_question_edit(request: HttpRequest, pk: int) -> HttpRespo
 def admin_registration_question_delete(request: HttpRequest, pk: int) -> HttpResponse:
     question = get_object_or_404(RegistrationQuestion, pk=pk)
     if request.method == "POST":
-        question.delete()
-        messages.success(request, "Registration question deleted.")
+        try:
+            question.delete()
+        except ProtectedError:
+            # Its answers are kept (RegistrationAnswer.question is PROTECT), so only an unanswered one goes.
+            messages.error(request, QUESTION_HAS_ANSWERS_ON_PAGE)
+        else:
+            messages.success(request, "Registration question deleted.")
     return redirect("classes:admin_registration_questions")
 
 
