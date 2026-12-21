@@ -73,8 +73,8 @@
     {% if offering.sale_is_active %}<p class="pl-field-hint" data-live-sale-hint>On sale: {{ offering.sale_savings_display }}. Change the sale from the manage page.</p>{% endif %}
     {% if form.capacity %}
         <div class="pl-seats-capacity">{% include "components/form_field.html" with field=form.capacity %}</div>
-        {# The composer's "When registration closes" card, for the class's own instructors, changed at any time (#1827). #}
-        {% if form.registration_cutoff_enabled %}{% include "classes/_components/registration_close.html" with form=form live=True chips=registration_chips %}{% endif %}
+        {# The composer's "When registration closes" card, for its instructors and the guild's staff alike, changed at any time (#1827). #}
+        {% if form.registration_cutoff_enabled %}{% include "classes/_components/registration_close.html" with form=form live=True chips=registration_chips first_session=sessions.0.starts_at %}{% endif %}
     {% else %}
         <p class="pl-compose-section__note" data-seats-flexible>Flexible classes have no seat cap. Students book one at a time with you.</p>
     {% endif %}

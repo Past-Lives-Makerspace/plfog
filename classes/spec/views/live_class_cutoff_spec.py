@@ -73,6 +73,21 @@ def _post(offering: ClassOffering, **overrides: str) -> dict[str, str]:
     return {name: value for name, value in data.items() if value != "" or name not in overrides}
 
 
+class _Staff:
+    """A guild staffer and a Class Type of that guild, for a class someone else teaches."""
+
+    def __init__(self, member: Member, category: object) -> None:
+        self.member = member
+        self.category = category
+
+
+def _guild_staff(owner: Member) -> _Staff:
+    guild = GuildFactory(name="Cutoff Guild")
+    member = InstructorFactory(user=UserFactory(username="cutoff-staff@example.com"), instructor_slug="cutoff-staff")
+    GuildStaffMembershipFactory(guild=guild, member=member)
+    return _Staff(member, CategoryFactory(guild=guild))
+
+
 def _edit_url(offering: ClassOffering) -> str:
     return reverse("classes:teach_class_edit", kwargs={"pk": offering.pk})
 
@@ -133,20 +148,53 @@ def describe_the_live_edit_page():
         assert "3 of 6 signed up" in chips
         assert "Minimum of 2 met" in chips
 
-    def it_hides_the_choice_from_the_guilds_staff_and_keeps_what_is_saved(instructor: Member, client: Client):
-        guild = GuildFactory(name="Cutoff Guild")
-        GuildStaffMembershipFactory(guild=guild, member=instructor)
-        owner = InstructorFactory(instructor_slug="cutoff-owner")
-        offering = _live(owner, category=CategoryFactory(guild=guild), registration_cutoff_hours=48, minimum_signups=2)
-        client.force_login(instructor.user)
+    def it_gives_the_guilds_staff_the_same_choice_and_chips(instructor: Member, client: Client):
+        staff = _guild_staff(instructor)
+        offering = _live(
+            instructor, category=staff.category, capacity=6, registration_cutoff_hours=48, minimum_signups=2
+        )
+        client.force_login(staff.member.user)
 
         html = client.get(_edit_url(offering)).content.decode()
-        resp = client.post(_edit_url(offering), _post(offering, registration_cutoff_enabled="", minimum_signups="5"))
 
-        assert "data-registration-cutoff" not in html
+        assert "checked" in _choice(html, "close")
+        assert "data-registration-chips" in html
+        assert 'name="minimum_signups"' in html
+        # No scheduler on their page, so the card counts from the saved first date.
+        first = timezone.localtime(offering.sessions.get().starts_at).strftime("%Y-%m-%dT%H:%M")
+        assert f"first: '{first}'" in html
+
+    def it_lets_the_guilds_staff_change_the_cutoff_and_minimum(instructor: Member, client: Client):
+        staff = _guild_staff(instructor)
+        offering = _live(instructor, category=staff.category, registration_cutoff_hours=48, minimum_signups=2)
+        client.force_login(staff.member.user)
+
+        resp = client.post(_edit_url(offering), _post(offering, registration_cutoff_hours="24", minimum_signups="3"))
+
         assert resp.status_code == 302
         offering.refresh_from_db()
-        assert (offering.registration_cutoff_hours, offering.minimum_signups) == (48, 2)
+        assert (offering.registration_cutoff_hours, offering.minimum_signups) == (24, 3)
+
+    def it_holds_the_guilds_staff_to_the_same_guard(instructor: Member, client: Client):
+        staff = _guild_staff(instructor)
+        offering = _live(
+            instructor,
+            hours_out=40,
+            category=staff.category,
+            registration_cutoff_hours=48,
+            minimum_signups=2,
+            confirmed=3,
+        )
+        client.force_login(staff.member.user)
+
+        resp = client.post(_edit_url(offering), _post(offering, minimum_signups="5"))
+
+        assert resp.status_code == 200
+        assert resp.context["form"].errors["minimum_signups"] == [
+            close_would_cancel_message(signed_up=3, minimum=5, already_closed=True)
+        ]
+        offering.refresh_from_db()
+        assert offering.minimum_signups == 2
 
     def it_has_no_choice_on_a_flexible_class(instructor: Member):
         offering = _live(instructor, scheduling_model=ClassOffering.SchedulingModel.FLEXIBLE)

@@ -64,9 +64,9 @@ def describe_the_fields():
         assert step_for_field("registration_cutoff_enabled") == 3
         assert step_for_field("registration_cutoff_hours") == 3
 
-    def it_is_not_on_the_published_class_light_edit():
+    def it_is_on_the_published_class_edit_for_everyone_since_1827():
         fields = set(TeachPublishedClassForm().fields)
-        assert {"registration_cutoff_enabled", "registration_cutoff_hours"}.isdisjoint(fields)
+        assert {"registration_cutoff_enabled", "registration_cutoff_hours"} <= fields
 
 
 def describe_clean():

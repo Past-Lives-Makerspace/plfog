@@ -32,7 +32,6 @@ from classes.factories import (
     UserFactory,
 )
 from classes.forms import (
-    MINIMUM_SIGNUPS_LOCKED_NOTE,
     close_would_cancel_message,
     MINIMUM_SIGNUPS_NEEDS_CUTOFF_MESSAGE,
     ClassOfferingForm,
@@ -300,22 +299,36 @@ def describe_refusing_a_minimum():
         assert form.errors["minimum_signups"] == [MINIMUM_SIGNUPS_NEEDS_CUTOFF_MESSAGE]
 
     def describe_once_registration_has_closed():
-        def it_disables_the_admin_composers_box_and_switch_with_the_locked_note():
+        # #1827: nothing locks after the close, for anyone; the guard refuses only a cancel.
+        def it_leaves_the_admin_composers_box_and_switch_open():
             form = ClassOfferingForm(instance=_closed_class(minimum=2))
-            field = form.fields["minimum_signups"]
-            assert field.disabled is True
-            assert field.help_text == MINIMUM_SIGNUPS_LOCKED_NOTE
-            assert form.fields["minimum_signups_enabled"].disabled is True
+            assert form.fields["minimum_signups"].disabled is False
+            assert form.fields["minimum_signups_enabled"].disabled is False
 
-        def it_leaves_the_box_open_for_the_classs_own_instructors(client: Client):
-            # #1827: the class's own instructors change the minimum at any time; the guard refuses only a cancel.
-            instructor = _instructor()
-            offering = _closed_class(minimum=2, confirmed=3, instructor=instructor)
+        def it_saves_a_lower_minimum_from_the_admin_composer():
+            offering = _closed_class(minimum=2, confirmed=3)
+            form, formset = _admin_post(
+                offering, cutoff="48", starts_at=offering.sessions.get().starts_at, minimum_signups="1"
+            )
+            assert form.accepts_registration_close(formset) is True
+            form.save()
+            offering.refresh_from_db()
+            assert offering.minimum_signups == 1
+
+        def it_refuses_an_admin_minimum_that_would_cancel_the_class():
+            offering = _closed_class(minimum=2, confirmed=3)
+            form, formset = _admin_post(
+                offering, cutoff="48", starts_at=offering.sessions.get().starts_at, minimum_signups="5"
+            )
+            assert form.accepts_registration_close(formset) is False
+            assert form.errors["minimum_signups"] == [
+                close_would_cancel_message(signed_up=3, minimum=5, already_closed=True)
+            ]
+
+        def it_leaves_the_box_open_for_the_classs_own_instructors():
+            offering = _closed_class(minimum=2, confirmed=3)
             form = TeachPublishedClassForm(instance=offering, can_edit_dates=True)
             assert form.fields["minimum_signups"].disabled is False
-            client.force_login(instructor.user)
-            html = client.get(reverse("classes:teach_class_edit", kwargs={"pk": offering.pk})).content.decode()
-            assert MINIMUM_SIGNUPS_LOCKED_NOTE not in html
 
         def it_saves_a_lower_minimum_after_the_close():
             offering = _closed_class(minimum=2, confirmed=3)

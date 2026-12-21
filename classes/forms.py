@@ -615,7 +615,6 @@ MINIMUM_SIGNUPS_OVER_CAPACITY_MESSAGE = "The minimum cannot be more than the cla
 MINIMUM_SIGNUPS_NEEDS_CUTOFF_MESSAGE = (
     "A minimum needs the registration cutoff switched on: the class is decided when registration closes."
 )
-MINIMUM_SIGNUPS_LOCKED_NOTE = "Registration has closed, so the minimum is locked."
 MINIMUM_SIGNUPS_CLOSE_WOULD_CANCEL_MESSAGE = (
     "{signed_up} and registration {closes}, so a minimum of {minimum} would cancel the class right away. "
     "Lower the minimum, or turn cancelling off."
@@ -645,19 +644,14 @@ class _MinimumSignupsMixin:
     server never reads) shows the box; switched off, the card disables the box so it posts nothing,
     which stores no minimum. A new class starts with it on at 1. Blank (or 0) stores no minimum. The box refuses
     a minimum over the capacity and one on a class with the registration cutoff off, each on the
-    field, except the starting 1 left untouched on a cutoff off class, which stores none. With
-    ``locks``, a live class whose registration has closed has the box disabled, so a crafted POST
-    cannot move it either: a disabled field keeps its saved value whatever is posted. The class's
-    own instructors are never locked (#1827); :meth:`accepts_registration_close` keeps their late
-    change from cancelling the class. A flexible class stores none.
+    field, except the starting 1 left untouched on a cutoff off class, which stores none. Nothing
+    locks once registration has closed (#1827): instructors, guild staff and admins change it at
+    any time, and :meth:`accepts_registration_close` keeps a late change from cancelling the
+    class. A flexible class stores none.
     """
 
-    def setup_minimum_signups_field(self, *, locks: bool = True) -> None:
-        """Shape the box and its switch, and lock both once a live class's registration has closed.
-
-        Args:
-            locks: Whether a closed registration locks the minimum; False for the class's own instructors.
-        """
+    def setup_minimum_signups_field(self) -> None:
+        """Shape the box and its switch; the card disables each while it is hidden, so neither posts."""
         fields = self.fields  # type: ignore[attr-defined]
         instance: ClassOffering = self.instance  # type: ignore[attr-defined]
         fields["minimum_signups_enabled"] = forms.BooleanField(
@@ -677,14 +671,9 @@ class _MinimumSignupsMixin:
         if instance.pk is None:
             # A new class starts at one signup, so a class nobody books calls itself off.
             self.initial["minimum_signups"] = NEW_CLASS_MINIMUM_SIGNUPS  # type: ignore[attr-defined]
-        if locks and instance.minimum_signups_locked:
-            field.disabled = True
-            field.help_text = MINIMUM_SIGNUPS_LOCKED_NOTE
-            fields["minimum_signups_enabled"].disabled = True
-        else:
-            # A box the card hides is not posted: "keep open", or cancelling off, stores no minimum.
-            fields["minimum_signups_enabled"].widget.attrs[":disabled"] = "!on"
-            field.widget.attrs[":disabled"] = "!on || !cancel"
+        # A box the card hides is not posted: "keep open", or cancelling off, stores no minimum.
+        fields["minimum_signups_enabled"].widget.attrs[":disabled"] = "!on"
+        field.widget.attrs[":disabled"] = "!on || !cancel"
 
     def clean_minimum_signups_rules(self, *, capacity: int | None, cutoff_on: bool, flexible: bool) -> None:
         """Normalise and refuse the minimum against the class's capacity and cutoff.
@@ -695,7 +684,7 @@ class _MinimumSignupsMixin:
             flexible: A flexible class stores no minimum.
         """
         data = self.cleaned_data  # type: ignore[attr-defined]
-        if "minimum_signups" not in data or self.fields["minimum_signups"].disabled:  # type: ignore[attr-defined]
+        if "minimum_signups" not in data:
             return
         if flexible or not data["minimum_signups"]:
             data["minimum_signups"] = None
@@ -1918,10 +1907,10 @@ class TeachPublishedClassForm(
 
     The class's own instructors also change its dates here (#1186): the sessions, through
     :data:`LiveClassSessionFormSet` which the view binds for them alone, and a flexible class's
-    window, the two day fields this form keeps only for them (``can_edit_dates``). On a dated
-    class they also get the composer's "When registration closes" card (#1827): the cutoff, the
-    cancel switch and the minimum, unlocked after the close. The guild's staff get none of these, and a crafted POST carrying them is simply
-    ignored: a ModelForm saves only its declared fields. The scheduling model and type stay
+    window, the two day fields this form keeps only for them (``can_edit_dates``). The guild's
+    staff get neither, and a crafted POST carrying them is simply ignored: a ModelForm saves only
+    its declared fields. On a dated class everyone here gets the composer's "When registration
+    closes" card (#1827): the cutoff, the cancel switch and the minimum, at any time. The scheduling model and type stay
     as published. Capacity is dropped on a flexible class, which has no seat cap, as the
     composer hides it there, and cannot go below the seats already held.
     Eventbrite is the class's own tab (#725); a save of a class on Eventbrite still runs the
@@ -2000,15 +1989,13 @@ class TeachPublishedClassForm(
         else:
             del self.fields["flexible_starts_on"]
             del self.fields["flexible_ends_on"]
-        # "When registration closes" counts back from a dated class's first session, so like the
-        # dates it is its own instructors' to change, at any time (#1827); the guild's staff get neither.
-        if can_edit_dates and not self.instance.is_flexible:
-            self.setup_registration_cutoff_fields()
-            self.setup_minimum_signups_field(locks=False)
-        else:
+        # "When registration closes" counts back from a dated class's first session; its own
+        # instructors and the guild's staff alike change it at any time (#1827).
+        if self.instance.is_flexible:
             del self.fields["registration_cutoff_hours"]
-            if not self.instance.is_flexible:
-                del self.fields["minimum_signups"]
+        else:
+            self.setup_registration_cutoff_fields()
+            self.setup_minimum_signups_field()
         self.add_hero_crop_field()
         self.setup_instructors_fields(author=None, can_edit=can_edit_instructors)
         self.setup_search_text_fields()

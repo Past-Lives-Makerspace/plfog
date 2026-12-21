@@ -2,7 +2,8 @@
 "When registration closes" (#1827): one choice tying the cutoff and the minimum together, on the
 composer's step 3 and the live edit page alike. Parameters: form (with registration_cutoff_enabled,
 registration_cutoff_hours, minimum_signups_enabled and minimum_signups), live (True on the live edit
-page: the close time reads from the class's side), chips (the live page's status chips, from
+page: the close time reads from the class's side), first_session (the saved first date, for a
+viewer with no session scheduler on the page), chips (the live page's status chips, from
 ClassOffering.registration_status_chips). The two radios post registration_cutoff_enabled ("on" or
 blank); the cancel switch and the minimum are disabled while hidden so a hidden box posts nothing.
 The close time follows the hours box and the first date the session scheduler announces
@@ -15,7 +16,7 @@ The close time follows the hours box and the first date the session scheduler an
        on: {% if form.registration_cutoff_enabled.value %}true{% else %}false{% endif %},
        cancel: {% if form.minimum_signups_enabled.value %}true{% else %}false{% endif %},
        hours: '{{ form.registration_cutoff_hours.value|default_if_none:''|escapejs }}',
-       first: '',
+       first: '{{ first_session|date:"Y-m-d\TH:i" }}',
        live: {% if live %}true{% else %}false{% endif %},
        stamp(d) {
          return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) + ' at ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
@@ -46,7 +47,6 @@ The close time follows the hours box and the first date the session scheduler an
             <div class="pl-reg-close__minimum">
                 {% include "components/toggle.html" with field=form.minimum_signups_enabled toggle_label=form.minimum_signups_enabled.label toggle_description=form.minimum_signups_enabled.help_text %}
                 <div class="pl-reg-close__row" x-show="cancel" x-cloak><div class="pl-form-group">{{ form.minimum_signups }}</div><span>sign-ups needed for the class to run</span></div>
-                {% if form.minimum_signups.field.disabled %}<p class="pl-field-hint">{{ form.minimum_signups.help_text }}</p>{% endif %}
                 {% if form.minimum_signups.errors %}<ul class="pl-field-errors" data-minimum-errors>{% for error in form.minimum_signups.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>{% endif %}
             </div>
         </div>

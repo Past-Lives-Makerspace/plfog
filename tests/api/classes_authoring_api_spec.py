@@ -36,9 +36,9 @@ from classes.forms import (
     AT_LEAST_ONE_INSTRUCTOR,
     FLEXIBLE_WINDOW_ORDER_MESSAGE,
     LOCKED_FAQ_ERROR,
-    MINIMUM_SIGNUPS_LOCKED_NOTE,
     MINIMUM_SIGNUPS_OVER_CAPACITY_MESSAGE,
     PRICE_FLOOR_MESSAGE,
+    close_would_cancel_message,
     no_teaching_access_message,
 )
 from classes.models import (
@@ -517,7 +517,8 @@ def describe_editing_a_class():
 
         assert _syncs(enqueue, draft.pk) == 0
 
-    def it_refuses_changing_a_minimum_the_composer_has_locked(admin_client: APIClient, teacher: Member):
+    def it_changes_a_minimum_after_the_close_unless_it_would_cancel_the_class(admin_client: APIClient, teacher: Member):
+        # #1827: nothing locks after the close; the composer's guard refuses only a cancel.
         closed = ClassOfferingFactory(
             instructor=teacher,
             status=ClassOffering.Status.PUBLISHED,
@@ -525,16 +526,19 @@ def describe_editing_a_class():
             minimum_signups=2,
         )
         ClassSessionFactory(class_offering=closed, starts_at=_at(3), ends_at=_at(3, 2))
+        RegistrationFactory.create_batch(2, class_offering=closed, status=RegistrationStatus.CONFIRMED)
         assert closed.minimum_signups_locked
 
-        refused = admin_client.patch(_one(closed.pk), {"minimum_signups": 1}, format="json")
-        same = admin_client.patch(_one(closed.pk), {"minimum_signups": 2, "subtitle": "Still on"}, format="json")
+        refused = admin_client.patch(_one(closed.pk), {"minimum_signups": 3}, format="json")
+        lowered = admin_client.patch(_one(closed.pk), {"minimum_signups": 1, "subtitle": "Still on"}, format="json")
 
         assert refused.status_code == 400
-        assert refused.json() == {"minimum_signups": [MINIMUM_SIGNUPS_LOCKED_NOTE]}
-        assert same.status_code == 200
+        assert refused.json() == {
+            "minimum_signups": [close_would_cancel_message(signed_up=2, minimum=3, already_closed=True)]
+        }
+        assert lowered.status_code == 200
         closed.refresh_from_db()
-        assert (closed.minimum_signups, closed.subtitle) == (2, "Still on")
+        assert (closed.minimum_signups, closed.subtitle) == (1, "Still on")
 
     def it_leaves_a_live_class_on_eventbrite_alone(admin_client: APIClient, live: ClassOffering, eventbrite_on: None):
         response = admin_client.patch(_one(live.pk), {"eventbrite_enabled": False}, format="json")

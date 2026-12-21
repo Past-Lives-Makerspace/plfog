@@ -172,15 +172,10 @@ def describe_what_stays_as_published():
 
     def it_carries_no_date_field_unless_asked_for_the_instructors_window(instructor):
         fields = TeachPublishedClassForm(instance=_live(instructor)).fields
-        for name in (
-            "scheduling_model",
-            "scheduling_type",
-            "registration_cutoff_enabled",
-            "registration_cutoff_hours",
-            "flexible_starts_on",
-            "flexible_ends_on",
-        ):
+        for name in ("scheduling_model", "scheduling_type", "flexible_starts_on", "flexible_ends_on"):
             assert name not in fields
+        # The closing choice is everyone's on a dated class since #1827, dates or not.
+        assert {"registration_cutoff_enabled", "registration_cutoff_hours", "minimum_signups"} <= set(fields)
 
     def it_moves_a_flexible_windows_days_for_its_own_instructor(instructor, client):
         offering = _live(
