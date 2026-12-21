@@ -1,0 +1,21 @@
+bump = "minor"
+date = "2026-12-20"
+audience = ["admins"]
+feature = "admin.tools"
+guidance = "shots"
+target = "admin.feature-people"
+title = "Turn a feature on for admins and chosen people only"
+changes = [
+  "Manage Features has a fourth state, Admins and chosen people, for every feature.",
+  "In that state, admins and the members you add have the feature, and everyone else gets neither the sidebar entry nor its pages.",
+  "Add someone by typing their name, and remove them with a confirmation.",
+]
+
+[[shots]]
+caption = "In Manage Features, pick Admins and chosen people on a feature and save. Its chosen people show under it."
+
+[[shots]]
+caption = "Type a name, pick the member, then press Add."
+
+[[shots]]
+caption = "Press Remove beside someone and confirm. They lose the feature on their next page."

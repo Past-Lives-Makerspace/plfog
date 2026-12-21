@@ -4,8 +4,8 @@ Each chosen member has Remove behind a confirm. The add box is the house member 
 offered once that state is saved; its box and Add button post the form manage_features.html renders after
 the Save form, by id. Expects row (from hub.views._build_feature_rows) inside the card's x-data state.
 {% endcomment %}
-<div class="pl-feature-people" x-show="state === 'chosen'"{% if row.form.state.value != 'chosen' %} x-cloak{% endif %} data-feature-people="{{ row.feature.key }}">
-  <span class="pl-automation-cell-label">Chosen People</span>
+<div class="pl-feature-people" data-guidance-target="admin.feature-people" x-show="state === 'chosen'"{% if row.form.state.value != 'chosen' %} x-cloak{% endif %} data-feature-people="{{ row.feature.key }}">
+  <span class="pl-form-label">Chosen People</span>
   {% if row.people %}
   <ul class="pl-feature-people__list">
     {% for access in row.people %}
