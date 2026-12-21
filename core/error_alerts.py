@@ -24,6 +24,13 @@ What it does with a record, in order:
 The fingerprint groups recurring errors: logger name, the message template (``record.msg``, not
 the formatted arguments), exception type and the innermost app frame's file and function (not
 its line, so a deploy that shifts lines does not regroup).
+
+A request that runs past gunicorn's worker timeout never reaches the handler: the worker is
+stopped with ``SystemExit``, which Django does not log, and gunicorn logs it on a logger that does
+not propagate. ``gunicorn.conf.py``'s ``worker_abort`` hook calls :func:`alert_worker_timeout`
+instead, which posts before the worker exits, through the same message, throttle and post.
+
+A path segment that looks like a secret (a review link's token) is posted as ``[token]``.
 """
 
 from __future__ import annotations
@@ -68,8 +75,18 @@ SKIPPED_LOGGERS = ("django.security.DisallowedHost",)
 #: Loggers that never alert because a failed post logs through them: alerting would loop.
 OWN_LOGGERS = ("core.error_alerts", "core.events.discord", "httpx", "httpcore")
 
+#: How long a timed-out worker waits for its alert. Gunicorn's arbiter sends SIGKILL at its next
+#: check, about a second after SIGABRT, so a longer wait would only be cut short.
+TIMEOUT_POST_SECONDS = 0.8
+#: Files whose frames are the alert's own machinery, never where a timed-out request was stuck.
+TIMEOUT_HOOK_FILES = ("core/error_alerts.py", "gunicorn.conf.py")
+
 #: Anything shaped like an email address, scrubbed out of the message and exception text.
 _EMAIL_RE = re.compile(r"[\w.+%-]+@[\w-]+(?:\.[\w-]+)+")
+#: The path segments a long segment may be and still be posted: lowercase words, or a slug of short parts.
+_PLAIN_SEGMENT_RE = re.compile(r"[a-z]+|[a-z0-9]{1,15}(?:-[a-z0-9]{1,15})*")
+#: A path segment at least this long that is not plain is posted as ``[token]``.
+SECRET_SEGMENT_LENGTH = 16
 
 _current_request: ContextVar[HttpRequest | None] = ContextVar("error_alert_request", default=None)
 _lock = threading.Lock()
@@ -227,6 +244,79 @@ def _claim_in_memory(fingerprint: str, now: datetime) -> int | None:
         return 0 if entry is None else entry[1]
 
 
+def alert_worker_timeout(timeout: int) -> None:
+    """Post the request a timed-out gunicorn worker was serving, before the worker exits. Never raises.
+
+    Called from ``gunicorn.conf.py``'s ``worker_abort`` hook, which runs in the SIGABRT handler on
+    the thread that was serving the request, so the request middleware's record of it is still
+    set and the stack below this call is where the request was stuck. The post runs on its own
+    thread with its own database connection (the request's may be mid query) and is waited for
+    at most :data:`TIMEOUT_POST_SECONDS`, so a hung Discord call cannot keep a dead worker alive.
+
+    Args:
+        timeout: Gunicorn's worker timeout in seconds, for the message.
+    """
+    try:
+        if not settings.ERROR_ALERTS_WEBHOOK_URL:
+            return
+        alert = build_alert(timeout_record(timeout, traceback.extract_stack()), _current_request.get())
+        run_and_wait(lambda: _deliver_quietly(alert), TIMEOUT_POST_SECONDS)
+    except Exception:
+        logger.warning("Worker timeout alert could not be sent", exc_info=True)
+
+
+def timeout_record(timeout: int, stack: traceback.StackSummary) -> logging.LogRecord:
+    """The ERROR record a worker timeout alerts as, placed at the innermost frame of ours in ``stack``.
+
+    Its logger is ``gunicorn.error``, where gunicorn logs the timeout itself, and its frame is the
+    one the request was stuck in, so the fingerprint groups timeouts by where they happen.
+    """
+    base = Path(settings.BASE_DIR)
+    pathname, lineno, function = "", 0, ""
+    for summary in reversed(stack):
+        frame = _own_frame(base, summary.filename, summary.lineno or 0, summary.name)
+        if frame is not None and frame.path not in TIMEOUT_HOOK_FILES:
+            pathname, lineno, function = summary.filename, frame.line, frame.function
+            break
+    return logging.LogRecord(
+        "gunicorn.error",
+        logging.ERROR,
+        pathname,
+        lineno,
+        "Worker timeout: the request ran past %s seconds and the worker was stopped",
+        (timeout,),
+        None,
+        func=function,
+    )
+
+
+def run_and_wait(job: Callable[[], None], seconds: float) -> None:
+    """Run ``job`` on a daemon thread and wait for it at most ``seconds``.
+
+    A daemon thread, so a job still running when the process exits does not hold the exit up.
+    It closes its own database connection when done. Specs replace this function to run the job
+    inline.
+    """
+
+    def run() -> None:
+        try:
+            job()
+        finally:
+            connections.close_all()
+
+    thread = threading.Thread(target=run, name="error-alert-timeout", daemon=True)
+    thread.start()
+    thread.join(seconds)
+
+
+def _deliver_quietly(alert: Alert) -> None:
+    """:func:`deliver`, logging (at warning) anything that goes wrong instead of raising."""
+    try:
+        deliver(alert)
+    except Exception:
+        logger.warning("Error alert %s could not be sent", alert.label, exc_info=True)
+
+
 def build_alert(record: logging.LogRecord, request: HttpRequest | None) -> Alert:
     """Turn a log record into an :class:`Alert`, scrubbed: no body, POST data, cookies, headers or locals.
 
@@ -296,12 +386,26 @@ def _describe_request(request: HttpRequest) -> str:
     ``_cached_user`` is where ``AuthenticationMiddleware`` keeps a loaded user: reading it never
     queries, which matters when the error is that the database is down.
     """
-    described = f"{request.method} {_cut(request.path, PATH_LIMIT)}"
+    described = f"{request.method} {_cut(redact_path(request.path), PATH_LIMIT)}"
     user = request.__dict__.get("_cached_user")
     pk = getattr(user, "pk", None)
     if pk is not None:
         described += f", user {pk}"
     return described
+
+
+def redact_path(path: str) -> str:
+    """``path`` with every secret-looking segment replaced by ``[token]``.
+
+    A link that is its own credential (``/classes/review/<token>/``) must not reach Discord. A
+    segment is secret-looking when it is :data:`SECRET_SEGMENT_LENGTH` characters or longer and is
+    not plain lowercase words or a slug of short parts: ``secrets.token_urlsafe`` and signed
+    values carry capitals, underscores or colons, and class slugs do not.
+    """
+    return "/".join(
+        "[token]" if len(segment) >= SECRET_SEGMENT_LENGTH and not _PLAIN_SEGMENT_RE.fullmatch(segment) else segment
+        for segment in path.split("/")
+    )
 
 
 def _is_skipped(name: str) -> bool:
