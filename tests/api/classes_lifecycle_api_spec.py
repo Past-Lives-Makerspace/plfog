@@ -282,7 +282,8 @@ def describe_approve():
     def it_publishes_and_emails_the_instructor_as_the_approve_button_does(
         api: APIClient, portal: Client, pending: Any, sync: MagicMock, django_capture_on_commit_callbacks: Any
     ):
-        by_portal, by_api = pending(), pending()
+        # Opted into Eventbrite, so the publish queues the listing that ``sync`` records.
+        by_portal, by_api = pending(eventbrite_enabled=True), pending(eventbrite_enabled=True)
 
         clicked = Sent(
             django_capture_on_commit_callbacks, sync, lambda: _portal(portal, "admin_class_approve", by_portal)
@@ -356,7 +357,8 @@ def describe_publish():
         sync: MagicMock,
         django_capture_on_commit_callbacks: Any,
     ):
-        by_portal, by_api = make(), make()
+        # Opted into Eventbrite, so the publish queues the listing that ``sync`` records.
+        by_portal, by_api = make(eventbrite_enabled=True), make(eventbrite_enabled=True)
 
         clicked = Sent(
             django_capture_on_commit_callbacks,

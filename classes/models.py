@@ -3311,6 +3311,9 @@ class ClassOffering(HeroCropMixin, models.Model):
         A single class carrying several dates is split in the same transaction: it keeps its
         earliest date and each later one goes live as its own run (:meth:`split_dates_into_runs`).
 
+        A class opted into Eventbrite is listed there by a task queued on commit, never in the
+        request: a first listing uploads the whole gallery, which outlasted the web worker's timeout.
+
         Publishing notifies nobody site-wide. The instructor's "Your class was approved"
         bell row + the rich "live!" email fan out from the ``instructor_class_approved``
         event emitted by ``classes.emails.send_class_review_decision`` (called by the view
@@ -3339,7 +3342,21 @@ class ClassOffering(HeroCropMixin, models.Model):
         with transaction.atomic():
             self._stamp_published(actor, off_activity_log=by_approval)
             self.split_dates_into_runs(actor)
-        self.sync_eventbrite_listing()
+        self._queue_eventbrite_listing()
+
+    def _queue_eventbrite_listing(self) -> None:
+        """Send this class to Eventbrite from the task queue once the publish commits, never in the request.
+
+        A first listing uploads the whole gallery to Eventbrite, which outlasted the web worker's
+        timeout and took the approval down with it. A class never opted in and never listed
+        queues nothing.
+        """
+        if not self.eventbrite_enabled and not self.eventbrite_event_id:
+            return
+        from classes.tasks import sync_published_class_to_eventbrite
+        from core.tasks import enqueue_on_commit
+
+        enqueue_on_commit(sync_published_class_to_eventbrite, self.pk)
 
     def _stamp_published(
         self, actor: "User | None", *, also_save: Sequence[str] = (), off_activity_log: bool = False
@@ -4182,8 +4199,8 @@ class ClassOffering(HeroCropMixin, models.Model):
     def sync_eventbrite_listing(self) -> None:
         """Create, update or end this class's Eventbrite listing, and save the sync fields.
 
-        Called in the request by publish, unpublish, cancel, archive, delete and the admin's
-        Sync to Eventbrite button; a saved edit goes through :meth:`mark_eventbrite_edit_saved`
+        Called in the request by unpublish, cancel, archive, delete and the admin's Sync to
+        Eventbrite button, and from the task queue after a publish; a saved edit goes through :meth:`mark_eventbrite_edit_saved`
         and reaches here on the ``retry_eventbrite_pushes`` tick. Best-effort: the service records ``PENDING`` or ``FAILED``
         instead of raising, so Eventbrite never blocks a plfog save. A class never opted in
         and never listed returns without a query.

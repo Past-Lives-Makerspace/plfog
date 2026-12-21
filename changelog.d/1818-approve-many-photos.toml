@@ -1,0 +1,8 @@
+bump = "patch"
+audience = ["class-reviewers", "admins"]
+feature = "classes.review"
+date = "2026-12-20"
+title = "Approving a class with many photos works again"
+changes = [
+  "Approving a class that is listed on Eventbrite no longer fails when the class has many photos. The approval goes through at once, and the class reaches Eventbrite a moment later.",
+]
