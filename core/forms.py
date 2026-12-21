@@ -11,6 +11,7 @@ from django.contrib.sites.models import Site
 from django import forms
 from django.db import models
 
+from core.features import FeatureState
 from core.models import FeedbackRequest
 from membership.models import Member
 
@@ -121,3 +122,36 @@ class FeedbackApiCommentForm(forms.Form):
     """A ``POST /api/v1/feedback/<pk>/comment/`` body: the comment's text. Photos go through the inbox page."""
 
     body = forms.CharField()
+
+
+class FeatureApiStateForm(forms.Form):
+    """A ``PATCH /api/v1/features/<key>/`` body (#1815): the state, and the Coming soon message when sent.
+
+    The same choices and length Manage Features' card allows. ``message`` left out keeps the saved
+    one (:attr:`message_or_none`), as a card whose message box was not touched does.
+    """
+
+    state = forms.ChoiceField(choices=FeatureState.choices)
+    message = forms.CharField(max_length=200, required=False, strip=False)
+
+    def __init__(self, data: Mapping[str, Any]) -> None:
+        #: Whether this PATCH sent ``message``; only then is it saved.
+        self.changes_message = "message" in data
+        super().__init__(data)
+
+    @property
+    def message_or_none(self) -> str | None:
+        """The message to save, or None to keep the saved one."""
+        return self.cleaned_data["message"] if self.changes_message else None
+
+
+class FeatureApiPersonForm(forms.Form):
+    """A ``POST /api/v1/features/<key>/people/`` body (#1815): the member to add.
+
+    Only the members the Manage Features search offers: active, and not hidden from pickers.
+    """
+
+    member = forms.ModelChoiceField(
+        queryset=Member.objects.active().without_hidden(),
+        error_messages={"invalid_choice": "No active member has that id."},
+    )

@@ -466,3 +466,31 @@ curl -X POST https://members.pastlives.space/api/v1/classes/manage/101/cancel/ \
 `DELETE` refuses a class that has ever had a registration, cancelled ones included:
 `409` with `{"detail": "Can't delete — this class has registrations. Archive it instead."}`. When
 Eventbrite will not end its listing, the class is kept and the `409` says why.
+
+## Feature access
+
+An admin token reads and sets what Manage Features sets: each feature's state and, for the
+**Admins and chosen people** state, the members chosen for it. Every write is saved through the
+same code as the page, and records the token's account as the admin who made the change. They
+answer only an admin token (`401` with none, `403` for any other).
+
+| Operation | What it does |
+|-----------|--------------|
+| `GET /api/v1/features/` | Every feature in Manage Features' order: `key`, `name`, `state`, `message` and `people`. |
+| `GET /api/v1/features/<key>/` | One feature. A key that names no feature is a `404`. |
+| `PATCH /api/v1/features/<key>/` | Sets `state`: `on`, `soon` (Coming soon), `hidden` or `chosen` (Admins and chosen people). `message`, the Coming soon hover text, is optional. Any other state is a `400`. |
+| `POST /api/v1/features/<key>/people/` | Adds a chosen person: `{"member": <member id>}`, an active member. `201` with the feature, `200` when they were already chosen, `400` for a member the Manage Features search would not offer. |
+| `DELETE /api/v1/features/<key>/people/<member id>/` | Removes a chosen person: `204`. They lose the feature on their next request. A member not chosen for it is a `404`. |
+
+Each of `people` is `{"member": <id>, "name": "...", "added_at": "..."}`. The list is kept in
+every state, so switching a feature back to `chosen` brings the same people back; it counts only
+while the state is `chosen`.
+
+```
+curl -X PATCH https://members.pastlives.space/api/v1/features/spaces/ \
+  -H "Authorization: Token <key>" -H "Content-Type: application/json" \
+  -d '{"state": "chosen"}'
+curl -X POST https://members.pastlives.space/api/v1/features/spaces/people/ \
+  -H "Authorization: Token <key>" -H "Content-Type: application/json" \
+  -d '{"member": 42}'
+```
