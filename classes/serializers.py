@@ -13,7 +13,15 @@ from typing import Any
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from classes.models import ClassFaq, ClassOffering, ClassSession, RegistrationQuestion, is_locked_class_faq
+from classes.models import (
+    ClassFaq,
+    ClassImage,
+    ClassOffering,
+    ClassSession,
+    RegistrationQuestion,
+    is_locked_class_faq,
+)
+from classes.public_api import absolute_url
 
 #: The largest id a row can have (a Postgres integer), so a bigger number is a 400, not an overflow.
 MAX_ID = 2**31 - 1
@@ -157,6 +165,86 @@ class ManagedFaqSerializer(serializers.ModelSerializer):
         fields = ["id", "question", "answer"]
 
 
+def _photo_url(serializer: serializers.Serializer, file: Any) -> str | None:
+    """A stored photo's absolute address, as the public read gives it, or None when there is none."""
+    if not file:
+        return None
+    return absolute_url(serializer.context["request"], file.url)
+
+
+class ManagedCropBoxSerializer(serializers.Serializer):
+    x = serializers.IntegerField(help_text="Left edge, in the uploaded photo's pixels.")
+    y = serializers.IntegerField(help_text="Top edge, in the uploaded photo's pixels.")
+    w = serializers.IntegerField(help_text="Width in pixels.")
+    h = serializers.IntegerField(help_text="Height in pixels.")
+
+
+class ManagedPointSerializer(serializers.Serializer):
+    x = serializers.IntegerField(help_text="Percent across, 0 to 100.")
+    y = serializers.IntegerField(help_text="Percent down, 0 to 100.")
+
+
+class ManagedHeroSerializer(serializers.Serializer):
+    """A class's hero photo as the composer holds it: the upload, its cropped copy, the box and the card's focus."""
+
+    image = serializers.SerializerMethodField(help_text="Absolute address of the uploaded photo, or null.")
+    cropped = serializers.SerializerMethodField(
+        help_text="Absolute address of the copy cut to the crop box, which the class page and cards show; "
+        "null with no box."
+    )
+    hero_crop = serializers.SerializerMethodField(help_text="The crop box, or null.")
+    card_focus = serializers.SerializerMethodField(
+        help_text="Where the catalog card centres the photo, or null to follow the banner."
+    )
+
+    @extend_schema_field(serializers.URLField(allow_null=True))
+    def get_image(self, offering: ClassOffering) -> str | None:
+        return _photo_url(self, offering.image)
+
+    @extend_schema_field(serializers.URLField(allow_null=True))
+    def get_cropped(self, offering: ClassOffering) -> str | None:
+        return _photo_url(self, offering.hero_cropped)
+
+    @extend_schema_field(ManagedCropBoxSerializer(allow_null=True))
+    def get_hero_crop(self, offering: ClassOffering) -> dict[str, int] | None:
+        if not (offering.hero_crop_w and offering.hero_crop_h):
+            return None
+        return {
+            "x": offering.hero_crop_x or 0,
+            "y": offering.hero_crop_y or 0,
+            "w": offering.hero_crop_w,
+            "h": offering.hero_crop_h,
+        }
+
+    @extend_schema_field(ManagedPointSerializer(allow_null=True))
+    def get_card_focus(self, offering: ClassOffering) -> dict[str, int] | None:
+        if offering.card_focus_x is None or offering.card_focus_y is None:
+            return None
+        return {"x": offering.card_focus_x, "y": offering.card_focus_y}
+
+
+class ManagedImageSerializer(serializers.ModelSerializer):
+    """One gallery photo."""
+
+    url = serializers.SerializerMethodField(help_text="Absolute address of the photo.")
+    focus = serializers.SerializerMethodField(help_text="Where the gallery frame centres the photo, or null.")
+
+    class Meta:
+        model = ClassImage
+        fields = ["id", "url", "alt_text", "sort_order", "focus"]
+        read_only_fields = fields
+
+    @extend_schema_field(serializers.URLField())
+    def get_url(self, img: ClassImage) -> str | None:
+        return _photo_url(self, img.image)
+
+    @extend_schema_field(ManagedPointSerializer(allow_null=True))
+    def get_focus(self, img: ClassImage) -> dict[str, int] | None:
+        if img.focus_x is None or img.focus_y is None:
+            return None
+        return {"x": img.focus_x, "y": img.focus_y}
+
+
 class ManagedClassSerializer(serializers.ModelSerializer):
     """A class as its composer holds it, in every status: what a create or edit takes, plus its rows.
 
@@ -178,6 +266,8 @@ class ManagedClassSerializer(serializers.ModelSerializer):
     faqs = serializers.SerializerMethodField(
         help_text="The class's own FAQ rows in order. Empty shows the standard questions on the class page."
     )
+    hero = serializers.SerializerMethodField(help_text="The hero photo; change it under `hero/`.")
+    images = serializers.SerializerMethodField(help_text="The gallery, cover first; change it under `images/`.")
 
     class Meta:
         model = ClassOffering
@@ -217,6 +307,8 @@ class ManagedClassSerializer(serializers.ModelSerializer):
             "search_description",
             "sessions",
             "faqs",
+            "hero",
+            "images",
             "created_at",
             "updated_at",
         ]
@@ -236,6 +328,14 @@ class ManagedClassSerializer(serializers.ModelSerializer):
     def get_faqs(self, offering: ClassOffering) -> list[dict[str, Any]]:
         own = [faq for faq in offering.faqs.all() if not is_locked_class_faq(faq.question)]
         return list(ManagedFaqSerializer(own, many=True).data)
+
+    @extend_schema_field(ManagedHeroSerializer)
+    def get_hero(self, offering: ClassOffering) -> dict[str, Any]:
+        return dict(ManagedHeroSerializer(offering, context=self.context).data)
+
+    @extend_schema_field(ManagedImageSerializer(many=True))
+    def get_images(self, offering: ClassOffering) -> list[dict[str, Any]]:
+        return list(ManagedImageSerializer(offering.gallery_images.all(), many=True, context=self.context).data)
 
 
 class ManagedQuestionSerializer(serializers.ModelSerializer):
@@ -323,6 +423,34 @@ class ManagedFaqWriteSerializer(serializers.Serializer):
 class ManagedReorderSerializer(serializers.Serializer):
     ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1, max_value=MAX_ID), help_text="Every row's id once, in order."
+    )
+
+
+class ManagedHeroWriteSerializer(serializers.Serializer):
+    hero_crop = ManagedCropBoxSerializer(
+        required=False,
+        help_text="The crop box, in the uploaded photo's pixels. The class page shows what is inside it.",
+    )
+    card_focus = ManagedPointSerializer(
+        required=False, allow_null=True, help_text="Where the catalog card centres the photo; null follows the banner."
+    )
+
+
+class ManagedImageWriteSerializer(serializers.Serializer):
+    alt_text = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False, help_text="Kept to its first 255 characters."
+    )
+    focus = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        help_text='Where the gallery frame centres the photo: `{"x": 0 to 100, "y": 0 to 100}`, '
+        'or `{"x": null, "y": null}` for the centre.',
+    )
+
+
+class ManagedImageUploadSerializer(serializers.Serializer):
+    image = serializers.ImageField(
+        help_text="The photo, as the composer takes it (JPG, PNG or HEIC). One too big is a 400 naming the limit."
     )
 
 

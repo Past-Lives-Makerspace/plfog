@@ -25,11 +25,12 @@ from typing import TYPE_CHECKING, Any
 
 from django import forms
 from django.core.exceptions import NON_FIELD_ERRORS
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Max
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from classes import lifecycle_actions
+from classes import class_images, lifecycle_actions
 from classes.composer_saves import accepts_class_edit, accepts_new_class, save_class_edit, save_new_class
 from classes.forms import (
     ClassCancelForm,
@@ -42,14 +43,26 @@ from classes.serializers import (
     ManagedCancelSerializer,
     ManagedClassWriteSerializer,
     ManagedFaqWriteSerializer,
+    ManagedHeroWriteSerializer,
+    ManagedImageWriteSerializer,
     ManagedQuestionWriteSerializer,
     ManagedReorderSerializer,
     ManagedSessionWriteSerializer,
 )
-from classes.models import Category, ClassFaq, ClassOffering, ClassSession, RegistrationQuestion, is_locked_class_faq
+from classes.models import (
+    Category,
+    ClassFaq,
+    ClassImage,
+    ClassOffering,
+    ClassSession,
+    RegistrationQuestion,
+    is_locked_class_faq,
+)
+from core.images import gallery_focus_point
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
+    from django.core.files.uploadedfile import UploadedFile
     from django.db.models import QuerySet
     from django.forms import BaseForm
 
@@ -341,12 +354,89 @@ def renumber(rows: QuerySet[Any], body: Any) -> None:
     Raises:
         ValidationError: When ``ids`` is not every row's id exactly once.
     """
+    for index, pk in enumerate(reorder_ids(rows, body)):
+        rows.filter(pk=pk).update(sort_order=index)
+
+
+def reorder_ids(rows: QuerySet[Any], body: Any) -> list[int]:
+    """The body's ``ids``, checked to be every one of ``rows`` exactly once.
+
+    Raises:
+        ValidationError: When ``ids`` is not every row's id exactly once.
+    """
     ids: list[int] = typed(body, ManagedReorderSerializer, partial=False)["ids"]
     current = list(rows.values_list("pk", flat=True))
     if sorted(ids) != sorted(current):
         raise ValidationError({"ids": [REORDER_MISMATCH.format(ids=", ".join(map(str, current)) or "none")]})
-    for index, pk in enumerate(ids):
-        rows.filter(pk=pk).update(sort_order=index)
+    return ids
+
+
+def upload_hero(offering: ClassOffering, file: UploadedFile | None) -> None:
+    """Store ``file`` as the class's hero, as the composer's upload does.
+
+    Raises:
+        ValidationError: The composer's refusal, under ``image``.
+    """
+    try:
+        class_images.replace_hero(offering, file)
+    except class_images.PhotoRefused as exc:
+        raise ValidationError({"image": [exc.message]}) from None
+
+
+def add_image(offering: ClassOffering, file: UploadedFile | None) -> ClassImage:
+    """Add ``file`` to the end of the class's gallery, as the composer's upload does.
+
+    Raises:
+        ValidationError: The composer's refusal: a full gallery under ``non_field_errors``, the file's under ``image``.
+    """
+    try:
+        return class_images.add_gallery_image(offering, file)
+    except class_images.PhotoRefused as exc:
+        field = NON_FIELD if exc.message == class_images.GALLERY_FULL else "image"
+        raise ValidationError({field: [exc.message]}) from None
+
+
+#: The composer form's own check of each hero framing field (``_HeroCropMixin``, ``_CardFocusMixin``).
+_FRAMING_RULES = {"hero_crop": class_images.hero_crop_box, "card_focus": class_images.card_focus_point}
+
+
+def frame_hero(offering: ClassOffering, body: Any) -> None:
+    """Save the crop box and card focal point sent, checked by the composer form's rules; the rest stay.
+
+    Raises:
+        ValidationError: A value the composer refuses, by field, with its message. Nothing is saved.
+    """
+    checked: dict[str, Any] = {}
+    errors: dict[str, list[str]] = {}
+    for name, value in typed(body, ManagedHeroWriteSerializer).items():
+        if value is None:  # only card_focus takes null: follow the banner
+            checked[name] = None
+            continue
+        try:
+            checked[name] = _FRAMING_RULES[name](value)
+        except DjangoValidationError as exc:
+            errors[name] = exc.messages
+    _refuse(errors)
+    class_images.frame_hero(offering, checked)
+
+
+def change_image(img: ClassImage, body: Any) -> None:
+    """Save a gallery photo's alt text and focal point as the composer's routes do; what is left out stays.
+
+    Raises:
+        ValidationError: A focus the composer's Set focus refuses, under ``focus``. Nothing is saved.
+    """
+    changes = typed(body, ManagedImageWriteSerializer)
+    point: tuple[int, int] | None = None
+    if "focus" in changes:
+        try:
+            point = gallery_focus_point(changes["focus"])
+        except DjangoValidationError as exc:
+            raise ValidationError({"focus": exc.messages}) from None
+    if "alt_text" in changes:
+        class_images.set_alt_text(img, changes["alt_text"])
+    if "focus" in changes:
+        img.set_focus(point)
 
 
 def question_form(question: RegistrationQuestion | None, body: Any) -> RegistrationQuestionForm:

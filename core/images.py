@@ -228,6 +228,15 @@ def parse_gallery_focus(body: bytes) -> tuple[int, int] | None:
         data = json.loads(body)
     except ValueError:
         raise ValidationError(GALLERY_FOCUS_INVALID) from None
+    return gallery_focus_point(data)
+
+
+def gallery_focus_point(data: object) -> tuple[int, int] | None:
+    """A decoded Set focus body, checked by :func:`parse_gallery_focus`'s rule: a point, or None for Reset.
+
+    Raises:
+        ValidationError: Anything other than ``{"x": int, "y": int}`` in range or ``{"x": null, "y": null}``.
+    """
     if not isinstance(data, dict) or set(data) != {"x", "y"}:
         raise ValidationError(GALLERY_FOCUS_INVALID)
     x, y = data["x"], data["y"]

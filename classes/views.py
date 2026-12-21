@@ -98,7 +98,7 @@ from classes.composer import (
 from classes.composer_saves import accepts_class_edit, accepts_new_class, save_class_edit, save_new_class
 from classes.grouping import CatalogGroup, admin_group_rows, catalog_key, grouped_catalog
 from classes.lifecycle import ADMIN_FACETS, INSTRUCTOR_FACETS, facet_rows, resolve_facet
-from classes import lifecycle_actions
+from classes import class_images, lifecycle_actions
 from classes.questions import prefill_answers
 from classes.table import prepare_table, table_search
 from classes.forms import (
@@ -133,7 +133,6 @@ from classes.forms import (
 )
 from classes.models import (
     CAPACITY_CONSUMING_REGISTRATION_STATUSES,
-    MAX_GALLERY_IMAGES,
     READINESS_MIN_DESCRIPTION_CHARS,
     Category,
     ClassApproval,
@@ -158,13 +157,11 @@ from classes.models import (
     readiness_items,
 )
 from core.abuse_limits import client_rate_key
-from core.files import delete_if_unreferenced
 from core.htmx import wants_fragment
 from core.integrations.eventbrite import EVENTBRITE_RULE_PARTS, EventbriteClient, EventbriteSync, fee_breakdown
 from core.models import SiteConfiguration
 from core.urls_util import book_absolute_url
 from core.visit_source import stamp_visit_source
-from core.images import image_upload_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -6053,36 +6050,18 @@ def teach_class_image_focus(request: HttpRequest, pk: int) -> HttpResponse:
 
 
 def _hero_upload(request: HttpRequest, offering: ClassOffering) -> HttpResponse:
-    file = request.FILES.get("image")
-    if not file:
-        return JsonResponse({"error": "No file provided."}, status=400)
-    refusal = image_upload_refusal(file)
-    if refusal is not None:
-        return JsonResponse({"error": refusal}, status=400)
-    offering.image = file
-    offering.hero_crop_x = None
-    offering.hero_crop_y = None
-    offering.hero_crop_w = None
-    offering.hero_crop_h = None
-    offering.save()
+    try:
+        class_images.replace_hero(offering, request.FILES.get("image"))
+    except class_images.PhotoRefused as exc:
+        return JsonResponse({"error": exc.message}, status=400)
     return JsonResponse({"url": offering.image.url})
 
 
 def _gallery_upload(request: HttpRequest, offering: ClassOffering) -> HttpResponse:
-    if offering.gallery_images.count() >= MAX_GALLERY_IMAGES:
-        return JsonResponse({"error": f"A class can have at most {MAX_GALLERY_IMAGES} images."}, status=400)
-    file = request.FILES.get("image")
-    if not file:
-        return JsonResponse({"error": "No file provided."}, status=400)
-    # The byte cap and the "is it an image" check, shared with the event routes (core.images).
-    refusal = image_upload_refusal(file)
-    if refusal is not None:
-        return JsonResponse({"error": refusal}, status=400)
-    next_order = (offering.gallery_images.order_by("-sort_order").values_list("sort_order", flat=True).first() or 0) + 1
-    img = ClassImage(class_offering=offering, image=file, sort_order=next_order)
-    img.full_clean()
-    img.save()
-    ClassOffering.objects.filter(pk=offering.pk).mark_eventbrite_gallery_changed()
+    try:
+        img = class_images.add_gallery_image(offering, request.FILES.get("image"))
+    except class_images.PhotoRefused as exc:
+        return JsonResponse({"error": exc.message}, status=400)
     return JsonResponse({"id": img.pk, "url": img.image.url, "alt_text": "", "sort_order": img.sort_order})
 
 
@@ -6098,27 +6077,12 @@ def _gallery_reorder(request: HttpRequest, offering: ClassOffering) -> HttpRespo
         return JsonResponse({"error": "Invalid payload."}, status=400)
     if not isinstance(order, list):
         return JsonResponse({"error": "Invalid payload."}, status=400)
-    images = {img.pk: img for img in offering.gallery_images.all()}
-    for idx, image_id in enumerate(order):
-        if isinstance(image_id, int) and not isinstance(image_id, bool) and image_id in images:
-            images[image_id].sort_order = idx
-            images[image_id].save(update_fields=["sort_order"])
-    ClassOffering.objects.filter(pk=offering.pk).mark_eventbrite_gallery_changed()
+    class_images.reorder_gallery(offering, order)
     return JsonResponse({"ok": True})
 
 
 def _gallery_delete(img: ClassImage) -> HttpResponse:
-    """Drop the row, then the file only if no other gallery row still shows it.
-
-    A copied class (Run it again, Duplicate) carries the same storage keys as its source
-    (``ClassOffering._copy_photos_and_faqs_from``), and legacy imports are content-addressed,
-    so a bare ``FieldFile.delete`` here blanked the picture on every class sharing it.
-    """
-    name = img.image.name or ""
-    offering_pk = img.class_offering_id
-    img.delete()
-    delete_if_unreferenced(ClassImage, "image", name)
-    ClassOffering.objects.filter(pk=offering_pk).mark_eventbrite_gallery_changed()
+    class_images.delete_gallery_image(img)
     return JsonResponse({"ok": True})
 
 
@@ -6129,8 +6093,7 @@ def _gallery_alt(request: HttpRequest, img: ClassImage) -> HttpResponse:
         return JsonResponse({"error": "Invalid payload."}, status=400)
     if not isinstance(alt_text, str):
         return JsonResponse({"error": "Invalid payload."}, status=400)
-    img.alt_text = alt_text[:255]
-    img.save(update_fields=["alt_text"])
+    class_images.set_alt_text(img, alt_text)
     return JsonResponse({"ok": True})
 
 
