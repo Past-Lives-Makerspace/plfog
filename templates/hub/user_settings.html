@@ -204,7 +204,7 @@
 
                     {# Profile photo #}
                     {% url 'hub_profile_photo_delete' as profile_photo_delete_url %}
-                    <div class="pl-profile-row">
+                    <div class="pl-profile-row" data-guidance-target="account.photo">
                         <div class="pl-profile-row__head">
                             <span class="pl-profile-row__label">Profile photo</span>
                             {% include "hub/partials/_directory_visibility_toggle.html" with key="profile_photo" %}
