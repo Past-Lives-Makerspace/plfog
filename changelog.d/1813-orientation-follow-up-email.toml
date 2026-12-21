@@ -1,0 +1,17 @@
+bump = "minor"
+date = "2026-12-20"
+audience = ["members", "guild-staff"]
+feature = "guild.orientation-settings"
+guidance = "shots"
+target = "guild.booking-note"
+title = "Each orientation can send its own follow-up email"
+changes = [
+  "Each orientation in your guild's Orientations settings has its own follow-up email subject and message. Leave them blank to keep using the guild's Thank-you Email.",
+  "Members marked oriented by hand on the Bookings tab now get the follow-up email too, once.",
+]
+
+[[shots]]
+caption = "On your guild's Orientations settings, press Edit on the orientation."
+
+[[shots]]
+caption = "Write its follow-up email subject and message under the booking note. Blank uses the guild's Thank-you Email."

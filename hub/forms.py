@@ -3131,6 +3131,8 @@ class OrientationTypeForm(forms.ModelForm):
             "name",
             "description",
             "booking_note",
+            "thankyou_subject",
+            "thankyou_body",
             "duration_minutes",
             "is_donation",
             "default_seats",
@@ -3146,6 +3148,7 @@ class OrientationTypeForm(forms.ModelForm):
             "uses_equipment": forms.CheckboxSelectMultiple,
             "description": forms.Textarea(attrs={"rows": 2}),
             "booking_note": RichTextEditorWidget(attrs={"rows": 4}),
+            "thankyou_body": RichTextEditorWidget(attrs={"rows": 4}),
             # The row's pricing block (_orientation_type_pricing_fields.html) swaps Price for
             # the donation fields while this is on.
             "is_donation": forms.CheckboxInput(attrs={"x-model": "donation"}),
@@ -3154,6 +3157,8 @@ class OrientationTypeForm(forms.ModelForm):
             "name": "Name",
             "description": "Description (shown to members)",
             "booking_note": "Booking note",
+            "thankyou_subject": "Follow-up email subject",
+            "thankyou_body": "Follow-up email message",
             "duration_minutes": "Length (minutes)",
             "is_donation": "Donation based",
             "default_seats": "Seats per slot",
@@ -3167,6 +3172,8 @@ class OrientationTypeForm(forms.ModelForm):
         help_texts = {
             "default_seats": "Default capacity for new slots of this orientation.",
             "is_active": "Offer this orientation to members. An inactive one keeps its history but takes no new bookings.",
+            "thankyou_subject": "Optional. The email a member gets once they are oriented. Blank uses the guild's Thank-you Email.",
+            "thankyou_body": "Optional. Blank uses the guild's Thank-you Email.",
         }
 
     USES_EQUIPMENT_HINT = (
@@ -3248,6 +3255,9 @@ class OrientationTypeForm(forms.ModelForm):
 
     def clean_booking_note(self) -> str:
         return clean_rich_html(self.cleaned_data.get("booking_note") or "")
+
+    def clean_thankyou_body(self) -> str:
+        return clean_rich_html(self.cleaned_data.get("thankyou_body") or "")
 
     def clean_price(self) -> int:
         """Normalize the dollar input to cents — blank means free."""
