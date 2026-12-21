@@ -30,6 +30,8 @@ botocore==1.44.18
     # via
     #   boto3
     #   s3transfer
+brotli==1.2.1
+    # via fonttools
 certifi==2026.11.20
     # via
     #   httpcore
@@ -40,6 +42,7 @@ cffi==2.1.1
     # via
     #   cryptography
     #   pynacl
+    #   weasyprint
 charset-normalizer==3.5.3
     # via requests
 click==8.5.1
@@ -52,6 +55,8 @@ cryptography==51.0.1
     #   jwcrypto
     #   py-vapid
     #   pywebpush
+cssselect2==0.10.1
+    # via weasyprint
 deprecated==3.0.1
     # via svix
 discord-py==2.7.1
@@ -94,6 +99,8 @@ drf-spectacular==0.30.0
     # via -r requirements.in
 drf-spectacular-sidecar==2026.10.1
     # via -r requirements.in
+fonttools==4.69.1
+    # via weasyprint
 frozenlist==1.8.0
     # via
     #   aiohttp
@@ -172,6 +179,7 @@ pillow==13.0.0
     # via
     #   -r requirements.in
     #   pillow-heif
+    #   weasyprint
 pillow-heif==1.9.0
     # via -r requirements.in
 propcache==0.5.4
@@ -205,10 +213,14 @@ pydantic==2.14.4
     #   svix
 pydantic-core==2.50.5
     # via pydantic
+pydyf==0.13.0
+    # via weasyprint
 pynacl==1.6.2
     # via -r requirements.in
 pyparsing==3.3.3
     # via httplib2
+pyphen==0.19.0
+    # via weasyprint
 python-dateutil==2.9.0.post0
     # via
     #   botocore
@@ -253,6 +265,12 @@ stripe==15.6.2
     # via -r requirements.in
 svix==2.11.2
     # via django-anymail
+tinycss2==1.5.1
+    # via
+    #   cssselect2
+    #   weasyprint
+tinyhtml5==2.1.0
+    # via weasyprint
 typing-extensions==4.16.0
     # via
     #   anyio
@@ -284,6 +302,13 @@ urllib3==2.8.0
     #   pyairtable
     #   requests
     #   sentry-sdk
+weasyprint==70.0
+    # via -r requirements.in
+webencodings==0.6.1
+    # via
+    #   cssselect2
+    #   tinycss2
+    #   tinyhtml5
 whitenoise==6.12.0
     # via -r requirements.in
 wrapt==2.5.2
@@ -292,3 +317,5 @@ x-wr-timezone==2.0.1
     # via recurring-ical-events
 yarl==1.25.1
     # via aiohttp
+zopfli==0.4.3
+    # via fonttools

@@ -1121,6 +1121,23 @@ def gift_certificate_receipt_context(data: SampleData) -> dict[str, Any]:
     }
 
 
+def monthly_money_report_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``billing.money_report.send_money_report``: last month's snapshot, the PDF attached (#1830)."""
+    from datetime import date
+
+    from billing.models import ReconciliationSnapshot
+    from billing.money_report import MoneyReport
+
+    first_of_month = timezone.localdate().replace(day=1)
+    end = first_of_month - timedelta(days=1)
+    start = date(end.year, end.month, 1)
+    snapshot = ReconciliationSnapshot.objects.filter(period_start=start, period_end=end).first()
+    if snapshot is None:
+        snapshot = ReconciliationSnapshot.take(period_start=start, period_end=end)
+    report = MoneyReport.for_snapshot(snapshot)
+    return {"subject": report.subject, "template_context": report.email_context(pdf_attached=True)}
+
+
 def charge_failed_admin_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``billing.notifications.notify_admin_charge_failed``."""
     from billing.notifications import _member_url

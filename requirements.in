@@ -45,3 +45,6 @@ drf-spectacular-sidecar>=2025.1
 django-tasks-db>=0.13,<0.14
 # Fog Bot's live reaction listener in plfog-worker (core/discord_gateway.py, #1270).
 discord.py>=2.6,<3
+# Renders the monthly money report's PDF from the Reconciliation print page (#1830). Needs Pango and
+# HarfBuzz from the OS, installed in the Dockerfile; the PDF renders in the Docker task worker.
+weasyprint>=70.0

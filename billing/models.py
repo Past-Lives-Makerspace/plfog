@@ -1872,9 +1872,11 @@ class SnapshotTooEarlyError(ValueError):
 class ReconciliationSnapshot(models.Model):
     """An immutable record of one month's reconciliation allocation.
 
-    Deliberately simpler than ``FundingSnapshot``: taking one emits no event,
-    sends no email, and touches no Airtable. It is a plain internal bookkeeping
-    record of what was owed to whom for a closed month.
+    Deliberately simpler than ``FundingSnapshot``: taking one emits no event and
+    touches no Airtable. It is a plain internal bookkeeping record of what was owed
+    to whom for a closed month. The automatic month end one is emailed to the admins
+    as the money report (#1830, ``billing.money_report``), once per month
+    (:class:`MoneyReportSend`); one taken by hand sends nothing.
     """
 
     title = models.CharField(
@@ -1934,8 +1936,9 @@ class ReconciliationSnapshot(models.Model):
     ) -> ReconciliationSnapshot:
         """Freeze the reconciliation for ``[period_start, period_end]``.
 
-        A create plus one ``SiteActivity`` audit row — no event, no email, no Airtable,
-        unlike ``FundingSnapshot.take()``. Refused until ``period_end`` is over in Pacific time
+        A create plus one ``SiteActivity`` audit row — no event, no Airtable, unlike
+        ``FundingSnapshot.take()``. An automatic one (``is_auto``) enqueues the money report
+        email once it commits (#1830, ``billing.money_report.send_money_report``). Refused until ``period_end`` is over in Pacific time
         (``SnapshotTooEarlyError``, #985). It also binds the payout split (#662): in the
         same transaction, every instructor, orientor and manager share in the window gets its
         ``Payout`` row first (``billing.payouts.freeze_split``), and the results are then read
@@ -1976,6 +1979,11 @@ class ReconciliationSnapshot(models.Model):
             # Every share this snapshot counts in Owed now is owed in its dates only (#985).
             mark_counted_owed(snapshot, result)
         SiteActivity.log(SiteActivity.Kind.RECONCILIATION_SNAPSHOT_TAKEN, actor=actor, target=snapshot)
+        if is_auto:
+            from billing.money_report import send_money_report
+            from core.tasks import enqueue_on_commit
+
+            enqueue_on_commit(send_money_report, snapshot.pk)
         return snapshot
 
     @classmethod
@@ -2011,6 +2019,39 @@ class ReconciliationSnapshot(models.Model):
             )
             self.delete()
         return replacement
+
+
+class MoneyReportSend(models.Model):
+    """The monthly money report went out for one month (#1830): one row per month, never deleted with a snapshot.
+
+    Claimed before the first copy is sent (:meth:`claim`), so a rerun of the job, a second enqueue, or an
+    automatic snapshot deleted and taken again for the same month sends nothing more.
+    """
+
+    period_start = models.DateField(
+        unique=True,
+        help_text="First day of the month whose money report was emailed; unique, so each month sends once.",
+    )
+    claimed_at = models.DateTimeField(
+        auto_now_add=True,
+        help_text="When the report started going out, set before the first copy is sent.",
+    )
+
+    class Meta:
+        verbose_name = "Money Report Send"
+        verbose_name_plural = "Money Report Sends"
+
+    def __str__(self) -> str:
+        return f"Money report {self.period_start:%B %Y}"
+
+    @classmethod
+    def claim(cls, period_start: Any) -> bool:
+        """True only for the one caller that recorded this month; every later caller gets False.
+
+        A crash mid fan out leaves the rest unsent rather than sending anyone the report twice.
+        """
+        _row, created = cls.objects.get_or_create(period_start=period_start)
+        return created
 
 
 # ---------------------------------------------------------------------------

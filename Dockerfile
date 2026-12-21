@@ -5,9 +5,10 @@ ENV PYTHONUNBUFFERED=1
 
 WORKDIR /app
 
-# Install system deps for psycopg
+# Install system deps for psycopg, and Pango and HarfBuzz for WeasyPrint (the monthly money report's PDF, #1830)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpq-dev gcc \
+    libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .

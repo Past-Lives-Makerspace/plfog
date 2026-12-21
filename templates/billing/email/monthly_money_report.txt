@@ -1,0 +1,21 @@
+{% load classes_tags %}{% autoescape off %}Money Report
+{{ report.month_label }} is closed
+
+The {{ report.month_name }} snapshot was taken on {{ report.taken_on }}, so these numbers are now fixed for the month.
+
+Payments
+  Collected: {{ report.collected_cents|cents_as_dollars }}
+  Refunded: {{ report.refunded_cents|cents_as_dollars }}
+{% if report.fee_taken_cents %}  Card fees taken out of piece sales: {{ report.fee_taken_cents|cents_as_dollars }}
+{% endif %}  Net: {{ report.net_cents|cents_as_dollars }}
+  Owed to payees (guilds, instructors, orientors and equipment managers): {{ report.owed_to_payees_cents|cents_as_dollars }}
+{% if report.gift %}
+Gift Credit
+  Sold: {{ report.gift.sold_cents|cents_as_dollars }} ({{ report.gift.sold_count }} certificate{{ report.gift.sold_count|pluralize }}, not in Collected until spent)
+  Spent: {{ report.gift.spent_cents|cents_as_dollars }} (on classes, reservations, tabs and piece sales, already in Collected)
+{% endif %}
+Open the {{ report.month_name }} report: {{ report.snapshot_url }}
+
+{% if pdf_attached %}The report is attached as a PDF, with the full CSV.{% else %}The full CSV is attached. The PDF could not be made this time: Export PDF on the snapshot page makes one.{% endif %}
+Payouts still owed are on the Reconciliation tab: {{ report.reconciliation_url }}
+{% endautoescape %}
