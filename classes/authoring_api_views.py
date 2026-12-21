@@ -9,6 +9,10 @@ unpublish, archive, restore, duplicate, delete) run the code the class screens' 
 emails and Eventbrite syncs as the portal. A step the class's state does not allow is a 409 with the
 portal's message. The photos (#1795: ``hero/`` and ``images/``) run the composer's photo code in
 :mod:`classes.class_images`; the two uploads are multipart, every other body JSON.
+
+Part 7 (#1796) adds ``manage/categories/`` (the Class Types and their heroes), ``manage/discount-codes/``,
+a class's ``sale/`` and its ``registrations/``: the first three saved by the admin screens' own forms,
+the last a read only roster. No route here changes a registration, refunds or charges.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import ProtectedError
+from django.db.models import Count, ProtectedError
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiParameter, extend_schema_view, inline_serializer
@@ -33,19 +37,29 @@ from api.schema import ADMIN_TOKEN, operation
 from classes import authoring_api, class_images, lifecycle_actions
 from classes.models import (
     MAX_GALLERY_IMAGES,
+    Category,
+    CategoryInUse,
     ClassImage,
     ClassNotReadyError,
     ClassOffering,
     ClassOfferingQuerySet,
+    DiscountCode,
     LifecycleRefused,
     ReadinessItem,
+    Registration,
     RegistrationQuestion,
 )
 from classes.serializers import (
     ManagedCancelledClassSerializer,
     ManagedCancelSerializer,
+    ManagedCategoryHeroSerializer,
+    ManagedCategoryHeroWriteSerializer,
+    ManagedCategorySerializer,
+    ManagedCategoryWriteSerializer,
     ManagedClassSerializer,
     ManagedClassWriteSerializer,
+    ManagedDiscountCodeSerializer,
+    ManagedDiscountCodeWriteSerializer,
     ManagedFaqWriteSerializer,
     ManagedHeroSerializer,
     ManagedHeroWriteSerializer,
@@ -54,7 +68,10 @@ from classes.serializers import (
     ManagedImageWriteSerializer,
     ManagedQuestionSerializer,
     ManagedQuestionWriteSerializer,
+    ManagedRegistrationSerializer,
     ManagedReorderSerializer,
+    ManagedSaleSerializer,
+    ManagedSaleWriteSerializer,
     ManagedSessionWriteSerializer,
 )
 
@@ -173,6 +190,38 @@ _QUESTION_EXAMPLE = {
     "mailchimp_tag": "heard-from",
     "created_at": "2026-12-20T09:00:00-08:00",
 }
+_SALE_EXAMPLE = {
+    "on_sale": True,
+    "sale_kind": "percent",
+    "sale_percent": 20,
+    "sale_amount_cents": None,
+    "sale_banner_text": "Spring sale",
+    "sale_allow_discount_codes": False,
+    "price_cents": 9500,
+    "sale_price_cents": 7600,
+    "savings": "20% off",
+}
+_REGISTRATION_EXAMPLE = {
+    "id": 640,
+    "order_number": "PL-7Q4K-2M",
+    "status": "confirmed",
+    "holds_seat": True,
+    "first_name": "Robin",
+    "last_name": "Example",
+    "email": "robin@example.com",
+    "member": None,
+    "paid_cents": 9500,
+    "answers": [{"question": 9, "prompt": "How did you hear about us?", "answer": "A friend"}],
+    "registered_at": "2026-12-20T09:00:00-08:00",
+}
+_REGISTRATION_STATUS = OpenApiParameter(
+    "status",
+    OpenApiTypes.STR,
+    OpenApiParameter.QUERY,
+    required=False,
+    enum=Registration.Status.values,
+    description="Only registrations in this status. `waitlisted` is the waitlist, first in line first.",
+)
 
 
 def _class(example: dict[str, Any] = _CLASS_EXAMPLE) -> list[OpenApiExample]:
@@ -737,6 +786,75 @@ class ManagedClassViewSet(viewsets.GenericViewSet):
         gallery = offering.gallery_images.all()
         return Response(ManagedImageSerializer(gallery, many=True, context=self.get_serializer_context()).data)
 
+    def _sale(self, offering: ClassOffering) -> Response:
+        return Response(ManagedSaleSerializer(offering).data)
+
+    @operation(
+        "Start or change a class's sale.",
+        ADMIN_TOKEN,
+        "Checked and saved exactly as the Put This Class On Sale modal saves: a refusal is a 400 naming the field "
+        "with the modal's message, and a class with no price is refused under `non_field_errors`. A percent "
+        "sale takes `sale_percent`, 1 to 99; a fixed one takes `sale_amount_cents`, whole cents less than the "
+        "price. A sale that would leave the class under the $0.50 Stripe can charge is refused too. Fields left "
+        "out keep their saved value, so a sale ended and started again comes back as it was. A class listed "
+        "on Eventbrite has its listing updated. Answers with the sale.",
+        request=ManagedSaleWriteSerializer,
+        responses=ManagedSaleSerializer,
+        examples=[
+            OpenApiExample(
+                "Twenty percent off",
+                value={"sale_kind": "percent", "sale_percent": 20, "sale_banner_text": "Spring sale"},
+                request_only=True,
+            ),
+            OpenApiExample("The sale", value=_SALE_EXAMPLE, response_only=True),
+        ],
+    )
+    @action(detail=True, methods=["put"], url_path="sale")
+    def sale(self, request: Request, pk: str | None = None) -> Response:
+        return self._sale(authoring_api.save_sale(self._offering(pk), request.data))
+
+    @operation(
+        "Read a class's sale.",
+        ADMIN_TOKEN,
+        "`on_sale` false means no sale is running; the other fields keep the last sale's amounts.",
+        responses=ManagedSaleSerializer,
+        examples=[OpenApiExample("The sale", value=_SALE_EXAMPLE, response_only=True)],
+    )
+    @sale.mapping.get
+    def read_sale(self, request: Request, pk: str | None = None) -> Response:
+        return self._sale(self._offering(pk))
+
+    @operation(
+        "End a class's sale.",
+        ADMIN_TOKEN,
+        "As the modal's Turn Sale Off: the class sells at its full price again, its amounts are kept for next "
+        "time, and a class listed on Eventbrite has its listing updated. Never refused. No body.",
+        request=None,
+        responses={204: None},
+    )
+    @sale.mapping.delete
+    def end_sale(self, request: Request, pk: str | None = None) -> Response:
+        self._offering(pk).turn_sale_off()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @operation(
+        "List a class's registrations and waitlist.",
+        ADMIN_TOKEN,
+        "Every registration on the class in every status, the rows the admin Registrations page lists for "
+        "it, in sign-up order (oldest first), with each one's answers to the registration questions. "
+        "`?status=waitlisted` is the waitlist in the order it is offered seats. Paged 50 at a time. "
+        "Read only: registrations are changed, refunded or moved in the portal.",
+        parameters=[_REGISTRATION_STATUS],
+        responses=ManagedRegistrationSerializer(many=True),
+        examples=[OpenApiExample("A registration", value=[_REGISTRATION_EXAMPLE], response_only=True)],
+    )
+    @action(detail=True, methods=["get"], url_path="registrations")
+    def registrations(self, request: Request, pk: str | None = None) -> Response:
+        wanted = request.query_params.get("status", "").strip()
+        rows = authoring_api.class_registrations(self._offering(pk), wanted)
+        page = self.paginate_queryset(rows) or []
+        return self.get_paginated_response(ManagedRegistrationSerializer(page, many=True).data)
+
 
 @extend_schema_view(
     list=operation(
@@ -831,3 +949,295 @@ class ManagedQuestionViewSet(viewsets.GenericViewSet):
     def reorder(self, request: Request) -> Response:
         authoring_api.renumber(RegistrationQuestion.objects.all(), request.data)
         return Response(self.get_serializer(RegistrationQuestion.objects.all(), many=True).data)
+
+
+_CATEGORY_HERO_EXAMPLE: dict[str, Any] = {
+    "image": "https://media.pastlives.space/classes/categories/shop.jpg",
+    "hero_crop": None,
+}
+_CATEGORY_EXAMPLE = {
+    "id": 4,
+    "name": "Woodworking",
+    "slug": "woodworking",
+    "sort_order": 0,
+    "guild": "wood-guild",
+    "classes": 12,
+    "hero": _CATEGORY_HERO_EXAMPLE,
+    "created_at": "2026-12-20T09:00:00-08:00",
+}
+_CATEGORY_IN_USE = inline_serializer(
+    "ManagedCategoryInUse",
+    {"detail": serializers.CharField(help_text="How many classes are filed under it.")},
+)
+_CATEGORY_SCREEN = (
+    "Saved as the admin Class Types screen saves one: a refusal is a 400 naming the field with the screen's "
+    "message, for example a name or slug another Class Type has."
+)
+
+
+@extend_schema_view(
+    list=operation(
+        "List the Class Types, in the order the catalog shows them.",
+        ADMIN_TOKEN,
+        'Class Types are the "Guild" a class is filed under. `classes` counts the classes filed under each.',
+        examples=[OpenApiExample("A Class Type", value=[_CATEGORY_EXAMPLE], response_only=True)],
+    ),
+    retrieve=operation(
+        "Read one Class Type.",
+        ADMIN_TOKEN,
+        examples=[OpenApiExample("A Class Type", value=_CATEGORY_EXAMPLE, response_only=True)],
+    ),
+    create=operation(
+        "Add a Class Type.",
+        ADMIN_TOKEN,
+        f"{_CATEGORY_SCREEN} `name` and `slug` are required. Add its photo under `hero/`.",
+        request=ManagedCategoryWriteSerializer,
+        responses={201: ManagedCategorySerializer},
+        examples=[
+            OpenApiExample("A Class Type", value={"name": "Woodworking", "slug": "woodworking"}, request_only=True),
+            OpenApiExample("A Class Type", value={**_CATEGORY_EXAMPLE, "classes": 0}, response_only=True),
+        ],
+    ),
+    partial_update=operation(
+        "Change a Class Type.",
+        ADMIN_TOKEN,
+        f"{_CATEGORY_SCREEN} Fields left out keep their saved value.",
+        request=ManagedCategoryWriteSerializer,
+        examples=[OpenApiExample("Show it first", value={"sort_order": 0}, request_only=True)],
+    ),
+    destroy=operation(
+        "Delete a Class Type.",
+        ADMIN_TOKEN,
+        "Only a Class Type no class is filed under. One with classes is a 409 saying how many: move them to "
+        "another Class Type first. A class only also listed under it stays, without that listing.",
+        responses={204: None, 409: _CATEGORY_IN_USE},
+        examples=[
+            OpenApiExample(
+                "In use",
+                value={"detail": CategoryInUse(3).message},
+                response_only=True,
+                status_codes=["409"],
+            )
+        ],
+    ),
+)
+class ManagedCategoryViewSet(viewsets.GenericViewSet):
+    """``/api/v1/classes/manage/categories/``: the Class Types and their hero photos, for an admin to write."""
+
+    permission_classes: ClassVar = [IsFogAdmin]
+    parser_classes: ClassVar = [JSONParser]
+    serializer_class = ManagedCategorySerializer
+    lookup_value_regex = r"\d+"
+    http_method_names: ClassVar = ["get", "post", "put", "patch", "delete", "head", "options"]
+
+    def get_parsers(self) -> list[BaseParser]:
+        """Multipart for the hero upload, JSON for everything else (see :meth:`ManagedClassViewSet.get_parsers`)."""
+        request = getattr(self, "request", None)
+        method = (request.method or "").lower() if request is not None else ""
+        if getattr(self, "action_map", {}).get(method) == "upload_hero":
+            return [MultiPartParser()]
+        return super().get_parsers()
+
+    def get_queryset(self) -> Any:
+        return (
+            Category.objects.select_related("guild")
+            .annotate(class_count=Count("classes"))
+            .order_by("sort_order", "name", "pk")
+        )
+
+    def _answer(self, pk: int, code: int = status.HTTP_200_OK) -> Response:
+        return Response(self.get_serializer(self.get_queryset().get(pk=pk)).data, status=code)
+
+    def list(self, request: Request) -> Response:
+        page = self.paginate_queryset(self.get_queryset()) or []
+        return self.get_paginated_response(self.get_serializer(page, many=True).data)
+
+    def retrieve(self, request: Request, pk: str | None = None) -> Response:
+        return Response(self.get_serializer(self.get_object()).data)
+
+    def create(self, request: Request) -> Response:
+        return self._answer(authoring_api.save_category(None, request.data).pk, status.HTTP_201_CREATED)
+
+    def partial_update(self, request: Request, pk: str | None = None) -> Response:
+        return self._answer(authoring_api.save_category(self._category(pk), request.data).pk)
+
+    def destroy(self, request: Request, pk: str | None = None) -> Response:
+        try:
+            self._category(pk).delete_unused()
+        except CategoryInUse as exc:
+            return Response({"detail": exc.message}, status=status.HTTP_409_CONFLICT)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def _category(self, pk: str | None) -> Category:
+        """The plain row, as the admin screens load it."""
+        return get_object_or_404(Category, pk=pk)
+
+    def _hero(self, pk: str | None) -> Response:
+        return Response(ManagedCategoryHeroSerializer(self._category(pk), context=self.get_serializer_context()).data)
+
+    @operation(
+        "Upload a Class Type's hero photo.",
+        ADMIN_TOKEN,
+        f"{_PHOTOS} Multipart, the file in `image`. It replaces the photo the Class Type had, whose file is "
+        "removed, and starts with no crop box: its pages centre the whole photo until one is set.",
+        request=_MULTIPART,
+        responses=ManagedCategoryHeroSerializer,
+        examples=[OpenApiExample("The hero", value=_CATEGORY_HERO_EXAMPLE, response_only=True)],
+    )
+    @action(detail=True, methods=["put"], url_path="hero")
+    def upload_hero(self, request: Request, pk: str | None = None) -> Response:
+        authoring_api.upload_hero(self._category(pk), request.FILES.get("image"))
+        return self._hero(pk)
+
+    @operation(
+        "Set a Class Type's hero crop box.",
+        ADMIN_TOKEN,
+        "`hero_crop` is a box in the uploaded photo's pixels, required, checked as the class composer checks "
+        "a class's box; the Class Type's pages centre the photo on it.",
+        request=ManagedCategoryHeroWriteSerializer,
+        responses=ManagedCategoryHeroSerializer,
+        examples=[
+            OpenApiExample("A box", value={"hero_crop": {"x": 0, "y": 120, "w": 1920, "h": 1080}}, request_only=True),
+            OpenApiExample(
+                "The hero",
+                value={**_CATEGORY_HERO_EXAMPLE, "hero_crop": {"x": 0, "y": 120, "w": 1920, "h": 1080}},
+                response_only=True,
+            ),
+        ],
+    )
+    @upload_hero.mapping.patch
+    def frame_hero(self, request: Request, pk: str | None = None) -> Response:
+        authoring_api.frame_category_hero(self._category(pk), request.data)
+        return self._hero(pk)
+
+    @operation(
+        "Remove a Class Type's hero photo.",
+        ADMIN_TOKEN,
+        "Its file and its crop box go. No body.",
+        request=None,
+        responses={204: None},
+    )
+    @upload_hero.mapping.delete
+    def remove_hero(self, request: Request, pk: str | None = None) -> Response:
+        class_images.remove_hero(self._category(pk))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+_DISCOUNT_EXAMPLE = {
+    "id": 21,
+    "code": "SPRING20",
+    "description": "Spring flyer",
+    "discount_pct": 20,
+    "discount_fixed_cents": None,
+    "valid_from": "2027-03-01",
+    "valid_until": "2027-03-31",
+    "max_uses": 50,
+    "use_count": 0,
+    "is_active": True,
+    "is_approved": False,
+    "members_only": False,
+    "auto_apply": False,
+    "is_personal": False,
+    "scope": "everywhere",
+    "class_offering": None,
+    "instructor": None,
+    "created_at": "2026-12-20T09:00:00-08:00",
+}
+_DISCOUNT_SCREEN = (
+    "Saved as the admin Discount Codes screen saves one: a refusal is a 400 naming the field with the screen's "
+    "message (`non_field_errors` for one that names none, such as a code with neither a percent nor an amount)."
+)
+
+
+@extend_schema_view(
+    list=operation(
+        "List every discount code.",
+        ADMIN_TOKEN,
+        "Every code, by code: unapproved, switched off and used up ones included.",
+        examples=[OpenApiExample("A code", value=[_DISCOUNT_EXAMPLE], response_only=True)],
+    ),
+    retrieve=operation(
+        "Read one discount code.",
+        ADMIN_TOKEN,
+        examples=[OpenApiExample("A code", value=_DISCOUNT_EXAMPLE, response_only=True)],
+    ),
+    create=operation(
+        "Make a discount code.",
+        ADMIN_TOKEN,
+        f"{_DISCOUNT_SCREEN} It needs a `code` and either `discount_pct` (1 to 100) or `discount_fixed_cents`. "
+        "It starts unapproved, as an admin's code does, so checkout refuses it until it is approved with "
+        "`approve/`. `class_offering` makes it work on that one class only; left out it works everywhere.",
+        request=ManagedDiscountCodeWriteSerializer,
+        responses={201: ManagedDiscountCodeSerializer},
+        examples=[
+            OpenApiExample(
+                "A code",
+                value={"code": "SPRING20", "discount_pct": 20, "valid_until": "2027-03-31", "max_uses": 50},
+                request_only=True,
+            ),
+            OpenApiExample("A code", value=_DISCOUNT_EXAMPLE, response_only=True),
+        ],
+    ),
+    partial_update=operation(
+        "Change a discount code.",
+        ADMIN_TOKEN,
+        f"{_DISCOUNT_SCREEN} Fields left out keep their saved value. Send `is_active: false` to stop a code "
+        "without deleting it. Where a code works is set when it is made: `class_offering` here is a 400.",
+        request=ManagedDiscountCodeWriteSerializer,
+        examples=[OpenApiExample("Switch it off", value={"is_active": False}, request_only=True)],
+    ),
+    destroy=operation(
+        "Delete a discount code.",
+        ADMIN_TOKEN,
+        "As the screen's Delete. Registrations that used it keep what they paid.",
+        responses={204: None},
+    ),
+)
+class ManagedDiscountCodeViewSet(viewsets.GenericViewSet):
+    """``/api/v1/classes/manage/discount-codes/``: every discount code, for an admin to write and approve."""
+
+    permission_classes: ClassVar = [IsFogAdmin]
+    parser_classes: ClassVar = [JSONParser]
+    serializer_class = ManagedDiscountCodeSerializer
+    queryset = DiscountCode.objects.order_by("code", "pk")
+    lookup_value_regex = r"\d+"
+    http_method_names: ClassVar = ["get", "post", "patch", "delete", "head", "options"]
+
+    def _user(self) -> User:
+        return cast("User", self.request.user)
+
+    def list(self, request: Request) -> Response:
+        page = self.paginate_queryset(self.get_queryset()) or []
+        return self.get_paginated_response(self.get_serializer(page, many=True).data)
+
+    def retrieve(self, request: Request, pk: str | None = None) -> Response:
+        return Response(self.get_serializer(self.get_object()).data)
+
+    def create(self, request: Request) -> Response:
+        code = authoring_api.save_discount_code(None, self._user(), request.data)
+        return Response(self.get_serializer(code).data, status=status.HTTP_201_CREATED)
+
+    def partial_update(self, request: Request, pk: str | None = None) -> Response:
+        code = authoring_api.save_discount_code(self.get_object(), self._user(), request.data)
+        return Response(self.get_serializer(code).data)
+
+    def destroy(self, request: Request, pk: str | None = None) -> Response:
+        self.get_object().delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @operation(
+        "Approve a discount code, so checkout takes it.",
+        ADMIN_TOKEN,
+        "As the screen's Approve, which needs approval authority: an admin whose membership is active, or a "
+        "superuser. An admin whose membership is still invited gets a 403 and the code stays unapproved. "
+        "Approving an approved code changes nothing. To stop a code, switch it off with `is_active: false`. "
+        "No body. Answers with the code.",
+        request=None,
+        responses=ManagedDiscountCodeSerializer,
+        examples=[OpenApiExample("Approved", value={**_DISCOUNT_EXAMPLE, "is_approved": True}, response_only=True)],
+    )
+    @action(detail=True, methods=["post"], url_path="approve")
+    def approve(self, request: Request, pk: str | None = None) -> Response:
+        code = self.get_object()
+        authoring_api.approve_discount_code(code, self._user())
+        return Response(self.get_serializer(code).data)

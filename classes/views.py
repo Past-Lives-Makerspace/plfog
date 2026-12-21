@@ -135,6 +135,7 @@ from classes.models import (
     CAPACITY_CONSUMING_REGISTRATION_STATUSES,
     READINESS_MIN_DESCRIPTION_CHARS,
     Category,
+    CategoryInUse,
     ClassApproval,
     ClassImage,
     ClassInstructor,
@@ -3947,7 +3948,7 @@ def _save_sale(request: HttpRequest, offering: ClassOffering) -> ClassSaleForm |
     form = ClassSaleForm(request.POST, instance=offering)
     if not form.is_valid():
         return form
-    form.save().mark_eventbrite_edit_saved()
+    form.save()
     messages.success(request, "Sale updated." if was_active else "Sale is on. Members see it now.")
     return None
 
@@ -6155,8 +6156,12 @@ def admin_category_edit(request: HttpRequest, pk: int) -> HttpResponse:
 def admin_category_delete(request: HttpRequest, pk: int) -> HttpResponse:
     category = get_object_or_404(Category, pk=pk)
     if request.method == "POST":
-        category.delete()
-        messages.success(request, "Category deleted.")
+        try:
+            category.delete_unused()
+        except CategoryInUse as exc:
+            messages.error(request, exc.message)
+        else:
+            messages.success(request, "Category deleted.")
     return redirect("classes:admin_categories")
 
 

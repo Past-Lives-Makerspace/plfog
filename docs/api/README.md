@@ -235,6 +235,10 @@ cross origin headers. Bodies are JSON, except the two photo uploads, which are m
 | `/api/v1/classes/manage/questions/` | The registration questions: `GET`, `POST`, and `GET`, `PATCH` or `DELETE` on `<id>/`, plus `POST reorder/`. |
 | `PUT`, `PATCH` or `DELETE /api/v1/classes/manage/<id>/hero/` | Uploads, frames or removes the hero photo: see [Images](#images). |
 | `POST /api/v1/classes/manage/<id>/images/`, `PATCH` or `DELETE .../images/<image id>/`, `POST .../images/reorder/` | Adds, describes, removes or orders gallery photos: see [Images](#images). |
+| `PUT`, `GET` or `DELETE /api/v1/classes/manage/<id>/sale/` | Starts or changes, reads or ends the class's sale: see [Sales](#sales). |
+| `GET /api/v1/classes/manage/<id>/registrations/` | The class's registrations and waitlist, read only: see [Registrations](#registrations). |
+| `/api/v1/classes/manage/categories/` | The Class Types and their photos: see [Class Types](#class-types). |
+| `/api/v1/classes/manage/discount-codes/` | The discount codes: see [Discount codes](#discount-codes). |
 
 Every write is checked and saved exactly as the portal's admin class composer saves, so what the
 composer refuses comes back as a `400` naming the field with the composer's own words, for example
@@ -466,3 +470,132 @@ curl -X POST https://members.pastlives.space/api/v1/classes/manage/101/cancel/ \
 `DELETE` refuses a class that has ever had a registration, cancelled ones included:
 `409` with `{"detail": "Can't delete — this class has registrations. Archive it instead."}`. When
 Eventbrite will not end its listing, the class is kept and the `409` says why.
+
+## Class Types
+
+A Class Type is what the class pages call a "Guild": Woodworking, Ceramics. Every class is filed
+under one. An admin token writes them under `/api/v1/classes/manage/categories/`, saved exactly as
+the admin Class Types screen saves them:
+
+| Operation | What it does |
+|-----------|--------------|
+| `GET .../categories/` | Every Class Type in the order the catalog shows them, with `classes`, how many classes are filed under each. |
+| `POST .../categories/` | Adds one: `name` and `slug` are required, `sort_order` (lower shows first) starts at 0. Answers `201`. |
+| `GET` or `PATCH .../categories/<id>/` | Reads or changes one. Fields you leave out keep their saved value. |
+| `DELETE .../categories/<id>/` | Deletes one no class is filed under. Answers `204`. |
+| `PUT .../categories/<id>/hero/` | Uploads its photo, replacing the one it had. Multipart, the file in `image`. It starts with no crop box. |
+| `PATCH .../categories/<id>/hero/` | Sets the crop box, `hero_crop: {"x", "y", "w", "h"}` in the uploaded photo's pixels; its pages centre the photo on it. JSON. |
+| `DELETE .../categories/<id>/hero/` | Removes the photo and its box. |
+
+What the screen refuses is a `400` naming the field with its words, for example a name or slug
+another Class Type has. A photo is checked, stored and cleaned up as a class's hero is (see
+[Images](#images)), and a box is checked the same way. The guild a Class Type belongs to is read
+here, as `guild`, and set in the portal.
+
+A Class Type classes are filed under cannot be deleted: that `DELETE` answers `409` saying how many,
+`{"detail": "3 classes are filed under this Class Type, so it cannot be deleted. Move them to another Class Type first."}`.
+Move them with `PATCH /api/v1/classes/manage/<id>/` and `category`, then delete it. A class only also
+listed under it stays, without that listing.
+
+```
+curl -X POST https://members.pastlives.space/api/v1/classes/manage/categories/ \
+  -H "Authorization: Token <key>" -H "Content-Type: application/json" \
+  -d '{"name": "Glass", "slug": "glass", "sort_order": 4}'
+```
+
+## Discount codes
+
+An admin token writes discount codes under `/api/v1/classes/manage/discount-codes/`, saved exactly
+as the admin Discount Codes screen saves them:
+
+| Operation | What it does |
+|-----------|--------------|
+| `GET .../discount-codes/` | Every code, by code: unapproved, switched off and used up ones included. |
+| `POST .../discount-codes/` | Makes a code. Answers `201`. |
+| `GET` or `PATCH .../discount-codes/<id>/` | Reads or changes one. Fields you leave out keep their saved value. |
+| `POST .../discount-codes/<id>/approve/` | Approves it, so checkout takes it. No body. |
+| `DELETE .../discount-codes/<id>/` | Deletes it. Registrations that used it keep what they paid. |
+
+A code needs `code` (stored in capitals) and either `discount_pct`, 1 to 100, or
+`discount_fixed_cents`, whole cents. `valid_from` and `valid_until` are dates, `max_uses` null is
+unlimited, `is_active: false` stops a code without deleting it, and `members_only` takes it only
+from a signed in member whose membership is active. What the screen refuses is a `400` with its
+words, for example `{"code": ["That code is already taken. Pick another."]}` or, with neither a
+percent nor an amount, `{"non_field_errors": ["Set either a percent OR a fixed-cents discount."]}`.
+
+A new code starts unapproved, as an admin's code does on the screen, and checkout refuses it until
+it is approved. `approve/` needs approval authority, as the screen's Approve does: an admin whose
+membership is still invited gets a `403` and the code stays unapproved.
+
+A code works everywhere unless `class_offering`, a class id sent when it is made, puts it on that one
+class. A class id that names no class is a `400`, never a code that works everywhere. Where a code
+works is set when it is made: moving it, or aiming it at an instructor's classes, is the screen's
+Re-assign. Each answer's `scope` says where it works.
+
+```
+curl -X POST https://members.pastlives.space/api/v1/classes/manage/discount-codes/ \
+  -H "Authorization: Token <key>" -H "Content-Type: application/json" \
+  -d '{"code": "SPRING20", "discount_pct": 20, "valid_until": "2027-03-31", "max_uses": 50}'
+
+curl -X POST https://members.pastlives.space/api/v1/classes/manage/discount-codes/21/approve/ \
+  -H "Authorization: Token <key>"
+```
+
+## Sales
+
+A class's sale is under `/api/v1/classes/manage/<id>/sale/`, saved exactly as the Put This Class On
+Sale modal saves it:
+
+| Operation | What it does |
+|-----------|--------------|
+| `PUT .../<id>/sale/` | Starts the sale, or changes the one running. Fields you leave out keep their saved value. |
+| `GET .../<id>/sale/` | Reads it. |
+| `DELETE .../<id>/sale/` | Ends it: the class sells at its full price again. Answers `204`. |
+
+A percent sale sends `sale_kind: "percent"` and `sale_percent`, 1 to 99; a fixed one sends
+`sale_kind: "fixed"` and `sale_amount_cents`, whole cents less than the price. `sale_banner_text`
+blank shows the standard sale banner, and `sale_allow_discount_codes` lets a code apply on top.
+What the modal refuses is a `400` with its words, for example
+`{"sale_amount_cents": ["The amount off must be less than the price."]}`, a sale that would leave
+less than the $0.50 Stripe can charge, or, for a class with no price,
+`{"non_field_errors": ["Set a price before putting this class on sale."]}`.
+
+The answer is the sale: `on_sale`, the amounts, `price_cents`, `sale_price_cents` (what the class
+sells for now) and `savings` ("20% off"). An ended sale keeps its amounts, so a `PUT` with an empty
+body starts it again as it was. A class listed on Eventbrite has its listing updated either way.
+
+```
+curl -X PUT https://members.pastlives.space/api/v1/classes/manage/101/sale/ \
+  -H "Authorization: Token <key>" -H "Content-Type: application/json" \
+  -d '{"sale_kind": "percent", "sale_percent": 20, "sale_banner_text": "Spring sale"}'
+```
+
+## Registrations
+
+`GET /api/v1/classes/manage/<id>/registrations/` lists a class's registrations, every status, the
+rows the admin Registrations page lists for that class, in sign-up order (oldest first), 50 to a
+page. `?status=waitlisted` is the waitlist, in the order it is offered seats; `pending`,
+`confirmed`, `cancelled` and `refunded` narrow it the same way.
+
+```json
+{
+  "id": 640,
+  "order_number": "PL-7Q4K-2M",
+  "status": "confirmed",
+  "holds_seat": true,
+  "first_name": "Robin",
+  "last_name": "Example",
+  "email": "robin@example.com",
+  "member": null,
+  "paid_cents": 9500,
+  "answers": [{"question": 9, "prompt": "How did you hear about us?", "answer": "A friend"}],
+  "registered_at": "2026-12-20T09:00:00-08:00"
+}
+```
+
+Each registration is one seat; `holds_seat` is true while it takes that seat out of the class's
+capacity (pending or confirmed). `paid_cents` is what it paid and kept, refunds taken off, as the
+Registrations page shows it. `answers` are its answers to the registration questions.
+
+This is people's names and email addresses: keep it on a server, never in a public page. It is read
+only. Moving, confirming, refunding or cancelling a registration is done in the portal.

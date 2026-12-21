@@ -1558,10 +1558,15 @@ class ClassSaleForm(_SaleMixin, forms.ModelForm):
         return data
 
     def save(self, commit: bool = True) -> ClassOffering:
+        """Switch the sale on with these amounts; a committed save sends a listed class's new price to Eventbrite.
+
+        The sale modal and ``PUT /api/v1/classes/manage/<id>/sale/`` (#1796) both save through here.
+        """
         offering = super().save(commit=False)
         offering.sale_enabled = True
         if commit:
             offering.save()
+            offering.mark_eventbrite_edit_saved()
         return offering
 
 
@@ -2156,6 +2161,17 @@ class DiscountCodeForm(forms.ModelForm):
         self._scoped_to = scoped_to
         self._created_by = created_by
 
+    def clean_discount_pct(self) -> int | None:
+        """A percent is 1 to 100: zero takes nothing off and more than 100 is not a price.
+
+        Every code's rule, the admin's (and the API's, #1796) as well as an instructor's: over 100 would
+        take a price below nothing, and a zero percent is read before a dollar amount, so it would hide one.
+        """
+        pct = self.cleaned_data["discount_pct"]
+        if pct is not None and not 1 <= pct <= 100:
+            raise forms.ValidationError("Percent off must be from 1 to 100.")
+        return pct
+
     def clean_code(self) -> str:
         """Uppercase the code and refuse one already taken, in any case (#1184).
 
@@ -2279,13 +2295,6 @@ class InstructorDiscountCodeForm(DiscountCodeForm):
                 applies_to.initial = str(current)
         elif self.initial_offering is not None:
             applies_to.initial = str(self.initial_offering.pk)
-
-    def clean_discount_pct(self) -> int | None:
-        """A percent is 1 to 100: zero takes nothing off and more than 100 is not a price."""
-        pct = self.cleaned_data["discount_pct"]
-        if pct is not None and not 1 <= pct <= 100:
-            raise forms.ValidationError("Percent off must be from 1 to 100.")
-        return pct
 
     def clean(self) -> dict:
         data = super().clean()

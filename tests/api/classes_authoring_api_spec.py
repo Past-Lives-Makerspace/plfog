@@ -901,7 +901,9 @@ def describe_schema():
         ]
 
     def it_describes_every_authoring_route_as_admin_only(operations: list[tuple[str, str, dict[str, Any]]]):
-        assert len(operations) == 33  # with the lifecycle steps and delete (#1794) and the photos (#1795)
+        # With the lifecycle steps and delete (#1794), the photos (#1795), and the Class Types, discount
+        # codes, sale and registrations (#1796).
+        assert len(operations) == 49
         assert all(op["description"].startswith("Auth: an admin token.") for _method, _path, op in operations)
 
     def it_documents_each_write_with_the_shape_that_checks_it():

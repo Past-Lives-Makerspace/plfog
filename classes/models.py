@@ -204,6 +204,19 @@ MINIMUM_SIGNUPS_WARNING_LEAD = timedelta(hours=24)
 MAX_GALLERY_IMAGES = 10
 
 
+class CategoryInUse(Exception):
+    """A Class Type delete refused because classes are still filed under it (#1796), with the words to show."""
+
+    def __init__(self, count: int) -> None:
+        noun = "class is" if count == 1 else "classes are"
+        self.count = count
+        self.message = (
+            f"{count} {noun} filed under this Class Type, so it cannot be deleted. "
+            "Move them to another Class Type first."
+        )
+        super().__init__(self.message)
+
+
 class Category(HeroCropMixin, models.Model):
     name = models.CharField(max_length=100, unique=True, help_text="Display name (e.g. Woodworking).")
     slug = models.SlugField(max_length=100, unique=True, help_text="URL slug.")
@@ -272,6 +285,26 @@ class Category(HeroCropMixin, models.Model):
         guild_written = update_fields is None or bool({"guild", "guild_id"} & set(update_fields))
         if self.pk and old_guild_id != self.guild_id and guild_written:
             self._repoint_pending_classes()
+
+    def delete_unused(self) -> None:
+        """Delete this Class Type, refused while any class is filed under it: the admin screen's and the API's delete.
+
+        A class run (``ClassOffering.category``) and the class it belongs to (``ClassRecord.category``)
+        both protect it. A class only also listed under it does not: that listing goes with it.
+
+        Raises:
+            CategoryInUse: Classes are filed under it, with how many. Nothing is deleted.
+        """
+        in_use = self.classes.count()
+        if in_use:
+            raise CategoryInUse(in_use)
+        try:
+            with transaction.atomic():
+                self.delete()
+        except models.ProtectedError:
+            # A class whose runs all moved or went keeps its record only until they do (#1260), so a
+            # record filed here with no run here is rare; it still blocks, and is counted.
+            raise CategoryInUse(self.class_records.count()) from None
 
     @classmethod
     def with_classes_to_book(cls) -> "models.QuerySet[Category]":
