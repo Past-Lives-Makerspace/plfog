@@ -49,16 +49,28 @@ def delete_if_unreferenced(
     return True
 
 
+#: Instance attribute where :func:`delete_orphan_on_replace` notes, field name to storage key,
+#: the stored files a pending save moves the row off (#1821).
+_REPLACED_FILES_ATTR = "_replaced_files"
+
+
 def delete_orphan_on_replace(instance: models.Model, field_name: str) -> None:
-    """Delete the storage file backing ``field_name`` when its value changes.
+    """Note the stored file ``field_name`` moves off, so it is deleted once the row is written.
 
-    Call from ``Model.save()`` BEFORE ``super().save()``. On update, fetches the
-    pre-save value from the database and, if the user replaced or cleared the
-    file, removes the old object from storage so it does not orphan in R2.
+    Call from ``Model.save()`` BEFORE ``super().save()``, while the database still holds the
+    old name. On update it reads the stored name and, when the user replaced or cleared the
+    file, notes the old key on the instance. Nothing is deleted here: the ``post_save``
+    receiver (:func:`delete_replaced_after_save`) removes it after the write, so a save that
+    raises (a constraint, a refused title, a storage error writing the new upload) keeps the
+    file the row still names (#1821).
 
-    Safe to call on creates (returns early), when the field is unchanged, and
-    when the old object is still referenced by a sibling row.
+    A field left unchanged drops any key a failed earlier save noted for it, so a stale note
+    never outlives the attempt that made it. Safe to call on creates (returns early) and when
+    the old object is still referenced by a sibling row (the delete checks first).
     """
+    pending = dict(getattr(instance, _REPLACED_FILES_ATTR, {}))
+    pending.pop(field_name, None)
+    setattr(instance, _REPLACED_FILES_ATTR, pending)
     if not instance.pk:
         return
     model = type(instance)
@@ -70,7 +82,41 @@ def delete_orphan_on_replace(instance: models.Model, field_name: str) -> None:
     new_file = getattr(instance, field_name)
     new_name = getattr(new_file, "name", "") or ""
     if old_file and old_file.name and old_file.name != new_name:
-        delete_if_unreferenced(model, field_name, old_file.name, exclude_pk=instance.pk)
+        pending[field_name] = old_file.name
+
+
+def delete_replaced_after_save(instance: models.Model, update_fields: Iterable[str] | None, using: str) -> None:
+    """Delete the files :func:`delete_orphan_on_replace` noted, once the save that wrote them commits.
+
+    Run from ``post_save``, which a save that raises never sends, so the old file stays with
+    the row that still names it. Only the fields the save wrote count: all of them, or those
+    in ``update_fields``; a note for a field the save left out is dropped and its file kept.
+    Each delete is scheduled with ``on_commit``: with no transaction open (requests are not
+    atomic) it runs at once, inside one after the commit, and a rollback keeps the file.
+
+    The delete checks the database after the write, so it keeps a file this row or any other
+    still names (a copied row sharing the key). A storage error on the delete is logged by
+    Django (``robust``) and does not fail the save.
+    """
+    pending: dict[str, str] = instance.__dict__.pop(_REPLACED_FILES_ATTR, None) or {}
+    written = None if update_fields is None else set(update_fields)
+    model = type(instance)
+    for field_name, name in pending.items():
+        if written is None or field_name in written:
+            delete_after_commit(model, field_name, name, using)
+
+
+def delete_after_commit(model: type[models.Model], field_name: str, name: str, using: str = "default") -> None:
+    """Schedule :func:`delete_if_unreferenced` for after the commit, logging rather than raising.
+
+    A named function, not a ``functools.partial``: Django logs a robust callback's failure
+    under its ``__qualname__``, which a partial lacks, so the log line itself would raise.
+    """
+
+    def delete_replaced_file() -> None:
+        delete_if_unreferenced(model, field_name, name)
+
+    transaction.on_commit(delete_replaced_file, using=using, robust=True)
 
 
 def delete_files_now(files: Iterable[FieldFile]) -> None:

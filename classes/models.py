@@ -49,7 +49,7 @@ from django.utils.safestring import SafeString, mark_safe
 from django.utils.timezone import localtime
 from PIL import UnidentifiedImageError
 
-from core.files import delete_if_unreferenced, delete_orphan_on_replace
+from core.files import delete_after_commit, delete_orphan_on_replace
 from core.html_sanitize import is_editor_html, rich_body_to_text, rich_html_to_text
 from core.images import cut_hero_crop, normalize_field_if_uploaded
 from core.integrations import eventbrite_choices
@@ -2079,9 +2079,7 @@ class ClassOffering(HeroCropMixin, models.Model):
         if not replaced:
             return
         self._replaced_hero_copy = ""
-        transaction.on_commit(
-            partial(delete_if_unreferenced, type(self), "hero_cropped", replaced, exclude_pk=self.pk), robust=True
-        )
+        delete_after_commit(type(self), "hero_cropped", replaced)
 
     # The catalog card is a 150px strip, not the 16:9 banner, so it gets its own focal
     # point. Null on both means "follow the banner" (see ``card_object_position``), which
@@ -2697,9 +2695,9 @@ class ClassOffering(HeroCropMixin, models.Model):
             old_name = getattr(getattr(old, "image", None), "name", "") or ""
             image_changed = old is not None and old_name != new_name
             if old is not None and old_name and old_name != new_name:
-                # The replaced file is deleted from storage before the new one lands, so a
-                # same named upload can get the old storage name back; the memoised ratio
-                # under that name (hero_aspect_ratio) would then describe the old photo.
+                # Once a replaced file has left storage, a later upload of the same name can
+                # get that storage name back; the memoised ratio under that name
+                # (hero_aspect_ratio) would then describe the old photo.
                 cache.delete(f"hero-ratio:{old_name}")
                 self.hero_crop_x = None
                 self.hero_crop_y = None

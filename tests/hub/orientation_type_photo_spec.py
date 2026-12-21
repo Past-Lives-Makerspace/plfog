@@ -201,11 +201,12 @@ def describe_the_delete_endpoint():
 
 
 def describe_the_model():
-    def it_deletes_the_old_file_when_the_photo_is_replaced():
+    def it_deletes_the_old_file_when_the_photo_is_replaced(django_capture_on_commit_callbacks):
         orientation_type = OrientationTypeFactory(name="Replace", photo=_png("first.png"))
         first = orientation_type.photo.name
         orientation_type.photo = _png("second.png")
-        orientation_type.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            orientation_type.save()
         assert not default_storage.exists(first)
         assert default_storage.exists(orientation_type.photo.name)
 

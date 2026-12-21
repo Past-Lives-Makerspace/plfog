@@ -321,14 +321,17 @@ def describe_the_hero():
         assert response.json()["image"].startswith("http")
         assert response.json()["image"].endswith(woodworking.hero_image.url)
 
-    def it_removes_the_photo_it_replaces(admin_client: APIClient, woodworking: Category):
+    def it_removes_the_photo_it_replaces(
+        admin_client: APIClient, woodworking: Category, django_capture_on_commit_callbacks
+    ):
         admin_client.put(_hero(woodworking), {"image": _upload()}, format="multipart")
         old = Category.objects.get(pk=woodworking.pk).hero_image.name
-        # The old file is deleted before the new one lands, so a same named upload could take its
-        # storage name back; a different name keeps the check about the old file alone.
+        # The old file leaves storage once the row is written (#1821); a different name keeps the
+        # check about the old file alone.
         renamed = SimpleUploadedFile("bench.png", _picture(), content_type="image/png")
 
-        admin_client.put(_hero(woodworking), {"image": renamed}, format="multipart")
+        with django_capture_on_commit_callbacks(execute=True):
+            admin_client.put(_hero(woodworking), {"image": renamed}, format="multipart")
 
         assert not default_storage.exists(old)
         assert Category.objects.get(pk=woodworking.pk).hero_image.name != old
@@ -473,12 +476,15 @@ def describe_the_hero():
         assert response.status_code == 400
         assert response.json() == {"hero_crop": [class_images.CROP_UNREADABLE_PHOTO]}
 
-    def it_removes_the_photo_and_its_box(admin_client: APIClient, woodworking: Category):
+    def it_removes_the_photo_and_its_box(
+        admin_client: APIClient, woodworking: Category, django_capture_on_commit_callbacks
+    ):
         admin_client.put(_hero(woodworking), {"image": _upload()}, format="multipart")
         admin_client.patch(_hero(woodworking), {"hero_crop": {"x": 0, "y": 0, "w": 5, "h": 5}}, format="json")
         old = Category.objects.get(pk=woodworking.pk).hero_image.name
 
-        response = admin_client.delete(_hero(woodworking))
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin_client.delete(_hero(woodworking))
 
         assert response.status_code == 204
         woodworking.refresh_from_db()

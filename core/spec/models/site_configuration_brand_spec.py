@@ -87,7 +87,7 @@ def describe_org_primary_color_validation():
 
 
 def describe_org_logo_replacement():
-    def it_deletes_the_previous_file_when_a_new_one_is_saved():
+    def it_deletes_the_previous_file_when_a_new_one_is_saved(django_capture_on_commit_callbacks):
         config = SiteConfiguration.load()
         config.org_logo = SimpleUploadedFile("first.png", _PNG, content_type="image/png")
         config.save()
@@ -95,7 +95,8 @@ def describe_org_logo_replacement():
         assert default_storage.exists(old_name)
 
         config.org_logo = SimpleUploadedFile("second.png", _PNG, content_type="image/png")
-        config.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            config.save()
 
         assert not default_storage.exists(old_name)
         assert default_storage.exists(config.org_logo.name)

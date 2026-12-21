@@ -124,13 +124,14 @@ def describe_saving_a_framed_photo():
 
 
 def describe_adjusting_without_a_new_upload():
-    def it_cuts_a_new_copy_and_removes_the_old_one_from_storage():
+    def it_cuts_a_new_copy_and_removes_the_old_one_from_storage(django_capture_on_commit_callbacks):
         member = _framed()
         old_copy = member.profile_photo_cropped.name
         original = member.profile_photo.name
 
         member.set_photo_crop({"x": 100, "y": 50, "w": 150, "h": 150})
-        member.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            member.save()
 
         assert member.profile_photo.name == original
         assert member.hero_crop_box == (100, 50, 150, 150)
@@ -152,12 +153,13 @@ def describe_adjusting_without_a_new_upload():
 
 
 def describe_replacing_the_photo():
-    def it_clears_the_old_box_and_removes_both_old_files():
+    def it_clears_the_old_box_and_removes_both_old_files(django_capture_on_commit_callbacks):
         member = _framed()
         old_original, old_copy = member.profile_photo.name, member.profile_photo_cropped.name
 
         member.profile_photo = _upload("new.png")
-        member.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            member.save()
 
         assert member.hero_crop_box == (None, None, None, None)
         assert member.profile_photo_cropped.name == ""
@@ -165,13 +167,14 @@ def describe_replacing_the_photo():
         assert not default_storage.exists(old_original)
         assert not default_storage.exists(old_copy)
 
-    def it_keeps_the_box_framed_on_the_new_photo_in_the_same_save():
+    def it_keeps_the_box_framed_on_the_new_photo_in_the_same_save(django_capture_on_commit_callbacks):
         member = _framed()
         old_copy = member.profile_photo_cropped.name
 
         member.profile_photo = _upload("new.png")
         member.set_photo_crop({"x": 10, "y": 10, "w": 120, "h": 120})
-        member.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            member.save()
 
         assert member.hero_crop_box == (10, 10, 120, 120)
         assert _size(member.profile_photo_cropped) == (120, 120)
@@ -179,11 +182,12 @@ def describe_replacing_the_photo():
 
 
 def describe_deleting_the_photo():
-    def it_removes_the_original_and_the_cut_copy():
+    def it_removes_the_original_and_the_cut_copy(django_capture_on_commit_callbacks):
         member = _framed()
         original, copy = member.profile_photo.name, member.profile_photo_cropped.name
 
-        member.profile_photo.delete(save=True)
+        with django_capture_on_commit_callbacks(execute=True):
+            member.profile_photo.delete(save=True)
         member.refresh_from_db()
 
         assert not member.display_photo
@@ -191,7 +195,7 @@ def describe_deleting_the_photo():
         assert not default_storage.exists(original)
         assert not default_storage.exists(copy)
 
-    def it_removes_both_when_the_account_is_deleted():
+    def it_removes_both_when_the_account_is_deleted(django_capture_on_commit_callbacks):
         from django.contrib.auth.models import User
 
         from membership.services.account_deletion import delete_own_account
@@ -200,7 +204,8 @@ def describe_deleting_the_photo():
         member = _framed(member=User.objects.create_user(username="leaving", password="pass").member)
         original, copy = member.profile_photo.name, member.profile_photo_cropped.name
 
-        delete_own_account(member)
+        with django_capture_on_commit_callbacks(execute=True):
+            delete_own_account(member)
         member.refresh_from_db()
 
         assert member.profile_photo_cropped.name == ""

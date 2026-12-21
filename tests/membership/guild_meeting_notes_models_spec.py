@@ -108,7 +108,7 @@ def describe_GuildMeetingNoteAttachment():
             assert str(att) == f"Attachment #{att.pk} for Agenda day"
 
     def describe_save():
-        def it_deletes_the_old_file_when_the_file_is_replaced(db):
+        def it_deletes_the_old_file_when_the_file_is_replaced(db, django_capture_on_commit_callbacks):
             note = GuildMeetingNoteFactory()
             att = GuildMeetingNoteAttachment.objects.create(
                 note=note, file=SimpleUploadedFile("old.pdf", b"%PDF-old", "application/pdf")
@@ -117,7 +117,8 @@ def describe_GuildMeetingNoteAttachment():
             storage = att.file.storage
             assert storage.exists(old_name)
             att.file = SimpleUploadedFile("new.pdf", b"%PDF-new", "application/pdf")
-            att.save()
+            with django_capture_on_commit_callbacks(execute=True):
+                att.save()
             assert not storage.exists(old_name)
 
 

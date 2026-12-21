@@ -1,4 +1,8 @@
-"""BDD-style tests for core.files.delete_orphan_on_replace."""
+"""BDD-style tests for core.files.delete_orphan_on_replace.
+
+The helper only notes the replaced file; the delete after the write is covered in
+``tests/core/files_after_save_spec.py`` (#1821).
+"""
 
 from __future__ import annotations
 
@@ -40,29 +44,34 @@ def describe_delete_orphan_on_replace():
         assert storage.exists(original_name)
         storage.delete(original_name)  # cleanup
 
-    def it_deletes_the_old_file_when_replaced():
+    def it_keeps_the_old_file_until_the_replacing_save_commits(django_capture_on_commit_callbacks):
         guild = GuildFactory(banner_image=SimpleUploadedFile("old.png", _png_bytes(), content_type="image/png"))
         old_name = guild.banner_image.name
         storage = guild.banner_image.storage
         assert storage.exists(old_name)
 
-        # Simulate the user replacing the image: assign a new file on the in-memory
-        # instance before save() runs. The helper compares against the DB value.
+        # The user replaces the image on the in-memory instance; the helper compares against
+        # the DB value and only notes the old file, which the row still names.
         guild.banner_image = SimpleUploadedFile("new.png", _png_bytes(), content_type="image/png")
         delete_orphan_on_replace(guild, "banner_image")
+        assert storage.exists(old_name)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            guild.save()
 
         assert not storage.exists(old_name)
-        # The new file hasn't been persisted yet (save() hasn't run); clean it up in-memory.
-        guild.banner_image.close()
 
-    def it_deletes_the_old_file_when_cleared():
+    def it_keeps_the_old_file_until_the_clearing_save_commits(django_capture_on_commit_callbacks):
         guild = GuildFactory(banner_image=SimpleUploadedFile("bye.png", _png_bytes(), content_type="image/png"))
         old_name = guild.banner_image.name
         storage = guild.banner_image.storage
 
-        # Simulate the user clearing the field.
         guild.banner_image = None
         delete_orphan_on_replace(guild, "banner_image")
+        assert storage.exists(old_name)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            guild.save()
 
         assert not storage.exists(old_name)
 
@@ -114,7 +123,7 @@ def describe_delete_if_unreferenced():
 
 @pytest.mark.django_db
 def describe_delete_orphan_on_replace_with_shared_files():
-    def it_keeps_the_old_file_when_another_row_still_uses_it():
+    def it_keeps_the_old_file_when_another_row_still_uses_it(django_capture_on_commit_callbacks):
         from membership.models import Guild
 
         first = GuildFactory(banner_image=SimpleUploadedFile("dupe.png", _png_bytes(), content_type="image/png"))
@@ -124,8 +133,8 @@ def describe_delete_orphan_on_replace_with_shared_files():
         Guild.objects.filter(pk=second.pk).update(banner_image=shared_name)
 
         first.banner_image = SimpleUploadedFile("fresh.png", _png_bytes(), content_type="image/png")
-        delete_orphan_on_replace(first, "banner_image")
+        with django_capture_on_commit_callbacks(execute=True):
+            first.save()
 
         assert storage.exists(shared_name)
-        first.banner_image.close()
         storage.delete(shared_name)  # cleanup

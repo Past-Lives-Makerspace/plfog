@@ -144,22 +144,26 @@ def describe_save_draft():
         assert draft.body == "<p>Edited.</p>"
         assert draft.image.name == name
 
-    def it_takes_the_image_off_and_out_of_storage_on_remove(client: Client):
+    def it_takes_the_image_off_and_out_of_storage_on_remove(client: Client, django_capture_on_commit_callbacks):
         guild = _zine_guild()
         _login_lead(client, guild)
         draft = _saved_draft(client, guild)
         name = draft.image.name
-        client.post(reverse("hub_compose_save_draft"), _data(guild, draft_pk=str(draft.pk), remove_image="1"))
+        with django_capture_on_commit_callbacks(execute=True):
+            client.post(reverse("hub_compose_save_draft"), _data(guild, draft_pk=str(draft.pk), remove_image="1"))
         draft.refresh_from_db()
         assert not draft.image
         assert not default_storage.exists(name)
 
-    def it_replaces_the_saved_image_with_a_new_one(client: Client):
+    def it_replaces_the_saved_image_with_a_new_one(client: Client, django_capture_on_commit_callbacks):
         guild = _zine_guild()
         _login_lead(client, guild)
         draft = _saved_draft(client, guild)
         first = draft.image.name
-        client.post(reverse("hub_compose_save_draft"), _data(guild, draft_pk=str(draft.pk), image=_png("second.png")))
+        with django_capture_on_commit_callbacks(execute=True):
+            client.post(
+                reverse("hub_compose_save_draft"), _data(guild, draft_pk=str(draft.pk), image=_png("second.png"))
+            )
         draft.refresh_from_db()
         assert draft.image.name != first
         assert not default_storage.exists(first)
@@ -311,7 +315,7 @@ def describe_send_a_test_to_me():
         assert response["HX-Replace-Url"] == reverse("hub_compose_resume", args=[draft.pk])
         assert _toast(response)["message"] == f"Test sent to {lead.email}. Your draft is saved with the image."
 
-    def it_leaves_one_stored_file_after_two_presses(client: Client, mailoutbox):
+    def it_leaves_one_stored_file_after_two_presses(client: Client, mailoutbox, django_capture_on_commit_callbacks):
         guild = _zine_guild()
         _login_lead(client, guild)
         client.post(reverse("hub_compose_test"), _data(guild, image=_png("two-presses.png")))
@@ -322,7 +326,10 @@ def describe_send_a_test_to_me():
         draft.refresh_from_db()
         assert draft.image.name == first
         # Even the same file pressed again replaces rather than adds.
-        client.post(reverse("hub_compose_test"), _data(guild, draft_pk=str(draft.pk), image=_png("two-presses.png")))
+        with django_capture_on_commit_callbacks(execute=True):
+            client.post(
+                reverse("hub_compose_test"), _data(guild, draft_pk=str(draft.pk), image=_png("two-presses.png"))
+            )
         draft.refresh_from_db()
         assert _stored_named("two-presses") == [draft.image.name]
         assert len(mailoutbox) == 3
