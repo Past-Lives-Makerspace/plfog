@@ -1,0 +1,39 @@
+{% comment %}
+One Manage Features card's chosen people (#1815), shown while the card's state is Admins and chosen people.
+Each chosen member has Remove behind a confirm. The add box is the house member picker (inquiryMemberPicker),
+offered once that state is saved; its box and Add button post the form manage_features.html renders after
+the Save form, by id. Expects row (from hub.views._build_feature_rows) inside the card's x-data state.
+{% endcomment %}
+<div class="pl-feature-people" x-show="state === 'chosen'"{% if row.form.state.value != 'chosen' %} x-cloak{% endif %} data-feature-people="{{ row.feature.key }}">
+  <span class="pl-automation-cell-label">Chosen People</span>
+  {% if row.people %}
+  <ul class="pl-feature-people__list">
+    {% for access in row.people %}
+    <li class="pl-feature-people__row" data-feature-person="{{ access.member_id }}">
+      <span class="pl-feature-people__name">{{ access.member.staff_label }}</span>
+      <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="$dispatch('open-confirm', 'feature-remove-{{ row.feature.key }}-{{ access.member_id }}')" data-feature-person-remove>Remove</button>
+      {% with member_key=access.member_id|stringformat:"s" %}{% with confirm_id="feature-remove-"|add:row.feature.key|add:"-"|add:member_key %}
+      {% url 'hub_admin_feature_people_remove' row.feature.key access.member_id as remove_url %}
+      {% include "components/confirm_modal.html" with confirm_title="Remove "|add:access.member.staff_label|add:"?" confirm_message="They lose "|add:row.feature.name|add:" on their next page. You can add them again at any time." confirm_action_url=remove_url confirm_button_text="Remove" %}
+      {% endwith %}{% endwith %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="pl-form-note" data-feature-people-none>Nobody yet, so only admins have it.</p>
+  {% endif %}
+  {% if row.add_form %}
+  {% with form=row.add_form %}
+  <div class="pl-member-picker pl-feature-people__add" x-data="inquiryMemberPicker" @input="filter()" @keydown="onKey($event)" data-member-picker>
+    {% include "components/form_field.html" with field=form.member field_hint="Type to narrow the list, then pick a name." %}
+    <ul id="{{ form.MEMBER_LIST_ID }}" class="pl-member-picker__list" role="listbox" aria-label="Members" @click="pick($event)" data-member-picker-list>
+      {% for label, note in form.member_options %}<li id="{{ form.MEMBER_LIST_ID }}-{{ forloop.counter }}" class="pl-member-picker__option" role="option" aria-selected="false" data-member-option="{{ label }}">{{ label }}<small>{{ note }}</small></li>{% endfor %}
+    </ul>
+    <p class="pl-member-picker__none" data-member-picker-none hidden>No members match.</p>
+  </div>
+  <button type="submit" form="{{ form.form_id }}" class="pl-btn pl-btn--primary pl-feature-people__submit" data-feature-person-add>Add</button>
+  {% endwith %}
+  {% else %}
+  <p class="pl-form-note" data-feature-people-save-first>Save this state first, then add people here.</p>
+  {% endif %}
+</div>

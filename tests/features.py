@@ -36,3 +36,9 @@ def coming_soon(key: str, message: str = "") -> FeatureSwitch:
         feature_key=key, defaults={"state": FeatureState.SOON, "message": message}
     )
     return row
+
+
+def for_chosen_people(key: str) -> FeatureSwitch:
+    """Put a feature in Admins and chosen people (#1815): On for admins and the members added to it
+    (``core.feature_access.grant``), Hidden with its pages closed for everyone else."""
+    return set_feature(key, FeatureState.CHOSEN)

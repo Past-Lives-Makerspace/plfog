@@ -44,7 +44,7 @@ from billing.models import BillingSettings, Tab, TabCharge
 from classes.access import class_access
 from classes.models import Category, ClassOffering
 from core.htmx import wants_fragment
-from core.features import is_on
+from core.features import features_for, is_on
 from core.models import (
     BiometricCredential,
     FeedbackRequest,
@@ -94,6 +94,7 @@ from hub.forms import (
     PasswordSignInForm,
     OrgInfoPageForm,
     ProfileSettingsForm,
+    FeatureAccessAddForm,
     FeatureSwitchFormSet,
     ScheduledJobStateFormSet,
     SiteSettingsForm,
@@ -943,9 +944,10 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
     # The block until paid (#456): the orientation section shows the fee with a Pay button.
     unpaid_late_fee = unpaid_fee_for(member) if member is not None and show_orientation else None
 
-    # The Wiki tab (spec B). Two gates: the feature flag and a linked Member. The context builder
-    # runs ONLY inside this guard, so a wiki that is off or raising cannot take a guild page down.
-    wiki_tab_enabled = is_on("wiki") and member is not None
+    # The Wiki tab (spec B). Two gates: the feature, as this visitor has it (#1815), and a linked
+    # Member. The context builder runs ONLY inside this guard, so a wiki that is off or raising
+    # cannot take a guild page down.
+    wiki_tab_enabled = features_for(request)["wiki"].is_on and member is not None
     wiki_tab_context: dict[str, Any] = {}
     if wiki_tab_enabled:
         from hub.wiki_views import guild_wiki_tab_block
@@ -9508,7 +9510,7 @@ def _get_calendar_context(
         *calendar_tab_entries(
             fetch_from,
             fetch_to,
-            reservations=is_on("equipment"),
+            reservations=features_for(request)["equipment"].is_on,
             name_reservers=request.user.is_authenticated,
             guild=guild,
         ),
@@ -9548,7 +9550,7 @@ def _get_calendar_context(
         # chip groups (#512): the Calendar tab and every guild page.
         "calendar_kinds": True,
         "has_makerspace_items": guild is None and any(e.guild is None for e in all_events),
-        "what_chips": what_chips(reservations=is_on("equipment")),
+        "what_chips": what_chips(reservations=features_for(request)["equipment"].is_on),
     }
 
 
@@ -11394,18 +11396,45 @@ def _feature_switch_queryset() -> Any:
     return FeatureSwitch.objects.filter(feature_key__in=FEATURES_BY_KEY)
 
 
-def _build_feature_rows(formset: Any) -> list[dict[str, Any]]:
+def _build_feature_rows(formset: Any, bound_add: FeatureAccessAddForm | None = None) -> list[dict[str, Any]]:
     """Pair every registry feature with its bound form, matched by ``feature_key`` and never by
     position, so Manage Features loops once. ``is_on`` is precomputed because the template needs
-    the CURRENT saved state for the muted styling, which a bound form's raw data does not give."""
+    the CURRENT saved state for the muted styling, which a bound form's raw data does not give.
+
+    Each row also carries its chosen people (#1815) and, while its saved state is Admins and chosen
+    people, the add form whose picker lists every active member not yet chosen. ``bound_add`` is a
+    refused add, shown again with its error on its own card. Two queries for the people and the
+    member list, and the member list only when some feature is in that state.
+    """
     from core.features import FEATURES, FeatureState
+    from core.models import FeatureAccess
+    from membership.forms import member_picker_labels
 
     forms_by_key = {form.instance.feature_key: form for form in formset.forms}
+    people: dict[str, list[Any]] = {}
+    for access in FeatureAccess.objects.select_related("member"):
+        people.setdefault(access.feature_key, []).append(access)
+    saved = {key: form.instance.state for key, form in forms_by_key.items()}
+    labels: dict[str, Member] = {}
+    if FeatureState.CHOSEN in saved.values():
+        labels = member_picker_labels(Member.objects.active().without_hidden().order_by("full_legal_name", "pk"))
     rows: list[dict[str, Any]] = []
     for feature in FEATURES:
         form = forms_by_key.get(feature.key)
-        is_on = form is not None and form.instance.state == FeatureState.ON
-        rows.append({"feature": feature, "form": form, "is_on": is_on})
+        # Admins and chosen people is not muted: the feature is in use, by the people on the card.
+        is_on = form is not None and form.instance.state in (FeatureState.ON, FeatureState.CHOSEN)
+        chosen = people.get(feature.key, [])
+        add_form = None
+        if saved.get(feature.key) == FeatureState.CHOSEN:
+            if bound_add is not None and bound_add.feature_key == feature.key:
+                add_form = bound_add
+            else:
+                taken = {access.member_id for access in chosen}
+                add_form = FeatureAccessAddForm(
+                    feature_key=feature.key,
+                    labels={label: member for label, member in labels.items() if member.pk not in taken},
+                )
+        rows.append({"feature": feature, "form": form, "is_on": is_on, "people": chosen, "add_form": add_form})
     return rows
 
 
@@ -11523,12 +11552,30 @@ def admin_member_agreement(request: HttpRequest) -> HttpResponse:
     )
 
 
+def _render_manage_features(
+    request: HttpRequest, form: Any, formset: Any, bound_add: FeatureAccessAddForm | None = None
+) -> HttpResponse:
+    return render(
+        request,
+        "hub/admin/manage_features.html",
+        {
+            **_get_hub_context(request),
+            "form": form,
+            "feature_formset": formset,
+            "feature_rows": _build_feature_rows(formset, bound_add),
+            "unmatched_row_errors": _unmatched_row_errors(formset, "feature_key"),
+        },
+    )
+
+
 @fog_admin_required
 def admin_manage_features(request: HttpRequest) -> HttpResponse:
     """Manage Features (#922, once Site Settings' Features tab): the feature cards and the flat switches.
 
     One Save posts both :class:`hub.forms.ManageFeaturesForm` and the ``features`` formset, and
     either one invalid saves neither, so the page re-renders with every typed value and its errors.
+    A card in the Admins and chosen people state also lists its chosen people (#1815), added and
+    removed by :func:`admin_feature_people_add` and :func:`admin_feature_people_remove`.
     """
     config = SiteConfiguration.load()
     queryset = _feature_switch_queryset()
@@ -11543,17 +11590,59 @@ def admin_manage_features(request: HttpRequest) -> HttpResponse:
     else:
         form = ManageFeaturesForm(instance=config)
         formset = FeatureSwitchFormSet(queryset=queryset, prefix="features")
-    return render(
-        request,
-        "hub/admin/manage_features.html",
-        {
-            **_get_hub_context(request),
-            "form": form,
-            "feature_formset": formset,
-            "feature_rows": _build_feature_rows(formset),
-            "unmatched_row_errors": _unmatched_row_errors(formset, "feature_key"),
-        },
+    return _render_manage_features(request, form, formset)
+
+
+def _feature_or_404(key: str) -> Any:
+    from core.features import FEATURES_BY_KEY
+
+    feature = FEATURES_BY_KEY.get(key)
+    if feature is None:
+        raise Http404("No such feature.")
+    return feature
+
+
+@fog_admin_required
+@require_POST
+def admin_feature_people_add(request: HttpRequest, key: str) -> HttpResponse:
+    """Add the member picked on a feature's Manage Features card to its chosen people (#1815).
+
+    A name that matches nobody renders Manage Features again (200) with the error on that card.
+    """
+    from core import feature_access
+    from core.models import FeatureAccess
+    from membership.forms import member_picker_labels
+
+    feature = _feature_or_404(key)
+    taken = set(FeatureAccess.objects.filter(feature_key=key).values_list("member_id", flat=True))
+    labels = member_picker_labels(
+        Member.objects.active().without_hidden().exclude(pk__in=taken).order_by("full_legal_name", "pk")
     )
+    add_form = FeatureAccessAddForm(request.POST, feature_key=key, labels=labels)
+    if not add_form.is_valid():
+        config = SiteConfiguration.load()
+        formset = FeatureSwitchFormSet(queryset=_feature_switch_queryset(), prefix="features")
+        return _render_manage_features(request, ManageFeaturesForm(instance=config), formset, add_form)
+    member = add_form.cleaned_data["member"]
+    feature_access.grant(key, member, by=cast(User, request.user))
+    messages.success(request, f"{member.staff_label} can use {feature.name} now.")
+    return redirect("hub_admin_features")
+
+
+@fog_admin_required
+@require_POST
+def admin_feature_people_remove(request: HttpRequest, key: str, member_pk: int) -> HttpResponse:
+    """Take one member off a feature's chosen people, after the card's confirm (#1815).
+
+    They lose the feature on their next request while it stays in the Admins and chosen people state.
+    """
+    from core import feature_access
+
+    feature = _feature_or_404(key)
+    member = get_object_or_404(Member, pk=member_pk)
+    if feature_access.revoke(key, member, by=cast(User, request.user)):
+        messages.success(request, f"{member.staff_label} no longer has {feature.name}.")
+    return redirect("hub_admin_features")
 
 
 @fog_admin_required

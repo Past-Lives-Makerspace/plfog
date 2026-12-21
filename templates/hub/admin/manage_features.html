@@ -20,6 +20,11 @@
     a feature is on its way, not to keep anyone out of something. My Tab is the one exception: Coming soon and Hidden
     both switch tab billing off, as its card says.
   </p>
+  <p class="pl-settings-page__lead">
+    <strong>Admins and chosen people</strong> is the one state that keeps people out. Admins and the members you add
+    on the card get the feature as if it were On; everyone else gets it as Hidden, and its pages turn them away.
+    For My Tab it switches tab billing off, as Coming soon and Hidden do.
+  </p>
 
   <form method="post" class="site-settings-form pl-settings-page__form">
     {% csrf_token %}
@@ -42,7 +47,7 @@
 
     <div class="pl-automation-list">
       {% for row in feature_rows %}
-      <div class="pl-automation-card pl-automation-card--feature{% if not row.is_on %} pl-automation-card--paused{% endif %}">
+      <div class="pl-automation-card pl-automation-card--feature{% if not row.is_on %} pl-automation-card--paused{% endif %}" x-data="{ state: '{{ row.form.state.value|default:''|escapejs }}' }" data-feature-card="{{ row.feature.key }}">
         <div class="pl-automation-main">
           <div class="pl-automation-name">{{ row.feature.name }}</div>
           <div class="pl-automation-desc">{{ row.feature.off_description }}</div>
@@ -60,6 +65,7 @@
           {% if row.form.message.errors %}<div class="pl-field-error">{{ row.form.message.errors }}</div>{% endif %}
         </div>
         {% include "hub/admin/_settings_row_errors.html" with form=row.form %}
+        {% if row.form %}{% include "hub/admin/_feature_people.html" %}{% endif %}
       </div>
       {% endfor %}
     </div>
@@ -82,5 +88,7 @@
       <button type="submit" class="hub-btn hub-btn--primary">Save</button>
     </div>
   </form>
+  {# Each chosen people card's Add posts its own form; its box and button sit in the card above and join it by id, since a form cannot nest in the Save form. #}
+  {% for row in feature_rows %}{% if row.add_form %}<form id="{{ row.add_form.form_id }}" method="post" action="{% url 'hub_admin_feature_people_add' row.feature.key %}" hidden>{% csrf_token %}</form>{% endif %}{% endfor %}
 </div>
 {% endblock %}

@@ -2278,7 +2278,8 @@ class FeatureSwitchForm(forms.ModelForm):
         model = FeatureSwitch
         fields = ["state", "message"]
         widgets = {
-            "state": forms.RadioSelect(),
+            # x-model: the card shows its chosen people while Admins and chosen people is picked (#1815).
+            "state": forms.RadioSelect(attrs={"x-model": "state"}),
             "message": forms.TextInput(attrs={"placeholder": DEFAULT_SOON_MESSAGE, "maxlength": 200}),
         }
 
@@ -2291,6 +2292,37 @@ FeatureSwitchFormSet: type[forms.BaseModelFormSet] = forms.modelformset_factory(
     form=FeatureSwitchForm,
     extra=0,
 )
+
+
+class FeatureAccessAddForm(forms.Form):
+    """Add a member to one feature's chosen people on Manage Features (#1815).
+
+    The house member picker (``inquiryMemberPicker``): a search box over the active members not
+    already chosen, whose picked label is what posts. Each card has its own, so the form is
+    prefixed with the feature key and its box belongs to the card's own ``<form>`` by id, since the
+    card sits inside the page's Save form.
+    """
+
+    def __init__(self, *args: Any, feature_key: str, labels: dict[str, Member], **kwargs: Any) -> None:
+        from hub.cubby_forms import member_picker_field
+
+        kwargs["prefix"] = f"people-{feature_key}"
+        super().__init__(*args, **kwargs)
+        self.feature_key = feature_key
+        self.form_id = f"feature-add-{feature_key}"
+        self.MEMBER_LIST_ID = f"feature-people-{feature_key}"
+        field = member_picker_field(self.MEMBER_LIST_ID)
+        field.label = "Add a Member"
+        field.widget.attrs["form"] = self.form_id
+        self.fields["member"] = field
+        self.member_options = [(label, f"Member #{member.pk}") for label, member in labels.items()]
+        self._members_by_label = member_picker_lookup(labels)
+
+    def clean_member(self) -> Member:
+        picked = self._members_by_label.get(member_picker_key(self.cleaned_data["member"]))
+        if picked is None:
+            raise forms.ValidationError("Pick a member from the list.")
+        return picked
 
 
 class DiscordGuildEmojiForm(forms.ModelForm):
