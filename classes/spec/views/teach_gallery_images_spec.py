@@ -121,7 +121,9 @@ def describe_instructor_gallery_endpoints():
         offering.refresh_from_db()
         assert offering.hero_crop_w is None
 
-    def it_drops_the_cropped_copy_along_with_the_box_when_the_hero_is_replaced(instructor_fixture, client):
+    def it_drops_the_cropped_copy_along_with_the_box_when_the_hero_is_replaced(
+        instructor_fixture, client, django_capture_on_commit_callbacks
+    ):
         # Issue #547: a new photo has no box yet, so the copy cut to the old one goes with it
         # and the new photo shows whole; the response hands back the new original.
         offering = ClassOfferingFactory(
@@ -137,9 +139,11 @@ def describe_instructor_gallery_endpoints():
         copy = offering.hero_cropped.name
         assert default_storage.exists(copy)
         client.force_login(instructor_fixture.user)
-        resp = client.post(
-            reverse("classes:teach_class_hero_upload", kwargs={"pk": offering.pk}), {"image": _png("hero.png")}
-        )
+        # The old copy's file goes once the row is written (ClassOffering._remove_replaced_hero_copy).
+        with django_capture_on_commit_callbacks(execute=True):
+            resp = client.post(
+                reverse("classes:teach_class_hero_upload", kwargs={"pk": offering.pk}), {"image": _png("hero.png")}
+            )
         assert resp.status_code == 200
         offering.refresh_from_db()
         assert not offering.hero_cropped
@@ -249,6 +253,24 @@ def describe_instructor_image_routes_validate_their_input():
         resp = client.post(reverse("classes:teach_class_hero_upload", kwargs={"pk": offering.pk}), {"image": big})
         assert resp.status_code == 400
         assert "1 MB" in resp.json()["error"]
+        offering.refresh_from_db()
+        assert offering.image.name == was
+
+    def it_refuses_a_hero_of_too_many_pixels_before_decoding_it(instructor_fixture, client):
+        # A few hundred kilobytes can declare 64 million pixels; the downsize would decode them all.
+        from PIL import Image
+
+        offering = _own(instructor_fixture, Status.DRAFT)
+        was = offering.image.name
+        client.force_login(instructor_fixture.user)
+        buf = BytesIO()
+        Image.new("1", (8000, 8000)).save(buf, "PNG")
+        huge = SimpleUploadedFile("huge.png", buf.getvalue(), content_type="image/png")
+        resp = client.post(reverse("classes:teach_class_hero_upload", kwargs={"pk": offering.pk}), {"image": huge})
+        assert resp.status_code == 400
+        assert resp.json() == {
+            "error": "That image is 8,000 by 8,000 pixels, too large to open. Choose one under 50 million pixels."
+        }
         offering.refresh_from_db()
         assert offering.image.name == was
 

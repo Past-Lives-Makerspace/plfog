@@ -66,7 +66,7 @@ def describe_hub_hero_adjust():
         offering.refresh_from_db()
         assert offering.hero_crop_x == 5
 
-    def it_drops_the_cropped_copy_when_a_class_banner_is_adjusted(client):
+    def it_drops_the_cropped_copy_when_a_class_banner_is_adjusted(client, django_capture_on_commit_callbacks):
         # Issue #547: Adjust writes a focal point (w and h 0), which is "no box", so the copy
         # cut to the composer's box goes, file and all, and the original shows at that point.
         member = login_member(client, "u13")
@@ -83,7 +83,9 @@ def describe_hub_hero_adjust():
         assert default_storage.exists(copy)
         ct = ContentType.objects.get_for_model(offering)
         data = {"content_type_id": ct.id, "object_id": offering.id, "crop": {"x": 50, "y": 50, "w": 0, "h": 0}}
-        response = client.post("/hero-adjust/", data, content_type="application/json")
+        # The old copy's file goes once the row is written (ClassOffering._remove_replaced_hero_copy).
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post("/hero-adjust/", data, content_type="application/json")
         assert response.status_code == 200
         # The point was picked on the copy, which is the box, so it is stored on the original
         # the page shows next: the box's centre, 200 of 1000 across and 112.5 of 600 down.

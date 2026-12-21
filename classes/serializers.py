@@ -172,16 +172,36 @@ def _photo_url(serializer: serializers.Serializer, file: Any) -> str | None:
     return absolute_url(serializer.context["request"], file.url)
 
 
+# The bounds below are the schema's only. The range is the composer form's rule
+# (``classes.class_images.hero_crop_box`` and ``card_focus_point``), checked after the JSON type, so a
+# value out of range is refused with the composer's own words rather than DRF's.
+
+
+@extend_schema_field({"type": "integer", "minimum": 0, "maximum": MAX_ID})
+class _PixelEdge(serializers.IntegerField):
+    """A crop box edge: 0 up to the largest value the row holds."""
+
+
+@extend_schema_field({"type": "integer", "minimum": 1, "maximum": MAX_ID})
+class _PixelLength(serializers.IntegerField):
+    """A crop box width or height: at least one pixel."""
+
+
+@extend_schema_field({"type": "integer", "minimum": 0, "maximum": 100})
+class _Percent(serializers.IntegerField):
+    """A focal point's percentage."""
+
+
 class ManagedCropBoxSerializer(serializers.Serializer):
-    x = serializers.IntegerField(help_text="Left edge, in the uploaded photo's pixels.")
-    y = serializers.IntegerField(help_text="Top edge, in the uploaded photo's pixels.")
-    w = serializers.IntegerField(help_text="Width in pixels.")
-    h = serializers.IntegerField(help_text="Height in pixels.")
+    x = _PixelEdge(help_text="Left edge, in the uploaded photo's pixels.")
+    y = _PixelEdge(help_text="Top edge, in the uploaded photo's pixels.")
+    w = _PixelLength(help_text="Width in pixels.")
+    h = _PixelLength(help_text="Height in pixels.")
 
 
 class ManagedPointSerializer(serializers.Serializer):
-    x = serializers.IntegerField(help_text="Percent across, 0 to 100.")
-    y = serializers.IntegerField(help_text="Percent down, 0 to 100.")
+    x = _Percent(help_text="Percent across, 0 to 100.")
+    y = _Percent(help_text="Percent down, 0 to 100.")
 
 
 class ManagedHeroSerializer(serializers.Serializer):
@@ -450,7 +470,7 @@ class ManagedImageWriteSerializer(serializers.Serializer):
 
 class ManagedImageUploadSerializer(serializers.Serializer):
     image = serializers.ImageField(
-        help_text="The photo, as the composer takes it (JPG, PNG or HEIC). One too big is a 400 naming the limit."
+        help_text="A JPG, PNG, WEBP or HEIC photo, stored as JPEG. One too big, or over 50 million pixels, is a 400 saying so."
     )
 
 

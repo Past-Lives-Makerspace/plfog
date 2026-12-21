@@ -35,6 +35,8 @@ CROP_MALFORMED = "Crop box is malformed; clear it and try again."
 CROP_NOT_POSITIVE = "Crop box must be a positive rectangle."
 FOCUS_MALFORMED = "Focal point is malformed; clear it and try again."
 FOCUS_OUT_OF_RANGE = "Focal point must be between 0 and 100."
+#: The largest value a crop box column holds (``PositiveIntegerField``); a bigger one would fail the row's write.
+CROP_MAX = 2**31 - 1
 #: The longest alt text a gallery photo keeps; the composer cuts a longer one to this.
 ALT_TEXT_MAX = 255
 
@@ -88,17 +90,20 @@ def hero_crop_box(data: Any) -> dict[str, int]:
     """The crop box ``{"x", "y", "w", "h"}`` in the photo's pixels, checked.
 
     Raises:
-        ValidationError: A value missing or not a whole number, or a box that is not a positive rectangle.
+        ValidationError: A value missing or not a whole number, a box that is not a positive rectangle,
+            or a value past :data:`CROP_MAX`, which the row could not hold.
     """
     try:
         x = int(data["x"])
         y = int(data["y"])
         w = int(data["w"])
         h = int(data["h"])
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, OverflowError):
         raise ValidationError(CROP_MALFORMED) from None
     if w <= 0 or h <= 0 or x < 0 or y < 0:
         raise ValidationError(CROP_NOT_POSITIVE)
+    if max(x, y, w, h) > CROP_MAX:
+        raise ValidationError(CROP_MALFORMED)
     return {"x": x, "y": y, "w": w, "h": h}
 
 
@@ -111,7 +116,7 @@ def card_focus_point(data: Any) -> dict[str, int]:
     try:
         x = int(data["x"])
         y = int(data["y"])
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, OverflowError):
         raise ValidationError(FOCUS_MALFORMED) from None
     if not (0 <= x <= 100 and 0 <= y <= 100):
         raise ValidationError(FOCUS_OUT_OF_RANGE)

@@ -8,6 +8,7 @@ run's local media folder (the root conftest's ``FileSystemStorage`` and ``MEDIA_
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from io import BytesIO
 from typing import Any
@@ -89,6 +90,21 @@ def _rotated_jpeg() -> bytes:
     exif = Image.Exif()
     exif[0x0112] = 6
     return _picture(size=(300, 200), fmt="JPEG", exif=exif.tobytes())
+
+
+#: ``core.validators.validate_image_pixels``'s refusal of an 8000 by 8000 photo.
+TOO_MANY_PIXELS = "That image is 8,000 by 8,000 pixels, too large to open. Choose one under 50 million pixels."
+
+
+def _huge() -> SimpleUploadedFile:
+    """An 8000 by 8000 PNG: 64 million pixels in a few hundred kilobytes, one flat colour."""
+    return _upload(_flat_png(8000), "huge.png")
+
+
+def _flat_png(side: int) -> bytes:
+    buf = BytesIO()
+    Image.new("1", (side, side)).save(buf, "PNG")
+    return buf.getvalue()
 
 
 def _stored(name: str) -> bool:
@@ -204,13 +220,16 @@ def describe_uploading_the_hero():
             "card_focus": None,
         }
 
-    def it_removes_the_photo_it_replaced_and_its_cropped_copy(api: APIClient, draft: ClassOffering):
+    def it_removes_the_photo_it_replaced_and_its_cropped_copy(
+        api: APIClient, draft: ClassOffering, django_capture_on_commit_callbacks: Any
+    ):
         api.patch(_hero_url(draft), {"hero_crop": {"x": 0, "y": 0, "w": 2, "h": 2}}, format="json")
         draft.refresh_from_db()
         old, copy = draft.image.name, draft.hero_cropped.name
         assert _stored(old) and _stored(copy)
 
-        api.put(_hero_url(draft), {"image": _upload()}, format="multipart")
+        with django_capture_on_commit_callbacks(execute=True):
+            api.put(_hero_url(draft), {"image": _upload()}, format="multipart")
 
         draft.refresh_from_db()
         assert not _stored(old)
@@ -286,6 +305,16 @@ def describe_uploading_the_hero():
         draft.refresh_from_db()
         assert draft.image.name == old
 
+    def it_refuses_a_photo_of_too_many_pixels(api: APIClient, draft: ClassOffering):
+        old = draft.image.name
+
+        response = api.put(_hero_url(draft), {"image": _huge()}, format="multipart")
+
+        assert response.status_code == 400
+        assert response.json() == {"image": [TOO_MANY_PIXELS]}
+        draft.refresh_from_db()
+        assert draft.image.name == old
+
     def it_refuses_a_request_with_no_file(api: APIClient, draft: ClassOffering):
         response = api.put(_hero_url(draft), {}, format="multipart")
 
@@ -313,13 +342,16 @@ def describe_framing_the_hero():
         assert response.json()["hero_crop"] == {"x": 5, "y": 4, "w": 20, "h": 10}
         assert response.json()["cropped"] == f"http://testserver{draft.hero_cropped.url}"
 
-    def it_removes_the_copy_a_moved_box_replaces(api: APIClient, draft: ClassOffering):
+    def it_removes_the_copy_a_moved_box_replaces(
+        api: APIClient, draft: ClassOffering, django_capture_on_commit_callbacks: Any
+    ):
         api.put(_hero_url(draft), {"image": _upload()}, format="multipart")
         api.patch(_hero_url(draft), {"hero_crop": {"x": 0, "y": 0, "w": 20, "h": 10}}, format="json")
         draft.refresh_from_db()
         first = draft.hero_cropped.name
 
-        api.patch(_hero_url(draft), {"hero_crop": {"x": 20, "y": 0, "w": 20, "h": 10}}, format="json")
+        with django_capture_on_commit_callbacks(execute=True):
+            api.patch(_hero_url(draft), {"hero_crop": {"x": 20, "y": 0, "w": 20, "h": 10}}, format="json")
 
         draft.refresh_from_db()
         assert not _stored(first)
@@ -380,6 +412,33 @@ def describe_framing_the_hero():
         assert draft.hero_crop_box == (None, None, None, None)
         assert (draft.card_focus_x, draft.card_focus_y) == (None, None)
 
+    @pytest.mark.parametrize("side", ["x", "y", "w", "h"])
+    def it_refuses_a_box_past_what_the_row_holds_and_keeps_the_live_copy(
+        api: APIClient, draft: ClassOffering, side: str, django_capture_on_commit_callbacks: Any
+    ):
+        api.patch(_hero_url(draft), {"hero_crop": {"x": 0, "y": 0, "w": 2, "h": 2}}, format="json")
+        draft.refresh_from_db()
+        copy = draft.hero_cropped.name
+        box = {"x": 0, "y": 0, "w": 2, "h": 2, side: 3_000_000_000}
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = api.patch(_hero_url(draft), {"hero_crop": box}, format="json")
+
+        assert response.status_code == 400
+        assert response.json() == {"hero_crop": [class_images.CROP_MALFORMED]}
+        draft.refresh_from_db()
+        assert draft.hero_crop_box == (0, 0, 2, 2)
+        assert draft.hero_cropped.name == copy
+        assert _stored(copy)
+
+    def it_takes_a_box_at_the_largest_value_the_row_holds(api: APIClient, draft: ClassOffering):
+        big = class_images.CROP_MAX
+        response = api.patch(_hero_url(draft), {"hero_crop": {"x": big, "y": 0, "w": big, "h": 1}}, format="json")
+
+        assert response.status_code == 200, response.json()
+        draft.refresh_from_db()
+        assert draft.hero_crop_box == (big, 0, big, 1)
+
     def it_refuses_a_value_of_the_wrong_json_type(api: APIClient, draft: ClassOffering):
         response = api.patch(_hero_url(draft), {"hero_crop": {"x": "left", "y": 0, "w": 5, "h": 5}}, format="json")
 
@@ -402,14 +461,38 @@ def describe_the_composers_crop_and_focus_fields():
         assert form.errors["hero_crop"] == [class_images.CROP_MALFORMED]
         assert form.errors["card_focus"] == [class_images.FOCUS_MALFORMED]
 
+    @pytest.mark.parametrize("side", ["x", "y", "w", "h"])
+    def it_refuses_a_box_past_what_the_row_holds(side: str):
+        from classes.forms import ClassOfferingForm
+
+        box = {"x": 0, "y": 0, "w": 2, "h": 2, side: 3_000_000_000}
+        form = ClassOfferingForm({"hero_crop": json.dumps(box)})
+        form.is_valid()
+
+        assert form.errors["hero_crop"] == [class_images.CROP_MALFORMED]
+
+    def it_refuses_an_infinite_value_rather_than_failing():
+        from classes.forms import ClassOfferingForm
+
+        form = ClassOfferingForm(
+            {"hero_crop": '{"x": Infinity, "y": 0, "w": 2, "h": 2}', "card_focus": '{"x": Infinity, "y": 0}'}
+        )
+        form.is_valid()
+
+        assert form.errors["hero_crop"] == [class_images.CROP_MALFORMED]
+        assert form.errors["card_focus"] == [class_images.FOCUS_MALFORMED]
+
 
 def describe_removing_the_hero():
-    def it_removes_the_photo_its_box_and_its_copy(api: APIClient, draft: ClassOffering):
+    def it_removes_the_photo_its_box_and_its_copy(
+        api: APIClient, draft: ClassOffering, django_capture_on_commit_callbacks: Any
+    ):
         api.patch(_hero_url(draft), {"hero_crop": {"x": 0, "y": 0, "w": 2, "h": 2}}, format="json")
         draft.refresh_from_db()
         photo, copy = draft.image.name, draft.hero_cropped.name
 
-        response = api.delete(_hero_url(draft))
+        with django_capture_on_commit_callbacks(execute=True):
+            response = api.delete(_hero_url(draft))
 
         assert response.status_code == 204
         draft.refresh_from_db()
@@ -477,6 +560,13 @@ def describe_adding_a_gallery_photo():
         assert response.status_code == 400
         assert response.json() == {"non_field_errors": [class_images.GALLERY_FULL]}
         assert draft.gallery_images.count() == MAX_GALLERY_IMAGES
+
+    def it_refuses_a_photo_of_too_many_pixels(api: APIClient, draft: ClassOffering):
+        response = api.post(_images_url(draft), {"image": _huge()}, format="multipart")
+
+        assert response.status_code == 400
+        assert response.json() == {"image": [TOO_MANY_PIXELS]}
+        assert draft.gallery_images.count() == 1
 
     def it_refuses_a_file_that_is_not_an_image(api: APIClient, draft: ClassOffering):
         text = SimpleUploadedFile("notes.png", b"not a picture", content_type="image/png")
