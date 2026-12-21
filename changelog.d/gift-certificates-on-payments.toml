@@ -1,0 +1,18 @@
+bump = "minor"
+audience = ["admins"]
+feature = "billing.payments"
+guidance = "shots"
+target = "billing.payments-certificates"
+date = "2026-12-21"
+title = "Gift certificate sales on the Payments tab"
+changes = [
+  "Every gift certificate sold is now a row on the Payments tab, with its own Gift certificates filter and a link to refund it in Stripe.",
+  "A payment made partly with credit shows how much credit paid it, and Collected and Refunded count only the money actually taken, so no dollar counts twice.",
+  "The Payments export carries the gift certificate rows and a Credit column.",
+]
+
+[[shots]]
+caption = "Pick Gift certificates to see every certificate sold, with Refund in Stripe beside each one."
+
+[[shots]]
+caption = "A payment made partly with credit says how much, and Collected counts only the money taken."

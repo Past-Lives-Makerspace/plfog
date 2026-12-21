@@ -640,8 +640,8 @@ def describe_review_round():
         ledger = client.get(_PAYMENTS).context["ledger"]
         rows = _csv(client, _PAYMENTS_CSV)
         cubby = [row for row in rows if row[1] == "Cubby"]
-        assert [row[5:] for row in cubby] == [["Refunded", "Succeeded", "20.00", "", "Cubbies", ""]]
-        refunded = sum(round(float(row[7]) * 100) for row in rows[1:] if row[6] == "Succeeded")
+        assert [row[6:] for row in cubby] == [["Refunded", "Succeeded", "20.00", "", "Cubbies", "", ""]]
+        refunded = sum(round(float(row[8]) * 100) for row in rows[1:] if row[7] == "Succeeded")
         assert refunded == ledger.refunded_cents
 
     def it_hides_notes_kept_shares_and_payout_badges_from_a_scoped_viewer(client: Client, world: dict[str, Any]):

@@ -357,7 +357,7 @@ def describe_late_fee_rows():
         lines = _csv_lines(build_payments_ledger(window=_WINDOW, source="late_fee"))
         # The item carries a comma (the date), so the CSV writer quotes it.
         assert lines[1].startswith(
-            f'2026-08-14,Late fee,{fee.member.display_name},"Late fee: {fee.item_label}",15.00,Paid'
+            f'2026-08-14,Late fee,{fee.member.display_name},"Late fee: {fee.item_label}",15.00,0.00,Paid'
         )
 
 
@@ -380,7 +380,7 @@ def describe_stream_payments_csv():
         )
         ledger = build_payments_ledger(window=_WINDOW)
         lines = _csv_lines(ledger)
-        assert lines[0].startswith("Date,Source,Payer,Item,Amount,Status,Refund Status")
+        assert lines[0].startswith("Date,Source,Payer,Item,Amount,Credit,Status,Refund Status")
         assert "Succeeded,20.00,1,Issued in app,2026-08-12" in lines[1]
 
     def it_leaves_refund_columns_blank_without_refunds():

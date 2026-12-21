@@ -1298,6 +1298,25 @@ class TabCharge(models.Model):
         """What the card pays: the total less the credit part (#1490 part 7)."""
         return self.amount_cents - self.credit_cents
 
+    def credit_cents_by_entry(self) -> dict[int, int]:
+        """The credit part split across this charge's live entries by amount, keyed by entry pk (#1826).
+
+        Each share is rounded half up and the largest entry absorbs the +/-1c remainder, as
+        :meth:`TabEntry.snapshot_splits` does, so the shares sum exactly to ``credit_cents``. Reads
+        ``self.entries.all()``, so a caller listing many charges prefetches them.
+        """
+        entries = [entry for entry in self.entries.all() if entry.voided_at is None]
+        if not self.credit_cents or not entries:
+            return {}
+        total = sum(entry.amount for entry in entries)
+        shares = {
+            entry.pk: int((Decimal(self.credit_cents) * entry.amount / total).quantize(Decimal("1"), ROUND_HALF_UP))
+            for entry in entries
+        }
+        largest = max(entries, key=lambda entry: entry.amount)
+        shares[largest.pk] += self.credit_cents - sum(shares.values())
+        return shares
+
     @property
     def credit_display(self) -> str:
         """The credit part as the receipt writes it: "$40.00"."""
@@ -4641,6 +4660,11 @@ class GiftCertificate(models.Model):
     def is_issued(self) -> bool:
         """Whether the payment landed and the code exists."""
         return self.issued_at is not None
+
+    @property
+    def refunded_cents(self) -> int:
+        """What of its payment went back, for the Payments tab (#1826): all of it once a dispute or full refund froze it."""
+        return self.amount_cents if self.frozen_at is not None else self.reversed_cents
 
     @property
     def buyer_first_name(self) -> str:
