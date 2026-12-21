@@ -579,6 +579,20 @@ def describe_instructors():
         assert _results(client, INSTRUCTORS)[0]["photo"].startswith("http://testserver/")
         assert _detail(client, teacher.taught_classes.get())["instructors"][0]["photo"].startswith("http://testserver/")
 
+    def it_gives_the_square_the_instructor_framed_when_there_is_one(client: Client):
+        """The cut copy from the photo crop (#1814), in both the list and a class's detail."""
+        teacher = InstructorFactory(
+            preferred_name="Sam Example",
+            profile_photo="members/profile/sam.png",
+            profile_photo_cropped="members/profile-crops/sam-crop.jpg",
+        )
+        _published("Bowl Turning", 3, instructor=teacher)
+
+        assert _results(client, INSTRUCTORS)[0]["photo"].endswith("members/profile-crops/sam-crop.jpg")
+        assert _detail(client, teacher.taught_classes.get())["instructors"][0]["photo"].endswith(
+            "members/profile-crops/sam-crop.jpg"
+        )
+
 
 def _every_url() -> list[str]:
     run = _published("Forge Basics", 4)

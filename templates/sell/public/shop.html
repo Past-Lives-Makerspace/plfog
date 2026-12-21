@@ -12,8 +12,8 @@
 <section class="pl-shop" data-shop="{% if artist %}{{ artist.artist_slug }}{% else %}all{% endif %}">
   <header class="pl-shop__head">
     {% if artist %}
-    {% if artist.profile_photo %}
-    <img src="{{ artist.profile_photo.url }}" alt="" class="pl-piece__avatar pl-shop__avatar">
+    {% if artist.display_photo %}
+    <img src="{{ artist.display_photo.url }}" alt="" class="pl-piece__avatar pl-shop__avatar">
     {% else %}
     <span class="pl-piece__avatar pl-piece__avatar--initial pl-shop__avatar" aria-hidden="true">{{ artist.public_name|slice:":1" }}</span>
     {% endif %}

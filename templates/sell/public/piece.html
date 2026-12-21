@@ -61,8 +61,8 @@
       <ul class="pl-piece__artists">
         {% for row in piece.shares %}
         <li class="pl-piece__artist" data-piece-artist>
-          {% if row.member.profile_photo %}
-          <img src="{{ row.member.profile_photo.url }}" alt="" class="pl-piece__avatar">
+          {% if row.member.display_photo %}
+          <img src="{{ row.member.display_photo.url }}" alt="" class="pl-piece__avatar">
           {% else %}
           <span class="pl-piece__avatar pl-piece__avatar--initial" aria-hidden="true">{{ row.member.public_name|slice:":1" }}</span>
           {% endif %}

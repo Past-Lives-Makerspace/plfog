@@ -580,6 +580,14 @@ def describe_guild_welcome_discord_message():
         assert urlsplit(message.discord_author_icon_url).netloc
         assert message.discord_author_icon_url.endswith("members/profile/jay.png")
 
+    def it_puts_the_square_the_member_framed_beside_the_name():
+        """The cut copy from the photo crop (#1814) wins over the original."""
+        booking = _metal_booking()
+        booking.member.profile_photo.name = "members/profile/jay.png"
+        booking.member.profile_photo_cropped.name = "members/profile-crops/jay-crop.jpg"
+
+        assert _welcome(booking).discord_author_icon_url.endswith("members/profile-crops/jay-crop.jpg")
+
     def it_keeps_the_default_color_for_a_malformed_guild_color():
         booking = _metal_booking()
         booking.guild.calendar_color = "orange"
