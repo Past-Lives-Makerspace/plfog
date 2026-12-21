@@ -140,7 +140,9 @@ def describe_the_gift_certificates_chip():
         _paid_registration()
         rows = build_payments_ledger(window=_window(), source="certificate").rows
         assert [(row.source_kind, row.source_pk) for row in rows] == [("certificate", certificate.pk)]
-        assert "certificate" not in {row.source_kind for row in build_payments_ledger(window=_window(), source="class").rows}
+        assert "certificate" not in {
+            row.source_kind for row in build_payments_ledger(window=_window(), source="class").rows
+        }
 
     def it_renders_the_chip_the_refund_line_and_the_refund_in_stripe_link(client: Client):
         _certificate(reversed_cents=1500)

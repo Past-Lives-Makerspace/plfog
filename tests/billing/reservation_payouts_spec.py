@@ -246,7 +246,10 @@ def describe_the_payments_panel():
         response = stream_payments_csv(build_payments_ledger(window=_window()))
         body = b"".join(response.streaming_content).decode()
         day = timezone.localtime(reservation.created_at).date().isoformat()
-        assert f'{day},Reservation,Jane Doe,"Reservation, CNC Machine",50.00,0.00,Partially refunded,Succeeded,20.00' in body
+        assert (
+            f'{day},Reservation,Jane Doe,"Reservation, CNC Machine",50.00,0.00,Partially refunded,Succeeded,20.00'
+            in body
+        )
 
 
 def describe_the_payments_tab():

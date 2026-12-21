@@ -347,7 +347,8 @@ def describe_a_refunded_sale_on_payments():
         response = client.get("/billing/admin/payments/export/csv/?source=piece")
         body = b"".join(response.streaming_content).decode()
         assert (
-            "Piece sale,Shopper,Thistledown Teapot,28.00,0.00,Refunded,Succeeded,28.00,1,Issued in Stripe dashboard" in body
+            "Piece sale,Shopper,Thistledown Teapot,28.00,0.00,Refunded,Succeeded,28.00,1,Issued in Stripe dashboard"
+            in body
         )
 
     def it_reads_every_sale_s_refunds_in_one_query(django_assert_num_queries):
