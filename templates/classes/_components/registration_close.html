@@ -11,7 +11,7 @@ The close time follows the hours box and the first date the session scheduler an
 {% endcomment %}
 <div class="pl-form-group pl-reg-close__heading"><span class="pl-form-label" id="registration-close-label">When registration closes</span></div>
 {% if chips %}<div class="pl-reg-close__status" data-registration-chips>{% for text, modifier in chips %}<span class="pl-reg-close__chip{% if modifier %} pl-reg-close__chip--{{ modifier }}{% endif %}">{{ text }}</span>{% endfor %}</div>{% endif %}
-<div class="pl-radio-group pl-reg-close" role="radiogroup" aria-labelledby="registration-close-label" data-registration-cutoff data-guidance-target="classes.minimum-signups"
+<div class="pl-radio-group pl-reg-close" role="radiogroup" aria-labelledby="registration-close-label" data-registration-cutoff data-guidance-target="classes.registration-close"
      x-data="{
        on: {% if form.registration_cutoff_enabled.value %}true{% else %}false{% endif %},
        cancel: {% if form.minimum_signups_enabled.value %}true{% else %}false{% endif %},
@@ -44,7 +44,7 @@ The close time follows the hours box and the first date the session scheduler an
             <div class="pl-reg-close__row"><div class="pl-form-group">{{ form.registration_cutoff_hours }}</div><span>hours before the first session</span></div>
             {% if form.registration_cutoff_hours.errors %}<ul class="pl-field-errors">{% for error in form.registration_cutoff_hours.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>{% endif %}
             <p class="pl-reg-close__when" data-registration-close-when x-html="when()"></p>
-            <div class="pl-reg-close__minimum">
+            <div class="pl-reg-close__minimum" data-guidance-target="classes.minimum-signups">
                 {% include "components/toggle.html" with field=form.minimum_signups_enabled toggle_label=form.minimum_signups_enabled.label toggle_description=form.minimum_signups_enabled.help_text %}
                 <div class="pl-reg-close__row" x-show="cancel" x-cloak><div class="pl-form-group">{{ form.minimum_signups }}</div><span>sign-ups needed for the class to run</span></div>
                 {% if form.minimum_signups.errors %}<ul class="pl-field-errors" data-minimum-errors>{% for error in form.minimum_signups.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>{% endif %}

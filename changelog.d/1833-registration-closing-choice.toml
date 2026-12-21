@@ -3,9 +3,19 @@ audience = ["instructors", "guild-staff", "admins"]
 date = "2026-12-21"
 title = "Choose when registration closes, and change it any time"
 feature = "classes.teach"
-guidance = "link"
+guidance = "shots"
+target = "classes.registration-close"
 changes = [
   "When you set up a class, one choice now covers when sign-ups close and whether the class cancels itself if too few sign up: close registration a set number of hours before class, or keep it open until class starts.",
   "On a live class you can change that choice yourself at any time, even after registration has closed, and status chips show whether registration is open and if the minimum is met.",
   "A change that would cancel the class on the spot is refused, with the reason.",
 ]
+
+[[shots]]
+caption = "On a live class's edit page, choose Close registration before class, set the hours, and turn on Cancel the class if too few sign up."
+
+[[shots]]
+caption = "Or choose Keep registration open until class starts to take sign-ups right up to the start."
+
+[[shots]]
+caption = "A change that would cancel the class right away is refused, with the reason under the box."
