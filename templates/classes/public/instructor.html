@@ -19,8 +19,8 @@
       </div>
       <div class="detail-body">
         <div class="ip-hero">
-          {% if instructor.profile_photo %}
-            <img class="ip-photo" src="{{ instructor.profile_photo.url }}" alt="">
+          {% if instructor.display_photo %}
+            <img class="ip-photo" src="{{ instructor.display_photo.url }}" alt="">
           {% else %}
             <div class="ip-photo-ph">{{ instructor.greeting_name|initials }}</div>
           {% endif %}

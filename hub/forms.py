@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from django.http import QueryDict
 
     from classes.models import ClassOffering
+    from core.models import HeroCropMixin as HeroCropModel
     from membership.models import AnnouncementDraft, GuildStaffMembership, OrientationMarking
 
 from core.html_sanitize import clean_rich_body, clean_rich_html, limit_rich_text
@@ -509,7 +510,74 @@ class GuildEditForm(forms.ModelForm):
         return guild
 
 
-class MemberPhotoFormBase(forms.ModelForm):
+HERO_CROP_MAX_PX = 100_000
+
+
+class _HeroCropMixin:
+    """Adds a hidden ``hero_crop`` JSON field bound to a row's four ``hero_crop_*`` ints.
+
+    The class composer's mixin (``classes.forms._HeroCropMixin``), copied rather than imported
+    so the hub never depends on the class forms; the event composer and the member photo forms
+    share it. ``static/js/hero_cropper.js`` writes the crop box to this field as
+    ``{"x": int, "y": int, "w": int, "h": int}`` in source pixels, or an empty string when
+    nobody cropped; :meth:`apply_hero_crop_to_instance` lands the four ints on the event after
+    ``save(commit=False)``. A saved box is pre-filled unless ``prefill`` is off, so an untouched
+    cropper posts the box the row already has.
+    """
+
+    fields: dict[str, forms.Field]
+    cleaned_data: dict[str, Any]
+    instance: HeroCropModel
+
+    def add_hero_crop_field(self, *, prefill: bool = True) -> None:
+        instance = self.instance
+        initial = ""
+        if prefill and instance.pk and instance.hero_crop_w and instance.hero_crop_h:
+            initial = json.dumps(
+                {
+                    "x": instance.hero_crop_x or 0,
+                    "y": instance.hero_crop_y or 0,
+                    "w": instance.hero_crop_w,
+                    "h": instance.hero_crop_h,
+                }
+            )
+        self.fields["hero_crop"] = forms.CharField(
+            required=False,
+            initial=initial,
+            widget=forms.HiddenInput(attrs={"data-hero-crop-input": ""}),
+        )
+
+    def clean_hero_crop(self) -> dict[str, int] | None:
+        raw = (self.cleaned_data.get("hero_crop") or "").strip()
+        if not raw:
+            return None
+        try:
+            data = json.loads(raw)
+            x = int(data["x"])
+            y = int(data["y"])
+            w = int(data["w"])
+            h = int(data["h"])
+        except (ValueError, KeyError, TypeError):
+            raise forms.ValidationError("Crop box is malformed; clear it and try again.") from None
+        if w <= 0 or h <= 0 or x < 0 or y < 0:
+            raise forms.ValidationError("Crop box must be a positive rectangle.")
+        # No photo is this large; a crafted box past it would overflow the integer columns (#1814).
+        if max(x, y, w, h) > HERO_CROP_MAX_PX:
+            raise forms.ValidationError("Crop box is larger than any photo; clear it and try again.")
+        return {"x": x, "y": y, "w": w, "h": h}
+
+    def apply_hero_crop_to_instance(self, event: CommunityEvent) -> None:
+        """Land the posted box on ``event``; an empty post leaves the stored box alone."""
+        crop = self.cleaned_data.get("hero_crop")
+        if crop is None:
+            return
+        event.hero_crop_x = crop["x"]
+        event.hero_crop_y = crop["y"]
+        event.hero_crop_w = crop["w"]
+        event.hero_crop_h = crop["h"]
+
+
+class MemberPhotoFormBase(_HeroCropMixin, forms.ModelForm):
     """Base for member forms carrying ``profile_photo``: a rejected photo never costs the text edits.
 
     A photo that fails validation (too large, not an image) used to fail the whole form and throw
@@ -517,12 +585,34 @@ class MemberPhotoFormBase(forms.ModelForm):
     page and the teaching portal's Instructor Profile tab — snapshots the existing photo here so
     its view can persist the text fields and flag only the photo.
 
+    Both also carry the square crop box (#1814) in the hidden ``hero_crop`` field the crop frame
+    writes. It starts empty: the saved box rides on the Adjust photo button instead
+    (``Member.photo_crop_json``), so a page saved without touching the photo never re-frames it.
+    A posted box lands through ``Member.set_photo_crop`` on a full save only; the rescue save
+    drops it with the rejected photo it was drawn on.
+
     Has no ``Meta`` of its own; subclasses declare the model and fields.
     """
+
+    instance: Member
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._initial_photo = self.instance.profile_photo if self.instance and self.instance.pk else None
+        self.add_hero_crop_field(prefill=False)
+
+    def save(self, commit: bool = True) -> Member:
+        crop = self.cleaned_data.get("hero_crop")
+        if crop is not None:
+            self.instance.set_photo_crop(crop)
+        return super().save(commit=commit)
+
+    def clean_hero_crop(self) -> dict[str, int] | None:
+        """The shared box checks, plus square: a member photo is always cut square (#1814)."""
+        crop = super().clean_hero_crop()
+        if crop is not None and crop["w"] != crop["h"]:
+            raise forms.ValidationError("A member photo's crop must be square; clear it and try again.")
+        return crop
 
     def _apply_photo_safe_extras(self, member: Member) -> None:
         """Hook: fold in any non-model-field state before the rescue save. No-op by default."""
@@ -535,12 +625,12 @@ class MemberPhotoFormBase(forms.ModelForm):
         Lets the view persist the member's other edits even though the new photo was rejected —
         losing those edits was the bug.
         """
-        return bool(self.errors) and set(self.errors) <= {"profile_photo"}
+        return bool(self.errors) and set(self.errors) <= {"profile_photo", "hero_crop"}
 
     @property
     def photo_error(self) -> str:
-        """The first profile-photo error message, for the 'photo not saved' notice."""
-        return str(self.errors["profile_photo"][0])
+        """The first profile-photo error message (or the crop box's), for the 'photo not saved' notice."""
+        return str((self.errors.get("profile_photo") or self.errors["hero_crop"])[0])
 
     def save_keeping_existing_photo(self) -> Member:
         """Persist the other edits while discarding an invalid photo upload.
@@ -610,6 +700,8 @@ class NameShownFieldMixin:
 
 class ProfileSettingsForm(NameShownFieldMixin, MemberPhotoFormBase):
     """Form for editing member profile fields plus per-field directory visibility."""
+
+    instance: Member
 
     VISIBILITY_PREFIX = "show_"
 
@@ -3131,6 +3223,8 @@ class OrientationTypeForm(forms.ModelForm):
             "name",
             "description",
             "booking_note",
+            "thankyou_subject",
+            "thankyou_body",
             "duration_minutes",
             "is_donation",
             "default_seats",
@@ -3146,6 +3240,7 @@ class OrientationTypeForm(forms.ModelForm):
             "uses_equipment": forms.CheckboxSelectMultiple,
             "description": forms.Textarea(attrs={"rows": 2}),
             "booking_note": RichTextEditorWidget(attrs={"rows": 4}),
+            "thankyou_body": RichTextEditorWidget(attrs={"rows": 4}),
             # The row's pricing block (_orientation_type_pricing_fields.html) swaps Price for
             # the donation fields while this is on.
             "is_donation": forms.CheckboxInput(attrs={"x-model": "donation"}),
@@ -3154,6 +3249,8 @@ class OrientationTypeForm(forms.ModelForm):
             "name": "Name",
             "description": "Description (shown to members)",
             "booking_note": "Booking note",
+            "thankyou_subject": "Follow-up email subject",
+            "thankyou_body": "Follow-up email message",
             "duration_minutes": "Length (minutes)",
             "is_donation": "Donation based",
             "default_seats": "Seats per slot",
@@ -3167,6 +3264,8 @@ class OrientationTypeForm(forms.ModelForm):
         help_texts = {
             "default_seats": "Default capacity for new slots of this orientation.",
             "is_active": "Offer this orientation to members. An inactive one keeps its history but takes no new bookings.",
+            "thankyou_subject": "Optional. The email a member gets once they are oriented. Blank uses the guild's Thank-you Email.",
+            "thankyou_body": "Optional. Blank uses the guild's Thank-you Email.",
         }
 
     USES_EQUIPMENT_HINT = (
@@ -3248,6 +3347,9 @@ class OrientationTypeForm(forms.ModelForm):
 
     def clean_booking_note(self) -> str:
         return clean_rich_html(self.cleaned_data.get("booking_note") or "")
+
+    def clean_thankyou_body(self) -> str:
+        return clean_rich_html(self.cleaned_data.get("thankyou_body") or "")
 
     def clean_price(self) -> int:
         """Normalize the dollar input to cents — blank means free."""
@@ -4076,66 +4178,6 @@ class OrientationTimesBulkCancelForm(forms.Form):
         return cleaned
 
 
-class _HeroCropMixin:
-    """Adds a hidden ``hero_crop`` JSON field bound to the event's four ``hero_crop_*`` ints.
-
-    The class composer's mixin (``classes.forms._HeroCropMixin``), copied rather than imported
-    so the hub never depends on the class forms. ``static/js/hero_cropper.js`` writes the crop
-    box to this field as ``{"x": int, "y": int, "w": int, "h": int}`` in source pixels, or an
-    empty string when nobody cropped; :meth:`apply_hero_crop_to_instance` lands the four ints
-    on the event after ``save(commit=False)``. A saved box is pre-filled so an untouched
-    cropper posts the box the event already has.
-    """
-
-    fields: dict[str, forms.Field]
-    cleaned_data: dict[str, Any]
-    instance: CommunityEvent
-
-    def add_hero_crop_field(self) -> None:
-        instance = self.instance
-        initial = ""
-        if instance.pk and instance.hero_crop_w and instance.hero_crop_h:
-            initial = json.dumps(
-                {
-                    "x": instance.hero_crop_x or 0,
-                    "y": instance.hero_crop_y or 0,
-                    "w": instance.hero_crop_w,
-                    "h": instance.hero_crop_h,
-                }
-            )
-        self.fields["hero_crop"] = forms.CharField(
-            required=False,
-            initial=initial,
-            widget=forms.HiddenInput(attrs={"data-hero-crop-input": ""}),
-        )
-
-    def clean_hero_crop(self) -> dict[str, int] | None:
-        raw = (self.cleaned_data.get("hero_crop") or "").strip()
-        if not raw:
-            return None
-        try:
-            data = json.loads(raw)
-            x = int(data["x"])
-            y = int(data["y"])
-            w = int(data["w"])
-            h = int(data["h"])
-        except (ValueError, KeyError, TypeError):
-            raise forms.ValidationError("Crop box is malformed; clear it and try again.") from None
-        if w <= 0 or h <= 0 or x < 0 or y < 0:
-            raise forms.ValidationError("Crop box must be a positive rectangle.")
-        return {"x": x, "y": y, "w": w, "h": h}
-
-    def apply_hero_crop_to_instance(self, event: CommunityEvent) -> None:
-        """Land the posted box on ``event``; an empty post leaves the stored box alone."""
-        crop = self.cleaned_data.get("hero_crop")
-        if crop is None:
-            return
-        event.hero_crop_x = crop["x"]
-        event.hero_crop_y = crop["y"]
-        event.hero_crop_w = crop["w"]
-        event.hero_crop_h = crop["h"]
-
-
 @dataclass(frozen=True)
 class RepeatPicker:
     """Everything ``hub/partials/_event_repeat_field.html`` draws: the Repeats select's options
@@ -4318,6 +4360,8 @@ class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
     (``gallery_images`` in the multipart post) are checked here, before any save, and read
     back by the view from ``gallery_files``.
     """
+
+    instance: CommunityEvent
 
     #: The only two kinds anyone picks here. Studio hours keep their own editor on the guild
     #: page, and the Guild Lead Meeting is written by the Meetings workspace, so neither is

@@ -108,7 +108,7 @@
   {% if can_edit_others_hours or staffer.pk == viewer_member_pk %}
   <div class="pl-orient-overview__group">
     <div class="pl-orient-overview__person">
-      {% if staffer.profile_photo and staffer|is_public:"profile_photo" %}<img src="{{ staffer.profile_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ staffer.greeting_name|slice:":1" }}</span>{% endif %}
+      {% if staffer.display_photo and staffer|is_public:"profile_photo" %}<img src="{{ staffer.display_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ staffer.greeting_name|slice:":1" }}</span>{% endif %}
       <strong>{{ staffer.staff_label }}</strong>
       {# Edit Hours and Days Off open My Hours (#1300): their own, or any staffer's for an admin. A lead edits only their own (Felix, 2026-11-23). #}
       {% if staffer.pk == viewer_member_pk or hours_for_others %}
@@ -137,7 +137,7 @@
   {% for staffer, staffer_rules, has_open in former_staff_overview %}
   <div class="pl-orient-overview__group">
     <div class="pl-orient-overview__person">
-      {% if staffer.profile_photo and staffer|is_public:"profile_photo" %}<img src="{{ staffer.profile_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ staffer.greeting_name|slice:":1" }}</span>{% endif %}
+      {% if staffer.display_photo and staffer|is_public:"profile_photo" %}<img src="{{ staffer.display_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ staffer.greeting_name|slice:":1" }}</span>{% endif %}
       <strong>{{ staffer.staff_label }}</strong>
       {# An admin clears a former staffer's leftover rows on their My Hours (#1300). #}
       {% if hours_for_others %}<a href="{% url 'hours:my_hours' %}?member={{ staffer.pk }}" class="hub-btn hub-btn--sm" data-edit-hours-link>Edit Hours</a>{% endif %}
@@ -278,7 +278,7 @@
       <input type="checkbox" class="pl-slot-admin__pick" aria-label="Select {{ item.starts_at|date:'D M j' }}, {{ item.starts_at|time:'g:i A' }}" :checked="selected.includes('window:{{ item.pk }}')" @change="toggle('window:{{ item.pk }}')">
       <span class="pl-slot-admin__when">{{ item.starts_at|date:"D M j" }} · {{ item.starts_at|time:"g:i A" }}–{{ item.ends_at|time:"g:i A" }} · {{ item.type_display }}</span>
       <span class="pl-slot-admin__with">
-        {% if item.orienter.profile_photo and item.orienter|is_public:"profile_photo" %}<img src="{{ item.orienter.profile_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ item.orienter.greeting_name|slice:":1" }}</span>{% endif %}
+        {% if item.orienter.display_photo and item.orienter|is_public:"profile_photo" %}<img src="{{ item.orienter.display_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ item.orienter.greeting_name|slice:":1" }}</span>{% endif %}
         {{ item.orienter.staff_label }}
       </span>
       <span class="pl-slot-admin__seats">{% if item.live_segments %}{{ item.live_segments|length }} booked{% else %}nothing booked yet{% endif %}</span>
@@ -302,7 +302,7 @@
       <span class="pl-slot-admin__when">{{ item.starts_at|date:"D M j" }} · {{ item.starts_at|time:"g:i A" }}–{{ item.ends_at|time:"g:i A" }} · {{ item.orientation_type.name }}{% include "hub/partials/_slot_blocked_by.html" with slot=item %}</span>
       <span class="pl-slot-admin__with">
         {% if item.orienter %}
-          {% if item.orienter.profile_photo and item.orienter|is_public:"profile_photo" %}<img src="{{ item.orienter.profile_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ item.orienter.greeting_name|slice:":1" }}</span>{% endif %}
+          {% if item.orienter.display_photo and item.orienter|is_public:"profile_photo" %}<img src="{{ item.orienter.display_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ item.orienter.greeting_name|slice:":1" }}</span>{% endif %}
           {{ item.orienter.staff_label }}
         {% else %}
           <span class="hub-text-muted">Any orientor</span>

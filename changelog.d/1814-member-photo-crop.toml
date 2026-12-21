@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-12-20"
+audience = ["members", "instructors"]
+feature = "account.profile"
+guidance = "shots"
+target = "account.photo"
+title = "Crop and zoom your member photo"
+changes = [
+  "When you choose a member photo, a square frame opens so you can drag and zoom it before you save.",
+  "Adjust photo reframes the photo you already have, no new upload needed.",
+  "Your framed photo shows everywhere your picture does, including the directory, your instructor page and Discord.",
+]
+
+[[shots]]
+caption = "In Settings, choose a profile photo. Drag and zoom it inside the square, then save."
+
+[[shots]]
+caption = "Press Adjust photo any time to reframe the photo you already have."

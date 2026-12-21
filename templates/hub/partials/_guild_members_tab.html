@@ -61,8 +61,8 @@ record and each approved teacher gets its confirm here, opened from the row menu
           <td class="pl-guild-members-table__pick"><input type="checkbox" value="{{ person.pk }}" x-model="picked" aria-label="Select {{ person.display_name }}" data-members-pick data-state="{% if row.is_oriented %}oriented{% else %}not{% endif %}" data-name="{{ person.display_name }}" data-email="{{ person.primary_email|default:'' }}"></td>
           <td class="pl-guild-members-table__member">
             <div class="pl-guild-members-table__who">
-              {% if person.profile_photo %}
-              <img class="pl-guild-members-table__avatar" src="{{ person.profile_photo.url }}" alt="" loading="lazy">
+              {% if person.display_photo %}
+              <img class="pl-guild-members-table__avatar" src="{{ person.display_photo.url }}" alt="" loading="lazy">
               {% else %}
               <span class="pl-guild-members-table__avatar pl-guild-members-table__avatar--initials" aria-hidden="true">{{ person.initials }}</span>
               {% endif %}

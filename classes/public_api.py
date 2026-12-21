@@ -220,7 +220,7 @@ def class_detail(request: HttpRequest, record: ClassRecord) -> dict[str, Any] | 
         "instructors": [
             {
                 "name": member.public_name,
-                "photo": absolute_url(request, member.profile_photo.url) if member.profile_photo else None,
+                "photo": absolute_url(request, member.display_photo.url) if member.display_photo else None,
                 "bio": member.instructor_bio,
                 "profile_url": _instructor_url(member) if _public_instructor(member) else None,
             }
@@ -285,7 +285,7 @@ def instructors(request: HttpRequest) -> list[dict[str, Any]]:
             "name": member.public_name,
             "slug": member.instructor_slug,
             "url": _instructor_url(member),
-            "photo": absolute_url(request, member.profile_photo.url) if member.profile_photo else None,
+            "photo": absolute_url(request, member.display_photo.url) if member.display_photo else None,
             "bio": member.instructor_bio,
             "classes": list(classes.values()),
         }

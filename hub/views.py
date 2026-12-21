@@ -179,8 +179,8 @@ def _get_hub_context(request: HttpRequest) -> dict[str, Any]:
         member: Member | None = getattr(request.user, "member", None)
         if member is not None:
             initials = member.initials
-            if member.profile_photo:
-                photo_url = member.profile_photo.url
+            if member.display_photo:
+                photo_url = member.display_photo.url
             # First-login nudge: brand-new members who haven't customized anything and
             # haven't dismissed it yet. Established members are never shown it (no backfill).
             # It waits until the Member Agreement is accepted: the agreement page renders this
@@ -3606,9 +3606,12 @@ def orientation_toggle_completed(request: HttpRequest, booking_pk: int) -> HttpR
 
     ``completed=1`` marks a confirmed booking oriented, ``completed=0`` undoes that. Setting a state rather than
     flipping one means two staff clicking Mark Oriented at once both get what they asked for;
-    anything else is a 400. Lands on ``next`` when it is a local path, else the Bookings tab.
+    anything else is a 400. Marking oriented sends the member the follow-up email the nightly
+    sweep sends (#1813), once per booking however often it is undone and marked again; a bill
+    stays silent. Lands on ``next`` when it is a local path, else the Bookings tab.
     """
     from membership.models import OrientationBooking, OrientationError
+    from membership.orientations import send_thankyou_email
 
     booking = get_object_or_404(
         OrientationBooking.objects.select_related("guild", "member", "orientation_type__equipment"), pk=booking_pk
@@ -3631,6 +3634,7 @@ def orientation_toggle_completed(request: HttpRequest, booking_pk: int) -> HttpR
             # A confirmed booking still holding an uncharged card (#1128, a deploy rollover race).
             messages.error(request, str(exc))
         else:
+            send_thankyou_email(booking)
             messages.success(request, f"Marked {booking.member.staff_label} as oriented.")
     elif not completed and booking.is_completed:
         booking.uncomplete()

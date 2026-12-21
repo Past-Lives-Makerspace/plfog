@@ -41,6 +41,14 @@
  * same 2 percent detection as SHAPE_OF below; no box is Wide), so a rebuild on a
  * step reveal and a reload of the composer show the shape that was saved.
  *
+ * A field carrying data-hero-crop-lock="square" is the member photo's crop frame
+ * (templates/components/image_field.html with crop_field, #1814): the same frame
+ * locked to a square, with no shape picker, its mount found by
+ * [data-hero-crop-mount], and a round preview drawn into [data-hero-crop-avatar].
+ * The member drags the photo under the box and zooms it (wheel or pinch), and
+ * every change writes the box, the first one on ready: the frame only opens when
+ * the member picks a photo or asks to adjust one, so its box is always a choice.
+ *
  * Loads Cropper.js from a CDN on first use; safe to include the script on
  * pages that don't have a hero image field: it just no-ops.
  */
@@ -134,8 +142,9 @@
 
     function attach(container) {
         var cropInput = container.querySelector("[data-hero-crop-input]");
-        var mount = container.querySelector("#hero-preview");
+        var mount = container.querySelector("#hero-preview, [data-hero-crop-mount]");
         if (!cropInput || !mount) return null;
+        var lock = container.getAttribute("data-hero-crop-lock"); // "square", or null for the hero
         var picker = container.querySelector("[data-hero-crop-shape]");
         var radios = picker ? picker.querySelectorAll('input[name="hero_crop_shape"]') : [];
 
@@ -237,9 +246,9 @@
             var initial = readInitialCrop(cropInput);
             // The radio follows the box, never the other way round: the input is the
             // truth on a rebuild (a step reveal re-mounts from it) and on a reload.
-            var shape = shapeOf(initial);
+            var shape = lock || shapeOf(initial);
             checkShape(shape);
-            instance = new window.Cropper(preview, {
+            var options = {
                 aspectRatio: SHAPES[shape],
                 viewMode: 1,
                 autoCropArea: 1,
@@ -280,7 +289,29 @@
                     writeCrop(cropInput, instance.getData(true));
                     announceCrop();
                 },
-            });
+            };
+            if (lock) lockOptions(options, initial);
+            instance = new window.Cropper(preview, options);
+        }
+
+        /* The locked square frame: the photo moves and zooms under the box, the round
+         * preview follows, and the box is written once ready and on every change (a wheel
+         * zoom ends in no cropend). */
+        function lockOptions(options, initial) {
+            options.dragMode = "move";
+            options.movable = true;
+            options.zoomable = true;
+            options.toggleDragModeOnDblclick = false;
+            options.preview = container.querySelectorAll("[data-hero-crop-avatar]");
+            options.ready = function () {
+                if (initial && initial.w && initial.h) {
+                    instance.setData({ x: initial.x, y: initial.y, width: initial.w, height: initial.h });
+                }
+                writeCrop(cropInput, instance.getData(true));
+            };
+            options.crop = function () {
+                if (instance && instance.ready) writeCrop(cropInput, instance.getData(true));
+            };
         }
 
         /* Mount on whatever preview img is in the mount right now, once it has

@@ -75,6 +75,7 @@ def describe_profile_settings_form():
             "commission_note",
             "marketing_opt_in",
             "instructor_bio",
+            "hero_crop",
             "show_pronouns",
             "show_phone",
             "show_email",
@@ -277,9 +278,10 @@ def describe_instructor_profile_form():
     """The teaching portal's own view of the member photo + instructor bio."""
 
     def it_edits_only_the_two_public_instructor_fields():
+        """The photo, its crop box and the bio; nothing the settings page owns."""
         from hub.forms import InstructorProfileForm
 
-        assert set(InstructorProfileForm().fields) == {"profile_photo", "instructor_bio"}
+        assert set(InstructorProfileForm().fields) == {"profile_photo", "hero_crop", "instructor_bio"}
 
     def it_saves_the_bio():
         from hub.forms import InstructorProfileForm

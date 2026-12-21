@@ -88,6 +88,7 @@ if TYPE_CHECKING:
     from django.contrib.auth.models import User
     from django.core.files.base import ContentFile
     from django.core.files.uploadedfile import UploadedFile
+    from django.db.models.fields.files import FieldFile
     from django.http import HttpRequest
 
     from classes.models import Category
@@ -656,7 +657,7 @@ class OnboardingChecklist:
     complete: bool
 
 
-class Member(models.Model):
+class Member(HeroCropMixin):
     # Queryset annotations (set by MemberQuerySet.with_email_status)
     has_email: bool
     email_gap: str
@@ -775,6 +776,18 @@ class Member(models.Model):
         blank=True,
         validators=[validate_image_size],
         help_text="Profile photo shown in the member directory.",
+    )
+    # The square the member framed with the crop tool (#1814). The box is the four hero_crop_*
+    # columns HeroCropMixin adds, in pixels on profile_photo, the same shape as a class photo's.
+    profile_photo_cropped = models.ImageField(
+        upload_to="members/profile-crops/",
+        blank=True,
+        db_default="",
+        help_text=(
+            "The profile photo cut to the square the member framed. Rendered by save() whenever the box "
+            "or the photo changes and shown in place of the photo everywhere (display_photo); empty when "
+            "there is no box."
+        ),
     )
     billing_name = models.CharField(max_length=255, blank=True)
 
@@ -1199,6 +1212,121 @@ class Member(models.Model):
         text and cannot become a link, so callers show it as plain text instead.
         """
         return f"https://discord.com/users/{self.discord_user_id}" if self.discord_user_id else ""
+
+    # --- Member photo crop (#1814) ---------------------------------------------
+
+    @property
+    def display_photo(self) -> FieldFile:
+        """The member photo every surface shows: the square the member framed, else the original.
+
+        The one accessor for "the photo to show", so no avatar can read the original while
+        another reads the crop. A photo uploaded before the crop tool, or never framed, has no
+        cut copy and shows the original as before. Falsy when there is no photo at all.
+        """
+        return self.profile_photo_cropped or self.profile_photo
+
+    @property
+    def photo_crop_json(self) -> str:
+        """The saved crop box as the cropper's JSON (``{"x", "y", "w", "h"}``), or "" with none.
+
+        Adjust photo reopens the crop frame on the original with this box.
+        """
+        if not (self.profile_photo_cropped and self.hero_crop_w and self.hero_crop_h):
+            return ""
+        return json.dumps(
+            {"x": self.hero_crop_x or 0, "y": self.hero_crop_y or 0, "w": self.hero_crop_w, "h": self.hero_crop_h}
+        )
+
+    def get_hero_image_field_name(self) -> str:
+        return "profile_photo"
+
+    def set_photo_crop(self, box: dict[str, int]) -> None:
+        """Frame the photo with ``box`` (``x``, ``y``, ``w``, ``h`` in pixels on the photo).
+
+        The box the crop tool posts belongs to the photo it was drawn on, which may be one
+        arriving in the same save, so ``save()`` keeps it instead of clearing the box the way
+        a new photo otherwise does.
+        """
+        self.hero_crop_x = box["x"]
+        self.hero_crop_y = box["y"]
+        self.hero_crop_w = box["w"]
+        self.hero_crop_h = box["h"]
+        self._photo_crop_set = True
+
+    def _photo_source_bytes(self) -> bytes:
+        """The photo's bytes, whether it is a fresh upload or already in storage.
+
+        Opens and closes the way ``ImageField.width`` does: a file that was closed (one loaded
+        from storage) is closed again afterwards, and one that was open (an upload on its way
+        to storage) is left open for the write that follows.
+        """
+        was_closed = self.profile_photo.closed
+        self.profile_photo.open("rb")
+        try:
+            return self.profile_photo.read()
+        finally:
+            if was_closed:
+                self.profile_photo.close()
+
+    def render_photo_crop(self) -> None:
+        """Cut ``profile_photo_cropped``, the photo inside the crop box, or clear it.
+
+        The same cut as a class photo (:func:`core.images.cut_hero_crop`): clamped to the
+        photo's edges, the source format kept, stored under ``members/profile-crops/``. With
+        no photo, no box, a box that lies off the photo or a file Pillow cannot read, the copy
+        is cleared and every avatar shows the original. Writes storage only; the caller saves.
+        """
+        if not (self.profile_photo and self.hero_crop_w and self.hero_crop_h):
+            self.profile_photo_cropped = ""
+            return
+        assert self.profile_photo.name  # a truthy FieldFile is one with a name, checked above
+        box = (self.hero_crop_x or 0, self.hero_crop_y or 0, self.hero_crop_w, self.hero_crop_h)
+        try:
+            copy = cut_hero_crop(self._photo_source_bytes(), box, stem=Path(self.profile_photo.name).stem)
+        except (UnidentifiedImageError, OSError, ValueError) as exc:
+            logger.warning("photo crop skipped for Member %s: %s", self.pk, exc)
+            self.profile_photo_cropped = ""
+            return
+        if copy is None:
+            self.profile_photo_cropped = ""
+            return
+        assert copy.name  # cut_hero_crop names its file
+        self.profile_photo_cropped.save(copy.name, copy, save=False)
+
+    def _sync_photo_crop(self, update_fields: Iterable[str] | None) -> list[str]:
+        """Keep the cut copy in step with the photo and its box; the columns a targeted save must add.
+
+        Skipped for a targeted save naming neither the photo nor the box, which is most of this
+        model's saves. Otherwise the stored photo name and box are read: a new photo drops the
+        old box unless the crop tool framed the new one in the same save (:meth:`set_photo_crop`),
+        a fresh upload is downsized to the profile cap through :mod:`core.images` with the box
+        scaled to match, the copy is cut again when the box or the photo changed or dropped with
+        no box, and the replaced copy's file leaves storage.
+        """
+        crop_set = getattr(self, "_photo_crop_set", False)
+        self._photo_crop_set = False
+        watched = {"profile_photo", *HERO_CROP_FIELDS}
+        if update_fields is not None and not watched & set(update_fields):
+            return []
+        old = (
+            None
+            if self.pk is None
+            else type(self)._default_manager.filter(pk=self.pk).only("profile_photo", *HERO_CROP_FIELDS).first()
+        )
+        photo_changed = old is not None and (old.profile_photo.name or "") != (self.profile_photo.name or "")
+        if photo_changed and not crop_set:
+            # The box was drawn on the old photo; a new one starts unframed.
+            self.hero_crop_x = self.hero_crop_y = self.hero_crop_w = self.hero_crop_h = None
+        # The crop tool measures the photo the browser showed, the upload itself; once it is
+        # downsized to the cap, the box shrinks with it.
+        self.scale_hero_crop(normalize_field_if_uploaded(self, "profile_photo", settings.IMAGE_MAX_LONG_EDGE_PROFILE))
+        box_changed = (
+            bool(self.hero_crop_w and self.hero_crop_h) if old is None else self.hero_crop_box != old.hero_crop_box
+        )
+        if photo_changed or box_changed:
+            self.render_photo_crop()
+            delete_orphan_on_replace(self, "profile_photo_cropped")
+        return ["profile_photo", *HERO_CROP_FIELDS, "profile_photo_cropped"]
 
     @property
     def has_started_profile(self) -> bool:
@@ -2617,8 +2745,11 @@ class Member(models.Model):
         # retires their open orientation times after commit (#1129). A suspension removes them from
         # Discord at once, and a status change not made by the Airtable pull is pushed back (#1432).
         # Every path that changes a member's status (the Airtable pull, an admin's edit)
-        # saves through here.
+        # saves through here. The photo's cut copy follows the photo and its crop box (#1814).
         delete_orphan_on_replace(self, "profile_photo")
+        photo_columns = self._sync_photo_crop(kwargs.get("update_fields"))
+        if kwargs.get("update_fields") is not None and photo_columns:
+            kwargs["update_fields"] = list(dict.fromkeys([*kwargs["update_fields"], *photo_columns]))
         turning_former = self._turning_former(kwargs.get("update_fields"))
         left_active = (
             not self._state.adding and self._loaded_status == self.Status.ACTIVE and self.status != self.Status.ACTIVE
@@ -16199,9 +16330,11 @@ class OrientationType(models.Model):
       means the member completed ANY type's orientation for that guild — existing
       call sites keep their meaning. The per-type check is
       :meth:`Member.is_oriented_for_type`.
-    - The thank-you email stays ONE per guild (a per-type thank-you is YAGNI); it
-      lives on :class:`GuildOrientationSettings` with the other guild-wide
-      switches (``is_enabled``, ``is_closed``, the welcome email, ``info``).
+    - The thank-you email's on/off switch stays ONE per guild, on
+      :class:`GuildOrientationSettings` with the other guild-wide switches
+      (``is_enabled``, ``is_closed``, the welcome email, ``info``). A type may write its
+      own subject and body (#1813); each blank one falls back to the guild's, then the
+      standard copy (:meth:`thankyou_email`).
     - Types have no prerequisites between each other (YAGNI).
     """
 
@@ -16248,6 +16381,21 @@ class OrientationType(models.Model):
             "The orienter's note in the email a member gets when their booking is confirmed. "
             "Supports rich text formatting, and links work too."
         ),
+    )
+    # #1813: this orientation's own follow-up (thank-you) email. Blank falls back to the
+    # guild's Thank-you Email, then the standard copy; db_default as for booking_note.
+    thankyou_subject = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Subject of this orientation's follow-up email. Blank uses the guild's Thank-you Email.",
+    )
+    thankyou_body = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Message of this orientation's follow-up email (rich text). Blank uses the guild's Thank-you Email.",
     )
     duration_minutes = models.PositiveSmallIntegerField(
         default=60, help_text="Length of this orientation in minutes. Custom time requests use it."
@@ -16486,6 +16634,36 @@ class OrientationType(models.Model):
         except GuildOrientationSettings.DoesNotExist:
             return False
         return settings_obj.takes_custom_requests
+
+    def thankyou_email(self) -> tuple[str, str] | None:
+        """The follow-up email a completed booking of this type sends: ``(subject, body)``.
+
+        Subject and body each resolve on their own (#1813): this type's field when filled,
+        else the guild's Thank-you Email field, else the standard copy. An equipment-owned
+        type has no guild settings, so a blank field goes straight to the standard copy. The
+        guild's switch alone decides whether anything sends.
+
+        Returns:
+            ``None`` when the owning guild switched its Thank-you Email off, else the pair.
+        """
+        from membership.orientation_copy import STANDARD_THANKYOU_BODY, standard_thankyou_subject
+
+        settings_obj = (
+            None
+            if self.is_equipment_owned
+            else GuildOrientationSettings.objects.filter(guild=cast(Guild, self.guild)).first()
+        )
+        if settings_obj is None:
+            return (
+                self.thankyou_subject or standard_thankyou_subject(self.owner_name),
+                self.thankyou_body or STANDARD_THANKYOU_BODY,
+            )
+        if not settings_obj.thankyou_email_enabled:
+            return None
+        return (
+            self.thankyou_subject or settings_obj.resolved_thankyou_subject,
+            self.thankyou_body or settings_obj.resolved_thankyou_body,
+        )
 
     def owner_page_path(self) -> str:
         """The relative hub path of the owner's page — for redirects and in-app URLs."""

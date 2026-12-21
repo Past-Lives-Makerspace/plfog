@@ -52,8 +52,8 @@
       {% for staff in staff_memberships %}
       <div class="pl-equip-staff-row">
         <div class="pl-equip-staff-row__who">
-          {% if staff.member.profile_photo and staff.member|is_public:"profile_photo" %}
-          <img src="{{ staff.member.profile_photo.url }}" alt="" class="pl-orient-avatar">
+          {% if staff.member.display_photo and staff.member|is_public:"profile_photo" %}
+          <img src="{{ staff.member.display_photo.url }}" alt="" class="pl-orient-avatar">
           {% else %}
           <span class="pl-orient-avatar pl-orient-avatar--initials">{{ staff.member.greeting_name|slice:":1" }}</span>
           {% endif %}
@@ -263,7 +263,7 @@
       {% for booking in orientation_pending_requests %}
       <div class="pl-equip-res-row">
         <span class="pl-equip-staff-row__who">
-          {% if booking.member.profile_photo and booking.member|is_public:"profile_photo" %}<img src="{{ booking.member.profile_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ booking.member.greeting_name|slice:":1" }}</span>{% endif %}
+          {% if booking.member.display_photo and booking.member|is_public:"profile_photo" %}<img src="{{ booking.member.display_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ booking.member.greeting_name|slice:":1" }}</span>{% endif %}
           <span>{{ booking.member.staff_label }}</span>
         </span>
         <span>{{ booking.orientation_type.name }} · {{ booking.slot.starts_at|date:"D, M j" }} · {{ booking.slot.starts_at|time:"g:i A" }}{% if booking.amount_paid_cents %} <span class="pl-price-chip">Paid</span>{% endif %}</span>
@@ -342,7 +342,7 @@
     {% if can_edit_others_hours or manager.pk == viewer_member_pk %}
     <div class="pl-orient-overview__group">
       <div class="pl-orient-overview__person">
-        {% if manager.profile_photo and manager|is_public:"profile_photo" %}<img src="{{ manager.profile_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ manager.greeting_name|slice:":1" }}</span>{% endif %}
+        {% if manager.display_photo and manager|is_public:"profile_photo" %}<img src="{{ manager.display_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ manager.greeting_name|slice:":1" }}</span>{% endif %}
         <strong>{{ manager.staff_label }}</strong>
         {# Edit Hours and Days Off open My Hours (#1300): their own, or any manager's for an admin. A lead edits only their own (Felix, 2026-11-23). #}
         {% if manager.pk == viewer_member_pk or hours_for_others %}
@@ -373,7 +373,7 @@
     {% for manager, manager_rules in former_managers_overview %}
     <div class="pl-orient-overview__group">
       <div class="pl-orient-overview__person">
-        {% if manager.profile_photo and manager|is_public:"profile_photo" %}<img src="{{ manager.profile_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ manager.greeting_name|slice:":1" }}</span>{% endif %}
+        {% if manager.display_photo and manager|is_public:"profile_photo" %}<img src="{{ manager.display_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ manager.greeting_name|slice:":1" }}</span>{% endif %}
         <strong>{{ manager.staff_label }}</strong>
         {# An admin clears a former manager's leftover rows on their My Hours (#1300). #}
         {% if hours_for_others %}<a href="{% url 'hours:my_hours' %}?member={{ manager.pk }}" class="hub-btn hub-btn--sm" data-edit-hours-link>Edit Hours</a>{% endif %}
@@ -431,7 +431,7 @@
           <span class="pl-slot-admin__when">{{ slot.starts_at|date:"D M j" }} · {{ slot.starts_at|time:"g:i A" }} to {{ slot.ends_at|time:"g:i A" }} · {{ slot.orientation_type.name }}{% include "hub/partials/_slot_blocked_by.html" with slot=slot %}</span>
           <span class="pl-slot-admin__with">
             {% if slot.orienter %}
-              {% if slot.orienter.profile_photo and slot.orienter|is_public:"profile_photo" %}<img src="{{ slot.orienter.profile_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ slot.orienter.greeting_name|slice:":1" }}</span>{% endif %}
+              {% if slot.orienter.display_photo and slot.orienter|is_public:"profile_photo" %}<img src="{{ slot.orienter.display_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ slot.orienter.greeting_name|slice:":1" }}</span>{% endif %}
               {{ slot.orienter.staff_label }}
             {% else %}
               <span class="hub-text-muted">Any manager</span>
