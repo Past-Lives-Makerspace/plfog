@@ -288,3 +288,16 @@ def describe_image_upload_refusal():
         refusal = image_upload_refusal(src)
         assert refusal is not None
         assert "not a photo" in refusal
+
+    def it_refuses_an_image_over_the_pixel_cap(monkeypatch):
+        # The cap the hub and hq forms use; patched down so the spec needs no huge bitmap.
+        monkeypatch.setattr("core.validators.MAX_IMAGE_PIXELS", 100)
+        src = SimpleUploadedFile("wide.png", _png_bytes((11, 10)), content_type="image/png")
+        assert image_upload_refusal(src) == (
+            "That image is 11 by 10 pixels, too large to open. Choose one under 0 million pixels."
+        )
+
+    def it_accepts_an_image_at_the_pixel_cap(monkeypatch):
+        monkeypatch.setattr("core.validators.MAX_IMAGE_PIXELS", 100)
+        src = SimpleUploadedFile("square.png", _png_bytes((10, 10)), content_type="image/png")
+        assert image_upload_refusal(src) is None

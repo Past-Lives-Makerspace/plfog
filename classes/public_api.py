@@ -67,7 +67,7 @@ def attach_spots(runs: list[ClassOffering]) -> None:
         run.spots_left = spots[run.pk]  # type: ignore[attr-defined]
 
 
-def _absolute(request: HttpRequest, url: str) -> str:
+def absolute_url(request: HttpRequest, url: str) -> str:
     """A photo's address as the feed gives it: absolute, on the host that answered when stored as a path."""
     return request.build_absolute_uri(url)
 
@@ -85,7 +85,7 @@ def _photo(request: HttpRequest, run: ClassOffering) -> dict[str, str] | None:
     """The photo a class's card and banner show: its own hero, else its Class Type's, else None."""
     if run.hero_image_url:
         return {
-            "url": _absolute(request, run.hero_image_url),
+            "url": absolute_url(request, run.hero_image_url),
             "alt": strip_date_suffix(run.title),
             "position": run.card_object_position,
         }
@@ -96,7 +96,7 @@ def _category_photo(request: HttpRequest, category: Category) -> dict[str, str] 
     if not category.hero_image:
         return None
     return {
-        "url": _absolute(request, category.hero_image.url),
+        "url": absolute_url(request, category.hero_image.url),
         "alt": category.name,
         "position": category.hero_object_position,
     }
@@ -214,13 +214,13 @@ def class_detail(request: HttpRequest, record: ClassRecord) -> dict[str, Any] | 
         "url": content.public_url,
         "description_html": render_rich_body(content.description),
         "image": _photo(request, content),
-        "gallery": [{**shot, "url": _absolute(request, shot["url"])} for shot in content.gallery_display_images],
+        "gallery": [{**shot, "url": absolute_url(request, shot["url"])} for shot in content.gallery_display_images],
         "category": _category_ref(content.category),
         "guild": _guild_ref(content.category.guild),
         "instructors": [
             {
                 "name": member.public_name,
-                "photo": _absolute(request, member.display_photo.url) if member.display_photo else None,
+                "photo": absolute_url(request, member.display_photo.url) if member.display_photo else None,
                 "bio": member.instructor_bio,
                 "profile_url": _instructor_url(member) if _public_instructor(member) else None,
             }
@@ -285,7 +285,7 @@ def instructors(request: HttpRequest) -> list[dict[str, Any]]:
             "name": member.public_name,
             "slug": member.instructor_slug,
             "url": _instructor_url(member),
-            "photo": _absolute(request, member.display_photo.url) if member.display_photo else None,
+            "photo": absolute_url(request, member.display_photo.url) if member.display_photo else None,
             "bio": member.instructor_bio,
             "classes": list(classes.values()),
         }

@@ -9,9 +9,11 @@ from __future__ import annotations
 import io
 import re
 
+import pytest
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import IntegrityError, transaction
 from PIL import Image
 
 from classes.factories import ClassOfferingFactory
@@ -127,11 +129,12 @@ def describe_render_hero_crop():
         offering = _cropped((1000, 600), (800, 400, 400, 225))
         assert _copy(offering).size == (200, 200)
 
-    def it_clears_the_copy_for_a_box_that_lies_off_the_image(db):
+    def it_clears_the_copy_for_a_box_that_lies_off_the_image(db, django_capture_on_commit_callbacks):
         offering = _cropped()
         first = offering.hero_cropped.name
         _box(offering, 1000, 0, 50, 50)
-        offering.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            offering.save()
         offering.refresh_from_db()
         assert not offering.hero_cropped
         assert not default_storage.exists(first)
@@ -165,38 +168,71 @@ def describe_the_copy_on_save():
         assert COPY_NAME.match(offering.hero_cropped.name)
         assert default_storage.exists(offering.hero_cropped.name)
 
-    def it_is_cut_again_and_the_old_file_deleted_when_the_box_moves(db):
+    def it_is_cut_again_and_the_old_file_deleted_when_the_box_moves(db, django_capture_on_commit_callbacks):
         offering = _cropped((1000, 600), (0, 0, 400, 225))
         first = offering.hero_cropped.name
         _box(offering, 300, 100, 640, 360)
-        offering.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            offering.save()
         offering.refresh_from_db()
         assert offering.hero_cropped.name != first
         assert not default_storage.exists(first)
         assert default_storage.exists(offering.hero_cropped.name)
         assert _copy(offering).size == (640, 360)
 
-    def it_is_dropped_with_its_file_when_the_image_changes(db):
+    def it_is_dropped_with_its_file_when_the_image_changes(db, django_capture_on_commit_callbacks):
         offering = _cropped()
         first = offering.hero_cropped.name
         offering.image = _real_png((1200, 800))
-        offering.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            offering.save()
         offering.refresh_from_db()
         assert not offering.hero_cropped
         assert not default_storage.exists(first)
         assert offering.hero_crop_w is None
 
-    def it_is_dropped_when_the_box_becomes_a_focal_point(db):
+    def it_is_dropped_when_the_box_becomes_a_focal_point(db, django_capture_on_commit_callbacks):
         # The Adjust tool's shape: x and y as percentages, width and height 0, saved with
         # update_fields naming only the four crop columns (hub.views.hub_hero_adjust).
         offering = _cropped()
         first = offering.hero_cropped.name
         _box(offering, 30, 70, 0, 0)
-        offering.save(update_fields=list(HERO_CROP_FIELDS))
+        with django_capture_on_commit_callbacks(execute=True):
+            offering.save(update_fields=list(HERO_CROP_FIELDS))
         offering.refresh_from_db()
         assert not offering.hero_cropped
         assert not default_storage.exists(first)
         assert offering.hero_object_position == "30% 70%"
+
+    def it_keeps_the_copy_the_row_still_names_when_the_save_fails(db, django_capture_on_commit_callbacks):
+        # The old copy is deleted only once the row is written: a save that raises leaves the
+        # live banner's file in storage, still matching the row.
+        offering = _cropped((1000, 600), (0, 0, 400, 225))
+        first = offering.hero_cropped.name
+        _box(offering, 300, 100, 640, 360)
+        # A negative price breaks the column's CHECK, so the database itself refuses the row.
+        offering.price_cents = -1
+        with (
+            django_capture_on_commit_callbacks(execute=True) as callbacks,
+            pytest.raises(IntegrityError),
+            transaction.atomic(),
+        ):
+            offering.save()
+        assert callbacks == []
+        assert default_storage.exists(first)
+        offering.refresh_from_db()
+        assert offering.hero_cropped.name == first
+
+    def it_deletes_the_replaced_copy_only_after_the_commit(db, django_capture_on_commit_callbacks):
+        offering = _cropped((1000, 600), (0, 0, 400, 225))
+        first = offering.hero_cropped.name
+        _box(offering, 300, 100, 640, 360)
+        with django_capture_on_commit_callbacks(execute=False) as callbacks:
+            offering.save()
+        assert default_storage.exists(first)
+        for callback in callbacks:
+            callback()
+        assert not default_storage.exists(first)
 
     def it_is_cut_when_update_fields_names_only_the_box(db):
         offering = ClassOfferingFactory(image=_real_png())

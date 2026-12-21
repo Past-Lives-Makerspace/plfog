@@ -48,7 +48,7 @@ from django.utils.safestring import SafeString, mark_safe
 from django.utils.timezone import localtime
 from PIL import UnidentifiedImageError
 
-from core.files import delete_orphan_on_replace
+from core.files import delete_if_unreferenced, delete_orphan_on_replace
 from core.html_sanitize import is_editor_html, rich_body_to_text, rich_html_to_text
 from core.images import cut_hero_crop, normalize_field_if_uploaded
 from core.integrations import eventbrite_choices
@@ -2002,8 +2002,11 @@ class ClassOffering(HeroCropMixin, models.Model):
         Called from ``save()`` once the box has followed any downsize. The copy follows the
         box and the image, and only them, so an ordinary save never touches storage. A new
         image clears the box, so the copy goes with it; a box that moved is cut again; a
-        focal point (no box) drops the copy. The old copy's file is removed the way a
-        replaced upload's is. A new row renders when it arrives with a box.
+        focal point (no box) drops the copy. A new row renders when it arrives with a box.
+
+        The old copy's file is only noted here; :meth:`_remove_replaced_hero_copy` deletes it once
+        the row is written, so a save that fails (a value the column cannot hold) leaves the row
+        and the file it names in step rather than pointing the live banner at a deleted file.
         """
         if old is None:
             box_changed = bool(self.hero_crop_w and self.hero_crop_h)
@@ -2011,9 +2014,27 @@ class ClassOffering(HeroCropMixin, models.Model):
             box_changed = self.hero_crop_box != old.hero_crop_box
         if not (image_changed or box_changed):
             return False
+        before = ""
+        if self.pk:
+            before = type(self)._default_manager.filter(pk=self.pk).values_list("hero_cropped", flat=True).first() or ""
         self.render_hero_crop()
-        delete_orphan_on_replace(self, "hero_cropped")
+        if before and before != (self.hero_cropped.name or ""):
+            self._replaced_hero_copy = before
         return True
+
+    def _remove_replaced_hero_copy(self) -> None:
+        """Delete the copy this save replaced once its transaction commits, unless another row still shows it.
+
+        Called after the row is written: a save that raised never gets here, so its copy stays.
+        With no transaction open (requests are not atomic) the delete runs at once.
+        """
+        replaced = getattr(self, "_replaced_hero_copy", "")
+        if not replaced:
+            return
+        self._replaced_hero_copy = ""
+        transaction.on_commit(
+            partial(delete_if_unreferenced, type(self), "hero_cropped", replaced, exclude_pk=self.pk), robust=True
+        )
 
     # The catalog card is a 150px strip, not the 16:9 banner, so it gets its own focal
     # point. Null on both means "follow the banner" (see ``card_object_position``), which
@@ -2665,6 +2686,7 @@ class ClassOffering(HeroCropMixin, models.Model):
             kwargs["update_fields"] = [*kwargs["update_fields"], "hero_cropped"]
 
         super().save(*args, **kwargs)
+        self._remove_replaced_hero_copy()
 
         # ``update_fields`` that omits the category writes no category, however dirty the
         # in-memory instance is, so acting on the difference would repoint a gate the

@@ -7,7 +7,8 @@ built in :mod:`classes.authoring_api`. The lifecycle steps (#1794: submit, appro
 unpublish, archive, restore, duplicate, delete) run the code the class screens' buttons run, from
 :mod:`classes.lifecycle_actions` or the ``ClassOffering`` method itself, so each sends the same
 emails and Eventbrite syncs as the portal. A step the class's state does not allow is a 409 with the
-portal's message.
+portal's message. The photos (#1795: ``hero/`` and ``images/``) run the composer's photo code in
+:mod:`classes.class_images`; the two uploads are multipart, every other body JSON.
 """
 
 from __future__ import annotations
@@ -23,14 +24,16 @@ from drf_spectacular.utils import OpenApiExample, OpenApiParameter, extend_schem
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
-from rest_framework.parsers import JSONParser
+from rest_framework.parsers import BaseParser, JSONParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from api.permissions import IsFogAdmin
 from api.schema import ADMIN_TOKEN, operation
-from classes import authoring_api, lifecycle_actions
+from classes import authoring_api, class_images, lifecycle_actions
 from classes.models import (
+    MAX_GALLERY_IMAGES,
+    ClassImage,
     ClassNotReadyError,
     ClassOffering,
     ClassOfferingQuerySet,
@@ -44,6 +47,11 @@ from classes.serializers import (
     ManagedClassSerializer,
     ManagedClassWriteSerializer,
     ManagedFaqWriteSerializer,
+    ManagedHeroSerializer,
+    ManagedHeroWriteSerializer,
+    ManagedImageSerializer,
+    ManagedImageUploadSerializer,
+    ManagedImageWriteSerializer,
     ManagedQuestionSerializer,
     ManagedQuestionWriteSerializer,
     ManagedReorderSerializer,
@@ -136,8 +144,23 @@ _CLASS_EXAMPLE = {
     "search_description": "",
     "sessions": [{"id": 501, "starts_at": "2027-01-16T10:00:00-08:00", "ends_at": "2027-01-16T13:00:00-08:00"}],
     "faqs": [{"id": 77, "question": "Can I bring a friend?", "answer": "Each person needs their own seat."}],
+    "hero": {"image": None, "cropped": None, "hero_crop": None, "card_focus": None},
+    "images": [],
     "created_at": "2026-12-20T09:00:00-08:00",
     "updated_at": "2026-12-20T09:05:00-08:00",
+}
+_HERO_EXAMPLE = {
+    "image": "https://media.pastlives.space/classes/images/bowl.jpg",
+    "cropped": "https://media.pastlives.space/classes/hero-crops/bowl-crop.jpg",
+    "hero_crop": {"x": 0, "y": 120, "w": 1920, "h": 1080},
+    "card_focus": {"x": 50, "y": 40},
+}
+_IMAGE_EXAMPLE = {
+    "id": 31,
+    "url": "https://media.pastlives.space/classes/images/lathe.jpg",
+    "alt_text": "A bowl spinning on the lathe",
+    "sort_order": 1,
+    "focus": None,
 }
 _QUESTION_EXAMPLE = {
     "id": 9,
@@ -185,6 +208,14 @@ _NEW_DRAFT_EXAMPLE = OpenApiExample(
     response_only=True,
     status_codes=["201"],
 )
+_IMAGE_PK = OpenApiParameter("image_pk", OpenApiTypes.INT, OpenApiParameter.PATH, description="The photo's id.")
+_PHOTOS = (
+    "Checked, stored and cleaned up as the class composer's photo routes do: a file the composer refuses (none, "
+    "too big, not an image) is a 400 under `image` with the composer's message. The photo is shrunk to the "
+    "composer's size and turned upright as it is stored."
+)
+_MULTIPART = {"multipart/form-data": ManagedImageUploadSerializer}
+
 _STEP_DETAIL = (
     "Runs what the portal's button runs, with the same emails and Eventbrite sync. No body. Answers with "
     "the class as it now stands. When the class's status does not allow it, a 409 with the portal's message."
@@ -250,12 +281,26 @@ class ManagedClassViewSet(viewsets.GenericViewSet):
     parser_classes: ClassVar = [JSONParser]
     serializer_class = ManagedClassSerializer
     lookup_value_regex = r"\d+"
-    http_method_names: ClassVar = ["get", "post", "patch", "delete", "head", "options"]
+    http_method_names: ClassVar = ["get", "post", "put", "patch", "delete", "head", "options"]
+    #: The two routes that take a file, as multipart; every other body is JSON.
+    UPLOADS: ClassVar = frozenset({"upload_hero", "add_image"})
+
+    def get_parsers(self) -> list[BaseParser]:
+        """Multipart for an upload, JSON for everything else.
+
+        Read before DRF names ``self.action``, so the handler is looked up from the method; ``as_view``
+        sets ``action_map`` and ``request`` first, as the schema generator does.
+        """
+        request = getattr(self, "request", None)
+        method = (request.method or "").lower() if request is not None else ""
+        if getattr(self, "action_map", {}).get(method) in self.UPLOADS:
+            return [MultiPartParser()]
+        return super().get_parsers()
 
     def get_queryset(self) -> ClassOfferingQuerySet:
         queryset = (
             ClassOffering.objects.select_related("category", "class_record")
-            .prefetch_related("also_listed_under", "sessions", "faqs", "instructor_rows")
+            .prefetch_related("also_listed_under", "sessions", "faqs", "instructor_rows", "gallery_images")
             .order_by("-created_at", "-pk")
         )
         if self.action != "list":
@@ -559,6 +604,138 @@ class ManagedClassViewSet(viewsets.GenericViewSet):
         offering = self.get_object()
         authoring_api.renumber(authoring_api.own_faqs(offering), request.data)
         return self._answer(offering.pk)
+
+    def _hero(self, pk: str | None) -> Response:
+        return Response(ManagedHeroSerializer(self._offering(pk), context=self.get_serializer_context()).data)
+
+    def _image(self, pk: str | None, image_pk: str) -> ClassImage:
+        return get_object_or_404(ClassImage, pk=image_pk, class_offering_id=self._offering(pk).pk)
+
+    @operation(
+        "Upload a class's hero photo.",
+        ADMIN_TOKEN,
+        f"{_PHOTOS} Multipart, the file in `image`. It replaces the photo the class had, whose file is removed, "
+        "and starts with no crop box: the class page shows the whole photo until one is set.",
+        request=_MULTIPART,
+        responses=ManagedHeroSerializer,
+        examples=[
+            OpenApiExample("The hero", value={**_HERO_EXAMPLE, "cropped": None, "hero_crop": None}, response_only=True)
+        ],
+    )
+    @action(detail=True, methods=["put"], url_path="hero")
+    def upload_hero(self, request: Request, pk: str | None = None) -> Response:
+        authoring_api.upload_hero(self._offering(pk), request.FILES.get("image"))
+        return self._hero(pk)
+
+    @operation(
+        "Set a hero photo's crop box and card focal point.",
+        ADMIN_TOKEN,
+        "Checked as the composer checks them. `hero_crop` is a box in the uploaded photo's pixels; the class "
+        "page and the cards show a copy cut to it, made as the composer makes it, and the copy it replaces is "
+        "removed. `card_focus` is where the catalog card centres the photo, each 0 to 100; null follows the "
+        "banner. Fields left out keep their saved value.",
+        request=ManagedHeroWriteSerializer,
+        responses=ManagedHeroSerializer,
+        examples=[
+            OpenApiExample(
+                "A box and a focus",
+                value={"hero_crop": {"x": 0, "y": 120, "w": 1920, "h": 1080}, "card_focus": {"x": 50, "y": 40}},
+                request_only=True,
+            ),
+            OpenApiExample("The hero", value=_HERO_EXAMPLE, response_only=True),
+        ],
+    )
+    @upload_hero.mapping.patch
+    def frame_hero(self, request: Request, pk: str | None = None) -> Response:
+        authoring_api.frame_hero(self._offering(pk), request.data)
+        return self._hero(pk)
+
+    @operation(
+        "Remove a class's hero photo.",
+        ADMIN_TOKEN,
+        "Its file, its crop box and its cropped copy go; the class's cards fall back to its Class Type's photo. "
+        "A card focal point stays. No body.",
+        request=None,
+        responses={204: None},
+    )
+    @upload_hero.mapping.delete
+    def remove_hero(self, request: Request, pk: str | None = None) -> Response:
+        class_images.remove_hero(self._offering(pk))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @operation(
+        "Add a photo to a class's gallery.",
+        ADMIN_TOKEN,
+        f"{_PHOTOS} Multipart, the file in `image`. It goes at the end. A class holds at most "
+        f"{MAX_GALLERY_IMAGES} photos; one more is a 400 under `non_field_errors`. A class on Eventbrite "
+        "has its listing's photos synced again.",
+        request=_MULTIPART,
+        responses={201: ManagedImageSerializer},
+        examples=[
+            OpenApiExample(
+                "The photo", value={**_IMAGE_EXAMPLE, "alt_text": ""}, response_only=True, status_codes=["201"]
+            )
+        ],
+    )
+    @action(detail=True, methods=["post"], url_path="images")
+    def add_image(self, request: Request, pk: str | None = None) -> Response:
+        img = authoring_api.add_image(self._offering(pk), request.FILES.get("image"))
+        context = self.get_serializer_context()
+        return Response(ManagedImageSerializer(img, context=context).data, status=status.HTTP_201_CREATED)
+
+    @operation(
+        "Set a gallery photo's alt text and focal point.",
+        ADMIN_TOKEN,
+        "As the composer's alt text and Set focus save them. Alt text keeps its first 255 characters. `focus` "
+        'is `{"x": 0 to 100, "y": 0 to 100}`, whole numbers, or `{"x": null, "y": null}` for the centre; '
+        "anything else is a 400 with the composer's message. Fields left out keep their saved value.",
+        parameters=[_IMAGE_PK],
+        request=ManagedImageWriteSerializer,
+        responses=ManagedImageSerializer,
+        examples=[
+            OpenApiExample(
+                "Alt text and a focus",
+                value={"alt_text": "A bowl spinning on the lathe", "focus": {"x": 30, "y": 60}},
+                request_only=True,
+            ),
+            OpenApiExample("The photo", value={**_IMAGE_EXAMPLE, "focus": {"x": 30, "y": 60}}, response_only=True),
+        ],
+    )
+    @action(detail=True, methods=["patch"], url_path=r"images/(?P<image_pk>\d+)")
+    def image(self, request: Request, pk: str | None = None, image_pk: str = "") -> Response:
+        img = self._image(pk, image_pk)
+        authoring_api.change_image(img, request.data)
+        return Response(ManagedImageSerializer(img, context=self.get_serializer_context()).data)
+
+    @operation(
+        "Remove a photo from a class's gallery.",
+        ADMIN_TOKEN,
+        "As the composer's delete: the file goes too unless another class still shows it (a copied class "
+        "shares its source's photos). A class on Eventbrite has its listing's photos synced again. No body.",
+        parameters=[_IMAGE_PK],
+        request=None,
+        responses={204: None},
+    )
+    @image.mapping.delete
+    def delete_image(self, request: Request, pk: str | None = None, image_pk: str = "") -> Response:
+        class_images.delete_gallery_image(self._image(pk, image_pk))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @operation(
+        "Put a class's gallery in a new order.",
+        ADMIN_TOKEN,
+        "Send every photo's id once, in the order the class page should show them; the first is the cover. "
+        "Numbered as the composer's drag numbers them. Answers with the gallery in its new order.",
+        request=_REORDER,
+        responses=ManagedImageSerializer(many=True),
+        examples=[OpenApiExample("Three photos", value={"ids": [33, 31, 32]}, request_only=True)],
+    )
+    @action(detail=True, methods=["post"], url_path="images/reorder")
+    def reorder_images(self, request: Request, pk: str | None = None) -> Response:
+        offering = self._offering(pk)
+        class_images.reorder_gallery(offering, authoring_api.reorder_ids(offering.gallery_images.all(), request.data))
+        gallery = offering.gallery_images.all()
+        return Response(ManagedImageSerializer(gallery, many=True, context=self.get_serializer_context()).data)
 
 
 @extend_schema_view(

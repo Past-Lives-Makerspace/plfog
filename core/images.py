@@ -178,14 +178,15 @@ def cut_hero_crop(source_bytes: bytes, box: tuple[int, int, int, int], *, stem: 
 def image_upload_refusal(file: UploadedFile) -> str | None:
     """Why an upload to a photo route is refused, or None when it may be stored.
 
-    The byte cap first (``MAX_UPLOAD_IMAGE_BYTES``), then whether Pillow can open the bytes.
+    The byte cap first (``MAX_UPLOAD_IMAGE_BYTES``), then whether Pillow can open the bytes, then
+    the pixel cap (:data:`core.validators.MAX_IMAGE_PIXELS`).
     One answer for every hero and gallery route, because none of them builds a form: the
     model field's ``validate_image_size`` runs only under ``full_clean()``, which a hero save
     never reaches, and the field never reads the bytes, so without this a text file would be
     stored as a photo.
     """
     # Lazy: core.validators imports this module at load time to register the HEIC opener.
-    from core.validators import validate_image_content
+    from core.validators import validate_image_content, validate_image_pixels
 
     assert file.size is not None  # an uploaded file always reports its size
     if file.size > settings.MAX_UPLOAD_IMAGE_BYTES:
@@ -193,6 +194,8 @@ def image_upload_refusal(file: UploadedFile) -> str | None:
         return f"Image must be {limit_mb:.0f} MB or smaller."
     try:
         validate_image_content(file)
+        # A few kilobytes can declare a huge bitmap; refused before the downsize decodes it.
+        validate_image_pixels(file)
     except ValidationError as exc:
         return exc.messages[0]
     return None
@@ -228,6 +231,15 @@ def parse_gallery_focus(body: bytes) -> tuple[int, int] | None:
         data = json.loads(body)
     except ValueError:
         raise ValidationError(GALLERY_FOCUS_INVALID) from None
+    return gallery_focus_point(data)
+
+
+def gallery_focus_point(data: object) -> tuple[int, int] | None:
+    """A decoded Set focus body, checked by :func:`parse_gallery_focus`'s rule: a point, or None for Reset.
+
+    Raises:
+        ValidationError: Anything other than ``{"x": int, "y": int}`` in range or ``{"x": null, "y": null}``.
+    """
     if not isinstance(data, dict) or set(data) != {"x", "y"}:
         raise ValidationError(GALLERY_FOCUS_INVALID)
     x, y = data["x"], data["y"]

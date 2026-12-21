@@ -219,7 +219,7 @@ An admin token writes classes under `/api/v1/classes/manage/`: the classes in ev
 dates, their FAQ, and the registration questions every sign-up asks. Get the token from
 **Settings > API** (see [Tokens](#tokens)) and call these from a server or a script, never a
 public page: they answer only an admin token (`401` with none, `403` for any other), and send no
-cross origin headers. Bodies are JSON.
+cross origin headers. Bodies are JSON, except the two photo uploads, which are multipart.
 
 | Operation | What it does |
 |-----------|--------------|
@@ -233,6 +233,8 @@ cross origin headers. Bodies are JSON.
 | `POST /api/v1/classes/manage/<id>/faqs/reorder/` | Puts the FAQ in a new order: `{"ids": [...]}`, every row once. |
 | `POST /api/v1/classes/manage/<id>/<step>/`, `DELETE /api/v1/classes/manage/<id>/` | Moves a class through its life: see [Publishing a class](#publishing-a-class). |
 | `/api/v1/classes/manage/questions/` | The registration questions: `GET`, `POST`, and `GET`, `PATCH` or `DELETE` on `<id>/`, plus `POST reorder/`. |
+| `PUT`, `PATCH` or `DELETE /api/v1/classes/manage/<id>/hero/` | Uploads, frames or removes the hero photo: see [Images](#images). |
+| `POST /api/v1/classes/manage/<id>/images/`, `PATCH` or `DELETE .../images/<image id>/`, `POST .../images/reorder/` | Adds, describes, removes or orders gallery photos: see [Images](#images). |
 
 Every write is checked and saved exactly as the portal's admin class composer saves, so what the
 composer refuses comes back as a `400` naming the field with the composer's own words, for example
@@ -250,8 +252,8 @@ Pacific time, the space's own. A create needs `title`, `category`, `instructors`
 the rest start where the composer starts them.
 
 What the API does not do: a new class is a draft until it is submitted and published (see
-[Publishing a class](#publishing-a-class)), it is never put on Eventbrite, and photos are added in
-the portal. Answers for a class, a date or an FAQ row are the whole class as saved; a delete
+[Publishing a class](#publishing-a-class)), and it is never put on Eventbrite. Answers for a class,
+a date or an FAQ row are the whole class as saved, its `hero` and `images` included; a delete
 answers `204`.
 
 A registration question someone has already answered cannot be deleted: that `DELETE` answers
@@ -330,6 +332,54 @@ It answers `201` with the class:
   "faqs": [],
   "...": "every other field the docs page lists"
 }
+```
+
+### Images
+
+A class has one hero photo, which the class page's banner and the catalog cards show, and a
+gallery of up to 10 more. The routes run the class composer's own photo code, so a photo is
+checked, stored and cleaned up as the portal's are:
+
+| Operation | What it does |
+|-----------|--------------|
+| `PUT .../<id>/hero/` | Uploads the hero, replacing the one the class had. Multipart, the file in `image`. It starts with no crop box. |
+| `PATCH .../<id>/hero/` | Sets the crop box, `hero_crop: {"x", "y", "w", "h"}` in the uploaded photo's pixels, and the catalog card's focal point, `card_focus: {"x", "y"}` in percent (null follows the banner). JSON. |
+| `DELETE .../<id>/hero/` | Removes the hero; the cards fall back to the Class Type's photo. |
+| `POST .../<id>/images/` | Adds a gallery photo at the end. Multipart, the file in `image`. Answers `201` with the photo. |
+| `PATCH .../<id>/images/<image id>/` | Sets `alt_text` and `focus`, `{"x": 0 to 100, "y": 0 to 100}` or `{"x": null, "y": null}` for the centre. JSON. |
+| `POST .../<id>/images/reorder/` | Puts the gallery in order, `{"ids": [...]}` with every photo once; the first is the cover. |
+| `DELETE .../<id>/images/<image id>/` | Removes a gallery photo. |
+
+The hero routes answer the hero, the gallery routes the photo (or the gallery, for a reorder),
+with absolute addresses:
+
+```json
+{
+  "image": "https://media.pastlives.space/classes/images/bowl.jpg",
+  "cropped": "https://media.pastlives.space/classes/hero-crops/bowl-crop.jpg",
+  "hero_crop": {"x": 0, "y": 120, "w": 1920, "h": 1080},
+  "card_focus": {"x": 50, "y": 40}
+}
+```
+
+`cropped` is the copy cut to the box, which the class page and the cards show; with no box they
+show `image` whole. Uploads are shrunk to the portal's size and turned upright as they are stored,
+and a replaced or removed photo's file is deleted, unless a copied class still shows it. A file
+the composer refuses is a `400` under `image` with its words: none sent, too big
+(for example `{"image": ["Image must be 10 MB or smaller."]}`) or not an image. An 11th gallery photo is a
+`400` under `non_field_errors`. On a class listed on Eventbrite, a gallery change syncs the
+listing's photos again.
+
+```
+curl -X PUT https://members.pastlives.space/api/v1/classes/manage/101/hero/ \
+  -H "Authorization: Token <key>" -F "image=@bowl.jpg"
+
+curl -X PATCH https://members.pastlives.space/api/v1/classes/manage/101/hero/ \
+  -H "Authorization: Token <key>" -H "Content-Type: application/json" \
+  -d '{"hero_crop": {"x": 0, "y": 120, "w": 1920, "h": 1080}}'
+
+curl -X POST https://members.pastlives.space/api/v1/classes/manage/101/images/ \
+  -H "Authorization: Token <key>" -F "image=@lathe.jpg"
 ```
 
 ## Publishing a class

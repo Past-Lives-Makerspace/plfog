@@ -31,6 +31,7 @@ from core.html_sanitize import clean_rich_body, clean_rich_html
 from core.integrations.eventbrite import EVENTBRITE_RULES, ListingCheck, fee_breakdown
 from core.widgets import PageContentEditorWidget, RichBodyEditorWidget, RichTextEditorWidget
 
+from classes import class_images
 from classes.eventbrite_categories import SUBCATEGORY_PARENT, EventbriteSubcategory, subcategory_fits
 from classes.models import (
     DEFAULT_CLASS_FAQS,
@@ -177,24 +178,12 @@ class _HeroCropMixin:
             return None
         try:
             data = json.loads(raw)
-            x = int(data["x"])
-            y = int(data["y"])
-            w = int(data["w"])
-            h = int(data["h"])
-        except (ValueError, KeyError, TypeError):
-            raise forms.ValidationError("Crop box is malformed; clear it and try again.") from None
-        if w <= 0 or h <= 0 or x < 0 or y < 0:
-            raise forms.ValidationError("Crop box must be a positive rectangle.")
-        return {"x": x, "y": y, "w": w, "h": h}
+        except ValueError:
+            raise forms.ValidationError(class_images.CROP_MALFORMED) from None
+        return class_images.hero_crop_box(data)
 
     def apply_hero_crop_to_instance(self, offering: ClassOffering) -> None:
-        crop = self.cleaned_data.get("hero_crop")  # type: ignore[attr-defined]
-        if crop is None:
-            return
-        offering.hero_crop_x = crop["x"]
-        offering.hero_crop_y = crop["y"]
-        offering.hero_crop_w = crop["w"]
-        offering.hero_crop_h = crop["h"]
+        class_images.apply_hero_crop(offering, self.cleaned_data.get("hero_crop"))  # type: ignore[attr-defined]
 
 
 ALSO_LISTED_UNDER_HELP_TEXT = (
@@ -291,22 +280,12 @@ class _CardFocusMixin:
             return None
         try:
             data = json.loads(raw)
-            x = int(data["x"])
-            y = int(data["y"])
-        except (ValueError, KeyError, TypeError):
-            raise forms.ValidationError("Focal point is malformed; clear it and try again.") from None
-        if not (0 <= x <= 100 and 0 <= y <= 100):
-            raise forms.ValidationError("Focal point must be between 0 and 100.")
-        return {"x": x, "y": y}
+        except ValueError:
+            raise forms.ValidationError(class_images.FOCUS_MALFORMED) from None
+        return class_images.card_focus_point(data)
 
     def apply_card_focus_to_instance(self, offering: ClassOffering) -> None:
-        focus = self.cleaned_data.get("card_focus")  # type: ignore[attr-defined]
-        if focus is None:
-            offering.card_focus_x = None
-            offering.card_focus_y = None
-            return
-        offering.card_focus_x = focus["x"]
-        offering.card_focus_y = focus["y"]
+        class_images.apply_card_focus(offering, self.cleaned_data.get("card_focus"))  # type: ignore[attr-defined]
 
 
 # The gallery Set focus body check lives in core.images beside the other gallery helpers (the
