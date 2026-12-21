@@ -19,6 +19,7 @@ from core.features import (
     feature_owning,
     features_for,
     is_on,
+    user_may_use,
     visitor_has,
 )
 from core.models import FeatureAccess, FeatureSwitch, SiteActivity
@@ -53,19 +54,38 @@ def _request(user: Any = None, *, admin: bool = False) -> Any:
     return request
 
 
-def _all_view_names() -> set[str]:
-    names: set[str] = set()
+def _all_routes() -> list[tuple[str, str]]:
+    """Every named URL as (its route, its view name), namespaces included."""
+    routes: list[tuple[str, str]] = []
 
-    def walk(patterns: list[Any], namespace: str) -> None:
+    def walk(patterns: list[Any], prefix: str, namespace: str) -> None:
         for pattern in patterns:
             if isinstance(pattern, URLResolver):
                 inner = f"{namespace}{pattern.namespace}:" if pattern.namespace else namespace
-                walk(pattern.url_patterns, inner)
+                walk(pattern.url_patterns, prefix + str(pattern.pattern), inner)
             elif isinstance(pattern, URLPattern) and pattern.name:
-                names.add(f"{namespace}{pattern.name}")
+                routes.append((prefix + str(pattern.pattern), f"{namespace}{pattern.name}"))
 
-    walk(get_resolver().url_patterns, "")
-    return names
+    walk(get_resolver().url_patterns, "", "")
+    return routes
+
+
+def _all_view_names() -> set[str]:
+    return {name for _route, name in _all_routes()}
+
+
+# Path prefixes that belong wholly to one feature: every page under one is that feature's.
+_PREFIXES = {
+    "spaces/": "spaces",
+    "orientation/": "orientations",
+    "orientations/": "orientations",
+    "equipment/": "equipment",
+    "wiki/": "wiki",
+    "tab/": "my_tab",
+    "leadership/": "leadership",
+    "members/": "directory",
+    "guilds/voting/": "voting",
+}
 
 
 def describe_visitor_has():
@@ -172,9 +192,21 @@ def describe_owned_pages():
             owners = [f.key for f in FEATURES if any(fnmatchcase(name, p) for p in f.pages)]
             assert len(owners) <= 1, f"{name}: {owners}"
 
+    @pytest.mark.parametrize(("prefix", "key"), sorted(_PREFIXES.items()))
+    def it_owns_every_page_under_a_features_own_path(prefix: str, key: str):
+        under = [(route, name) for route, name in _all_routes() if route.startswith(prefix)]
+        assert under, prefix
+        for route, name in under:
+            owner = feature_owning(name)
+            assert owner is not None and owner.key == key, f"{route} ({name})"
+
     @pytest.mark.parametrize(
         ("view_name", "key"),
         [
+            ("hub_orientation_block_book", "orientations"),
+            ("hub_orientation_info", "orientations"),
+            ("hub_orientation_type_permalink", "orientations"),
+            ("hub_orientation_add_member", "orientations"),
             ("hub_spaces", "spaces"),
             ("hub_org_map_edit", "spaces"),
             ("hub_map_hotspot_detail", "spaces"),
@@ -265,3 +297,31 @@ def describe_grant_and_revoke():
             feature_access.grant("nope", member, by=_admin_user())
         with pytest.raises(feature_access.UnknownFeatureError):
             feature_access.revoke("nope", member, by=_admin_user("fa-a3"))
+
+
+def describe_user_may_use():
+    def it_refuses_nobody_outside_the_chosen_state():
+        set_feature("wiki", FeatureState.HIDDEN)
+        assert user_may_use(AnonymousUser(), "wiki")
+
+    def it_lets_admins_and_chosen_members_through_and_refuses_the_rest():
+        set_feature("wiki", FeatureState.CHOSEN)
+        chosen, plain = _member("um-chosen"), _member("um-plain")
+        FeatureAccess.objects.create(member=chosen, feature_key="wiki")
+        assert user_may_use(_admin_user("um-admin"), "wiki")
+        assert user_may_use(chosen.user, "wiki")
+        assert not user_may_use(plain.user, "wiki")
+        assert not user_may_use(AnonymousUser(), "wiki")
+
+
+def describe_the_api_permission():
+    def it_refuses_a_caller_left_out_with_the_features_name():
+        from types import SimpleNamespace
+
+        from api.permissions import feature_open_to_caller
+
+        set_feature("wiki", FeatureState.CHOSEN)
+        permission = feature_open_to_caller("wiki")()
+        assert permission.message == "You don't have access to Member Wiki."
+        assert not permission.has_permission(SimpleNamespace(user=_member("ap-plain").user), None)
+        assert permission.has_permission(SimpleNamespace(user=_admin_user("ap-admin")), None)

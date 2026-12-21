@@ -114,8 +114,10 @@ def describe_spaces_for_admins_and_chosen_people():
         def it_shows_no_spaces_help_card(client_: Client):
             assert _SPACES_HELP_CARD not in client_.get(reverse("hub_help")).content
 
-        def it_refuses_the_spaces_page(client_: Client):
-            assert client_.get(reverse("hub_spaces")).status_code == 403
+        def it_refuses_the_spaces_page_naming_the_feature(client_: Client):
+            response = client_.get(reverse("hub_spaces"))
+            assert response.status_code == 403
+            assert response.content.decode() == "You don't have access to Spaces."
 
         def it_refuses_the_map_pages(client_: Client):
             assert client_.get(reverse("hub_map_hotspot_detail", args=[999999])).status_code == 403
@@ -190,6 +192,30 @@ def describe_the_other_three_states():
 
 
 def describe_the_public_classes_host():
+    @pytest.fixture
+    def public_host(settings) -> str:
+        settings.PUBLIC_HOSTS = ["classes.example.test"]
+        settings.ALLOWED_HOSTS = ["*"]
+        return "classes.example.test"
+
+    def it_refuses_spaces_there_to_a_signed_out_visitor(client: Client, public_host: str):
+        for_chosen_people("spaces")
+        response = client.get(reverse("hub_spaces"), HTTP_HOST=public_host)
+        assert response.status_code == 302
+        assert response["Location"].startswith(reverse("account_login"))
+
+    def it_refuses_spaces_there_to_a_member_who_is_not_chosen(client: Client, public_host: str):
+        for_chosen_people("spaces")
+        _signed_in(client, _member("public-not-chosen"))
+        assert client.get(reverse("hub_spaces"), HTTP_HOST=public_host).status_code == 403
+
+    def it_opens_spaces_there_to_a_chosen_member(client: Client, public_host: str):
+        for_chosen_people("spaces")
+        member = _member("public-chosen")
+        _grant("spaces", member)
+        _signed_in(client, member)
+        assert client.get(reverse("hub_spaces"), HTTP_HOST=public_host).status_code == 200
+
     def it_never_gates_the_catalog_there(client: Client, settings):
         settings.PUBLIC_HOSTS = ["classes.example.test"]
         settings.ALLOWED_HOSTS = ["*"]

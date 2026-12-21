@@ -86,7 +86,7 @@ class Feature:
 
     ``pages`` are the URL names (``fnmatch`` patterns, namespaced as ``resolver_match.view_name``
     gives them) of the pages the feature owns. Only the Admins and chosen people state reads them:
-    in it, ``hub.feature_gate.FeatureGateMiddleware`` refuses these pages on the members surface to
+    in it, ``hub.feature_gate.FeatureGateMiddleware`` refuses these pages on every surface to
     anyone :func:`visitor_has` says no to. A feature that lives elsewhere (the Knowledge Base) owns
     none, since the portal's way in is only its sidebar entry.
     """
@@ -141,7 +141,7 @@ FEATURES: list[Feature] = [
             "the Payments Overview and Open Tabs tabs all go. Coming soon keeps an inert My Tab "
             "entry in the sidebar; Hidden removes it."
         ),
-        pages=("hub_tab_*", "hub_gift_certificate"),
+        pages=("hub_tab_*", "hub_gift_certificate", "hub_void_tab_entry"),
     ),
     Feature(
         key="spaces",
@@ -153,7 +153,7 @@ FEATURES: list[Feature] = [
         key="orientations",
         name="Orientations",
         off_description="Takes Orientations out of the sidebar.",
-        pages=("hub_orientations*", "hub_orientation_book"),
+        pages=("hub_orientations*", "hub_orientation_*"),
     ),
     Feature(
         key="equipment",
@@ -320,3 +320,22 @@ def feature_owning(view_name: str) -> Feature | None:
         if any(fnmatchcase(view_name, pattern) for pattern in feature.pages):
             return feature
     return None
+
+
+def user_may_use(user: object, key: str) -> bool:
+    """Whether ``user`` may use ``key``'s feature where the request has no ``view_as``: the API (#1815).
+
+    Only the Admins and chosen people state refuses anyone, as on the page gate. Admin is the
+    actual role (``hub.view_as.compute_actual_roles``), and the answer is :func:`visitor_has`'s.
+    """
+    from core.models import FeatureAccess, FeatureSwitch
+    from hub.view_as import ROLE_ADMIN, compute_actual_roles
+
+    state = FeatureSwitch.objects.state_of(key)
+    if state != FeatureState.CHOSEN:
+        return True
+    is_admin = ROLE_ADMIN in compute_actual_roles(user)  # type: ignore[arg-type]
+    is_chosen = (
+        not is_admin and getattr(user, "is_authenticated", False) and key in FeatureAccess.objects.keys_for_user(user)
+    )
+    return visitor_has(state, is_admin=is_admin, is_chosen=bool(is_chosen))

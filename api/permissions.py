@@ -53,6 +53,24 @@ class IsFogAdmin(BasePermission):
             return False
 
 
+def feature_open_to_caller(key: str) -> type[BasePermission]:
+    """A permission refusing ``key``'s feature to a caller the Admins and chosen people state leaves out (#1815).
+
+    In any other state it refuses nobody. A refusal is DRF's usual 403 JSON naming the feature.
+    """
+    from core.features import FEATURES_BY_KEY, user_may_use
+
+    name = FEATURES_BY_KEY[key].name
+
+    class FeatureOpenToCaller(BasePermission):
+        message = f"You don't have access to {name}."
+
+        def has_permission(self, request: Request, view: APIView) -> bool:
+            return user_may_use(request.user, key)
+
+    return FeatureOpenToCaller
+
+
 class IsFogAdminOrReadOnly(BasePermission):
     """Authentication required for all methods. Reads for any member; writes for fog admins only.
 

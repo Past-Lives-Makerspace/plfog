@@ -13,7 +13,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from api.permissions import IsFogAdmin, IsFogAdminOrReadOnly, MayPublishWithoutAnnouncing
+from api.permissions import IsFogAdmin, IsFogAdminOrReadOnly, MayPublishWithoutAnnouncing, feature_open_to_caller
 from api.schema import ADMIN_TOKEN, MEMBER_TOKEN, operation
 from core.api_views import _cleaned
 from hub.forms import WIKI_WRITABLE_KIND_CHOICES, WikiPageApiEditForm, WikiPageCreateForm
@@ -310,10 +310,11 @@ class WikiPageViewSet(viewsets.ReadOnlyModelViewSet):
     as the editor's are: HTML through ``sanitize_wiki_html``, anything else stored as plain
     text, never converted from Markdown. ``POST <pk>/image/`` stores one photo through
     :meth:`WikiPage.store_body_image`, the editor's image button, and answers its ``src``.
-    Writes are saved as the token's member. Admins publish directly: no held proposals.
+    Writes are saved as the token's member. Admins publish directly: no held proposals. While the
+    Wiki is in the Admins and chosen people state, a caller neither admin nor chosen is refused (#1815).
     """
 
-    permission_classes: ClassVar = [IsFogAdmin]
+    permission_classes: ClassVar = [IsFogAdmin, feature_open_to_caller("wiki")]
     http_method_names: ClassVar = ["get", "post", "patch", "head", "options"]
 
     def get_queryset(self) -> WikiPageQuerySet:
