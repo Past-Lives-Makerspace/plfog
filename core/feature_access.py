@@ -1,6 +1,6 @@
 """Change a feature's state and its chosen people (#1815): the one write path.
 
-Manage Features calls these, and the admin API (#1815 part 2) is meant to call the same three, so
+Manage Features and the admin API (``core.api_views.FeatureViewSet``) call these same three, so
 the two can never save differently. Each records the acting admin the way
 :meth:`core.models.FeatureSwitch.save_change` always has: the state's ``updated_by``, and for a
 chosen person also ``FeatureAccess.granted_by``. Adding or removing a person stamps the feature's

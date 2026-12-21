@@ -1,30 +1,38 @@
-"""The FOG API's ``/api/v1/feedback/`` (the Feedback inbox, #1220) and ``/api/v1/spotlight/`` (#1509), for a script or an agent."""
+"""The FOG API's ``/api/v1/feedback/`` (the Feedback inbox, #1220), ``/api/v1/spotlight/`` (#1509) and ``/api/v1/features/`` (#1815), for a script or an agent."""
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from django.forms import BaseForm
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema_view, inline_serializer
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from api.permissions import IsFogAdmin
 from api.schema import ADMIN_TOKEN, operation
+from core import feature_access
+from core.features import FEATURES, FEATURES_BY_KEY, FeatureState
 from core.forms import FeedbackApiCommentForm, FeedbackApiUpdateForm
 from core.models import (
     Announcement,
     AnnouncementQuerySet,
     FeedbackRequest,
+    FeatureAccess,
+    FeatureSwitch,
     FeedbackRequestError,
     FeedbackRequestQuerySet,
 )
-from core.serializers import FeedbackRequestSerializer, SpotlightSerializer
+from core.serializers import FeatureSerializer, FeedbackRequestSerializer, SpotlightSerializer
 from hub.spotlight_forms import SpotlightApiForm
+from membership.models import Member
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -207,3 +215,143 @@ class SpotlightViewSet(viewsets.ModelViewSet):
         """Change any of the fields ``create`` takes; the ones left out keep their saved value."""
         form = SpotlightApiForm(request.data, instance=self.get_object())
         return self._saved(form, request, status.HTTP_200_OK)
+
+
+class FeatureStateWriteSerializer(serializers.Serializer):
+    """What a state change sends: the state, and the Coming soon message when it changes."""
+
+    state = serializers.ChoiceField(FeatureState.choices)
+    message = serializers.CharField(max_length=200, allow_blank=True, required=False)
+
+
+class ChosenPersonWriteSerializer(serializers.Serializer):
+    """Who to add: an active member, the same people the Manage Features search offers."""
+
+    member = serializers.PrimaryKeyRelatedField(queryset=Member.objects.active().without_hidden())
+
+
+#: A remove that names a member who is not on the feature's list.
+NOT_CHOSEN = "That member is not one of this feature's chosen people."
+
+
+def _feature_rows(keys: Iterable[str]) -> list[dict[str, Any]]:
+    """Each of ``keys``'s features in registry order, with its state and chosen people, in two queries."""
+    wanted = set(keys)
+    switches = {row.feature_key: row for row in FeatureSwitch.objects.filter(feature_key__in=wanted)}
+    people: dict[str, list[FeatureAccess]] = defaultdict(list)
+    for access in FeatureAccess.objects.filter(feature_key__in=wanted).select_related("member"):
+        people[access.feature_key].append(access)
+    rows = []
+    for feature in FEATURES:
+        if feature.key not in wanted:
+            continue
+        switch = switches.get(feature.key)
+        rows.append(
+            {
+                "key": feature.key,
+                "name": feature.name,
+                "state": switch.state if switch is not None else FeatureState.ON,
+                "message": switch.message if switch is not None else "",
+                "people": people[feature.key],
+            }
+        )
+    return rows
+
+
+@extend_schema_view(
+    list=operation(
+        "List every feature with its state and chosen people.",
+        ADMIN_TOKEN,
+        "In Manage Features' order. `state` is `on`, `soon` (Coming soon), `hidden` or `chosen` "
+        "(Admins and chosen people). `people` is kept in every state, and counts only in `chosen`.",
+    ),
+    retrieve=operation("Read one feature's state and chosen people.", ADMIN_TOKEN),
+    partial_update=operation(
+        "Set a feature's state.",
+        ADMIN_TOKEN,
+        "Saved as Manage Features saves it, as the token's account. `message` is the Coming soon hover text; "
+        "left out, it keeps its saved value. The chosen people are kept whatever the state.",
+        request=FeatureStateWriteSerializer,
+    ),
+)
+class FeatureViewSet(viewsets.GenericViewSet):
+    """``/api/v1/features/``: each feature's state and chosen people, for fog admins only (#1815).
+
+    Every write goes through :mod:`core.feature_access`, the code Manage Features uses, so the
+    token's account is recorded as the admin who changed the state or the people. A key not in the
+    registry is a 404.
+    """
+
+    permission_classes: ClassVar = [IsFogAdmin]
+    serializer_class = FeatureSerializer
+    queryset = FeatureSwitch.objects.none()
+    lookup_field = "feature_key"
+    lookup_url_kwarg = "key"
+    http_method_names: ClassVar = ["get", "patch", "post", "delete", "head", "options"]
+
+    def _key(self) -> str:
+        key = self.kwargs["key"]
+        if key not in FEATURES_BY_KEY:
+            raise NotFound("No such feature.")
+        return cast(str, key)
+
+    def _one(self, key: str) -> dict[str, Any]:
+        return cast(dict, FeatureSerializer(_feature_rows([key])[0]).data)
+
+    def list(self, request: Request) -> Response:
+        """Every registry feature, paged like every other list."""
+        page = self.paginate_queryset(_feature_rows(FEATURES_BY_KEY))
+        return self.get_paginated_response(FeatureSerializer(page, many=True).data)
+
+    def retrieve(self, request: Request, key: str) -> Response:
+        """One feature, or a 404 for a key the registry does not have."""
+        return Response(self._one(self._key()))
+
+    def partial_update(self, request: Request, key: str) -> Response:
+        """Set ``state`` (required) and, when sent, ``message``, stamping the caller as the admin who changed it."""
+        feature_key = self._key()
+        given = FeatureStateWriteSerializer(data=request.data)
+        given.is_valid(raise_exception=True)
+        feature_access.set_state(
+            feature_key,
+            given.validated_data["state"],
+            by=cast("User", request.user),
+            message=given.validated_data.get("message"),
+        )
+        return Response(self._one(feature_key))
+
+    @operation(
+        "Add a chosen person to a feature.",
+        ADMIN_TOKEN,
+        "`member` is an active member's id. Answers `201` with the feature, or `200` when they were already chosen. "
+        "They have the feature while it is in the `chosen` state.",
+        request=ChosenPersonWriteSerializer,
+        responses={201: FeatureSerializer, 200: FeatureSerializer},
+    )
+    @action(detail=True, methods=["post"])
+    def people(self, request: Request, key: str) -> Response:
+        """Add ``member`` to the feature's chosen people as the caller."""
+        feature_key = self._key()
+        given = ChosenPersonWriteSerializer(data=request.data)
+        given.is_valid(raise_exception=True)
+        member = given.validated_data["member"]
+        already = FeatureAccess.objects.filter(feature_key=feature_key, member=member).exists()
+        feature_access.grant(feature_key, member, by=cast("User", request.user))
+        code = status.HTTP_200_OK if already else status.HTTP_201_CREATED
+        return Response(self._one(feature_key), status=code)
+
+    @operation(
+        "Remove a chosen person from a feature.",
+        ADMIN_TOKEN,
+        "They lose the feature on their next request. A member who is not chosen for it is a `404`.",
+        parameters=[OpenApiParameter("member", int, OpenApiParameter.PATH, description="The member's id.")],
+        responses={204: None},
+    )
+    @action(detail=True, methods=["delete"], url_path=r"people/(?P<member>[0-9]+)")
+    def remove_person(self, request: Request, key: str, member: str) -> Response:
+        """Take ``member`` off the feature's chosen people as the caller."""
+        feature_key = self._key()
+        chosen = get_object_or_404(Member, pk=int(member))
+        if not feature_access.revoke(feature_key, chosen, by=cast("User", request.user)):
+            raise NotFound(NOT_CHOSEN)
+        return Response(status=status.HTTP_204_NO_CONTENT)

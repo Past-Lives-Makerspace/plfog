@@ -16,7 +16,7 @@ Site configuration, auth plumbing, notifications and push, scheduled jobs and th
 | `PageView`, `PageViewWeek` | Usage log (below) |
 | `FeedbackRequest`, `FeedbackComment`, `FeedbackRequestPhoto` | Feedback inbox (below) |
 | `MailchimpSeriesEntry` | A contact entered a Mailchimp series; unique on email and series |
-| `FeatureSwitch`, `FeatureAccess` | A registry feature's state (`core/features.py`) and, for Admins and chosen people (#1815), its chosen members. Write both only through `core/feature_access.py` (`set_state`, `grant`, `revoke`), which Manage Features shares with the admin API. `features_for(request)` is the per visitor answer (`visitor_has`); `is_on` stays site wide for billing and the kiosk. `hub/feature_gate.py` refuses a chosen people feature's `Feature.pages` to everyone else |
+| `FeatureSwitch`, `FeatureAccess` | A registry feature's state (`core/features.py`) and, for Admins and chosen people (#1815), its chosen members. Write both only through `core/feature_access.py` (`set_state`, `grant`, `revoke`), which Manage Features shares with the admin API (`FeatureViewSet` at `/api/v1/features/`, fog admins: `PATCH` a state, `POST people/` and `DELETE people/<member>/`). `features_for(request)` is the per visitor answer (`visitor_has`); `is_on` stays site wide for billing and the kiosk. `hub/feature_gate.py` refuses a chosen people feature's `Feature.pages` to everyone else |
 
 ## Feedback requests
 
