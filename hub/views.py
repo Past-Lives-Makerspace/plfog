@@ -3606,9 +3606,12 @@ def orientation_toggle_completed(request: HttpRequest, booking_pk: int) -> HttpR
 
     ``completed=1`` marks a confirmed booking oriented, ``completed=0`` undoes that. Setting a state rather than
     flipping one means two staff clicking Mark Oriented at once both get what they asked for;
-    anything else is a 400. Lands on ``next`` when it is a local path, else the Bookings tab.
+    anything else is a 400. Marking oriented sends the member the follow-up email the nightly
+    sweep sends (#1813), once per booking however often it is undone and marked again; a bill
+    stays silent. Lands on ``next`` when it is a local path, else the Bookings tab.
     """
     from membership.models import OrientationBooking, OrientationError
+    from membership.orientations import send_thankyou_email
 
     booking = get_object_or_404(
         OrientationBooking.objects.select_related("guild", "member", "orientation_type__equipment"), pk=booking_pk
@@ -3631,6 +3634,7 @@ def orientation_toggle_completed(request: HttpRequest, booking_pk: int) -> HttpR
             # A confirmed booking still holding an uncharged card (#1128, a deploy rollover race).
             messages.error(request, str(exc))
         else:
+            send_thankyou_email(booking)
             messages.success(request, f"Marked {booking.member.staff_label} as oriented.")
     elif not completed and booking.is_completed:
         booking.uncomplete()

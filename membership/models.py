@@ -16199,9 +16199,11 @@ class OrientationType(models.Model):
       means the member completed ANY type's orientation for that guild — existing
       call sites keep their meaning. The per-type check is
       :meth:`Member.is_oriented_for_type`.
-    - The thank-you email stays ONE per guild (a per-type thank-you is YAGNI); it
-      lives on :class:`GuildOrientationSettings` with the other guild-wide
-      switches (``is_enabled``, ``is_closed``, the welcome email, ``info``).
+    - The thank-you email's on/off switch stays ONE per guild, on
+      :class:`GuildOrientationSettings` with the other guild-wide switches
+      (``is_enabled``, ``is_closed``, the welcome email, ``info``). A type may write its
+      own subject and body (#1813); each blank one falls back to the guild's, then the
+      standard copy (:meth:`thankyou_email`).
     - Types have no prerequisites between each other (YAGNI).
     """
 
@@ -16248,6 +16250,21 @@ class OrientationType(models.Model):
             "The orienter's note in the email a member gets when their booking is confirmed. "
             "Supports rich text formatting, and links work too."
         ),
+    )
+    # #1813: this orientation's own follow-up (thank-you) email. Blank falls back to the
+    # guild's Thank-you Email, then the standard copy; db_default as for booking_note.
+    thankyou_subject = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Subject of this orientation's follow-up email. Blank uses the guild's Thank-you Email.",
+    )
+    thankyou_body = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Message of this orientation's follow-up email (rich text). Blank uses the guild's Thank-you Email.",
     )
     duration_minutes = models.PositiveSmallIntegerField(
         default=60, help_text="Length of this orientation in minutes. Custom time requests use it."
@@ -16486,6 +16503,36 @@ class OrientationType(models.Model):
         except GuildOrientationSettings.DoesNotExist:
             return False
         return settings_obj.takes_custom_requests
+
+    def thankyou_email(self) -> tuple[str, str] | None:
+        """The follow-up email a completed booking of this type sends: ``(subject, body)``.
+
+        Subject and body each resolve on their own (#1813): this type's field when filled,
+        else the guild's Thank-you Email field, else the standard copy. An equipment-owned
+        type has no guild settings, so a blank field goes straight to the standard copy. The
+        guild's switch alone decides whether anything sends.
+
+        Returns:
+            ``None`` when the owning guild switched its Thank-you Email off, else the pair.
+        """
+        from membership.orientation_copy import STANDARD_THANKYOU_BODY, standard_thankyou_subject
+
+        settings_obj = (
+            None
+            if self.is_equipment_owned
+            else GuildOrientationSettings.objects.filter(guild=cast(Guild, self.guild)).first()
+        )
+        if settings_obj is None:
+            return (
+                self.thankyou_subject or standard_thankyou_subject(self.owner_name),
+                self.thankyou_body or STANDARD_THANKYOU_BODY,
+            )
+        if not settings_obj.thankyou_email_enabled:
+            return None
+        return (
+            self.thankyou_subject or settings_obj.resolved_thankyou_subject,
+            self.thankyou_body or settings_obj.resolved_thankyou_body,
+        )
 
     def owner_page_path(self) -> str:
         """The relative hub path of the owner's page — for redirects and in-app URLs."""

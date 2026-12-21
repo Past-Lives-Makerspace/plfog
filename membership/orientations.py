@@ -2827,42 +2827,10 @@ def cancel_times(
 
 
 def complete_orientation(booking: OrientationBooking) -> None:
-    """Mark a booking complete, send the lead's thank-you email (if set), and log activity."""
-    from membership.models import GuildOrientationSettings
-
+    """Mark a booking complete, send its follow-up email, and log activity."""
     booking.mark_completed()
     SiteActivity.log(SiteActivity.Kind.ORIENTATION_COMPLETED, actor=None, target=booking)
-    # Equipment-owned bookings have no settings row to consult (no-settings decision):
-    # the standard thank-you copy sends, which is the desired v1 behavior.
-    if booking.orientation_type.is_equipment_owned:
-        settings_obj = None
-    else:
-        settings_obj = GuildOrientationSettings.objects.filter(guild=booking.guild).first()
-    # The thank-you is on by default: send unless a guild explicitly turned it off. When the
-    # guild hasn't written their own subject/body, the standard copy stands in.
-    if settings_obj is None or settings_obj.thankyou_email_enabled:
-        from membership.orientation_copy import STANDARD_THANKYOU_BODY, standard_thankyou_subject
-
-        subject = (
-            settings_obj.resolved_thankyou_subject
-            if settings_obj
-            else standard_thankyou_subject(booking.orientation_type.owner_name)
-        )
-        body = settings_obj.resolved_thankyou_body if settings_obj else STANDARD_THANKYOU_BODY
-        ctx = _context(booking, body=body)
-        # Email-only thank-you (no in-app pair today) → suppress the in-app by giving the
-        # registrant resolver no member; the email goes to the explicit member address.
-        emit_with_email_shell(
-            "orientation_update",
-            target=booking,
-            context={"member": None},
-            subject=subject,
-            text_template="membership/emails/orientation_thankyou.txt",
-            html_template="membership/emails/orientation_thankyou.html",
-            template_context=ctx,
-            email_to=booking.member.primary_email,
-            period=f"booking:{booking.pk}:thankyou",
-        )
+    send_thankyou_email(booking)
     # Warm welcome to the guild's members — always fires (no opt-out), Discord only (no bell,
     # no email). A guild-scoped Discord event dual-routes: the central notify webhook AND the
     # guild's own; both post the one welcome embed built here.
@@ -2884,6 +2852,36 @@ def complete_orientation(booking: OrientationBooking) -> None:
         context=context,
         messages={Channel.DISCORD: guild_welcome_discord_message(booking, context)},
         period=f"booking:{booking.pk}:completed",
+    )
+
+
+def send_thankyou_email(booking: OrientationBooking) -> None:
+    """Email the member the follow-up (thank-you) email for a completed booking, once.
+
+    The one send path (#1813): the nightly :func:`complete_orientation` sweep and Mark
+    Oriented on the Bookings tab both call it. :meth:`OrientationType.thankyou_email`
+    resolves the subject and body and the guild's switch. A bill (#1111) stays silent, and
+    the ``booking:<pk>:thankyou`` period keeps a second call (an undo and re-mark, or the
+    sweep after a hand mark) from sending again.
+    """
+    if booking.is_bill:
+        return
+    email = booking.orientation_type.thankyou_email()
+    if email is None:
+        return
+    subject, body = email
+    # Email-only thank-you (no in-app pair today) → suppress the in-app by giving the
+    # registrant resolver no member; the email goes to the explicit member address.
+    emit_with_email_shell(
+        "orientation_update",
+        target=booking,
+        context={"member": None},
+        subject=subject,
+        text_template="membership/emails/orientation_thankyou.txt",
+        html_template="membership/emails/orientation_thankyou.html",
+        template_context=_context(booking, body=body),
+        email_to=booking.member.primary_email,
+        period=f"booking:{booking.pk}:thankyou",
     )
 
 
