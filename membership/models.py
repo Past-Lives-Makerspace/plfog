@@ -8221,35 +8221,49 @@ class AnnouncementDraft(models.Model):
         A fresh upload is re-encoded as a JPEG no longer than ``IMAGE_MAX_LONG_EDGE_GALLERY`` on its
         long edge (EXIF stripped, HEIC converted), so every mail client and Discord can show it; one
         that will not decode is refused (:func:`reencode_announcement_image`) and nothing is stored.
-        The old file goes when no other draft and no guild post names it
-        (:meth:`_discard_replaced_image`). A save naming fields without ``image`` (the send's
-        bookkeeping) touches neither.
+        The old file goes once the row is written, when no draft and no guild post names it
+        (:meth:`_discard_replaced_image`), so a save that raises keeps it (#1821). A save naming
+        fields without ``image`` (the send's bookkeeping) touches neither.
 
         Raises:
             ValidationError: A fresh upload does not decode as an image.
         """
         update_fields = kwargs.get("update_fields")
+        replaced = ""
         if update_fields is None or "image" in update_fields:
             if self.image and not getattr(self.image, "_committed", True):
                 # Refused rather than stored as it came: a file that will not re-encode never reaches storage.
                 self.image = reencode_announcement_image(self.image)
-            self._discard_replaced_image()
+            replaced = self._replaced_image_name()
         super().save(*args, **kwargs)
+        if replaced:
+            self._discard_replaced_image(replaced)
 
-    def _discard_replaced_image(self) -> None:
-        """Remove the stored file this save moves the draft off, unless a draft or a guild post still names it.
-
-        A guild send creates its post before it notifies anyone, so a send that fails after that
-        leaves a resumable draft whose file the post already shows; that file is kept.
-        """
+    def _replaced_image_name(self) -> str:
+        """The stored image this save moves the draft off, or ``""`` for a new row or an unchanged image."""
         if self.pk is None:
-            return
+            return ""
         old = type(self).objects.filter(pk=self.pk).values_list("image", flat=True).first()
         if not old or old == (self.image.name or ""):
-            return
-        if GuildAnnouncement.objects.filter(image=old).exists():
-            return
-        delete_if_unreferenced(type(self), "image", old, exclude_pk=self.pk)
+            return ""
+        return old
+
+    def _discard_replaced_image(self, old: str) -> None:
+        """Remove ``old`` once this save commits, unless a draft or a guild post still names it.
+
+        Called after the row is written, so a save that raised never gets here. A guild send
+        creates its post before it notifies anyone, so a send that fails after that leaves a
+        resumable draft whose file the post already shows; that file is kept. With no
+        transaction open (requests are not atomic) the delete runs at once; a storage error is
+        logged and does not fail the save.
+        """
+        model = type(self)
+
+        def delete_replaced_image() -> None:
+            if not GuildAnnouncement.objects.filter(image=old).exists():
+                delete_if_unreferenced(model, "image", old)
+
+        transaction.on_commit(delete_replaced_image, robust=True)
 
     @property
     def image_url(self) -> str:

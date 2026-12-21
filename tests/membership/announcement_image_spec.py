@@ -105,28 +105,30 @@ def describe_saving_a_draft_with_an_image():
         with default_storage.open(draft.image.name) as stored:
             assert Image.open(stored).size == (50, 25)
 
-    def it_removes_the_old_file_when_the_image_is_replaced():
+    def it_removes_the_old_file_when_the_image_is_replaced(django_capture_on_commit_callbacks):
         draft = _guild_draft()
         draft.image = _upload("first.png")
         draft.save()
         first = draft.image.name
-        draft.image = _upload("second.png")
-        draft.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            draft.image = _upload("second.png")
+            draft.save()
         assert not default_storage.exists(first)
         assert default_storage.exists(draft.image.name)
 
-    def it_removes_the_file_when_the_image_is_taken_off():
+    def it_removes_the_file_when_the_image_is_taken_off(django_capture_on_commit_callbacks):
         draft = _guild_draft()
         draft.image = _upload()
         draft.save()
         name = draft.image.name
-        draft.image = None
-        draft.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            draft.image = None
+            draft.save()
         draft.refresh_from_db()
         assert not draft.image
         assert not default_storage.exists(name)
 
-    def it_keeps_a_file_another_draft_still_names():
+    def it_keeps_a_file_another_draft_still_names(django_capture_on_commit_callbacks):
         draft = _guild_draft()
         draft.image = _upload()
         draft.save()
@@ -134,7 +136,8 @@ def describe_saving_a_draft_with_an_image():
         twin.image = draft.image.name
         twin.save()
         draft.image = None
-        draft.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            draft.save()
         assert default_storage.exists(twin.image.name)
 
     def it_leaves_the_image_alone_on_a_save_that_names_other_fields():
@@ -316,7 +319,7 @@ def describe_a_guild_send():
 
 
 def describe_a_file_a_guild_post_shares():
-    def it_is_kept_when_the_resumed_draft_moves_off_it():
+    def it_is_kept_when_the_resumed_draft_moves_off_it(django_capture_on_commit_callbacks):
         # A send that failed after the post was made leaves the draft resumable, naming the post's file.
         draft = _guild_draft()
         draft.image = _upload()
@@ -324,10 +327,12 @@ def describe_a_file_a_guild_post_shares():
         shared = draft.image.name
         GuildAnnouncement.objects.create(guild=draft.guild, title=draft.title, body="x", image=shared)
         draft.image = _upload("replacement.png")
-        draft.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            draft.save()
         assert default_storage.exists(shared)
         draft.image = None
-        draft.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            draft.save()
         assert default_storage.exists(shared)
 
 

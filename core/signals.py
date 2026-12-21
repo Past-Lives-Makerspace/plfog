@@ -1,12 +1,15 @@
-"""Auth → SiteActivity instrumentation."""
+"""Auth → SiteActivity instrumentation, and the replaced file cleanup every model save shares."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from allauth.account.signals import user_logged_in, user_logged_out, user_signed_up
+from django.db import models
+from django.db.models.signals import post_save
 from django.dispatch import receiver
 
+from core.files import delete_replaced_after_save
 from core.models import SiteActivity, StaffRequestMixin
 
 
@@ -63,3 +66,19 @@ def clear_request_bells_on_delete(sender: type[Any], instance: StaffRequestMixin
     single delete, a queryset delete and a cascade alike.
     """
     instance.clear_request_bells()
+
+
+@receiver(post_save, dispatch_uid="core.delete_replaced_files")
+def _delete_replaced_files(
+    sender: type[models.Model],
+    instance: models.Model,
+    update_fields: frozenset[str] | None = None,
+    using: str = "default",
+    **kwargs: Any,
+) -> None:
+    """Every model: a file a save replaced leaves storage once the row is written (#1821).
+
+    ``Model.save()`` notes the old key through :func:`core.files.delete_orphan_on_replace`; a
+    save that raises never sends ``post_save``, so its file stays.
+    """
+    delete_replaced_after_save(instance, update_fields, using)

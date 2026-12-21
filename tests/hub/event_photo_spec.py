@@ -136,27 +136,29 @@ def describe_uploading_a_photo():
 
 
 def describe_replacing_and_clearing():
-    def it_deletes_the_file_the_new_photo_replaced(client: Client):
+    def it_deletes_the_file_the_new_photo_replaced(client: Client, django_capture_on_commit_callbacks):
         user = _user_with_role("lead4")
         guild = GuildFactory(guild_lead=user.member)
         event = _with_photo(guild=guild)
         first = event.photo.name
         client.login(username="lead4", password="pass")
-        client.post(
-            reverse("hub_guild_event_edit", args=[guild.pk, event.pk]),
-            data=_payload(title=event.title, photo=_upload("second.png")),
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            client.post(
+                reverse("hub_guild_event_edit", args=[guild.pk, event.pk]),
+                data=_payload(title=event.title, photo=_upload("second.png")),
+            )
         event.refresh_from_db()
         assert event.photo.name != first
         assert not default_storage.exists(first)
 
-    def it_clears_the_photo_and_removes_the_stored_file(client: Client):
+    def it_clears_the_photo_and_removes_the_stored_file(client: Client, django_capture_on_commit_callbacks):
         user = _user_with_role("lead5")
         guild = GuildFactory(guild_lead=user.member)
         event = _with_photo(guild=guild)
         stored = event.photo.name
         client.login(username="lead5", password="pass")
-        resp = client.post(reverse("hub_event_photo_delete", args=[event.pk]))
+        with django_capture_on_commit_callbacks(execute=True):
+            resp = client.post(reverse("hub_event_photo_delete", args=[event.pk]))
         assert resp.status_code == 302
         event.refresh_from_db()
         assert not event.photo
@@ -329,11 +331,12 @@ def _admin(client: Client, username: str) -> User:
 
 
 def describe_the_hero_upload_route():
-    def it_stores_the_photo_and_drops_the_box_and_the_copy(client: Client):
+    def it_stores_the_photo_and_drops_the_box_and_the_copy(client: Client, django_capture_on_commit_callbacks):
         _admin(client, "hero_admin1")
         event = _cropped(community=True)
         old_photo, old_copy = event.photo.name, event.photo_cropped.name
-        resp = client.post(reverse("hub_event_hero_upload", args=[event.pk]), {"image": _upload("next.png")})
+        with django_capture_on_commit_callbacks(execute=True):
+            resp = client.post(reverse("hub_event_hero_upload", args=[event.pk]), {"image": _upload("next.png")})
         assert resp.status_code == 200
         event.refresh_from_db()
         assert resp.json() == {"url": event.photo.url}
@@ -345,8 +348,8 @@ def describe_the_hero_upload_route():
         assert not default_storage.exists(old_copy)
 
     def it_drops_the_box_even_when_the_upload_takes_the_old_name_back(client: Client):
-        # The replaced file is deleted before the new one lands, so a same named upload can
-        # get the old storage key; the route clears the box itself rather than trusting a rename.
+        # Once a replaced file has left storage, a same named upload can get its storage key
+        # back; the route clears the box itself rather than trusting a rename.
         _admin(client, "hero_admin2")
         event = _cropped(community=True)
         resp = client.post(reverse("hub_event_hero_upload", args=[event.pk]), {"image": _upload("flyer.png")})
@@ -507,32 +510,35 @@ def describe_the_cropped_copy():
         assert event.hero_image_url == ""
         assert event.hero_object_position == "50% 50%"
 
-    def it_is_cleared_when_the_photo_is_deleted(client: Client):
+    def it_is_cleared_when_the_photo_is_deleted(client: Client, django_capture_on_commit_callbacks):
         # The delete endpoint saves only the photo column; the box and the copy are written with it.
         _admin(client, "copy_admin1")
         event = _cropped(community=True)
         copy_name = event.photo_cropped.name
-        assert client.post(reverse("hub_event_photo_delete", args=[event.pk])).status_code == 302
+        with django_capture_on_commit_callbacks(execute=True):
+            assert client.post(reverse("hub_event_photo_delete", args=[event.pk])).status_code == 302
         event.refresh_from_db()
         assert not event.photo
         assert not event.photo_cropped
         assert event.hero_crop_box == (None, None, None, None)
         assert not default_storage.exists(copy_name)
 
-    def it_is_recut_when_the_box_moves_and_the_old_file_deleted():
+    def it_is_recut_when_the_box_moves_and_the_old_file_deleted(django_capture_on_commit_callbacks):
         event = _cropped(community=True)
         old_copy = event.photo_cropped.name
         event.hero_crop_x, event.hero_crop_y, event.hero_crop_w, event.hero_crop_h = 0, 0, 300, 300
-        event.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            event.save()
         assert event.photo_cropped.name != old_copy
         assert not default_storage.exists(old_copy)
         assert _copy_size(event) == (300, 300)
 
-    def it_is_dropped_for_a_focal_point():
+    def it_is_dropped_for_a_focal_point(django_capture_on_commit_callbacks):
         event = _cropped(community=True)
         copy_name = event.photo_cropped.name
         event.hero_crop_w = event.hero_crop_h = 0
-        event.save()
+        with django_capture_on_commit_callbacks(execute=True):
+            event.save()
         assert not event.photo_cropped
         assert not default_storage.exists(copy_name)
         # Without a copy the mixin's answer stands: x and y read as percentages.

@@ -206,12 +206,13 @@ def describe_Cubby():
             assert cubby.placement_problems() == {}
 
     def describe_photo():
-        def it_deletes_the_old_file_when_the_photo_is_replaced(settings, tmp_path):
+        def it_deletes_the_old_file_when_the_photo_is_replaced(settings, tmp_path, django_capture_on_commit_callbacks):
             settings.MEDIA_ROOT = tmp_path
             cubby = CubbyFactory(photo=SimpleUploadedFile("a.png", b"one", content_type="image/png"))
             old = cubby.photo.path
             cubby.photo = SimpleUploadedFile("b.png", b"two", content_type="image/png")
-            cubby.save()
+            with django_capture_on_commit_callbacks(execute=True):
+                cubby.save()
             assert not (tmp_path / old).exists()
 
 

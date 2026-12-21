@@ -364,12 +364,13 @@ def describe_the_hero_image():
         assert delete_url in body
         assert "delete-hq-hero" in body
 
-    def it_deletes_the_image_and_its_file(open_hub, admin_client):
+    def it_deletes_the_image_and_its_file(open_hub, admin_client, django_capture_on_commit_callbacks):
         open_hub.hero_image = photo_upload()
         open_hub.save()
         path = open_hub.hero_image.path
 
-        response = admin_client.post(reverse("hq:hero_delete", args=[open_hub.slug]))
+        with django_capture_on_commit_callbacks(execute=True):
+            response = admin_client.post(reverse("hq:hero_delete", args=[open_hub.slug]))
 
         assert response.status_code == 302
         assert response["Location"] == _edit(open_hub)

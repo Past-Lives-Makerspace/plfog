@@ -102,11 +102,12 @@ def describe_settings():
         assert f'data-crop-source="{member.profile_photo.url}"' in page
         assert html.escape(member.photo_crop_json) in page
 
-    def it_reframes_without_a_new_upload_and_removes_the_old_cut(client: Client):
+    def it_reframes_without_a_new_upload_and_removes_the_old_cut(client: Client, django_capture_on_commit_callbacks):
         member = _framed(_signed_in(client))
         original, old_cut = member.profile_photo.name, member.profile_photo_cropped.name
 
-        _post_settings(client, hero_crop='{"x": 0, "y": 0, "w": 300, "h": 300}')
+        with django_capture_on_commit_callbacks(execute=True):
+            _post_settings(client, hero_crop='{"x": 0, "y": 0, "w": 300, "h": 300}')
 
         member.refresh_from_db()
         assert member.profile_photo.name == original
@@ -123,11 +124,12 @@ def describe_settings():
         assert member.preferred_name == "Renamed"
         assert member.profile_photo_cropped.name == cut
 
-    def it_clears_the_old_frame_and_both_old_files_for_a_new_photo(client: Client):
+    def it_clears_the_old_frame_and_both_old_files_for_a_new_photo(client: Client, django_capture_on_commit_callbacks):
         member = _framed(_signed_in(client))
         old_original, old_cut = member.profile_photo.name, member.profile_photo_cropped.name
 
-        _post_settings(client, profile_photo=_upload("new.png"))
+        with django_capture_on_commit_callbacks(execute=True):
+            _post_settings(client, profile_photo=_upload("new.png"))
 
         member.refresh_from_db()
         assert member.hero_crop_box == (None, None, None, None)
@@ -209,11 +211,12 @@ def describe_instructor_profile():
 
 
 def describe_delete_photo():
-    def it_removes_the_original_and_the_cut_copy(client: Client):
+    def it_removes_the_original_and_the_cut_copy(client: Client, django_capture_on_commit_callbacks):
         member = _framed(_signed_in(client))
         original, cut = member.profile_photo.name, member.profile_photo_cropped.name
 
-        client.post(reverse("hub_profile_photo_delete"))
+        with django_capture_on_commit_callbacks(execute=True):
+            client.post(reverse("hub_profile_photo_delete"))
 
         member.refresh_from_db()
         assert not member.display_photo
