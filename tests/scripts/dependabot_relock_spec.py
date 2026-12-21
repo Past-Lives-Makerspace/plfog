@@ -24,14 +24,25 @@ def describe_dependabot_relock():
         workflow = _workflow("dependabot-relock.yml")
         assert r"grep -vE '^requirements(-dev)?\.(in|txt)$'" in workflow
         steps_after_scope = workflow.split("- name: Only dependency files changed", 1)[1]
-        assert steps_after_scope.count("if: steps.scope.outputs.ok == 'true'") == 4
+        assert steps_after_scope.count("if: steps.scope.outputs.ok == 'true'") == 3
 
-    def it_keeps_bot_pat_out_of_every_step_but_the_push():
-        workflow = _workflow("dependabot-relock.yml")
-        assert workflow.count("secrets.BOT_PAT") == 1
-        push_step = workflow.split("- name: Push the relock", 1)[1]
-        assert "secrets.BOT_PAT" in push_step
-        assert "persist-credentials: false" in workflow
+    def it_relocks_in_a_job_that_holds_no_secret():
+        # make lock can run package build code, which could plant a git hook or config (#1810).
+        relock_job = _workflow("dependabot-relock.yml").split("\n  push:\n", 1)[0]
+        assert "secrets." not in relock_job
+        assert "persist-credentials: false" in relock_job
+
+    def it_pushes_only_the_lockfiles_from_a_clean_checkout_with_hooks_off():
+        push_job = _workflow("dependabot-relock.yml").split("\n  push:\n", 1)[1]
+        assert "if: needs.relock.outputs.changed == 'true'" in push_job
+        assert push_job.count("secrets.BOT_PAT") == 1
+        assert "persist-credentials: false" in push_job
+        assert "-c core.hooksPath=/dev/null -c core.fsmonitor=false" in push_job
+        assert "commit --no-verify" in push_job
+        assert "push --no-verify" in push_job
+
+    def it_shows_bot_pat_to_no_other_step():
+        assert _workflow("dependabot-relock.yml").count("secrets.BOT_PAT") == 1
 
     def it_pins_the_same_uv_as_the_ci_lock_check():
         relock = re.findall(r"uv==[\d.]+", _workflow("dependabot-relock.yml"))
