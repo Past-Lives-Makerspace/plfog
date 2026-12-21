@@ -3253,6 +3253,11 @@ def _iso_day(when: datetime | None) -> str:
     return "" if when is None else timezone.localtime(when).date().isoformat()
 
 
+def reconciliation_csv_text(result: ReconciliationResult) -> str:
+    """The Reconciliation CSV of ``result`` as one string, for an email attachment (#1830): the export's rows."""
+    return "".join(_csv_lines(result, csv.writer(_Echo())))
+
+
 def stream_reconciliation_csv(result: ReconciliationResult, *, scoped: bool = False) -> StreamingHttpResponse:
     """Streaming CSV of the per-recipient allocation, one row per recipient.
 

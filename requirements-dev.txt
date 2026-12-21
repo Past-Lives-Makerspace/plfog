@@ -50,6 +50,10 @@ botocore==1.44.18
     #   -c requirements.txt
     #   boto3
     #   s3transfer
+brotli==1.2.1
+    # via
+    #   -c requirements.txt
+    #   fonttools
 certifi==2026.11.20
     # via
     #   -c requirements.txt
@@ -62,6 +66,7 @@ cffi==2.1.1
     #   -c requirements.txt
     #   cryptography
     #   pynacl
+    #   weasyprint
 chardet==7.7.0
     # via diff-cover
 charset-normalizer==3.5.3
@@ -83,6 +88,10 @@ cryptography==51.0.1
     #   jwcrypto
     #   py-vapid
     #   pywebpush
+cssselect2==0.10.1
+    # via
+    #   -c requirements.txt
+    #   weasyprint
 deprecated==3.0.1
     # via
     #   -c requirements.txt
@@ -168,6 +177,10 @@ faker==40.77.0
     # via
     #   -r requirements-dev.in
     #   factory-boy
+fonttools==4.69.1
+    # via
+    #   -c requirements.txt
+    #   weasyprint
 frozenlist==1.8.0
     # via
     #   -c requirements.txt
@@ -306,6 +319,7 @@ pillow==13.0.0
     #   -c requirements.txt
     #   -r requirements.in
     #   pillow-heif
+    #   weasyprint
 pillow-heif==1.9.0
     # via
     #   -c requirements.txt
@@ -373,6 +387,10 @@ pydantic-core==2.50.5
     # via
     #   -c requirements.txt
     #   pydantic
+pydyf==0.13.0
+    # via
+    #   -c requirements.txt
+    #   weasyprint
 pygments==2.21.0
     # via
     #   diff-cover
@@ -385,6 +403,10 @@ pyparsing==3.3.3
     # via
     #   -c requirements.txt
     #   httplib2
+pyphen==0.19.0
+    # via
+    #   -c requirements.txt
+    #   weasyprint
 pytest==9.2.0
     # via
     #   -r requirements-dev.in
@@ -484,6 +506,15 @@ svix==2.11.2
     #   django-anymail
 text-unidecode==1.3
     # via python-slugify
+tinycss2==1.5.1
+    # via
+    #   -c requirements.txt
+    #   cssselect2
+    #   weasyprint
+tinyhtml5==2.1.0
+    # via
+    #   -c requirements.txt
+    #   weasyprint
 types-pyyaml==6.0.12.20261122
     # via django-stubs
 types-requests==2.33.0.20261030
@@ -528,6 +559,16 @@ urllib3==2.8.0
     #   requests
     #   sentry-sdk
     #   types-requests
+weasyprint==70.0
+    # via
+    #   -c requirements.txt
+    #   -r requirements.in
+webencodings==0.6.1
+    # via
+    #   -c requirements.txt
+    #   cssselect2
+    #   tinycss2
+    #   tinyhtml5
 whitenoise==6.12.0
     # via
     #   -c requirements.txt
@@ -544,3 +585,7 @@ yarl==1.25.1
     # via
     #   -c requirements.txt
     #   aiohttp
+zopfli==0.4.3
+    # via
+    #   -c requirements.txt
+    #   fonttools

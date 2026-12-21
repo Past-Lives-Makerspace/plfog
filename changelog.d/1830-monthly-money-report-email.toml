@@ -1,0 +1,10 @@
+bump = "minor"
+audience = ["admins"]
+date = "2026-12-21"
+title = "The month's money report comes by email"
+feature = "admin.reconciliation"
+guidance = "none"
+changes = [
+  "When a month closes and its Reconciliation snapshot is taken, every admin and Billing Administrator gets an email with the month's numbers and a button to the snapshot.",
+  "The report comes attached as a PDF laid out like the print page, with the full CSV beside it.",
+]
