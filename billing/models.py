@@ -4643,6 +4643,11 @@ class GiftCertificate(models.Model):
         return self.issued_at is not None
 
     @property
+    def refunded_cents(self) -> int:
+        """What of its payment went back, for the Payments tab (#1826): all of it once a dispute or full refund froze it."""
+        return self.amount_cents if self.frozen_at is not None else self.reversed_cents
+
+    @property
     def buyer_first_name(self) -> str:
         """The buyer's first name, for a line that names who bought it without their full name."""
         return self.buyer_name.split()[0] if self.buyer_name.split() else self.buyer_name

@@ -380,7 +380,7 @@ def describe_stream_payments_csv():
         )
         ledger = build_payments_ledger(window=_WINDOW)
         lines = _csv_lines(ledger)
-        assert lines[0].startswith("Date,Source,Payer,Item,Amount,Status,Refund Status")
+        assert lines[0].startswith("Date,Source,Payer,Item,Amount,Credit,Status,Refund Status")
         assert "Succeeded,20.00,1,Issued in app,2026-08-12" in lines[1]
 
     def it_leaves_refund_columns_blank_without_refunds():

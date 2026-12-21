@@ -158,7 +158,7 @@ def describe_payments_csv():
         assert response.status_code == 200
         assert response["Content-Type"] == "text/csv"
         body = b"".join(response.streaming_content).decode()
-        assert body.startswith("Date,Source,Payer,Item,Amount,Status")
+        assert body.startswith("Date,Source,Payer,Item,Amount,Credit,Status")
 
 
 def _paid_fee(**overrides: Any) -> LateCancellationFee:

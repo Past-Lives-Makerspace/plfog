@@ -1,8 +1,8 @@
 """Read-time aggregation for the Payments tab — no model, no fourth table.
 
 The panel is a merge over the existing money tables (``TabCharge`` rows, paid
-``Registration`` rows, paid orientation bookings, paid equipment reservations and paid late
-cancellation fees). Each source keeps its own lifecycle; this module
+``Registration`` rows, paid orientation bookings, paid equipment reservations, paid late
+cancellation fees, cubby rent, piece sales and issued gift certificates). Each source keeps its own lifecycle; this module
 only derives one row shape (:class:`PaymentRow`) with a source-neutral identity
 and a per-source status badge, then sorts and caps the merged list.
 """
@@ -31,6 +31,7 @@ SOURCE_LABELS = {
     "late_fee": "Late fee",
     "cubby": "Cubby",
     "piece": "Piece sale",
+    "certificate": "Gift certificate",
 }
 
 STATUS_LABELS = {
@@ -56,6 +57,7 @@ CSV_HEADERS = [
     "Payer",
     "Item",
     "Amount",
+    "Credit",
     "Status",
     "Refund Status",
     "Refund Amount",
@@ -69,7 +71,7 @@ CSV_HEADERS = [
 class PaymentRow:
     """One ledger row with a source-neutral identity (per the cross-spec contract)."""
 
-    source_kind: str  # "tab" | "class" | "orientation" | "reservation" | "late_fee" | "cubby" | "piece"
+    source_kind: str  # a key of SOURCE_LABELS
     source_pk: int
     payer_name: str
     payer_url: str | None  # set only for fog-admin viewers (§5.5 linking rule)
@@ -80,7 +82,7 @@ class PaymentRow:
     refund_rows: tuple[PaymentRefund, ...] = ()
     can_refund: bool = False
     tab_pk: int | None = None  # tab rows keep the existing tab-detail modal opener
-    stripe_url: str = ""  # muted "Stripe" payment link on tab rows
+    stripe_url: str = ""  # muted "Stripe" link on tab rows, "Refund in Stripe" on certificate rows
     pending_age: str = ""  # e.g. "2 h" when status == "refund_pending"
     item_url: str = ""  # orientation, reservation and late fee rows: the owner page the item text links to
     booking_url: str = ""  # orientation rows: the linked booking's respond page
@@ -88,6 +90,8 @@ class PaymentRow:
     direct_refunded_cents: int = 0
     # A class signup the old class site took (#1003): badged Drupal / pre-CMS, outside the header stats.
     pre_cms: bool = False
+    # The part of ``amount_cents`` paid with dollar credit (#1826): a certificate's dollars, counted when it was bought.
+    credit_cents: int = 0
 
     @property
     def status_label(self) -> str:
@@ -103,6 +107,17 @@ class PaymentRow:
         from billing.models import PaymentRefund as PaymentRefundModel
 
         return [r for r in self.refund_rows if r.status == PaymentRefundModel.Status.SUCCEEDED]
+
+    @property
+    def collected_cents(self) -> int:
+        """What this row took by card or by hand, for Collected: none for a failed charge, never its credit part (#1826)."""
+        return 0 if self.status == "charge_failed" else self.amount_cents - self.credit_cents
+
+    @property
+    def refunded_cents(self) -> int:
+        """What went back to the card, for Refunded: a refund's credit part went back to the credit, not to money (#1826)."""
+        sent_back = sum(refund.amount_cents - refund.credit_cents for refund in self.succeeded_refunds)
+        return sent_back + self.direct_refunded_cents
 
 
 @dataclass(frozen=True)
@@ -216,6 +231,7 @@ def _tab_rows(window: PanelWindow) -> list[PaymentRow]:
                 date=charged,
                 tab_pk=charge.tab_id,
                 stripe_url=stripe_url,
+                credit_cents=charge.credit_cents,
             )
         )
     return rows
@@ -300,6 +316,7 @@ def _class_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: PaymentsSc
                 can_refund=registration.took_payment and registration.refundable_cents > 0,
                 pending_age=pending_age,
                 pre_cms=registration.is_pre_cms,
+                credit_cents=registration.credit_cents,
             )
         )
     return rows
@@ -388,6 +405,7 @@ def _reservation_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: Paym
                 can_refund=reservation.took_payment and reservation.refundable_here_cents > 0,
                 pending_age=pending_age,
                 item_url=reverse("hub_equipment_detail", args=[reservation.equipment.slug]),
+                credit_cents=reservation.credit_cents,
             )
         )
     return rows
@@ -512,6 +530,45 @@ def _piece_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[PaymentRow
                 refund_rows=refunds,
                 pending_age=pending_age,
                 item_url=sale.piece.public_url,
+                credit_cents=sale.credit_cents,
+            )
+        )
+    return rows
+
+
+def _certificate_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[PaymentRow]:
+    """Issued gift certificates (#1826) in the window, dated when issued; admins and Billing Administrators only.
+
+    A pending certificate's checkout took nothing and is no row. Certificates are refunded only in the
+    Stripe dashboard, so the action is a link to the payment there. A dispute or full refund froze it,
+    reading Refunded; a partial refund reads Partially refunded with the refunded total under the amount.
+    """
+    from billing.models import GiftCertificate
+
+    certificates = (
+        scope.restrict("certificate", GiftCertificate.objects.all())
+        .filter(issued_at__gte=window.start_dt, issued_at__lt=window.end_dt)
+        .select_related("buyer")
+    )
+    rows: list[PaymentRow] = []
+    for certificate in certificates:
+        if certificate.frozen_at is not None:
+            status = "refunded"
+        else:
+            status = "partial" if certificate.reversed_cents else "paid"
+        rows.append(
+            PaymentRow(
+                source_kind="certificate",
+                source_pk=certificate.pk,
+                payer_name=certificate.buyer.finance_name if certificate.buyer is not None else certificate.buyer_name,
+                payer_url=None,
+                item=f"Gift certificate for {certificate.recipient_name}",
+                amount_cents=certificate.amount_cents,
+                status=status,
+                # issued_at is non-null here: the queryset filters on it above.
+                date=cast(datetime, certificate.issued_at),
+                stripe_url=f"https://dashboard.stripe.com/payments/{certificate.stripe_payment_id}",
+                direct_refunded_cents=certificate.refunded_cents,
             )
         )
     return rows
@@ -550,6 +607,8 @@ def build_payments_ledger(
         rows.extend(_cubby_rows(window, scope=scope))
     if source in ("all", "piece"):
         rows.extend(_piece_rows(window, scope=scope))
+    if source in ("all", "certificate"):
+        rows.extend(_certificate_rows(window, scope=scope))
 
     wanted = _STATUS_FILTERS.get(status)
     if wanted is not None:
@@ -558,10 +617,9 @@ def build_payments_ledger(
     rows.sort(key=lambda row: row.date, reverse=True)
     # The old class site's signups are listed but were not collected by plfog (#1003).
     counted = [row for row in rows if not row.pre_cms]
-    collected = sum(row.amount_cents for row in counted if row.status != "charge_failed")
-    refunded = sum(r.amount_cents for row in counted for r in row.succeeded_refunds) + sum(
-        row.direct_refunded_cents for row in counted
-    )
+    # Credit is counted once, when its certificate was bought, so a row's credit part is in neither (#1826).
+    collected = sum(row.collected_cents for row in counted)
+    refunded = sum(row.refunded_cents for row in counted)
     return PaymentsLedger(
         rows=tuple(rows[:MAX_ROWS]),
         total_count=len(rows),
@@ -586,11 +644,13 @@ def _csv_lines(ledger: PaymentsLedger, writer: Any) -> Iterator[str]:
             row.payer_name,
             row.item,
             f"{row.amount_cents / 100:.2f}",
+            f"{row.credit_cents / 100:.2f}",
             row.status_label,
         ]
         if row.direct_refunded_cents:
-            # A cubby refund (#1294) is on the payment itself, not a PaymentRefund row; made in the Cubbies manager.
-            yield writer.writerow([*base, "Succeeded", f"{row.direct_refunded_cents / 100:.2f}", "", "Cubbies", ""])
+            # A cubby refund (#1294) or a certificate's (#1826) is on the payment itself, not a PaymentRefund row.
+            made_in = "Stripe" if row.source_kind == "certificate" else "Cubbies"
+            yield writer.writerow([*base, "Succeeded", f"{row.direct_refunded_cents / 100:.2f}", "", made_in, ""])
             continue
         if not row.refund_rows:
             yield writer.writerow([*base, "", "", "", "", ""])

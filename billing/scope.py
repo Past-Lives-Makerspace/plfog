@@ -5,7 +5,8 @@ guilds' money: class registrations in the guild's classes, orientation bookings,
 reservations, the late fees on those bookings and reservations, cubby rent and My Tab purchases of
 the guild's products. Instructors see the registrations of every class they teach, whether or not
 they are its payee. Someone who is both sees both. Piece sales (#1484) are for admins and Billing
-Administrators alone, on Reports too; their artists see their own on Sell Your Work.
+Administrators alone, on Reports too; their artists see their own on Sell Your Work. Gift certificate
+sales (#1826) are for admins and Billing Administrators alone.
 
 :class:`PaymentsScope` is the one place that rule lives. The Payments ledger
 (:func:`billing.payments_panel.build_payments_ledger`) narrows each source's queryset through
@@ -39,8 +40,11 @@ _M = TypeVar("_M", bound=Model)
 
 #: The sources :meth:`PaymentsScope.restrict` knows, as ``TransactionLine.source_kind`` and
 #: ``PaymentRow.source_kind`` spell them. ``tab`` is a :class:`~billing.models.TabEntry`, ``piece`` a
-#: :class:`~sell.models.Sale`, ``tour_credit`` a :class:`~billing.models.TourCredit` (#1311), the viewer's own.
-SOURCE_KINDS = frozenset({"tab", "class", "orientation", "reservation", "late_fee", "cubby", "piece", "tour_credit"})
+#: :class:`~sell.models.Sale`, ``tour_credit`` a :class:`~billing.models.TourCredit` (#1311), the viewer's own,
+#: ``certificate`` a :class:`~billing.models.GiftCertificate` (#1826), for admins and Billing Administrators only.
+SOURCE_KINDS = frozenset(
+    {"tab", "class", "orientation", "reservation", "late_fee", "cubby", "piece", "tour_credit", "certificate"}
+)
 
 
 @dataclass(frozen=True)
@@ -150,6 +154,9 @@ class PaymentsScope:
             return self._class_filter()
         if kind == "piece":
             return Q() if self.piece_sales else None
+        if kind == "certificate":
+            # No guild, class or member owns a gift certificate's sale (#1826).
+            return None
         if kind == "tour_credit":
             # A viewer sees only the credits they earned (#1311).
             return None if self.member_id is None else Q(earner_id=self.member_id)

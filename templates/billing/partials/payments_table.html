@@ -50,6 +50,7 @@ initial render and the post-refund HTMX refresh (refund-done).
         </td>
         <td class="text-right">
           {{ row.amount_cents|cents_as_dollars }}
+          {% if row.credit_cents %}<span class="pl-refund-line" data-payments-credit>{{ row.credit_cents|cents_as_dollars }} paid with credit, not in Collected</span>{% endif %}
           {% for refund in row.succeeded_refunds %}
           <span class="pl-refund-line">− {{ refund.amount_cents|cents_as_dollars }} refunded{% if refund.settled_at %} {{ refund.settled_at|date:"M j" }}{% endif %}</span>
           {% endfor %}
@@ -131,6 +132,8 @@ initial render and the post-refund HTMX refresh (refund-done).
             {% endif %}
           {% elif row.source_kind == "piece" %}
           <span class="pl-text-muted" data-payments-final>All sales are final</span>
+          {% elif row.source_kind == "certificate" %}
+          <a href="{{ row.stripe_url }}" target="_blank" rel="noopener" class="pl-text-muted" style="text-decoration:none;" data-payments-certificate-refund>Refund in Stripe ↗</a>
           {% elif row.source_kind == "tab" and row.stripe_url %}
           <a href="{{ row.stripe_url }}" target="_blank" rel="noopener" class="pl-text-muted" style="text-decoration:none;">Stripe ↗</a>
           {% endif %}
