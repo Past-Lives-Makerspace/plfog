@@ -55,8 +55,8 @@ can_edit_map (admin only) shows a pencil "Edit" button that swaps the trimmed in
         <p class="pl-map-occupants__heading">Who Works Here</p>
         {% for occupant in occupant_cards %}
         <div class="pl-map-occupant">
-            {% if occupant|is_public:"profile_photo" and occupant.profile_photo %}
-            <img class="pl-map-occupant__avatar pl-map-occupant__avatar--photo" src="{{ occupant.profile_photo.url }}" alt="">
+            {% if occupant|is_public:"profile_photo" and occupant.display_photo %}
+            <img class="pl-map-occupant__avatar pl-map-occupant__avatar--photo" src="{{ occupant.display_photo.url }}" alt="">
             {% else %}
             <div class="pl-map-occupant__avatar">{{ occupant.initials }}</div>
             {% endif %}

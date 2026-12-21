@@ -14,8 +14,8 @@ with no badges gets no list.
 <article class="pl-leader-card">
     <div class="pl-leader-card__visual">
         <span class="pl-leader-card__avatar">
-            {% if member.profile_photo and member|is_public:"profile_photo" %}
-            <img class="pl-leader-card__photo" src="{{ member.profile_photo.url }}" alt="" loading="lazy">
+            {% if member.display_photo and member|is_public:"profile_photo" %}
+            <img class="pl-leader-card__photo" src="{{ member.display_photo.url }}" alt="" loading="lazy">
             {% else %}
             <span class="pl-leader-card__initials" aria-hidden="true">{{ member.greeting_name|initials }}</span>
             {% endif %}

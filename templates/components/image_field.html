@@ -35,7 +35,15 @@ Parameters (pass via {% include ... with %}):
                       photo". Both inputs share the field's name and fill the same preview and
                       size check; picking in one clears the other, so exactly one file posts.
                       Only the wine wall's Log a Bottle form switches it on so far.
+  crop_field        — optional, circle only: the form's hidden ``hero_crop`` field (#1814). When set,
+                      a picked photo opens a square crop frame (static/js/hero_cropper.js, locked to
+                      1:1, drag to move, scroll or pinch to zoom) with a round preview, and the frame
+                      writes the box to this field. Pass current_image as the photo every avatar shows
+                      (the cut copy), crop_source as the original the frame opens on, and crop_saved as
+                      the saved box's JSON; with a photo on file an Adjust photo button reopens the
+                      frame on crop_source with that box, no upload needed.
 {% endcomment %}
+{% load static %}
 {% with shape=shape|default:"circle" %}
 {% if shape == "rect" %}
     {% with tw=thumbnail_width|default:"240px" th=thumbnail_height|default:"80px" %}
@@ -153,7 +161,7 @@ Parameters (pass via {% include ... with %}):
     {% endwith %}
 {% else %}
     {% with tw=thumbnail_width|default:"96px" th=thumbnail_height|default:thumbnail_width|default:"96px" %}
-    <div class="pl-form-group" data-image-field>
+    <div class="pl-form-group" data-image-field{% if crop_field %} data-hero-image-field data-hero-crop-lock="square"{% endif %}>
         <label class="pl-form-label" for="{{ field.id_for_label }}" style="display:inline-flex;align-items:center;gap:0.4rem;">
             {{ label|default:field.label }}
             {% if tooltip_html %}
@@ -171,6 +179,16 @@ Parameters (pass via {% include ... with %}):
         </div>
         {% else %}
         <div id="image-preview-{{ field.auto_id }}" style="margin-bottom:0.75rem; display:none;"></div>
+        {% endif %}
+        {% if crop_field %}
+        <div class="pl-avatar-crop" data-avatar-crop hidden>
+            <div class="pl-avatar-crop__frame" data-hero-crop-mount></div>
+            <div class="pl-avatar-crop__side">
+                <div class="pl-avatar-crop__preview" data-hero-crop-avatar></div>
+                <p class="pl-field-hint">Drag to move it. Scroll or pinch to zoom. Then save.</p>
+            </div>
+            {{ crop_field }}
+        </div>
         {% endif %}
 
         {% if capture %}<div class="pl-image-field__choices" data-image-field-choices>
@@ -191,6 +209,15 @@ Parameters (pass via {% include ... with %}):
 
         {% if current_image %}
         <div style="margin-top:0.5rem;">
+            {% if crop_field and crop_source %}
+            <button type="button"
+                    class="pl-btn pl-btn--secondary pl-btn--sm pl-avatar-crop__adjust"
+                    data-avatar-crop-adjust data-arm-dirty
+                    data-crop-source="{{ crop_source.url }}"
+                    data-crop-saved="{{ crop_saved|default:'' }}">
+                Adjust photo
+            </button>
+            {% endif %}
             <button type="button"
                     class="pl-btn pl-btn--secondary pl-btn--sm"
                     @click="$dispatch('open-confirm', '{{ modal_id }}')"
@@ -213,7 +240,24 @@ Parameters (pass via {% include ... with %}):
             const inputs = [input, document.getElementById('{{ field.id_for_label }}_camera')].filter(Boolean);
             const firstPreview = preview.innerHTML;
             const firstDisplay = preview.style.display;
-            function onChange() {
+            {% if crop_field %}// The square crop frame (#1814): hero_cropper.js mounts Cropper.js on the img put in the mount.
+            const crop = zone.closest('[data-image-field]').querySelector('[data-avatar-crop]');
+            function openCrop(src, saved) {
+                const mount = crop.querySelector('[data-hero-crop-mount]');
+                mount.innerHTML = '';
+                const img = document.createElement('img');
+                img.setAttribute('data-hero-cropper-preview', '');
+                img.alt = '';
+                img.src = src;
+                mount.appendChild(img);
+                crop.querySelector('[data-hero-crop-input]').value = saved;
+                crop.hidden = false;
+                preview.style.display = 'none';
+                if (window.initHeroCropper) window.initHeroCropper();
+            }
+            const adjust = zone.closest('[data-image-field]').querySelector('[data-avatar-crop-adjust]');
+            if (adjust) adjust.addEventListener('click', () => openCrop(adjust.dataset.cropSource, adjust.dataset.cropSaved));
+            {% endif %}function onChange() {
                 if (!this.files.length) {
                     {% if capture %}// Nothing picked here now: unless the other input still holds the photo that posts, go back to the field's first preview.
                     if (!inputs.some(other => other.files.length)) { preview.innerHTML = firstPreview; preview.style.display = firstDisplay; }
@@ -234,7 +278,11 @@ Parameters (pass via {% include ... with %}):
                 inputs.forEach(other => { if (other !== this) other.value = ''; });
                 const reader = new FileReader();
                 reader.onload = function(e) {
-                    preview.innerHTML = `<img src="${e.target.result}" style="width:{{ tw }};height:{{ th }};border-radius:50%;object-fit:cover;border:1px solid var(--hub-border);">`;
+                    {% if crop_field %}// A new photo opens the square frame on itself; the old box belongs to the old photo.
+                    openCrop(e.target.result, '');
+                    zone.querySelector('.cls-image-upload-label').textContent = 'Replace image';
+                    return;
+                    {% endif %}preview.innerHTML = `<img src="${e.target.result}" style="width:{{ tw }};height:{{ th }};border-radius:50%;object-fit:cover;border:1px solid var(--hub-border);">`;
                     preview.style.display = 'block';
                     {% if not capture %}zone.querySelector('.cls-image-upload-label').textContent = 'Replace image';{% endif %}
                 };
@@ -255,6 +303,7 @@ Parameters (pass via {% include ... with %}):
             });
         })();
         </script>
+        {% if crop_field %}<script src="{% static 'js/hero_cropper.js' %}" defer></script>{% endif %}
         {% if field.errors %}
         <ul class="pl-field-errors">
             {% for error in field.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}

@@ -2996,7 +2996,7 @@ def guild_welcome_discord_message(booking: OrientationBooking, context: dict[str
         prefix = guild.logo_prefix
         if prefix is not None:
             logo_url = member_absolute_url(static(f"img/guild_logos/png/{prefix}_color.png"))
-    photo_url = member_absolute_url(member.profile_photo.url) if member.profile_photo else ""
+    photo_url = member_absolute_url(member.display_photo.url) if member.display_photo else ""
     return dataclasses.replace(
         rendered_message("orientation.completed", Channel.DISCORD, context),
         discord_color=color,

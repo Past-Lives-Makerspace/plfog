@@ -86,8 +86,8 @@ def hub_sidebar(request: HttpRequest) -> dict[str, Any]:
     member: Member | None = getattr(user, "member", None)
     if member is not None:
         initials = member.initials
-        if member.profile_photo:
-            photo_url = member.profile_photo.url
+        if member.display_photo:
+            photo_url = member.display_photo.url
     admin_nav_active = _classes_admin_nav_active(request)
     teach_nav = _teach_nav(request, member, admin_nav_active)
     tools_page_title = _tools_page_title(request, member)

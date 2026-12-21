@@ -179,8 +179,8 @@ def _get_hub_context(request: HttpRequest) -> dict[str, Any]:
         member: Member | None = getattr(request.user, "member", None)
         if member is not None:
             initials = member.initials
-            if member.profile_photo:
-                photo_url = member.profile_photo.url
+            if member.display_photo:
+                photo_url = member.display_photo.url
             # First-login nudge: brand-new members who haven't customized anything and
             # haven't dismissed it yet. Established members are never shown it (no backfill).
             # It waits until the Member Agreement is accepted: the agreement page renders this
