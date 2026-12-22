@@ -22,6 +22,7 @@ from core.settings_search import indexed_settings
 from hq.models import HubCard
 from hub.view_as import ROLE_MEMBER, ViewAs, compute_actual_roles
 from membership.models import AdminCapability, GuildStaffMembership, Member
+from social.models import SocialSettings
 from tests.hq.factories import EventHubFactory, HubCardFactory
 from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MembershipPlanFactory
 
@@ -57,6 +58,7 @@ def _world() -> None:
     GuildFactory(is_active=True)
     HubCardFactory(hub=EventHubFactory(), kind=HubCard.Kind.LEDGER)
     ClassSettings.load()
+    SocialSettings.current()
     SiteConfiguration.objects.filter(pk=SiteConfiguration.load().pk).update(
         guild_welcome_email_enabled=True, late_cancel_fees_enabled=True
     )

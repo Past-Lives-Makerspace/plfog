@@ -1420,6 +1420,13 @@ class SocialSettings(models.Model):
             "take none down; they only redraw the ones already filed."
         ),
     )
+    auto_publish = models.BooleanField(
+        default=False,
+        help_text=(
+            "Whether the portal posts scheduled posts to Instagram itself. Off: posts go out from Meta Business "
+            "Suite, and the portal is the calendar and the submission inbox (Morlock, 2026-12-19)."
+        ),
+    )
     updated_at = models.DateTimeField(auto_now=True, help_text="When a setting last changed.")
     updated_by = models.ForeignKey(
         "membership.Member",
@@ -1442,6 +1449,11 @@ class SocialSettings(models.Model):
         """The one row, made with the defaults the first time it is read."""
         settings, _ = cls.objects.get_or_create(pk=1)
         return settings
+
+    @classmethod
+    def publishing_is_on(cls) -> bool:
+        """True when the portal may post to Instagram itself; read without making the row."""
+        return cls.objects.filter(pk=1, auto_publish=True).exists()
 
     @classmethod
     def cadence_is_live(cls) -> bool:

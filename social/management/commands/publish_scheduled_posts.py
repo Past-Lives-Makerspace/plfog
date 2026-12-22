@@ -1,6 +1,9 @@
 """Publish the Content Calendar's posts to Instagram as their day and time arrive (#1545, ``social.autopost``),
 then file any post made outside the portal onto the calendar (#1605, ``social.instagram_sync``).
 
+Publishing is switched off by default (``SocialSettings.auto_publish``; Morlock, 2026-12-19: posts go out from
+Meta Business Suite and the portal is the calendar). Filing posts made outside the portal runs either way.
+
 Run every 15 minutes by ``run_scheduled_tasks`` (registered in ``core/scheduled_jobs.py``); safe to
 run again or alongside another run, because each post is claimed before anything goes to Meta.
 """

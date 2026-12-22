@@ -21,7 +21,7 @@ posts the hidden move form to social:reschedule (a past day is refused with a to
 carries none of that markup. Only a scheduled post drags. Under the grid the month's posts again as a list. ?month=YYYY-MM.
 
 Context: month (social.content_calendar.Month), headers, days, listed (PostCards), today, this_month,
-can_manage, budget (team_views.Budget, the team's only), autopost_on (social.meta.is_configured, #1545), tab, tabs,
+can_manage, budget (team_views.Budget, the team's only), autopost_on (social.meta.is_configured and SocialSettings.auto_publish, #1545), tab, tabs,
 instagram_handle. A post's not_posting note (posting now, missed, Meta's reason it failed, or its class is full) shows in its info panel,
 its day's list and the month list.
 {% endcomment %}
@@ -41,7 +41,7 @@ its day's list and the month list.
     {% if autopost_on %}
     <p class="hub-text-muted" data-social-autopost="on" data-guidance-target="social.autopost">Scheduled posts go up on Instagram by themselves at their time.</p>
     {% else %}
-    <p class="pl-social-late" data-social-autopost="off" data-guidance-target="social.autopost">Auto posting is off. Post each one by hand, then tick Posted.</p>
+    <p class="pl-social-late" data-social-autopost="off" data-guidance-target="social.autopost">Auto posting is off. Post each one from Meta Business Suite, then tick Posted.</p>
     {% endif %}
 
     {% if budget %}
