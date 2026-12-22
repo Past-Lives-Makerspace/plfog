@@ -173,7 +173,7 @@ execnet==2.1.2
     # via pytest-xdist
 factory-boy==3.3.3
     # via -r requirements-dev.in
-faker==40.77.0
+faker==40.83.0
     # via
     #   -r requirements-dev.in
     #   factory-boy

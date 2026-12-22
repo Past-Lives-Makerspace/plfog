@@ -14,7 +14,7 @@ mypy>=2.5.0
 django-stubs>=6.1.3
 types-requests>=2.32
 factory-boy>=3.3
-Faker>=40.77.0
+Faker>=40.83.0
 respx>=0.21
 # Local dev only (shell_plus and friends); settings.py adds it to INSTALLED_APPS when installed.
 django-extensions>=3.2
