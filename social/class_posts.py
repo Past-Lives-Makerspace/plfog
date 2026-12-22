@@ -973,6 +973,75 @@ def catalog_entries(year: int, month: int) -> list[tuple[ClassPost, str, object]
     return sorted(entries, key=lambda entry: (entry[0].first_starts_on, entry[0].title))
 
 
+_MONTHS = ("january", "february", "march", "april", "may", "june",
+           "july", "august", "september", "october", "november", "december")  # fmt: skip
+
+
+# "may" and "march" are ordinary words too ("you may keep your pot"), so they date a title only when written
+# capitalised and placed the way a date is: after a dash, or last, or before a day number or "Time(s)".
+_DATED_MAY_OR_MARCH = re.compile(r"-\s*(May|March)\b|\b(May|March)(?=\s*$|\s+\d|\s+[Tt]imes?\b)")
+
+
+def _names_month(title: str, name: str) -> bool:
+    if name in ("may", "march"):
+        return any(name == (m.group(1) or m.group(2)).lower() for m in _DATED_MAY_OR_MARCH.finditer(title))
+    return name in set(re.findall(r"[a-z]+", title.lower()))
+
+
+def names_past_month(title: str, month: datetime.date) -> bool:
+    """True when ``title`` names one of the six months before ``month`` ("Pick Your November Time" in January).
+
+    A flexible class has no dates, so a month in its title is the only thing that dates it, and the catalog
+    must not offer one whose month is over. A title naming ``month`` itself, or none, is fine.
+    """
+    for number, name in enumerate(_MONTHS, start=1):
+        if 1 <= (month.month - number) % 12 <= 6 and _names_month(title, name):
+            return True
+    return False
+
+
+@dataclass(frozen=True)
+class FlexibleEntry:
+    """A schedule-with-the-instructor class as the catalog email lists it: one line and its Sign up link."""
+
+    title: str
+    who: str
+    cost: str
+    offering: ClassOffering
+
+
+def flexible_entries(year: int, month: int) -> tuple[list[FlexibleEntry], list[str]]:
+    """Public flexible classes bookable some time in the month, by title; and the titles left out for naming a
+    month that has passed (they need renaming or retiring by their owner first, Morlock 2026-12-11)."""
+    from classes.models import ClassOffering
+
+    first = datetime.date(year, month, 1)
+    last = (first + datetime.timedelta(days=32)).replace(day=1) - datetime.timedelta(days=1)
+    offerings = (
+        ClassOffering.objects.public()
+        .filter(scheduling_model=ClassOffering.SchedulingModel.FLEXIBLE)
+        .exclude(flexible_ends_on__lt=first)
+        .exclude(flexible_starts_on__gt=last)
+        .select_related("class_record", "category")
+        .prefetch_related("instructor_rows")
+        .order_by("title", "pk")
+    )
+    kept, skipped = [], []
+    for offering in offerings:
+        if names_past_month(offering.title, first):
+            skipped.append(offering.title)
+            continue
+        kept.append(
+            FlexibleEntry(
+                title=offering.title,
+                who=person(offering.public_instructor_names.strip()).replace(" and ", " & "),
+                cost=price(offering.price_cents),
+                offering=offering,
+            )
+        )
+    return kept, skipped
+
+
 def catalog_caption(month_name: str) -> str:
     return f"{month_name} classes at Past Lives Makerspace. Swipe through them all, then sign up at the link in bio. {BOOK_LINE.split('. ')[1]}"
 
