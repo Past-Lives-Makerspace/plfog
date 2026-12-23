@@ -1,7 +1,8 @@
 {% comment %}
 Small monochrome platform glyph for a profile contact row.
 Parameters:
-  platform — one of instagram / youtube / facebook / tiktok / linkedin / x / link.
+  platform — one of instagram / youtube / facebook / tiktok / linkedin / x / twitch /
+             battlenet / xbox / playstation / steam / nintendo / link.
 Anything unrecognized falls back to the generic link glyph. Simple geometric shapes
 drawn in currentColor (no brand-exact marks), sized by .pl-social-icon in components.css.
 {% endcomment %}
@@ -17,6 +18,18 @@ drawn in currentColor (no brand-exact marks), sized by .pl-social-icon in compon
 <svg class="pl-social-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4V9h4v1"/><rect x="2" y="9" width="4" height="12"/><circle cx="4" cy="4" r="2"/></svg>
 {% elif platform == "x" %}
 <svg class="pl-social-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="5" x2="19" y2="19"/><line x1="19" y1="5" x2="5" y2="19"/></svg>
+{% elif platform == "twitch" %}
+<svg class="pl-social-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2H3v16h5v4l4-4h5l4-4V2z"/><line x1="11" y1="7" x2="11" y2="11"/><line x1="16" y1="7" x2="16" y2="11"/></svg>
+{% elif platform == "battlenet" %}
+<svg class="pl-social-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="12" rx="10" ry="4"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(120 12 12)"/></svg>
+{% elif platform == "xbox" %}
+<svg class="pl-social-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M6 5c4 2 9 8 11 14"/><path d="M18 5c-4 2-9 8-11 14"/></svg>
+{% elif platform == "playstation" %}
+<svg class="pl-social-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5L9.5 9h-7z"/><circle cx="18" cy="6" r="3.5"/><path d="M3 15l6 6M9 15l-6 6"/><rect x="15" y="15" width="6" height="6"/></svg>
+{% elif platform == "steam" %}
+<svg class="pl-social-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="16" cy="8" r="5"/><circle cx="16" cy="8" r="1.5"/><circle cx="7" cy="17" r="3.5"/><path d="M11.5 10.5L8 13.6M17 13l-6.5 4"/></svg>
+{% elif platform == "nintendo" %}
+<svg class="pl-social-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2H7a5 5 0 0 0-5 5v10a5 5 0 0 0 5 5h3z"/><path d="M14 2h3a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5h-3z" fill="currentColor"/><circle cx="6" cy="8" r="1" fill="currentColor"/></svg>
 {% else %}
 <svg class="pl-social-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
 {% endif %}

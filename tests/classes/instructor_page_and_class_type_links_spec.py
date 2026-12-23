@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+from django.template.loader import render_to_string
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
@@ -18,6 +19,7 @@ from django.utils import timezone
 from classes.factories import CategoryFactory, ClassOfferingFactory, ClassSessionFactory, InstructorFactory
 from classes.models import Category, ClassOffering, ClassRecord
 from membership.models import Member
+from tests.membership.factories import MemberContactFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -57,6 +59,14 @@ def describe_the_instructor_page():
     def it_asks_search_engines_to_leave_it_out(client, instructor):
         # Reached from a class page, never by search (#1614).
         assert '<meta name="robots" content="noindex">' in _instructor_page(client, instructor)
+
+    def it_shows_a_gaming_contact_beside_its_platform_icon(client, instructor):
+        MemberContactFactory(
+            member=instructor, label="Twitch", value="qzxstreams", kind="social", show_on_instructor_page=True
+        )
+        html = _instructor_page(client, instructor)
+        assert render_to_string("components/social_icon.html", {"platform": "twitch"}).strip() in html
+        assert 'href="https://www.twitch.tv/qzxstreams"' in html
 
     def it_shows_a_class_with_two_dates_once_at_its_soonest(client, instructor):
         first = _run("Qzx Two Dates", days=20, instructor=instructor)

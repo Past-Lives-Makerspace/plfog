@@ -192,6 +192,36 @@ def describe_MemberContact():
             contact = MemberContactFactory(value="  hi@example.com  ")
             assert contact.as_link == '<a href="mailto:hi@example.com">hi@example.com</a>'
 
+    def describe_gaming_names():
+        @pytest.mark.parametrize("value", ["makerjane", "@makerjane"])
+        def it_links_a_twitch_handle_to_the_channel(value: str):
+            contact = MemberContactFactory.build(label="Twitch", value=value)
+            assert contact.as_link == (
+                f'<a href="https://www.twitch.tv/makerjane" target="_blank" rel="noopener">{value}</a>'
+            )
+
+        @pytest.mark.parametrize(
+            ("label", "value"),
+            [
+                ("Battle.net", "Jane#1234"),
+                ("Nintendo", "SW-1234-5678-9012"),
+                ("Friend code", "1234-5678-9012"),
+                ("Steam", "makerjane"),
+                ("Xbox", "makerjane"),
+                ("PSN", "makerjane"),
+            ],
+        )
+        def it_shows_a_name_with_no_public_page_as_text(label: str, value: str):
+            assert MemberContactFactory.build(label=label, value=value).as_link == value
+
+        @pytest.mark.parametrize("label", ["Steam friend code", "Battle.net", "Xbox", "PSN", "Nintendo"])
+        def it_never_reads_an_all_digit_id_as_a_phone_number(label: str):
+            assert MemberContactFactory.build(label=label, value="1234567890").as_link == "1234567890"
+
+        def it_still_links_a_full_address():
+            contact = MemberContactFactory.build(label="Steam", value="https://steamcommunity.com/id/makerjane")
+            assert 'href="https://steamcommunity.com/id/makerjane"' in contact.as_link
+
     def describe_ordering():
         def it_orders_by_sort_order_then_id():
             member = MemberFactory()
@@ -254,6 +284,51 @@ def describe_MemberContact():
 
         @pytest.mark.parametrize("label", ["Exhibits", "Signal"])
         def it_does_not_match_ig_or_x_inside_a_word(label: str):
+            assert MemberContactFactory.build(label=label).social_icon == "link"
+
+        @pytest.mark.parametrize(
+            ("label", "icon"),
+            [
+                ("Battle.net", "battlenet"),
+                ("battle net", "battlenet"),
+                ("BattleNet", "battlenet"),
+                ("BattleTag", "battlenet"),
+                ("Blizzard", "battlenet"),
+                ("Blizzard / Battle.net", "battlenet"),
+                ("Nintendo", "nintendo"),
+                ("Nintendo Switch", "nintendo"),
+                ("Switch", "nintendo"),
+                ("Friend code", "nintendo"),
+                ("Switch friend code", "nintendo"),
+                ("Steam", "steam"),
+                ("STEAM ID", "steam"),
+                ("Steam friend code", "steam"),
+                ("Xbox", "xbox"),
+                ("Xbox Live", "xbox"),
+                ("PlayStation", "playstation"),
+                ("PlayStation 5", "playstation"),
+                ("psn", "playstation"),
+                ("Twitch", "twitch"),
+                ("Twitch.tv", "twitch"),
+            ],
+        )
+        def it_maps_a_gaming_label_to_that_platforms_icon(label: str, icon: str):
+            assert MemberContactFactory.build(label=label).social_icon == icon
+
+        @pytest.mark.parametrize(
+            "label",
+            [
+                "Steam bending",
+                "Steampunk",
+                "Light switch",
+                "Switchboard",
+                "Battle reenactment",
+                "Battle network",
+                "Twitchy",
+                "Pokemon friend code",
+            ],
+        )
+        def it_does_not_match_a_gaming_word_inside_another_word_or_phrase(label: str):
             assert MemberContactFactory.build(label=label).social_icon == "link"
 
         def it_falls_back_to_the_link_icon_for_an_unrecognized_label():

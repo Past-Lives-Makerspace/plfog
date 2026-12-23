@@ -1,0 +1,13 @@
+bump = "minor"
+date = "2026-12-23"
+audience = ["members", "instructors"]
+feature = "account.profile"
+guidance = "link"
+target = "account.social"
+requests = [85]
+title = "Your gaming names get their own icons"
+changes = [
+  "Add your Battle.net, Nintendo, Steam, Xbox, PlayStation or Twitch name under Social in Settings, and it shows with that platform's icon in the directory.",
+  "A Twitch name links to your channel. Friend codes and the other names show as text to copy.",
+  "Instructors can show them on their instructor page too.",
+]
