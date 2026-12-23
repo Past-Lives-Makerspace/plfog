@@ -70,7 +70,7 @@ splits-N-percent.
 
                                 <select x-model="row.recipient" @change="syncRow(i)">
                                     <template x-for="r in recipients" :key="r.value">
-                                        <option :value="r.value" :disabled="isPicked(r.value, i)" x-text="r.label"></option>
+                                        <option :value="r.value" :selected="r.value === row.recipient" :disabled="isPicked(r.value, i)" x-text="r.label"></option>
                                     </template>
                                 </select>
                             </td>
