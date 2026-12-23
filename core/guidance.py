@@ -1535,6 +1535,7 @@ _GUIDANCE_LIST = (
             "Open My Hours from the Tours page, Edit Hours on a guild's or tool's Orientations, or Your Hours on Manage Bookings.",
             "Set your hours once under Every Week or Available On, and tick what they are open to: Tours and each orientation you give.",
             "A booking for one closes that time for the others. Classes you teach and busy times in your Google Calendar close it too.",
+            "To discount an orientation at some of your times, press Sliding scale or Percent off under Price for these times.",
             "Add Day Off once for everything. Bookings already made stay booked.",
         ),
     ),

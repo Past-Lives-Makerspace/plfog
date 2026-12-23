@@ -409,7 +409,6 @@ def _staff_extras(request: HttpRequest, member: Member | None) -> dict[str, Any]
     Record Orientation (#630) offers the types the viewer runs as the tab lists them (a preview
     honoured); its view re-reads the action scope. A viewer who runs no type gets no button.
     """
-    from classes.templatetags.classes_tags import cents_as_price
     from hub.forms import OrientationAddMemberForm, OrientationRecordForm
     from hub.views import _manageable_slots
     from membership.models import OrientationAvailability
@@ -429,12 +428,8 @@ def _staff_extras(request: HttpRequest, member: Member | None) -> dict[str, Any]
         else []
     )
     slots = list(_manageable_slots(request))
-    # The add form's paid guild note: slot pk to price, for "this guild charges $X".
-    paid_slot_prices = {
-        str(slot.pk): cents_as_price(slot.orientation_type.price_cents)
-        for slot in slots
-        if slot.orientation_type.is_paid
-    }
+    # The add form's paid note: slot pk to what members pay at that time ("$50", "50% off, $25").
+    paid_slot_prices = {str(slot.pk): slot.price.label for slot in slots if slot.orientation_type.is_paid}
     preselect = _add_member_preselect(request)
     record_form = OrientationRecordForm(
         None,

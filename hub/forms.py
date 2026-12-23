@@ -90,6 +90,7 @@ from membership.forms import (
 )
 from membership.markdown import sanitize_page_submission, sanitize_wiki_submission
 from membership.names import member_label, user_display_name, user_label, user_name_or_email
+from membership.orientation_pricing import OrientationPrice, PriceKind, PriceTerms
 from membership.permission_setup import spec_for
 from membership.space_open import SpaceUse
 from membership.repeats import (
@@ -3210,6 +3211,138 @@ class GuildOrientationSettingsForm(LateCancelFeeFormMixin):
         return 0 if hours is None else int(hours)
 
 
+def _clean_sliding_amounts(
+    form: forms.BaseForm, minimum_name: str, suggested_name: str
+) -> tuple[int, int | None] | None:
+    """A sliding scale's minimum and suggestion in cents, or ``None`` with the refusals laid on their fields.
+
+    The one rule for an orientation that is sliding scale (#636) and for a time that is (#1856):
+    a minimum of $0 (or blank) or at least $1, a suggestion of at least the minimum and $1 (or
+    blank), neither over $500.
+    """
+    cleaned = form.cleaned_data
+    if minimum_name not in cleaned or suggested_name not in cleaned:
+        return None
+    floor = OrientationType.DONATION_FLOOR_CENTS
+    ceiling = OrientationType.DONATION_CEILING_CENTS
+    minimum, suggested = cleaned[minimum_name], cleaned[suggested_name]
+    minimum_cents = 0 if minimum is None else int(minimum * 100)
+    suggested_cents = None if suggested is None else int(suggested * 100)
+    if minimum_cents < 0 or 0 < minimum_cents < floor:
+        form.add_error(minimum_name, f"Set the minimum to $0 or at least {OrientationType.dollars(floor)}.")
+        return None
+    if minimum_cents > ceiling:
+        form.add_error(minimum_name, OrientationType.DONATION_CEILING_MESSAGE)
+        return None
+    lowest = max(minimum_cents, floor)
+    if suggested_cents is not None and suggested_cents < lowest:
+        form.add_error(
+            suggested_name, f"Set the suggestion to at least {OrientationType.dollars(lowest)}, or leave it blank."
+        )
+        return None
+    if suggested_cents is not None and suggested_cents > ceiling:
+        form.add_error(suggested_name, OrientationType.DONATION_CEILING_MESSAGE)
+        return None
+    return minimum_cents, suggested_cents
+
+
+class PricedTypeSelect(forms.Select):
+    """An orientation picker whose options say which have a fixed price above $0 (``data-priced``).
+
+    Price for these times shows only while such a one is picked (``static/js/price_terms.js``).
+    A model picker reads the instance its options already carry, so it costs no query; a plain
+    choice list (My Hours) names its priced ones in :attr:`priced`.
+    """
+
+    priced: frozenset[str] = frozenset()
+
+    def create_option(self, name: str, value: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        option = cast(dict[str, Any], super().create_option(name, value, *args, **kwargs))
+        instance = getattr(value, "instance", None)
+        if instance.is_paid if instance is not None else str(value) in self.priced:
+            option["attrs"]["data-priced"] = ""
+        return option
+
+
+#: Price for these times (#1856): the fields each option shows, by option.
+_PRICE_TERM_FIELDS = {
+    PriceKind.REGULAR.value: (),
+    PriceKind.PERCENT.value: ("percent_off",),
+    PriceKind.SLIDING.value: ("sliding_minimum", "sliding_suggested"),
+}
+
+
+def add_price_terms_fields(form: forms.BaseForm, stored: PriceTerms, *, name: str = "") -> None:
+    """Add Price for these times (#1856) to ``form``, starting from ``stored``; ``name`` leads each field's name.
+
+    Rendered by ``hub/partials/_price_terms_fields.html`` and read by :func:`clean_price_terms`,
+    on both one off forms, both shared hours editors and My Hours alike. Everything is optional
+    to the browser: which numbers a time needs depends on the option picked.
+    """
+
+    def money(label: str, placeholder: str) -> forms.DecimalField:
+        widget = forms.NumberInput(attrs={"placeholder": placeholder, "min": "0", "max": "500", "step": "0.01"})
+        return forms.DecimalField(max_digits=6, decimal_places=2, required=False, label=label, widget=widget)
+
+    fields: dict[str, forms.Field] = {
+        "price_kind": forms.ChoiceField(
+            required=False,
+            choices=PriceKind.choices,
+            widget=forms.RadioSelect(attrs={"x-model": "kind"}),
+            label="Price for these times",
+        ),
+        "percent_off": forms.IntegerField(
+            required=False,
+            label="Percent off",
+            widget=forms.NumberInput(attrs={"placeholder": "1 to 99", "min": "1", "max": "99", "step": "1"}),
+        ),
+        "sliding_minimum": money("Minimum ($)", "0"),
+        "sliding_suggested": money("Suggested amount ($)", "None"),
+    }
+    minimum, suggested = stored.sliding_minimum_cents, stored.sliding_suggested_cents
+    initial = {
+        "price_kind": stored.price_kind,
+        "percent_off": stored.percent_off,
+        "sliding_minimum": Decimal(minimum) / 100 if minimum else None,
+        "sliding_suggested": Decimal(suggested) / 100 if suggested is not None else None,
+    }
+    for key, field in fields.items():
+        form.fields[f"{name}{key}"] = field
+        form.initial[f"{name}{key}"] = initial[key]
+
+
+def clean_price_terms(
+    form: forms.BaseForm, orientation_type: OrientationType | None, stored: PriceTerms, *, name: str = ""
+) -> PriceTerms:
+    """The price terms ``form`` asks for on times of ``orientation_type``, its refusals laid on the fields.
+
+    Only an orientation with a fixed price above $0 may have them, so anything posted for another
+    one (the control is hidden, or the POST was crafted) is not read and ``stored`` stands: the
+    terms the row already holds for this same orientation, regular for any other. The numbers of
+    an option not picked are hidden, so nothing wrong in them stops a save.
+    """
+    offered = orientation_type is not None and orientation_type.is_paid
+    kind = str(form.cleaned_data.get(f"{name}price_kind") or "") if offered else ""
+    for fields in (fields for option, fields in _PRICE_TERM_FIELDS.items() if option != kind):
+        for field in fields:
+            form.errors.pop(f"{name}{field}", None)
+    if not kind:
+        if not offered:
+            form.errors.pop(f"{name}price_kind", None)
+        return stored
+    if kind == PriceKind.PERCENT:
+        percent = form.cleaned_data.get(f"{name}percent_off")
+        if percent is not None and 1 <= percent <= 99:
+            return PriceTerms(price_kind=kind, percent_off=percent)
+        if f"{name}percent_off" not in form.errors:
+            form.add_error(f"{name}percent_off", "Enter a percent from 1 to 99.")
+    if kind == PriceKind.SLIDING:
+        amounts = _clean_sliding_amounts(form, f"{name}sliding_minimum", f"{name}sliding_suggested")
+        if amounts is not None:
+            return PriceTerms(price_kind=kind, sliding_minimum_cents=amounts[0], sliding_suggested_cents=amounts[1])
+    return PriceTerms()
+
+
 class OrientationTypeForm(forms.ModelForm):
     """One row of the Orientations list on the guild and equipment editors.
 
@@ -3218,7 +3351,7 @@ class OrientationTypeForm(forms.ModelForm):
     the field empty, not "0". Price changes affect future checkouts only — live
     holds and paid bookings keep the amount they paid.
 
-    "Donation based" (#636) swaps the price for a member-chosen amount: a minimum ($0, the
+    "Sliding scale" (#636) swaps the price for a member-chosen amount: a minimum ($0, the
     default, or at least $1) and an optional suggestion (at least the minimum and at least
     $1), also in dollars. They are checked and saved only while the toggle is on, so the
     hidden fields of a fixed price type never block its save, and the stored price waits
@@ -3244,7 +3377,7 @@ class OrientationTypeForm(forms.ModelForm):
         max_digits=6,
         decimal_places=2,
         required=False,
-        label="Suggested donation",
+        label="Suggested amount",
         help_text="Optional. In dollars, at least the minimum and at least $1. The booking form starts with it.",
         widget=forms.NumberInput(attrs={"placeholder": "None", "min": "0", "max": "500", "step": "0.01"}),
     )
@@ -3284,7 +3417,7 @@ class OrientationTypeForm(forms.ModelForm):
             "thankyou_subject": "Follow-up email subject",
             "thankyou_body": "Follow-up email message",
             "duration_minutes": "Length (minutes)",
-            "is_donation": "Donation based",
+            "is_donation": "Sliding scale",
             "default_seats": "Seats per slot",
             "default_location": "Where to meet",
             "uses_equipment": "Equipment it uses",
@@ -3355,7 +3488,7 @@ class OrientationTypeForm(forms.ModelForm):
     def summary_meta(self) -> str:
         """The collapsed row's short line (#732): length, price and whether it is off, as typed.
 
-        "60 min · $15", "45 min · Free", "90 min · Donation based · Inactive". Read from the
+        "60 min · $15", "45 min · Free", "90 min · Sliding scale · Inactive". Read from the
         bound values, so a row that failed to save shows what was entered. ``plOrientationRow``
         (static/js/orientation_row.js) composes the same line in the browser as it is edited.
         """
@@ -3364,7 +3497,7 @@ class OrientationTypeForm(forms.ModelForm):
         if duration:
             parts.append(f"{duration} min")
         if self["is_donation"].value():
-            parts.append("Donation based")
+            parts.append("Sliding scale")
         else:
             try:
                 typed = Decimal(str(self["price"].value() or "0").strip() or "0")
@@ -3393,36 +3526,14 @@ class OrientationTypeForm(forms.ModelForm):
         return int(price * 100)
 
     def clean(self) -> dict[str, Any]:
-        """Hold a donation type's minimum and suggestion to the $1 floor (#636), only while it is on."""
+        """Hold a sliding scale type's minimum and suggestion to the $1 floor (#636), only while it is on."""
         super().clean()
         cleaned = self.cleaned_data
         if not cleaned["is_donation"]:
             return cleaned
-        floor = OrientationType.DONATION_FLOOR_CENTS
-        floor_text = OrientationType.dollars(floor)
-        ceiling = OrientationType.DONATION_CEILING_CENTS
-        if "donation_minimum" in cleaned:
-            minimum = cleaned["donation_minimum"]
-            minimum_cents = 0 if minimum is None else int(minimum * 100)
-            if minimum_cents < 0 or 0 < minimum_cents < floor:
-                self.add_error("donation_minimum", f"Set the minimum to $0 or at least {floor_text}.")
-            elif minimum_cents > ceiling:
-                self.add_error("donation_minimum", OrientationType.DONATION_CEILING_MESSAGE)
-            else:
-                cleaned["donation_minimum_cents"] = minimum_cents
-        if "donation_suggested" in cleaned and "donation_minimum_cents" in cleaned:
-            suggested = cleaned["donation_suggested"]
-            suggested_cents = None if suggested is None else int(suggested * 100)
-            lowest = max(cleaned["donation_minimum_cents"], floor)
-            if suggested_cents is not None and suggested_cents < lowest:
-                self.add_error(
-                    "donation_suggested",
-                    f"Set the suggestion to at least {OrientationType.dollars(lowest)}, or leave it blank.",
-                )
-            elif suggested_cents is not None and suggested_cents > ceiling:
-                self.add_error("donation_suggested", OrientationType.DONATION_CEILING_MESSAGE)
-            else:
-                cleaned["donation_suggested_cents"] = suggested_cents
+        amounts = _clean_sliding_amounts(self, "donation_minimum", "donation_suggested")
+        if amounts is not None:
+            cleaned["donation_minimum_cents"], cleaned["donation_suggested_cents"] = amounts
         return cleaned
 
     def save(self, commit: bool = True) -> OrientationType:
@@ -3854,6 +3965,7 @@ class OrientationAvailabilityForm(forms.ModelForm):
         ]
         labels = {"orientation_type": "Orientation"}
         field_classes = {"orientation_type": _OrientationTypeNameField}
+        widgets = {"orientation_type": PricedTypeSelect}
 
     def __init__(
         self,
@@ -3866,6 +3978,9 @@ class OrientationAvailabilityForm(forms.ModelForm):
     ) -> None:
         super().__init__(*args, **kwargs)
         self.allow_open = allow_open
+        self._stored_type_id = self.instance.orientation_type_id
+        self._stored_terms = self.instance.terms
+        add_price_terms_fields(self, self._stored_terms)
         if guild is None and equipment is None and self.instance is not None and self.instance.guild_id is not None:
             guild = self.instance.guild
         if orienter is not None and self.instance is not None and self.instance.orienter_id is None:
@@ -3921,6 +4036,11 @@ class OrientationAvailabilityForm(forms.ModelForm):
 
     def clean(self) -> dict[str, Any]:
         cleaned = cast(dict[str, Any], super().clean())
+        orientation_type = cleaned.get("orientation_type")
+        same_type = orientation_type is not None and orientation_type.pk == self._stored_type_id
+        self.instance.terms = clean_price_terms(
+            self, orientation_type, self._stored_terms if same_type else PriceTerms()
+        )
         # The start day rules (required off weekly, on the rule's weekday) live in the model's
         # clean(), which ModelForm runs after this and which the admin runs too; adding them
         # here as well rendered the same message twice.
@@ -4028,6 +4148,7 @@ class OrientationSlotForm(forms.ModelForm):
         required=False,
         label="Orientation",
         empty_label="Any orientation",
+        widget=PricedTypeSelect,
     )
     orienter = forms.ModelChoiceField(
         queryset=Member.objects.none(),
@@ -4052,6 +4173,7 @@ class OrientationSlotForm(forms.ModelForm):
         self._guild = guild
         self._acting_member = acting_member
         self._lock_to_acting = lock_to_acting
+        add_price_terms_fields(self, PriceTerms())
         # Seats belong to a fixed slot only; clean() puts the model default back on an open one.
         self.fields["seats"].required = False
         type_field = cast(forms.ModelChoiceField, self.fields["orientation_type"])
@@ -4082,6 +4204,7 @@ class OrientationSlotForm(forms.ModelForm):
 
     def clean(self) -> dict[str, Any]:
         cleaned = cast(dict[str, Any], super().clean())
+        self.terms = clean_price_terms(self, cleaned.get("orientation_type"), PriceTerms())
         style = cleaned.get("booking_style") or str(OrientationAvailability.BookingStyle.FIXED)
         cleaned["booking_style"] = style
         is_open = style == OrientationAvailability.BookingStyle.OPEN
@@ -4165,6 +4288,7 @@ class OrientationSlotForm(forms.ModelForm):
         slot.ends_at = self.cleaned_data["ends_at"]
         slot.orientation_type = self.cleaned_data["orientation_type"]
         slot.orienter = self.cleaned_data["orienter"]
+        slot.terms = self.terms
         if commit:
             slot.save()
         return slot
@@ -4178,6 +4302,7 @@ class OrientationSlotForm(forms.ModelForm):
             starts_at=self.cleaned_data["starts_at"],
             ends_at=self.cleaned_data["ends_at"],
             location=self.cleaned_data["location"],
+            **self.terms.fields(),
         )
 
 
@@ -5282,11 +5407,11 @@ class OrientationCustomRequestForm(forms.Form):
             if types:
                 type_field.initial = types[0].pk
             # The guild page's picker drives its amount input (#636): Alpine shows it for a
-            # donation type and refills it with that type's suggestion.
+            # sliding scale type and refills it with that type's suggestion.
             type_field.widget.attrs["x-model"] = "typePk"
             self.donation_suggestions = {str(t.pk): t.donation_suggested_dollars for t in types if t.is_donation}
 
-    #: Donation types' suggestions by type pk ("" for none), for the guild page's picker.
+    #: Sliding scale types' suggestions by type pk ("" for none), for the guild page's picker.
     donation_suggestions: dict[str, str] = {}
 
     @property
@@ -5406,12 +5531,12 @@ class OrientationMoveForm(forms.Form):
 
 
 class OrientationAmountForm(forms.Form):
-    """The amount a member enters to book a donation based orientation (#636), on all three roads.
+    """The amount a member enters to book on a sliding scale (#636), on all three roads.
 
     One field, parsed the same way for a posted slot, a block time and a custom time. It
-    only reads the number: whether that amount is allowed is the type's call
-    (:meth:`~membership.models.OrientationType.checkout_amount_cents`), and a fixed
-    price type ignores it.
+    only reads the number: whether that amount is allowed is the price's call
+    (:meth:`~membership.orientation_pricing.OrientationPrice.charge_cents`), and a fixed
+    price ignores it.
     """
 
     amount = forms.DecimalField(
@@ -5425,18 +5550,18 @@ class OrientationAmountForm(forms.Form):
     def __init__(
         self,
         *args: Any,
-        orientation_type: OrientationType | None = None,
+        price: OrientationPrice | None = None,
         follows_picker: bool = False,
         **kwargs: Any,
     ) -> None:
-        """``orientation_type`` prefills the suggestion and its hint; ``follows_picker`` binds
+        """``price`` prefills the suggestion and its hint; ``follows_picker`` binds
         the input to the guild page's type picker instead (Alpine's ``amount``)."""
         super().__init__(*args, **kwargs)
         if follows_picker:
             self.fields["amount"].widget.attrs["x-model"] = "amount"
-        if orientation_type is not None:
-            self.fields["amount"].initial = orientation_type.donation_suggested_dollars
-            self.fields["amount"].help_text = orientation_type.donation_amount_hint
+        if price is not None:
+            self.fields["amount"].initial = price.suggested_dollars
+            self.fields["amount"].help_text = price.amount_hint
 
     def amount_cents(self) -> int | None:
         """The entered amount in cents, or ``None`` when it was left blank.
@@ -9238,6 +9363,7 @@ class EquipmentOrientationSlotForm(forms.ModelForm):
         queryset=OrientationType.objects.none(),
         label="Orientation",
         empty_label=None,
+        widget=PricedTypeSelect,
     )
     orienter = forms.ModelChoiceField(
         queryset=Member.objects.none(),
@@ -9262,6 +9388,7 @@ class EquipmentOrientationSlotForm(forms.ModelForm):
         self._equipment = equipment
         self._acting_member = acting_member
         self._lock_to_acting = lock_to_acting
+        add_price_terms_fields(self, PriceTerms())
         type_field = cast(forms.ModelChoiceField, self.fields["orientation_type"])
         type_field.queryset = equipment.owned_orientation_types.active()
         type_field.error_messages["invalid_choice"] = "Pick one of this equipment's orientations."
@@ -9290,6 +9417,7 @@ class EquipmentOrientationSlotForm(forms.ModelForm):
 
     def clean(self) -> dict[str, Any]:
         cleaned = cast(dict[str, Any], super().clean())
+        self.terms = clean_price_terms(self, cleaned.get("orientation_type"), PriceTerms())
         day = cleaned.get("date")
         start_raw = cleaned.get("start_time")
         duration = cleaned.get("duration_minutes")
@@ -9318,6 +9446,7 @@ class EquipmentOrientationSlotForm(forms.ModelForm):
         slot.ends_at = self.cleaned_data["ends_at"]
         slot.orientation_type = self.cleaned_data["orientation_type"]
         slot.orienter = self.cleaned_data["orienter"]
+        slot.terms = self.terms
         if commit:
             slot.save()
         return slot

@@ -97,7 +97,7 @@ def describe_the_summary_line():
         guild = GuildFactory()
         donation = OrientationTypeFactory(guild=guild, name="Kiln", is_donation=True, price_cents=1500)
         retired = OrientationTypeFactory(guild=guild, name="Old Saw", is_active=False)
-        assert OrientationTypeForm(instance=donation).summary_meta == "60 min · Donation based"
+        assert OrientationTypeForm(instance=donation).summary_meta == "60 min · Sliding scale"
         assert OrientationTypeForm(instance=retired).summary_meta == "60 min · Free · Inactive"
 
     def it_reads_what_was_typed_on_a_bound_form():

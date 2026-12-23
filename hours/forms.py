@@ -28,12 +28,16 @@ from hours.models import MAX_AT_ONCE, Hours, OrientationsAtOnce, TimeKey
 from hub.forms import (
     _ORIENTATION_BUFFER_CHOICES,
     _SLOT_DURATION_CHOICES,
+    PricedTypeSelect,
     _append_duration_choice,
     _parse_time_choice,
     _seed_time_choice,
+    add_price_terms_fields,
+    clean_price_terms,
     half_hour_time_choices,
 )
 from membership.models import OrientationAvailability, OrientationType
+from membership.orientation_pricing import PriceTerms
 from tours.models import MAX_SEATS, FacilityTourSettings, TourHours, day_label
 
 if TYPE_CHECKING:
@@ -105,6 +109,7 @@ class HoursSetForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.context, self.hours, self.dated = context, hours, dated
         self.edit: HoursEdit | None = None
+        self.terms: dict[str, PriceTerms] = {}
         self.type_choices: dict[str, dict[int, OrientationType]] = {}
         self._time_fields()
         self.blocks = self._blocks()
@@ -183,16 +188,18 @@ class HoursSetForm(forms.Form):
         first = types[0] if types else None
         self.type_choices[block.key] = {kind.pk: kind for kind in types}
         choices = [(str(kind.pk), kind.name) for kind in types]
+        # Any orientation is a window's alone (ck_orientavail_any_type_open), so picking it picks the window (#1419).
+        picker = PricedTypeSelect(
+            attrs={"x-on:change": "if ($event.target.value === '') style = 'open'"} if block.offers_open else None
+        )
+        picker.priced = frozenset(str(kind.pk) for kind in types if kind.is_paid)
         self.fields[f"{name}orientation_type"] = forms.TypedChoiceField(
             coerce=int,
             empty_value=None,
             required=False,
             label="Orientation",
             choices=[("", "Any orientation"), *choices] if block.offers_open else choices,
-            # Any orientation is a window's alone (ck_orientavail_any_type_open), so picking it picks the window (#1419).
-            widget=forms.Select(attrs={"x-on:change": "if ($event.target.value === '') style = 'open'"})
-            if block.offers_open
-            else None,
+            widget=picker,
         )
         if block.offers_open:
             self.fields[f"{name}booking_style"] = forms.ChoiceField(
@@ -214,6 +221,7 @@ class HoursSetForm(forms.Form):
         self.fields[f"{name}buffer_minutes"] = forms.TypedChoiceField(
             coerce=int, required=False, choices=_ORIENTATION_BUFFER_CHOICES, label="Break"
         )
+        add_price_terms_fields(self, rule.terms if rule is not None else PriceTerms(), name=name)
         if rule is not None:
             if rule.slot_minutes is not None:
                 _append_duration_choice(self.fields[f"{name}slot_minutes"], rule.slot_minutes)
@@ -289,6 +297,7 @@ class HoursSetForm(forms.Form):
 
     def clean(self) -> dict[str, Any]:
         cleaned = cast(dict[str, Any], super().clean())
+        self._clean_prices(cleaned)
         if self.errors or cleaned.get("DELETE") or not self.has_changed():
             return cleaned
         self.edit = HoursEdit(
@@ -322,6 +331,18 @@ class HoursSetForm(forms.Form):
             seats=cleaned.get(f"{TOURS}-seats") or defaults.default_seats,
         )
 
+    def _clean_prices(self, cleaned: dict[str, Any]) -> None:
+        """Read Price for these times (#1856) of each orientation block; one ticked off has nothing to check."""
+        for block in self.blocks:
+            if block.is_tours:
+                continue
+            name = f"{block.key}-"
+            on = bool(cleaned.get(f"{name}on"))
+            picked = self.type_choices[block.key].get(cleaned.get(f"{name}orientation_type") or 0)
+            same = block.rule is not None and picked is not None and block.rule.orientation_type_id == picked.pk
+            stored = block.rule.terms if block.rule is not None and same else PriceTerms()
+            self.terms[block.key] = clean_price_terms(self, picked if on else None, stored, name=name)
+
     def _offers(self, cleaned: dict[str, Any]) -> list[OrientationOffer]:
         offers: list[OrientationOffer] = []
         for block in self.blocks:
@@ -346,6 +367,7 @@ class HoursSetForm(forms.Form):
                     seats=cleaned.get(f"{name}seats") or 4,
                     slot_minutes=cleaned.get(f"{name}slot_minutes"),
                     buffer_minutes=cleaned.get(f"{name}buffer_minutes") or 0,
+                    terms=self.terms[block.key],
                 )
             )
         return offers
@@ -507,6 +529,7 @@ class AddDatesForm(HoursSetForm):
 
     def clean(self) -> dict[str, Any]:
         cleaned = cast(dict[str, Any], forms.Form.clean(self))
+        self._clean_prices(cleaned)
         if not self.picked:
             self.add_error(None, "Pick at least one date.")
         if self.errors:
