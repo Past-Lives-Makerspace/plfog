@@ -56,7 +56,7 @@ def describe_the_members_own_change():
                 assert "/settings/?tab=account" in html
                 for secret in ("Member-Picked-77", "Picked-Again-88"):
                     assert secret not in message.body + html
-        assert TransactionalEmailLog.objects.filter(trigger_kind=password_notices.TRIGGER_KIND).count() == 6
+        assert TransactionalEmailLog.objects.filter(trigger_kind="auth.password_changed").count() == 6
 
 
 def describe_an_admins_change():
