@@ -1,8 +1,10 @@
-"""Email and password sign in, for the accounts an admin turned it on for (#1659).
+"""Email and password sign in, for the accounts that have a password (#1659, #1844).
 
-Sign in is login codes by default. An admin turns password sign in on for one account from the
-member edit page's Permissions tab (:meth:`membership.models.Member.set_password_sign_in`), for a
-member whose mail provider swallows the codes, or for a shared iPad's dummy account.
+Sign in is login codes by default. A member sets their own password in Settings
+(:mod:`hub.own_password`, :meth:`membership.models.Member.choose_password`). An admin can turn it on
+for one account with a temporary password from the member edit page's Permissions tab
+(:meth:`membership.models.Member.set_password_sign_in`), for a member whose mail provider swallows
+the codes, or for a shared iPad's dummy account.
 
 - :class:`PasswordSignInBackend` replaces allauth's backend, so every email and password sign in
   (the login page's password form, and any POST to ``/accounts/login/``) is refused for an account
@@ -41,7 +43,7 @@ SIGNED_IN_BY_PASSWORD = "_signed_in_by_password"
 PASSWORD_SESSION_KEY = "password_sign_in"
 
 
-def _password_sign_in_on(user: AbstractBaseUser) -> bool:
+def password_sign_in_on(user: AbstractBaseUser) -> bool:
     """Whether this account has password sign in turned on; an account with no Member never has."""
     member = getattr(user, "member", None)
     return member is not None and member.may_sign_in_with_password
@@ -72,7 +74,7 @@ class PasswordSignInBackend(AuthenticationBackend):
 
     def _check_password(self, user: AbstractBaseUser | None, password: str) -> AbstractBaseUser | None:
         """Refuse before the password is checked when the account does not have password sign in on."""
-        if user is None or not _password_sign_in_on(user):
+        if user is None or not password_sign_in_on(user):
             return None
         return super()._check_password(user, password)
 

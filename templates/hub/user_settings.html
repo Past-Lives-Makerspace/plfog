@@ -743,6 +743,9 @@
             </p>
         </div>
 
+        {# --- Password (#1844): a dummy account on a shared iPad keeps the admin's --- #}
+        {% if member and not member.shared_device %}{% include "hub/partials/_password_card.html" %}{% endif %}
+
         {# --- Signed In Devices (biometric sign in) --- #}
         {% include "hub/partials/_biometric_devices.html" %}
 

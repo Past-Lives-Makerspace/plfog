@@ -1972,6 +1972,22 @@ _GUIDANCE_LIST = (
         ),
     ),
     Guidance(
+        key="account.password",
+        audiences=("members",),
+        title="Password",
+        keywords=("password manager", "sign in", "log in", "forgot", "change password", "security"),
+        summary="Sign in with a password instead of an emailed code.",
+        url_name="hub_user_settings",
+        query={"tab": "account"},
+        target="account.password",
+        steps=(
+            "Open Settings from your profile menu and press Account.",
+            "Under Password, press Set Password and confirm it's you with the code we email you.",
+            "Type your new password twice and press Save. Next time, press Log in with password on the login page.",
+            "Forgot it? Sign in with an emailed code, then change it here.",
+        ),
+    ),
+    Guidance(
         key="account.tutorials",
         audiences=("members",),
         title="Reset Tutorials",

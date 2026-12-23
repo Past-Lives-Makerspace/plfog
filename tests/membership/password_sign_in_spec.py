@@ -17,7 +17,7 @@ import pytest
 import respx
 from django.contrib.auth.models import User
 
-from core.models import SiteActivity, SiteConfiguration
+from core.models import BiometricCredential, SiteActivity, SiteConfiguration
 from membership import permission_grants
 from membership.models import Member
 from tests.membership.factories import MemberFactory, MembershipPlanFactory, acting_admin
@@ -158,9 +158,56 @@ def describe_choose_password():
         assert ondine.user.check_password("Member-Picked-77")
         assert ondine.needs_password_choice is False
 
-    def it_refuses_an_account_with_it_off(ondine: Member):
-        with pytest.raises(ValueError, match="does not have password sign in"):
+    def it_turns_password_sign_in_on_for_a_member_who_had_none_and_writes_no_activity(ondine: Member):
+        ondine.choose_password("Member-Picked-77")
+        ondine.refresh_from_db()
+        ondine.user.refresh_from_db()
+        assert ondine.password_sign_in == Mode.CHOSEN
+        assert ondine.user.check_password("Member-Picked-77")
+        assert _rows(ondine) == []
+
+    def it_lets_a_member_set_one_again_after_an_admin_turned_it_off(ondine: Member):
+        ondine.choose_password("Member-Picked-77")
+        ondine.turn_off_password_sign_in(by=acting_admin())
+        ondine.choose_password("Picked-Again-88")
+        ondine.refresh_from_db()
+        assert ondine.password_sign_in == Mode.CHOSEN
+
+    def it_keeps_phones_on_a_first_password_and_revokes_them_on_a_change(ondine: Member):
+        BiometricCredential.objects.issue(ondine.user, device_label="Pixel", platform="android")
+        ondine.choose_password("Member-Picked-77")
+        assert BiometricCredential.objects.active_for(ondine.user).count() == 1
+        ondine.choose_password("Picked-Again-88")
+        assert BiometricCredential.objects.active_for(ondine.user).count() == 0
+
+
+def describe_remove_password():
+    def it_goes_back_to_login_codes_and_revokes_the_phones_with_no_activity(ondine: Member):
+        ondine.choose_password("Member-Picked-77")
+        BiometricCredential.objects.issue(ondine.user, device_label="Pixel", platform="android")
+        ondine.remove_password()
+        ondine.refresh_from_db()
+        ondine.user.refresh_from_db()
+        assert ondine.password_sign_in == Mode.OFF
+        assert ondine.user.has_usable_password() is False
+        assert BiometricCredential.objects.active_for(ondine.user).count() == 0
+        assert _rows(ondine) == []
+
+
+def describe_who_picks_their_own():
+    def it_refuses_a_shared_ipad(ondine: Member):
+        ondine.set_password_sign_in(password="ipad-pw", shared_device=True, by=acting_admin())
+        with pytest.raises(ValueError, match="sets its own password"):
             ondine.choose_password("Member-Picked-77")
+        with pytest.raises(ValueError, match="sets its own password"):
+            ondine.remove_password()
+        ondine.user.refresh_from_db()
+        assert ondine.user.check_password("ipad-pw")
+
+    def it_refuses_a_member_with_no_account():
+        member = MemberFactory(_pre_signup_email="nouser3@example.com")
+        with pytest.raises(ValueError, match="sets its own password"):
+            member.choose_password("Member-Picked-77")
 
 
 def describe_site_activity_wording():
