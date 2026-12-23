@@ -80,6 +80,7 @@ _DISPATCHER_DAILY = {
     "send_kiln_use_report",
     "check_needs_attention",
     "prune_task_results",
+    "clearsessions",
     "check_eventbrite_listings",
     "refresh_class_posts",
 }
