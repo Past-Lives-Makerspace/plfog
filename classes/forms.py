@@ -2870,6 +2870,10 @@ SEAT_REQUIRED = {
     "last_name": "Enter their last name.",
     "email": "Enter their email, so we can send them the class.",
 }
+OPTION_HAS_ROOM = "{name} still has room, so there is no waitlist for it. Sign up for it from the class page."
+PLACES_OFFERED = (
+    "The spots left were offered to someone on the waitlist. Try again once their time to claim has passed."
+)
 CLAIM_NOT_THEIRS = "This link was sent to another email. Use that one, or sign up from the class page."
 SEAT_REPEATED_EMAIL = "Each seat needs a different email"
 SEAT_ALREADY_SEATED = "This email already has a seat in this class"
@@ -3214,6 +3218,8 @@ class RegistrationForm(forms.ModelForm):
 
     def places_refusal(self, spots: int | None = None) -> str:
         """Why the option picked does not fit; ``spots`` when the caller has just counted them."""
+        if self._places_offered:
+            return PLACES_OFFERED
         left = max(0, (self.offering.spots_remaining if spots is None else spots) or 0)
         if left == 0 or self.choice is None:
             return "This class is sold out."
@@ -3227,27 +3233,45 @@ class RegistrationForm(forms.ModelForm):
         return f"{only} and {self.choice.name} needs {self.places_needed}. Pick another option, or join the waitlist for it."
 
     def _clean_price_option(self, spots: int | None) -> None:
-        """Refuse a claim's agreed price to any other address, and an option too big for the ``spots`` left."""
+        """Refuse a claim's agreed price to any other address, and an option too big for the ``spots`` left.
+
+        The waitlist is only for an option that does not fit: joining it keeps today's price until a spot opens.
+        """
         if self.claim is not None and str(self.cleaned_data.get("email", "")).lower() != self.claim.email.lower():
             self.add_error("email", CLAIM_NOT_THEIRS)
-        if self.is_waitlist or self.holds_seat or spots is None or CHOICE_PARAM in self.errors:
+        if self.holds_seat or spots is None or CHOICE_PARAM in self.errors:
+            return
+        if self.is_waitlist:
+            option = cast(PriceChoice, self.choice)
+            if option.people <= spots:
+                raise forms.ValidationError(OPTION_HAS_ROOM.format(name=option.name))
             return
         if self.places_needed > spots:
             raise forms.ValidationError(self.places_refusal(spots))
+
+    #: Set when the only places left were offered to other people waiting (:meth:`places_are_open`).
+    _places_offered = False
 
     def places_are_open(self, registration: Registration | None) -> bool:
         """Whether the places this submission needs are open, read under the class row's lock (#1842).
 
         The lock lasts to the end of the caller's transaction, so a signup written inside it cannot share
         a place with another buyer's. ``registration`` is the row that would take them: places it already
-        holds are its own.
+        holds are its own, and any more must not have been offered to someone else waiting, unless it is
+        claiming an offer of its own.
         """
         with transaction.atomic():
-            spots = ClassOffering.objects.select_for_update().get(pk=self.offering.pk).spots_remaining
-        if spots is None:
-            return True
-        held = registration.places if registration is not None and registration.consumes_seat else 0
-        return self.places_needed <= spots + held
+            offering = ClassOffering.objects.select_for_update().get(pk=self.offering.pk)
+            spots = offering.spots_remaining
+            if spots is None:
+                return True
+            held = registration.places if registration is not None and registration.consumes_seat else 0
+            offered = 0
+            if registration is not None and not registration.has_live_offer:
+                offered = offering.outstanding_waitlist_claims()
+        fits = self.places_needed <= spots + held
+        self._places_offered = fits and self.places_needed > max(held, spots + held - offered)
+        return fits and not self._places_offered
 
     def take_places(self, registration: Registration, *, status: str = "") -> bool:
         """Put the option picked on ``registration``, and ``status`` when given, if its places are open; saved at once.

@@ -57,7 +57,7 @@ def describe_a_waitlist_claim():
     def claim() -> tuple[ClassOffering, Any, Registration, str]:
         """Kristen joined for the walnut frame at $150; it costs $200 now."""
         offering, walnut = options_class()
-        row = signup(offering, walnut, status=WAITING, email="kristen@example.com")
+        row = signup(offering, walnut, status=WAITING, email="kristen@example.com", waitlist_notified_at=timezone.now())
         walnut.price_cents = 20000
         walnut.save()
         return offering, walnut, row, f"{offering.register_path}?waitlist_token={row.self_serve_token}"
@@ -248,7 +248,7 @@ def describe_two_tabs_at_once():
 
     def it_takes_a_claim_once_on_a_double_click(checkout, client: Client):
         offering, walnut = options_class()
-        row = signup(offering, walnut, status=WAITING, email="kristen@example.com")
+        row = signup(offering, walnut, status=WAITING, email="kristen@example.com", waitlist_notified_at=timezone.now())
         real = RegistrationForm.is_valid
 
         def first_click_wins(form: RegistrationForm) -> bool:

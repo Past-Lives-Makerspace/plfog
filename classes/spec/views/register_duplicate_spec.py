@@ -608,6 +608,7 @@ def describe_claiming_a_waitlist_spot():
             last_name="Smith",
             email="sam@example.com",
             status=Registration.Status.WAITLISTED,
+            waitlist_notified_at=timezone.now(),
         )
 
     def _claim_url(offering, registration) -> str:
@@ -642,6 +643,7 @@ def describe_claiming_a_waitlist_spot():
             last_name="Smith",
             email="sam@example.com",
             status=Registration.Status.WAITLISTED,
+            waitlist_notified_at=timezone.now(),
         )
 
         response = client.post(_claim_url(free_offering, waiting), data=_post_data())
@@ -704,6 +706,7 @@ def describe_a_waitlist_claim_that_stripe_refuses():
             last_name="Smith",
             email="sam@example.com",
             status=Registration.Status.WAITLISTED,
+            waitlist_notified_at=timezone.now(),
         )
         url = f"{_register_url(paid_offering)}?waitlist_token={waiting.self_serve_token}"
 

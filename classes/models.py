@@ -1063,10 +1063,9 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
         gift never takes a seat just offered to someone waiting. A gift of a class with price options
         is its first option, so the class needs that many places left (#1842).
         """
-        window = timedelta(hours=ClassSettings.load().waitlist_claim_window_hours)
         used = Registration.objects.filter(status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES).places_per_class()
         claims = Registration.objects.filter(
-            status=RegistrationStatus.WAITLISTED, waitlist_notified_at__gte=timezone.now() - window
+            status=RegistrationStatus.WAITLISTED, waitlist_notified_at__gte=ClassSettings.claim_window_start()
         ).places_per_class()
         options = ClassPriceOption.objects.filter(class_offering=OuterRef("pk"), removed_at__isnull=True)
         return (
@@ -4507,9 +4506,8 @@ class ClassOffering(HeroCropMixin, models.Model):
         though the seat itself is not held; a staff Restore must not take it from them. Counted in
         places, so a pair's offer keeps two (#1842).
         """
-        window = timedelta(hours=ClassSettings.load().waitlist_claim_window_hours)
         return self.registrations.filter(
-            status=Registration.Status.WAITLISTED, waitlist_notified_at__gte=timezone.now() - window
+            status=Registration.Status.WAITLISTED, waitlist_notified_at__gte=ClassSettings.claim_window_start()
         ).places_total()
 
     def promote_next_from_waitlist(self) -> "Registration | None":
@@ -8780,11 +8778,8 @@ class Registration(models.Model):
     def is_at_checkout(self, *session_ids: str) -> bool:
         """Whether the row is still this unpaid signup: its option, and no Checkout but ``session_ids`` (#1842).
 
-        True for a signup with no option, which has nothing to disagree about. Inside a transaction the row
-        is locked, so nothing changes between this answer and the caller's save.
+        Inside a transaction the row is locked, so nothing changes between this answer and the caller's save.
         """
-        if not self.option_name:
-            return True
         with transaction.atomic():
             row = type(self)._default_manager.select_for_update().get(pk=self.pk)
         return (
@@ -8792,6 +8787,31 @@ class Registration(models.Model):
             and row.stripe_session_id in session_ids
             and row.option_metadata() == self.option_metadata()
         )
+
+    def holds_credit(self, cents: int) -> bool:
+        """Whether the row and the credit ledger both say this signup holds exactly ``cents``; read under the caller's lock."""
+        from billing.models import Credit
+
+        row_cents = type(self)._default_manager.values_list("credit_cents", flat=True).get(pk=self.pk)
+        ledger = Credit.objects.held_by(self).aggregate(total=Coalesce(Sum("amount"), 0))["total"]
+        return row_cents == cents == -int(ledger)
+
+    @property
+    def has_live_offer(self) -> bool:
+        """Whether this person was told a spot opened and still has time to claim it (:meth:`ClassOffering.outstanding_waitlist_claims`)."""
+        return self.status == self.Status.WAITLISTED and (
+            self.waitlist_notified_at is not None and self.waitlist_notified_at >= ClassSettings.claim_window_start()
+        )
+
+    def start_claim(self) -> bool:
+        """Take a waitlist place to payment on a class with one price; False when it left the waitlist meanwhile."""
+        with transaction.atomic():
+            row = type(self)._default_manager.select_for_update().get(pk=self.pk)
+            if row.status != self.Status.WAITLISTED:
+                return False
+            self.status = self.Status.PENDING
+            self.save(update_fields=["status"])
+        return True
 
     @property
     def option_summary(self) -> str:
@@ -10522,6 +10542,11 @@ class ClassSettings(models.Model):
             },
         )
         return obj
+
+    @classmethod
+    def claim_window_start(cls) -> datetime:
+        """The earliest a waitlisted person can have been told a spot opened and still have time to claim it."""
+        return timezone.now() - timedelta(hours=cls.load().waitlist_claim_window_hours)
 
     # ── The Host a Class page ─────────────────────────────────────────────
 

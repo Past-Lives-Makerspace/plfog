@@ -538,8 +538,8 @@ def _settle_planned_credit(registration: Registration, session: dict[str, Any], 
 def _record_orphaned_payment(registration: Registration, session: dict[str, Any], *, reason: str) -> None:
     """Pin a payment to the row it was made against when that row can no longer take the seat.
 
-    Stamps ``stripe_payment_id`` so a re-delivery recognises this payment as already
-    recorded, and logs DUPLICATE_PAYMENT so the money shows up in the class's activity
+    Stamps ``stripe_payment_id`` (never on a signup still to be paid) so a re-delivery recognises this
+    payment as already recorded, and logs DUPLICATE_PAYMENT so the money shows up in the class's activity
     feed instead of living only in the Stripe dashboard. Nothing about the seat changes:
     whoever owns it keeps it. The caller sends the admin alert once the transaction
     commits, because a payment nobody can apply is not a thing to leave in a log.
@@ -549,8 +549,9 @@ def _record_orphaned_payment(registration: Registration, session: dict[str, Any]
 
     payment_intent = session.get("payment_intent", "") or ""
     amount_total = session.get("amount_total")
-    if not registration.stripe_payment_id:
-        # Only when the row has nothing to lose. A cancelled row never paid, so pinning
+    if not registration.stripe_payment_id and registration.status != Registration.Status.PENDING:
+        # A PENDING row is still on its way to its own payment, for another price option (#1842), so this
+        # one lives only in the activity row below. Only when the row has nothing to lose. A cancelled row never paid, so pinning
         # the payment here is the only record of it. A CONFIRMED row already names the
         # charge that bought the seat, and overwriting that would point a refund at the
         # wrong charge — the activity row below is where this second one lives.

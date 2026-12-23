@@ -297,7 +297,13 @@ def describe_the_waitlist():
 
     def it_charges_a_claim_the_price_agreed_when_joining(checkout, client: Client):
         offering, walnut = options_class(capacity=2)
-        row = signup(offering, walnut, status=Registration.Status.WAITLISTED, email="kristen@example.com")
+        row = signup(
+            offering,
+            walnut,
+            status=Registration.Status.WAITLISTED,
+            waitlist_notified_at=timezone.now(),
+            email="kristen@example.com",
+        )
         walnut.price_cents = 20000
         walnut.removed_at = timezone.now()
         walnut.save()
@@ -321,7 +327,13 @@ def describe_the_waitlist():
     def it_keeps_their_place_when_a_pair_no_longer_fits(client: Client):
         offering, walnut = options_class(capacity=2)
         signup(offering)
-        row = signup(offering, walnut, status=Registration.Status.WAITLISTED, email="kristen@example.com")
+        row = signup(
+            offering,
+            walnut,
+            status=Registration.Status.WAITLISTED,
+            waitlist_notified_at=timezone.now(),
+            email="kristen@example.com",
+        )
         url = f"{offering.register_path}?waitlist_token={row.self_serve_token}"
         assert _errors(client.post(url, me(None))) == [
             "Only 1 spot is left and your option needs 2. You keep your place on the waitlist."
@@ -331,7 +343,13 @@ def describe_the_waitlist():
 
     def it_keeps_their_place_when_the_spots_go_under_the_lock(client: Client):
         offering, walnut = options_class(capacity=2)
-        row = signup(offering, walnut, status=Registration.Status.WAITLISTED, email="kristen@example.com")
+        row = signup(
+            offering,
+            walnut,
+            status=Registration.Status.WAITLISTED,
+            waitlist_notified_at=timezone.now(),
+            email="kristen@example.com",
+        )
         real = RegistrationForm.is_valid
 
         def slow(form: RegistrationForm) -> bool:

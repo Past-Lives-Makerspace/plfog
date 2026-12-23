@@ -844,26 +844,46 @@ def _stale_claim_link_redirect(request: HttpRequest, offering: ClassOffering) ->
     return redirect("classes:my_registration", token=claiming.self_serve_token)
 
 
-def _confirm_free_registration(request: HttpRequest, registration: Registration, *, session_id: str) -> HttpResponse:
+def _confirm_free_registration(
+    request: HttpRequest, registration: Registration, spend: CreditSpend, *, session_id: str
+) -> HttpResponse:
     """Nothing for a card to pay: confirm + email immediately, no Stripe round-trip.
 
     A $0 total, or one the signup's held credit covers whole (#1490 part 4), which is then what it paid.
+    Confirmed under the row's lock and only as it was priced: still unpaid, on this option, holding the
+    credit ``spend`` planned (#1842). Otherwise this request's hold goes back and the buyer checks again.
     """
+    from billing.credit_spend import release_request_hold
+
     with transaction.atomic():
-        # Under the row's lock: another tab's option is never confirmed at this one's price (#1842).
-        ours = registration.is_at_checkout(session_id)
+        ours = registration.is_at_checkout(session_id) and registration.holds_credit(spend.credit_cents)
         if ours:
             _mark_free_seat_confirmed(request, registration)
+        else:
+            release_request_hold(registration, spend)
     if not ours:
         return _moved_on(request, registration)
     _announce_free_seat(registration)
     return redirect("classes:register_success", **registration.class_offering.register_kwargs)
 
 
-def _confirm_free_seat(request: HttpRequest, registration: Registration) -> None:
-    """Confirm one seat nothing is left for a card to pay, and send its emails: a seat of a group order."""
-    _mark_free_seat_confirmed(request, registration)
-    _announce_free_seat(registration)
+def _confirm_free_order(request: HttpRequest, rows: list[Registration]) -> bool:
+    """Confirm every seat of a group order nothing is left to pay on, then send their emails.
+
+    All or none, under the rows' locks: False when any seat was let go or no longer holds its share of the
+    credit, because the order was started again in another tab (#1842).
+    """
+    with transaction.atomic():
+        ours = all(
+            [row.is_at_checkout("") and row.holds_credit(row.credit_cents) for row in sorted(rows, key=lambda r: r.pk)]
+        )
+        if ours:
+            for row in rows:
+                _mark_free_seat_confirmed(request, row)
+    if ours:
+        for row in rows:
+            _announce_free_seat(row)
+    return ours
 
 
 def _mark_free_seat_confirmed(request: HttpRequest, registration: Registration) -> None:
@@ -880,7 +900,8 @@ def _mark_free_seat_confirmed(request: HttpRequest, registration: Registration) 
     registration.status = Registration.Status.CONFIRMED
     registration.confirmed_at = timezone.now()
     registration.amount_paid_cents = registration.credit_cents
-    registration.save(update_fields=["status", "confirmed_at", "amount_paid_cents"])
+    # The code goes with the price it gave, whatever another tab wrote on the row since.
+    registration.save(update_fields=["status", "confirmed_at", "amount_paid_cents", "discount_code"])
     if registration.discount_code_id:
         _bump_discount_use_count(registration.discount_code_id)
         _log_discount_redeemed(registration)
@@ -1058,7 +1079,8 @@ def _resume_pending_checkout(request: HttpRequest, registration: Registration, f
     Anything else mints a fresh session **on the same row**. A second row is no longer
     available as a fallback, and nothing reaps a PENDING row yet, so an expired session
     would otherwise leave someone holding a seat they can neither pay for nor re-book.
-    The stale session is expired first so an old tab cannot pay the old price.
+    The stale session is expired once the row names the new one, so an old tab cannot pay the
+    old price and Stripe's word that the old one closed never lets go of the signup (#1842).
 
     Two cases never mint. A session Stripe reports as already paid means the webhook is
     behind, and a second session would take the money twice. A Stripe we cannot reach
@@ -1094,36 +1116,55 @@ def _resume_pending_checkout(request: HttpRequest, registration: Registration, f
         unchanged = session["amount_total"] == spend.card_cents and registration.credit_cents == spend.credit_cents
         if unchanged and session["url"]:
             return redirect(session["url"])
-        try:
-            stripe_utils.expire_checkout_session(session_id=registration.stripe_session_id)
-        except Exception:
-            # Best effort, exactly as the orientation hold release treats it: the
-            # session's own expiry is the backstop, and the new session is what the
-            # registrant is being sent to.
-            logger.exception("Could not expire the stale Checkout session for registration %s.", registration.pk)
     from billing.exceptions import CreditChangedError
 
+    stale_id = registration.stripe_session_id if session is not None and session["status"] == "open" else ""
     try:
-        return _start_registration_payment(request, form, registration, rollback_on_failure=False)
+        response = _start_registration_payment(request, form, registration, rollback_on_failure=False)
     except CreditChangedError as error:
         messages.error(request, str(error))
         return redirect(request.get_full_path())
+    if stale_id:
+        _close_replaced_checkout(registration, stale_id)
+    return response
+
+
+def _close_replaced_checkout(registration: Registration, session_id: str) -> None:
+    """Close the page a repriced signup no longer waits on; one it still names, because this tab lost, stays open.
+
+    Best effort, exactly as the orientation hold release treats it: the session's own expiry is the backstop,
+    and the new session is what the registrant is being sent to.
+    """
+    from billing import stripe_utils
+
+    registration.refresh_from_db(fields=["status", "stripe_session_id"])
+    if registration.stripe_session_id == session_id and registration.status == Registration.Status.PENDING:
+        return
+    try:
+        stripe_utils.expire_checkout_session(session_id=session_id)
+    except Exception:
+        logger.exception("Could not expire the stale Checkout session for registration %s.", registration.pk)
 
 
 def _moved_on(request: HttpRequest, registration: Registration) -> HttpResponse:
-    """Answer a tab whose signup another tab has since paid or changed (#1842).
+    """Answer a tab whose signup another tab has since paid, changed or let go (#1842).
 
     A paid one shows where it stands. An unpaid one goes back to Register, the only page that can take it to
-    payment, which starts on the option it holds now.
+    payment, which starts on the option it holds now; one let go starts again there.
     """
     registration.refresh_from_db()
-    if registration.status != Registration.Status.PENDING:
-        return _self_serve_redirect(request, registration)
-    messages.info(request, "You changed this signup in another tab. Check the option below, then continue.")
     query = request.GET.copy()
-    if registration.option_name:
-        query[CHOICE_PARAM] = str(registration.price_option_id or STANDARD_KEY)
-    return redirect(f"{request.path}?{query.urlencode()}")
+    query.pop("waitlist_token", None)  # the row left the waitlist, and its claim link only leads to its status page
+    if registration.status == Registration.Status.CANCELLED:
+        messages.info(request, "This signup was let go before it was paid. Sign up again below.")
+    elif registration.status == Registration.Status.PENDING:
+        what = "the option" if registration.option_name else "the details"
+        messages.info(request, f"You changed this signup in another tab. Check {what} below, then continue.")
+        if registration.option_name:
+            query[CHOICE_PARAM] = str(registration.price_option_id or STANDARD_KEY)
+    else:
+        return _self_serve_redirect(request, registration)
+    return redirect(f"{request.path}?{query.urlencode()}" if query else request.path)
 
 
 def _change_picked_option(
@@ -1209,10 +1250,11 @@ def _claimed_waitlist_registration(request: HttpRequest, offering: ClassOffering
 
 
 def _own_option_claim(request: HttpRequest, claim: Registration | None) -> Registration | None:
-    """``claim`` when its price option is this person's to keep (#1842), else None: an ordinary signup, at today's prices.
+    """``claim`` when it is a price option's and this person's own row (#1842), else None: an ordinary signup.
 
-    The price agreed on the waitlist belongs to that row alone, so the link honours it only for the row's own
+    What was agreed on the waitlist belongs to that row alone, so the link honours it only for the row's own
     address, in any letter case. A first look, with no address yet, is honoured: the link only ever reached that inbox.
+    Whether its price still holds is :attr:`Registration.has_live_offer`.
     """
     if claim is None or not claim.option_name:
         return None
@@ -1251,9 +1293,9 @@ def _convert_waitlist_claim(
                 return _self_serve_redirect(request, registration)  # a second click: the first one took it
             form.add_error(None, form.places_refusal())
             return None
-    else:
-        registration.status = Registration.Status.PENDING
-        registration.save(update_fields=["status"])
+    elif not registration.start_claim():
+        registration.refresh_from_db()
+        return _self_serve_redirect(request, registration)  # a second click: the first one took it
     from billing.exceptions import CreditChangedError
 
     try:
@@ -1306,7 +1348,7 @@ def _start_registration_payment(
         for a total of $0.
     """
     from billing.credit_spend import hold_for_registration
-    from billing.exceptions import CreditChangedError
+    from billing.exceptions import CreditChangedError, SignupMovedOnError
 
     offering = registration.class_offering
     final_price = form.compute_final_price_cents()
@@ -1315,9 +1357,11 @@ def _start_registration_payment(
     # Re-stamped, not assumed, before either ending: a resumed signup can carry a code the first
     # attempt did not, and the row must name the code whose price it charges or confirms.
     registration.discount_code = form.validated_discount
-    registration.save(update_fields=["discount_code"])
-
-    if not registration.is_at_checkout(previous_session_id):
+    with transaction.atomic():
+        ours = registration.is_at_checkout(previous_session_id)
+        if ours:
+            registration.save(update_fields=["discount_code"])
+    if not ours:
         return _moved_on(request, registration)
 
     # Credit pays first, held on the row under the member's lock, so the card is asked only for the rest.
@@ -1330,6 +1374,8 @@ def _start_registration_payment(
             certificate=form.gift_certificate,
             code_shown_cents=form.gift_shown,
         )
+    except SignupMovedOnError:
+        return _moved_on(request, registration)
     except CreditChangedError as error:
         if not rollback_on_failure:
             raise  # a row that existed before this request: its caller decides where it goes
@@ -1338,7 +1384,7 @@ def _start_registration_payment(
         return redirect(request.get_full_path())
 
     if spend.card_cents == 0:
-        return _confirm_free_registration(request, registration, session_id=previous_session_id)
+        return _confirm_free_registration(request, registration, spend, session_id=previous_session_id)
 
     # Paid class — kick off Stripe Checkout.
     from billing import stripe_utils
@@ -1488,7 +1534,7 @@ def _submit_registration(
     offering = form.offering
     if form.is_group_order:
         return _start_group_order(request, form)
-    if existing is not None and claim is not None and claim.pk == existing.pk:
+    if existing is not None and claim is not None and claim.pk == existing.pk and not form.is_waitlist:
         return _convert_waitlist_claim(request, form, existing)
     if existing is None:
         stamp_visit_source(request, form.instance)
@@ -1600,6 +1646,14 @@ def _delete_order(rows: list[Registration]) -> None:
         row.delete()
 
 
+def _order_moved_on(request: HttpRequest, rows: list[Registration]) -> HttpResponse:
+    """Let go of what is left of a group order that was started again in another tab, holds and all (#1842)."""
+    for row in rows:
+        row.release_hold(reason=RESTARTED_ORDER_CANCEL_REASON)
+    messages.info(request, "You started this order again in another tab. Check your seats, then continue.")
+    return redirect(request.get_full_path())
+
+
 def _start_order_payment(request: HttpRequest, form: RegistrationForm, rows: list[Registration]) -> HttpResponse:
     """Take a written group order to one Stripe Checkout, or confirm it outright when nothing is left to pay.
 
@@ -1610,7 +1664,7 @@ def _start_order_payment(request: HttpRequest, form: RegistrationForm, rows: lis
     """
     from billing import stripe_utils
     from billing.credit_spend import hold_for_order
-    from billing.exceptions import CreditChangedError
+    from billing.exceptions import CreditChangedError, SignupMovedOnError
     from classes.emails import send_order_receipt
     from classes.webhook_handlers import order_seats_metadata
 
@@ -1625,6 +1679,8 @@ def _start_order_payment(request: HttpRequest, form: RegistrationForm, rows: lis
             certificate=form.gift_certificate,
             code_shown_cents=form.gift_shown,
         )
+    except SignupMovedOnError:
+        return _order_moved_on(request, rows)
     except CreditChangedError as error:
         _delete_order(rows)
         messages.error(request, str(error))
@@ -1632,8 +1688,8 @@ def _start_order_payment(request: HttpRequest, form: RegistrationForm, rows: lis
 
     landing = reverse("classes:register_success", kwargs=offering.register_kwargs) + "?order=1"
     if spend.card_cents == 0:
-        for row in rows:
-            _confirm_free_seat(request, row)
+        if not _confirm_free_order(request, rows):
+            return _order_moved_on(request, rows)
         send_order_receipt(rows, key=f"free:{rows[0].pk}")
         return redirect(landing)
 
@@ -1708,8 +1764,11 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
     # waitlist either. The hours are read off the row so the note matches the class page.
     # A valid waitlist claim goes through: the person is known, their seat was already in
     # the headcount when the class filled, and the claim link they were mailed must land.
+    # Valid means a spot was offered and their time to claim it still runs (#1842); a link without
+    # that is an ordinary signup on the row that was waiting: the cutoff, the seats and the prices of today.
     claim = _claimed_waitlist_registration(request, offering)
-    if claim is None and not offering.registration_open:
+    offered = claim is not None and claim.has_live_offer
+    if not offered and not offering.registration_open:
         messages.info(request, registration_closed_message(offering))
         return redirect(offering.public_path)
 
@@ -1765,7 +1824,7 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
     spots = offering.spots_remaining
     # With price options the class is full to a buyer once not even its smallest option fits (#1842).
     is_waitlist = (
-        claim is None
+        not offered
         and not holds_seat
         and spots is not None
         and (request.GET.get("waitlist") == "1" or spots < offering.fewest_places)
@@ -1789,7 +1848,7 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
         # The price summary's refresh must land on this same page, claim token and all.
         refresh_params={name: request.GET[name] for name in ("waitlist", "waitlist_token") if name in request.GET},
         resuming=existing if existing is not None and existing.status == Registration.Status.PENDING else None,
-        claim=own_claim,
+        claim=own_claim if offered else None,
         gift_rate_key=client_rate_key(request),
         offers_seats=offers_seats and not is_waitlist,
         quote_seats=_quoted_seats(request),
