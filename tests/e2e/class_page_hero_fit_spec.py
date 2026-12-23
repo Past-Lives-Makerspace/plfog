@@ -131,29 +131,22 @@ def _luminance(rgb: tuple[float, ...]) -> float:
     return 0.2126 * red + 0.7152 * green + 0.0722 * blue
 
 
-def _contrast(page: Page, selector: str) -> float:
-    """The lowest contrast of ``selector``'s text against any pixel painted behind it.
+def _contrast(page: Page, shot: Image.Image, selector: str) -> float:
+    """The lowest contrast of ``selector``'s text against any pixel of ``shot`` behind it.
 
-    The text and its shadow are hidden for the shot, so every pixel in the text's own
+    ``shot`` is the page with the banner's text hidden, so every pixel in the text's own
     lines is background: the photo under the shade, and the pill's fill for a pill.
     """
     text = page.evaluate(
         """(s) => {
           const el = document.querySelector(s);
           const range = document.createRange(); range.selectNodeContents(el);
-          const style = getComputedStyle(el);
-          return {color: style.color.match(/[\\d.]+/g).map(Number),
+          return {color: getComputedStyle(el).color.match(/[\\d.]+/g).map(Number),
                   opacity: Number(getComputedStyle(el.closest('.cp-detail__byline') || el).opacity),
                   lines: [...range.getClientRects()].map(r => [r.left, r.top, r.right, r.bottom])};
         }""",
         selector,
     )
-    hide = page.add_style_tag(
-        content=".cp-detail__hero-content * { color: transparent !important; text-shadow: none !important; }"
-        " .cp-detail__hero-content img { visibility: hidden !important; }"
-    )
-    shot = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
-    hide.evaluate("el => el.remove()")
     behind: list[tuple[int, int, int]] = []
     for left, top, right, bottom in text["lines"]:
         if right - left > 4 and bottom - top > 4:
@@ -186,17 +179,23 @@ def describe_the_banner_text_over_a_white_photo():
         settings.PUBLIC_HOSTS = [urlparse(live_server.url).hostname]
         page.set_viewport_size({"width": width, "height": 1200})
         _open(page, live_server, offering)
-        # A link's colour transition would leave its text half hidden in the shot.
+        # One shot with the text hidden, then the text back for its colours. A link's colour
+        # transition would leave its text half drawn.
         page.add_style_tag(content="* { transition: none !important; }")
+        hide = page.add_style_tag(
+            content=".cp-detail__hero-content * { color: transparent !important; text-shadow: none !important; }"
+            " .cp-detail__hero-content img { visibility: hidden !important; }"
+        )
+        shot = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
+        hide.evaluate("el => el.remove()")
 
-        assert _contrast(page, ".cp-detail__next-pill") >= 4.5
-        assert _contrast(page, ".cp-detail__title") >= 3
-        assert _contrast(page, ".cp-detail__subtitle") >= 4.5
-        assert _contrast(page, ".cp-detail__byline") >= 4.5
-        assert _contrast(page, ".cp-detail__byline a") >= 4.5
+        assert _contrast(page, shot, ".cp-detail__next-pill") >= 4.5
+        assert _contrast(page, shot, ".cp-detail__title") >= 3
+        assert _contrast(page, shot, ".cp-detail__subtitle") >= 4.5
+        assert _contrast(page, shot, ".cp-detail__byline") >= 4.5
+        assert _contrast(page, shot, ".cp-detail__byline a") >= 4.5
         if width == 1366:
             hero = _boxes(page)["hero"]
-            shot = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
             assert shot.getpixel((round((hero["left"] + hero["right"]) / 2), round(hero["top"]) + 40)) == (
                 255,
                 255,
