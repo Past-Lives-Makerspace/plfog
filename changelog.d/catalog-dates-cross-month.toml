@@ -1,0 +1,9 @@
+bump = "patch"
+audience = ["admins"]
+feature = "social.team"
+date = "2026-12-23"
+title = "Class dates that run into the next month name that month"
+changes = [
+  "A class whose second session falls in the next month now reads \"Jan 18 & Feb 1\" in the catalog email and on class posts, not \"Jan 18 & 1\".",
+  "The same goes for 2-day classes, choices of runs and week series that end in the next month.",
+]

@@ -293,6 +293,18 @@ def describe_wording_of_other_shapes():
             ["Thu Dec 3 & Sat Dec 5", "Thu Dec 10 & Sat Dec 12"],
         )
 
+    def it_names_the_month_again_when_a_run_ends_in_the_next_month():
+        # January 2027 catalog email printed "Jan 18 & 1" for a Jan 18 + Feb 1 class (bugs: dates-cross-month)
+        lil_guy = [Run((D(2027, 1, 18), D(2027, 2, 1)), "2 to 4 PM")]
+        assert when_line(lil_guy) == "2-session class · Jan 18 & Feb 1 · 2 to 4 PM"
+        assert note_dates(lil_guy) == ("Two-session class", ["Mon Jan 18 & Mon Feb 1 · 2 to 4 PM"])
+        both = [Run((D(2027, 1, 11), D(2027, 1, 25)), ""), Run((D(2027, 1, 25), D(2027, 2, 8)), "")]
+        assert when_line(both) == "2-session class · Jan 11 & 25 or 25 & Feb 8"
+        weekend = [Run((D(2027, 1, 30), D(2027, 1, 31)), ""), Run((D(2027, 1, 31), D(2027, 2, 1)), "")]
+        assert when_line(weekend) == "2-day class · Jan 30 to 31 or 31 to Feb 1"
+        series = [Run((D(2027, 1, 24), D(2027, 1, 31), D(2027, 2, 7)), "")]
+        assert note_dates(series) == ("Three-week series", ["Sundays Jan 24, 31 & Feb 7"])
+
     def it_keeps_the_no_experience_line_from_wherever_it_sits():
         text = "No experience needed. " + " ".join(f"Sentence {i} about the class goes here." for i in range(30))
         kept = note_text(text)

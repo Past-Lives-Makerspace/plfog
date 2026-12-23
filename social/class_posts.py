@@ -93,6 +93,22 @@ def _gaps(runs: list[Run]) -> set[int]:
     return {(b - a).days for run in runs for a, b in zip(run.days, run.days[1:], strict=False)}
 
 
+def _day_labels(groups: list[tuple[datetime.date, ...]], month: int) -> list[list[str]]:
+    """Each day as its number, with its month ("Feb 1") whenever that differs from the day printed before it.
+
+    ``month`` is the month already named in front of the first day. A run that crosses into the next month read
+    "Jan 18 & 1" for Jan 18 and Feb 1 in the January 2027 catalog email (bugs/2026-12-23-dates-cross-month).
+    """
+    labels = []
+    for days in groups:
+        row = []
+        for day in days:
+            row.append(str(day.day) if day.month == month else f"{day:%b} {day.day}")
+            month = day.month
+        labels.append(row)
+    return labels
+
+
 def when_line(runs: list[Run]) -> str:
     """The front's dates line: "2-day class · Dec 5 to 6 or 19 to 20", "Wed Dec 16 · 6 to 7:30 PM"."""
     first = runs[0].days[0]
@@ -104,29 +120,34 @@ def when_line(runs: list[Run]) -> str:
         if len(runs) == 1:
             dates = f"{first:%a} {abbr} {first.day}"
         else:
-            dates = f"{abbr} " + _or([str(run.days[0].day) for run in runs])
+            dates = f"{abbr} " + _or([row[0] for row in _day_labels([run.days[:1] for run in runs], first.month)])
         return " · ".join(part for part in (dates, time) if part)
     gaps, many = _gaps(runs), len(runs) > 2
     if gaps == {1}:
         kind = f"{n}-day class"
-        ranges = [f"{run.days[0].day} to {run.days[-1].day}" for run in runs]
+        ends = _day_labels([(run.days[0], run.days[-1]) for run in runs], first.month)
+        ranges = [f"{start} to {end}" for start, end in ends]
         dates = f"offered {len(runs)} times in {month}" if many else f"{abbr} " + _or(ranges)
     elif gaps == {7}:
         kind = f"{n}-week series"
-        dates = "starts " + _or([f"{run.days[0]:%a} {abbr} {run.days[0].day}" for run in runs])
+        dates = "starts " + _or([f"{run.days[0]:%a %b} {run.days[0].day}" for run in runs])
     else:
         kind = f"{n}-session class"
 
-        def span(days: tuple[datetime.date, ...]) -> str:
-            return " & ".join(str(d.day) for d in days) if len(days) == 2 else f"{days[0].day} to {days[-1].day}"
-
-        dates = f"offered {len(runs)} times in {month}" if many else f"{abbr} " + _or([span(run.days) for run in runs])
+        spans = _day_labels(
+            [run.days if len(run.days) == 2 else (run.days[0], run.days[-1]) for run in runs], first.month
+        )
+        joins = [" & " if len(run.days) == 2 else " to " for run in runs]
+        dates = (
+            f"offered {len(runs)} times in {month}"
+            if many
+            else f"{abbr} " + _or([join.join(span) for join, span in zip(joins, spans, strict=True)])
+        )
     return " · ".join(part for part in (kind, dates, time) if part)
 
 
 def note_dates(runs: list[Run]) -> tuple[str, list[str]]:
     """The back's dates: (label, one line per run), every day spelled out with its weekday."""
-    abbr = runs[0].days[0].strftime("%b")
 
     def line(dates: str, time: str) -> str:
         return f"{dates} · {time}" if time else dates
@@ -134,17 +155,20 @@ def note_dates(runs: list[Run]) -> tuple[str, list[str]]:
     n = len(runs[0].days)
     choose = " · choose one" if len(runs) > 1 else ""
     if n == 1:
-        lines = [line(f"{run.days[0]:%a} {abbr} {run.days[0].day}", run.time) for run in runs]
+        lines = [line(f"{run.days[0]:%a %b} {run.days[0].day}", run.time) for run in runs]
         return ("Choose one" if len(runs) > 1 else ""), lines
     word = WORDS.get(n, str(n))
     if _gaps(runs) == {7}:
         lines = [
-            line(f"{PLURAL[run.days[0].strftime('%a')]} {abbr} {_amp([str(d.day) for d in run.days])}", run.time)
+            line(
+                f"{PLURAL[run.days[0].strftime('%a')]} {run.days[0]:%b} {_amp(_day_labels([run.days], run.days[0].month)[0])}",
+                run.time,
+            )
             for run in runs
         ]
         return f"{word}-week series{choose}", lines
     kind = f"{word}-day class" if _gaps(runs) == {1} else f"{word}-session class"
-    return kind + choose, [line(_amp([f"{d:%a} {abbr} {d.day}" for d in run.days]), run.time) for run in runs]
+    return kind + choose, [line(_amp([f"{d:%a %b} {d.day}" for d in run.days]), run.time) for run in runs]
 
 
 # -- Words ---------------------------------------------------------------------------------------------
