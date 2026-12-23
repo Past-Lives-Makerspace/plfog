@@ -22,6 +22,7 @@ Generates hidden inputs matching Django's inline formset naming convention.
     </template>
 
     <!-- Add a session -->
+    {# x-model runs before x-for has drawn the options, so each option also marks itself :selected (#1839). #}
     <div class="session-cal__add">
         <div class="session-cal__add-field">
             <label class="session-cal__add-label" for="session-add-date">Date</label>
@@ -32,7 +33,7 @@ Generates hidden inputs matching Django's inline formset naming convention.
             <label class="session-cal__add-label" for="session-add-time">Start time</label>
             <select id="session-add-time" x-model="newTime" class="session-cal__input">
                 <template x-for="opt in timeOptions" :key="opt.value">
-                    <option :value="opt.value" x-text="opt.label"></option>
+                    <option :value="opt.value" :selected="opt.value === newTime" x-text="opt.label"></option>
                 </template>
             </select>
         </div>
@@ -40,7 +41,7 @@ Generates hidden inputs matching Django's inline formset naming convention.
             <label class="session-cal__add-label" for="session-add-duration">Duration</label>
             <select id="session-add-duration" x-model.number="newDuration" class="session-cal__input">
                 <template x-for="opt in durationOptions" :key="opt.value">
-                    <option :value="opt.value" x-text="opt.label"></option>
+                    <option :value="opt.value" :selected="opt.value === newDuration" x-text="opt.label"></option>
                 </template>
             </select>
         </div>

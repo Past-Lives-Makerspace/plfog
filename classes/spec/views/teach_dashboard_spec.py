@@ -819,6 +819,47 @@ def describe_instructor_list_markup():
         assert reverse("classes:teach_class_submit", kwargs={"pk": ready.pk}) in table
 
 
+def _welcome_link(client, offering) -> str:
+    """The welcome email link My Classes draws for ``offering``, its whole tag and text."""
+    html = client.get(reverse("classes:teach_dashboard")).content.decode()
+    url = re.escape(reverse("classes:teach_class_emails", kwargs={"pk": offering.pk}))
+    found = re.findall(rf'<a class="pl-class-list__welcome" href="{url}".*?</a>', html, flags=re.DOTALL)
+    assert len(found) == 1
+    return found[0]
+
+
+def describe_the_welcome_email_on_each_row():
+    def it_says_on_for_a_class_whose_welcome_email_sends(instructor_fixture, client):
+        offering = _lean(
+            instructor_fixture,
+            welcome_email_enabled=True,
+            welcome_email_subject="See you Saturday",
+            welcome_email_body="Bring an apron.",
+        )
+        client.force_login(instructor_fixture.user)
+        link = _welcome_link(client, offering)
+        assert 'data-welcome-email="on"' in link
+        assert "hub-pill--ok" in link
+        assert "Welcome email on" in link
+
+    def it_says_off_even_when_the_text_is_already_written(instructor_fixture, client):
+        offering = _lean(
+            instructor_fixture, welcome_email_subject="See you Saturday", welcome_email_body="Bring an apron."
+        )
+        client.force_login(instructor_fixture.user)
+        link = _welcome_link(client, offering)
+        assert 'data-welcome-email="off"' in link
+        assert "hub-pill--neutral" in link
+        assert "Welcome email off" in link
+
+    @pytest.mark.parametrize("status", ClassOffering.Status.values)
+    def it_leads_to_an_emails_tab_that_opens_whatever_the_status(instructor_fixture, client, status):
+        offering = _lean(instructor_fixture, status=status)
+        client.force_login(instructor_fixture.user)
+        assert 'data-welcome-email="off"' in _welcome_link(client, offering)
+        assert client.get(reverse("classes:teach_class_emails", kwargs={"pk": offering.pk})).status_code == 200
+
+
 def describe_the_seat_cell_for_a_flexible_class():
     def it_shows_the_registration_count_alone(instructor_fixture, client):
         # No seat cap (#545): "2", never "2/1"; a fixed class keeps "N/capacity".

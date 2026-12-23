@@ -3826,6 +3826,42 @@ html:not(.dark) .admin-table-wrap thead {
     opacity: 0.55;
 }
 
+/* My Classes (#1838): whether the class's welcome email is on, a link to its Emails tab. The
+   link is a block under the title; on a phone it grows to a full touch target around the pill. */
+.pl-class-list__welcome {
+    display: block;
+    width: fit-content;
+    margin-top: 0.35rem;
+    text-decoration: none;
+}
+
+.pl-class-list__welcome .hub-pill {
+    white-space: nowrap;
+}
+
+.pl-class-list__welcome:hover .hub-pill,
+.pl-class-list__welcome:focus-visible .hub-pill {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+}
+
+[data-theme="light"] .pl-class-list__welcome .hub-pill--ok {
+    color: #1f7a52;
+}
+
+[data-theme="light"] .pl-class-list__welcome .hub-pill--neutral {
+    color: #5b6675;
+}
+
+@media (max-width: 640px) {
+    .pl-class-list__welcome {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        margin-top: 0;
+    }
+}
+
 .admin-table-wrap tbody tr {
     border-bottom: 1px solid var(--hub-border);
 }
