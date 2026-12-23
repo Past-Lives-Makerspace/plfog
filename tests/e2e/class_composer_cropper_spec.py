@@ -83,7 +83,8 @@ def _seed_draft_with_square_photo(instructor: Member, **fields) -> ClassOffering
     """A ready draft with a square hero photo.
 
     Square on purpose: a 16:9 frame on a square photo has room to move, so a drag
-    changes the crop. On a 16:9 photo the frame fills the image and cannot move.
+    changes the crop. With no saved box the frame opens around the whole photo (#1851)
+    and cannot move until Wide is picked, so a spec that drags calls ``_pick_wide`` first.
     ``fields`` can carry the four hero_crop_* columns to seed a saved box, which the save
     cuts into a cropped copy (issue #547).
     """
@@ -100,8 +101,7 @@ def _seed_draft_with_square_photo(instructor: Member, **fields) -> ClassOffering
     )
 
 
-# The box Cropper draws by itself on the square photo (full width, 16:9, centred), so a drag
-# from it moves the same distance as on a photo with no box.
+# The box Wide gives the square photo: full width, 16:9, centred.
 CENTRED_BOX = {"hero_crop_x": 0, "hero_crop_y": 262, "hero_crop_w": 1200, "hero_crop_h": 675}
 
 
@@ -163,6 +163,12 @@ def _wait_ready(page) -> None:
     )
 
 
+def _pick_wide(page) -> None:
+    """Pick Wide on a live cropper, so the frame no longer fills a taller photo and can be dragged."""
+    _wait_ready(page)
+    _shape_radio(page, "wide").check()
+
+
 def _drag_frame_down(page, pixels: int) -> None:
     """Drag the crop frame by its face, the way a host does."""
     face = page.locator(".cropper-face")
@@ -211,6 +217,7 @@ def describe_hero_cropper():
         expect(page.locator(FRAME)).to_be_visible()
         expect(page.locator(CARD_PHOTOS).first).to_have_attribute("style", re.compile(r"object-position: 50% 50%"))
 
+        _pick_wide(page)
         _drag_frame_down(page, 60)
         crop = json.loads(page.locator(CROP_INPUT).input_value())
         assert crop["w"] > 0 and crop["h"] > 0 and crop["y"] > 0
@@ -254,6 +261,7 @@ def describe_hero_cropper():
         _open_photos_step(page, live_server, "classes:teach_class_edit", pk=offering.pk)
         expect(page.locator(FRAME)).to_be_visible()
         _wait_ready(page)
+        _pick_wide(page)
         _drag_frame_down(page, 60)
         crop = json.loads(page.locator(CROP_INPUT).input_value())
 
@@ -388,6 +396,7 @@ def describe_hero_cropper():
 
         # A drag is a real crop: now the frames on this step show the box region, cover fitted
         # (the Review step's frame is laid out when that step shows).
+        _pick_wide(page)
         _drag_frame_down(page, 60)
         crop = json.loads(page.locator(CROP_INPUT).input_value())
         page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
@@ -444,13 +453,17 @@ def describe_hero_cropper():
         expect(frame).to_be_visible()
         assert _width(page, FRAME) > COLLAPSED_WIDTH
         expect(page.locator(CROP_INPUT)).to_have_value("")
-        # The server hid the picker with no photo; the live cropper reveals it, on Wide.
+        # The server hid the picker with no photo; the live cropper reveals it, on the
+        # photo's own shape: a 3:2 photo opens whole, on Free (#1851).
         expect(page.locator(SHAPE_PICKER)).to_be_visible()
-        expect(_shape_radio(page, "wide")).to_be_checked()
+        expect(_shape_radio(page, "free")).to_be_checked()
+        box = _box_data(page)
+        assert (box["width"], box["height"]) == pytest.approx((900, 600), abs=1), box
         # The card skeleton mirrors the same picked photo, so the two panes agree.
         expect(page.locator(CARD_PHOTOS).first).to_have_attribute("src", re.compile(r"^data:image/png"))
 
-        # A drag writes the box in source pixels; nothing else does.
+        # A drag writes the box in source pixels.
+        _pick_wide(page)
         _drag_frame_down(page, 30)
         crop = json.loads(page.locator(CROP_INPUT).input_value())
         assert crop["w"] == 900 and crop["h"] == pytest.approx(506, abs=1)
@@ -466,6 +479,7 @@ def describe_hero_cropper():
         page.set_viewport_size({"width": 1280, "height": 900})
         _open_photos_step(page, live_server, "classes:teach_class_edit", pk=offering.pk)
         expect(page.locator(FRAME)).to_be_visible()
+        _pick_wide(page)
         _drag_frame_down(page, 60)
         crop = json.loads(page.locator(CROP_INPUT).input_value())
 
@@ -483,6 +497,21 @@ def describe_hero_cropper():
         rebuilt = page.evaluate(f"document.querySelector('{PREVIEW}').cropper.getData(true)")
         assert rebuilt["y"] == pytest.approx(crop["y"], abs=2)
         assert rebuilt["height"] == pytest.approx(crop["h"], abs=2)
+
+    def it_frames_the_photo_when_the_browser_is_slow_to_show_the_step(live_server, page, login_via_code, serve_media):
+        # Alpine shows a pane on the next animation frame, and the step used to be announced on a
+        # timer. On a slow frame the announcement came first: the cropper measured a hidden pane,
+        # gave up, and no crop frame ever appeared. Frames here take 50ms. The step is revealed the
+        # way the guided tour does it, because a Playwright click waits on frames itself.
+        offering = _seed_draft_with_square_photo(_seed_instructor())
+        login_via_code(EMAIL)
+        page.add_init_script("window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 50);")
+        page.goto(f"{live_server.url}{reverse('classes:teach_class_edit', kwargs={'pk': offering.pk})}")
+        page.wait_for_load_state("networkidle")
+        page.evaluate("window.dispatchEvent(new CustomEvent('composer-goto-step', {detail: {step: 2}}))")
+
+        expect(page.locator('[data-composer-step="2"]')).to_be_visible()
+        expect(page.locator(FRAME)).to_be_visible()
 
     def it_mounts_one_frame_after_a_boosted_leave_and_back(live_server, page, login_via_code, serve_media):
         # htmx snapshots the page before a boosted navigation and restores that DOM on Back;
@@ -633,9 +662,9 @@ def describe_crop_shape_picker():
         expect(page.locator(FRAME)).to_be_visible()
         _wait_ready(page)
 
-        # No saved box: the picker is up, on Wide, and nothing has been written or announced.
+        # No saved box: the picker is up, on the photo's own shape, and nothing has been written or announced.
         expect(page.locator(SHAPE_PICKER)).to_be_visible()
-        expect(_shape_radio(page, "wide")).to_be_checked()
+        expect(_shape_radio(page, "free")).to_be_checked()
         expect(page.locator(CROP_INPUT)).to_have_value("")
         assert _hero_crops(page) == 0
 
@@ -701,13 +730,13 @@ def describe_crop_shape_picker():
         expect(page.locator(FRAME)).to_be_visible()
         _wait_ready(page)
 
+        # Coming back to Free from another shape opens on the whole photo (4:3), written and announced.
+        _shape_radio(page, "wide").check()
         _shape_radio(page, "free").check()
-
-        # Free opens on the whole photo (4:3, neither wide nor square), written and announced once.
         box = _box_data(page)
         assert (box["width"], box["height"]) == pytest.approx((1200, 900), abs=1), box
         assert json.loads(page.locator(CROP_INPUT).input_value())["h"] == pytest.approx(900, abs=1)
-        assert _hero_crops(page) == 1
+        assert _hero_crops(page) == 2
 
         # Pull the bottom right corner in: a free box takes any rectangle, and the drag writes
         # it like any other drag (one more announcement).
@@ -716,7 +745,7 @@ def describe_crop_shape_picker():
         assert crop["w"] < 1200 and crop["h"] < 900, crop
         ratio = crop["w"] / crop["h"]
         assert abs(ratio / (16 / 9) - 1) > 0.02 and abs(ratio - 1) > 0.02, crop  # an odd rectangle
-        assert _hero_crops(page) == 2
+        assert _hero_crops(page) == 3
 
         page.locator('#composer-form button[type="submit"]').click()
         page.wait_for_url(re.compile(r"step=2"))
@@ -755,6 +784,75 @@ def describe_crop_shape_picker():
         expect(page.locator(CROP_INPUT)).to_have_value(rendered)
 
 
+def describe_the_box_with_no_saved_crop():
+    # #1851: an instructor's nearly square photo opened under a 16:9 strip, so the first drag
+    # cut it short. The class page shows an uncropped photo whole, so the frame opens whole.
+    @pytest.mark.parametrize(
+        ("width", "height", "shape", "box_size"),
+        [
+            (1200, 1040, "free", (1200, 1040)),
+            (1200, 1200, "square", (1200, 1200)),
+            (900, 1200, "free", (900, 1200)),
+            (1600, 900, "wide", (1600, 900)),
+            (2000, 900, "wide", (1600, 900)),
+        ],
+    )
+    def it_opens_on_the_photos_own_shape_and_writes_nothing(
+        live_server, page, login_via_code, serve_media, width, height, shape, box_size
+    ):
+        offering = ClassOfferingFactory(
+            instructor=_seed_instructor(),
+            status=ClassOffering.Status.DRAFT,
+            ready=True,
+            image__width=width,
+            image__height=height,
+        )
+        login_via_code(EMAIL)
+        _open_photos_step(page, live_server, "classes:teach_class_edit", pk=offering.pk)
+        expect(page.locator(FRAME)).to_be_visible()
+        _wait_ready(page)
+
+        expect(_shape_radio(page, shape)).to_be_checked()
+        box = _box_data(page)
+        assert (box["width"], box["height"]) == pytest.approx(box_size, abs=2), box
+        expect(page.locator(CROP_INPUT)).to_have_value("")
+
+    def it_opens_an_uploaded_photo_whole_on_a_live_class(live_server, page, login_via_code, serve_media, tmp_path):
+        # Uploading over a saved wide box forgets the box, so the new photo opens whole too.
+        offering = _seed_draft_with_square_photo(_seed_instructor(), **CENTRED_BOX)
+        offering.status = ClassOffering.Status.PUBLISHED
+        offering.save(update_fields=["status"])
+        login_via_code(EMAIL)
+        page.goto(f"{live_server.url}{reverse('classes:teach_class_edit', kwargs={'pk': offering.pk})}")
+        _wait_ready(page)
+        expect(_shape_radio(page, "wide")).to_be_checked()
+        before = page.locator(PREVIEW).get_attribute("src")
+        assert before
+
+        page.locator("#hero-file-input").set_input_files(str(_png(tmp_path / "nearly-square.png", 1200, 1040)))
+
+        expect(page.locator(PREVIEW)).not_to_have_attribute("src", before)
+        _wait_ready(page)
+        expect(_shape_radio(page, "free")).to_be_checked()
+        box = _box_data(page)
+        assert (box["width"], box["height"]) == pytest.approx((1200, 1040), abs=2), box
+        expect(page.locator(CROP_INPUT)).to_have_value("")
+
+    def it_still_opens_an_event_photo_on_wide(live_server, page, login_via_code, tmp_path):
+        # The event page fits its photo into a wide band, so its field keeps the wide start.
+        _seed_instructor()
+        login_via_code(EMAIL)
+        page.goto(f"{live_server.url}{reverse('hub_propose_event')}")
+        page.locator('#hero-upload-zone input[type="file"]').set_input_files(
+            str(_png(tmp_path / "event.png", 1200, 1200))
+        )
+        expect(page.locator(FRAME)).to_be_visible()
+        _wait_ready(page)
+        expect(_shape_radio(page, "wide")).to_be_checked()
+        box = _box_data(page)
+        assert (box["width"], box["height"]) == pytest.approx((1200, 675), abs=2), box
+
+
 def describe_hero_on_a_live_class():
     # The live class edit page (class_form_published.html) renders the same field outside any
     # composer step. Quinlan, 2026-10-05: before, it drew only the gallery, so replacing the
@@ -776,6 +874,7 @@ def describe_hero_on_a_live_class():
         offering.refresh_from_db()
         assert "live-hero" in offering.image.name
         _wait_ready(page)
+        _pick_wide(page)
         _drag_frame_down(page, 60)
         crop = json.loads(page.locator(CROP_INPUT).input_value())
         assert crop["y"] > 0
