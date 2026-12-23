@@ -390,6 +390,15 @@ class Submission(models.Model):
             "Off when the portal took it down itself: that one comes back with its class."
         ),
     )
+    deleted_run_ids = models.JSONField(
+        default=list,
+        db_default=[],
+        blank=True,
+        help_text=(
+            "For a class post its member deleted or asked to delete: the class runs only it stood for, so it is "
+            "known again when their dates move (social.class_posts.runs_only_in)."
+        ),
+    )
 
     objects = SubmissionManager()
     all_objects = models.Manager()
@@ -461,15 +470,26 @@ class Submission(models.Model):
             by_submitter: The member it belongs to asked for this, so a class post is never filed again
                 (``social.class_posts.file_post``). The portal's own take downs leave it off.
         """
+        if by_submitter:
+            self.remember_runs()
         self.deleted_at = timezone.now()
         self.deleted_by_submitter = by_submitter
         self.save(update_fields=["deleted_at", "deleted_by_submitter"])
+
+    def remember_runs(self) -> None:
+        """Add the class runs only this post stands for to ``deleted_run_ids``. Done when a delete is asked for
+        and again when it happens, so a date that moved while the ask waited is still known."""
+        from social.class_posts import runs_only_in
+
+        self.deleted_run_ids = sorted({*self.deleted_run_ids, *runs_only_in(self)})
+        self.save(update_fields=["deleted_run_ids"])
 
     def restore(self) -> None:
         """Undo :meth:`delete_softly`."""
         self.deleted_at = None
         self.deleted_by_submitter = False
-        self.save(update_fields=["deleted_at", "deleted_by_submitter"])
+        self.deleted_run_ids = []
+        self.save(update_fields=["deleted_at", "deleted_by_submitter", "deleted_run_ids"])
 
     # -- The team's moves (#1457, part 3). Each locks the row and checks the status it starts from,
     # so two people pressing at once cannot, say, schedule a post the other just declined.
@@ -810,6 +830,8 @@ class Submission(models.Model):
             self._lock_in(deletable, "deleted")
             if self.status == Submission.Status.SCHEDULED:
                 return SubmissionChange.propose_delete(self, member)
+            # An ask from when it was scheduled is answered by this.
+            self.changes.filter(status=SubmissionChange.Status.PENDING).delete()
             self.delete_softly(by_submitter=True)
         return None
 
@@ -1320,6 +1342,7 @@ class SubmissionChange(models.Model):
         change = cls.propose(submission, member, submission.caption, submission.instagram_handles, order)
         change.asks_delete = True
         change.save(update_fields=["asks_delete"])
+        submission.remember_runs()
         return change
 
     @property
@@ -1338,12 +1361,12 @@ class SubmissionChange(models.Model):
         with transaction.atomic():
             self._decide(SubmissionChange.Status.APPROVED, by, "")
             submission = self.submission
-            submission._lock_in(
-                (Submission.Status.INBOX, Submission.Status.SCHEDULED), "deleted" if self.asks_delete else "changed"
-            )
+            waiting = (Submission.Status.INBOX, Submission.Status.SCHEDULED)
             if self.asks_delete:
+                submission._lock_in((*waiting, Submission.Status.DECLINED), "deleted")
                 submission.delete_softly(by_submitter=True)
             else:
+                submission._lock_in(waiting, "changed")
                 submission.caption = self.caption
                 submission.instagram_handles = self.instagram_handles
                 submission.save(update_fields=["caption", "instagram_handles"])

@@ -128,6 +128,22 @@ def describe_asking_to_delete_a_scheduled_post():
         content = signed_in(_manager()).get(reverse("social:inbox")).content.decode()
         assert "data-social-change-badge>Delete requested" in content
 
+    def it_can_still_be_deleted_once_the_team_took_it_off_the_calendar_and_declined_it(r2):
+        me = _member()
+        mine, theirs = _scheduled(me), _scheduled(me)
+        change = theirs.delete_by_submitter(me)
+        mine.delete_by_submitter(me)
+        for post in (mine, theirs):
+            post.unschedule()
+            post.decline(by=me)
+        client = signed_in(me)
+        assert _url(mine) in client.get(SUBMIT).content.decode()
+        client.post(_url(mine))
+        assert change is not None
+        change.approve(by=_manager())
+        assert not Submission.objects.exists()
+        assert not SubmissionChange.objects.filter(status=SubmissionChange.Status.PENDING).exists()
+
     def it_deletes_on_approve_and_lands_off_the_posts_own_page(r2):
         me = _member()
         post = _scheduled(me)
@@ -307,6 +323,46 @@ def describe_a_deleted_class_post_is_never_filed_again():
         refresh_class_posts.call(offering.class_record_id)
         assert _live(offering) == []
 
+    def it_stays_away_when_the_run_it_was_filed_for_is_cancelled_and_the_other_moves():
+        first = _ahead(40).replace(day=3)
+        offering = _run([first, first + datetime.timedelta(days=1)])
+        other = _add_run(offering, [first + datetime.timedelta(days=9), first + datetime.timedelta(days=10)])
+        refresh_class_posts.call(offering.class_record_id)
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.CANCELLED)
+        _delete_first(offering)
+        later = (first + datetime.timedelta(days=35)).replace(day=3)
+        for session, day in zip(other.sessions.order_by("starts_at"), (later, later + datetime.timedelta(days=1))):
+            ClassSession.objects.filter(pk=session.pk).update(starts_at=_at(day), ends_at=_at(day, 20))
+        refresh_class_posts.call(offering.class_record_id)
+        assert _live(offering) == []
+
+    def it_stays_away_when_a_later_date_it_named_gets_a_second_day():
+        first = _ahead(40).replace(day=10)
+        offering = _single_days([first, first + datetime.timedelta(days=3)])
+        _delete_first(offering)
+        later = first + datetime.timedelta(days=4)
+        second = ClassOffering.objects.filter(class_record=offering.class_record).exclude(pk=offering.pk).get()
+        ClassSessionFactory(class_offering=second, starts_at=_at(later), ends_at=_at(later, 20))
+        refresh_class_posts.call(offering.class_record_id)
+        assert _live(offering) == []
+
+    @pytest.mark.parametrize("days", [3, 45])
+    def it_files_no_second_copy_while_the_team_decides(days):
+        offering = _run([_ahead(40)])
+        refresh_class_posts.call(offering.class_record_id)
+        [post] = _live(offering)
+        Submission.objects.filter(pk=post.pk).update(status=S.SCHEDULED, scheduled_for=_ahead(30))
+        assert post.submitted_by is not None
+        change = Submission.objects.get(pk=post.pk).delete_by_submitter(post.submitted_by)
+        assert change is not None
+        _move_run(offering, _ahead(40 + days))
+        refresh_class_posts.call(offering.class_record_id)
+        assert [p.pk for p in _live(offering)] in ([post.pk], [])
+        if Submission.objects.filter(pk=post.pk).exists():
+            SubmissionChange.objects.get().approve(by=_manager())
+        refresh_class_posts.call(offering.class_record_id)
+        assert _live(offering) == []
+
     def it_stays_away_for_a_post_filed_by_month_before_keys():
         day = _ahead(40).replace(day=10)
         offering = _single_days([day, day + datetime.timedelta(days=3)])
@@ -332,6 +388,24 @@ def describe_what_is_still_filed():
         after = [post.plan_key for post in _live(offering)]
         assert gone.plan_key == before[0] and gone.plan_key not in after
         assert after[: len(before) - 1] == before[1:] and len(after) > len(before)
+
+    def it_files_an_unrelated_single_day_in_a_deleted_series_month():
+        first = _ahead(40).replace(day=3)
+        offering = _run([first, first + datetime.timedelta(days=1)])
+        _delete_first(offering)
+        _add_run(offering, [first + datetime.timedelta(days=22)])
+        refresh_class_posts.call(offering.class_record_id)
+        [post] = _live(offering)
+        assert post.plan_key.startswith("every14:")
+
+    def it_files_the_other_posts_again_when_every_post_day_shifts():
+        first = _ahead(40)
+        offering = _single_days([first + datetime.timedelta(days=7 * week) for week in range(5)])
+        _delete_first(offering)
+        kept = len(_live(offering))
+        ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.CANCELLED)
+        refresh_class_posts.call(offering.class_record_id)
+        assert kept == 2 and _live(offering)
 
     def it_files_another_months_series():
         first = _ahead(40).replace(day=3)

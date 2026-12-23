@@ -574,20 +574,52 @@ def _live_posts(record: ClassRecord) -> list[Submission]:
     return sorted(posts, key=lambda post: (_RANK.get(post.status, 9), post.pk))
 
 
-def _deleted_by_instructor(record: ClassRecord, period: Period) -> bool:
-    """True when the member a post was filed under deleted the post ``period`` would file again (#1841).
+def runs_only_in(post: Submission) -> list[int]:
+    """The runs a class post stands for that no other post still waiting names, by pk (#1841); ``[]`` for any
+    other post. Kept on a post its member deletes, so the same runs under new dates are known again.
 
-    A key is made from the class's dates, so a class that changes can give the same post a new key. Besides
-    its key, a deleted post still stands for a period that is in its month, as :func:`_covering` has it; that
-    is led by the run it was filed for, wherever that run has moved; or, for repeats, whose post day is less
-    than one repeat away from its own. In doubt nothing is filed: the instructor can always send one in.
+    A repeated class's posts each name every date ahead, so without the others' runs taken out, deleting one
+    would speak for all of them. A post whose period has gone (filed by month before the cadence, or its dates
+    just moved) stands for the run it was filed for and its class's runs in its month.
     """
     from social.models import Submission
 
-    keys = {period.key, f"month:{period.month:%Y-%m}"}
+    record = _record_of(post)
+    if record is None or not post.post_key:
+        return []
+    named = {period.key: {row[1].pk for row in period.rows} for period in periods(record)}
+    if post.post_key in named:
+        mine = named[post.post_key]
+    else:
+        mine = {row[1].pk for row in _runs_of(record) if row[0].replace(day=1) == post.plan_month}
+        if post.class_offering_id is not None:
+            mine.add(post.class_offering_id)
+    waiting = (Submission.Status.INBOX, Submission.Status.SCHEDULED)
+    for other in _live_posts(record):
+        if other.pk != post.pk and other.status in waiting:
+            mine = mine - named.get(other.post_key, set())
+    return sorted(mine)
+
+
+def _deleted_by_instructor(record: ClassRecord, period: Period) -> bool:
+    """True when the member a post was filed under deleted the post ``period`` would file again, or asked to and
+    is waiting for the team (#1841).
+
+    A key is made from the class's dates, so a class that changes can give the same post a new key. Besides its
+    key, a deleted post still stands for a period led by one of its own runs (:func:`runs_only_in`), wherever
+    that run has moved, and, for repeats, for one whose post day is less than one repeat away from its own.
+    """
+    from social.models import Submission, SubmissionChange
+
+    asked = SubmissionChange.objects.filter(status=SubmissionChange.Status.PENDING, asks_delete=True)
+    posts = Submission.all_objects.filter(_posts_of(record)).filter(
+        Q(deleted_at__isnull=False, deleted_by_submitter=True)
+        # Even once the portal takes it down for its dates: the ask still stands.
+        | Q(pk__in=asked.values("submission"))
+    )
     lead = period.rows[0][1]
-    for post in Submission.all_objects.filter(_posts_of(record), deleted_at__isnull=False, deleted_by_submitter=True):
-        if post.post_key in keys or post.class_offering_id == lead.pk:
+    for post in posts:
+        if post.post_key == period.key or lead.pk in post.deleted_run_ids:
             return True
         if period.post_on is not None and post.plan_post_on is not None:
             if abs((period.post_on - post.plan_post_on).days) < schedule.REPEAT_EVERY_DAYS:

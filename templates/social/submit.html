@@ -171,7 +171,7 @@ instagram_handle (the header's row of tabs for the team, #1457 part 3).
                 {% else %}
                 <div class="pl-social-mine__actions">
                     <a href="{% url 'social:edit_mine' submission.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm" data-social-mine-edit>{% if submission.status == "declined" %}Edit and Resubmit{% else %}Edit{% endif %}</a>
-                    {% if submission.deletable_by_submitter and not submission.has_pending_delete %}
+                    {% if submission.deletable_by_submitter and not submission.has_pending_delete or submission.deletable_by_submitter and submission.status != "scheduled" %}
                     <button type="button" class="pl-btn pl-btn--danger pl-btn--sm" @click="$dispatch('open-confirm', 'pl-social-delete-{{ submission.pk }}')" data-social-mine-delete data-guidance-target="social.delete-mine">Delete</button>
                     {% url 'social:delete_mine' submission.pk as delete_url %}
                     {% with pk_text=submission.pk|stringformat:"s" %}{% with confirm_id="pl-social-delete-"|add:pk_text %}
