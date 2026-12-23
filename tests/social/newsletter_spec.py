@@ -267,6 +267,25 @@ def describe_building():
 
         assert _read() == one
 
+    def it_saves_each_picture_as_it_is_drawn_rather_than_holding_the_whole_email(media, monkeypatch):
+        # The worker (512 MiB) was killed partway through the January 2027 email: every picture of every class
+        # stayed in memory until the end (bugs/2026-12-23-newsletter-held-every-picture).
+        month = _month()
+        _publish(month.replace(day=5), "Make a Cup!")
+        _publish(month.replace(day=12), "Make a Bowl!")
+        events: list[str] = []
+        draw, save = render._class, newsletter._save_piece
+        monkeypatch.setattr(
+            render, "_class", lambda page, item: (events.append(f"draw {item.title}"), draw(page, item))[1]
+        )
+        monkeypatch.setattr(newsletter, "_save_piece", lambda *a: (events.append("save"), save(*a))[1])
+
+        assert newsletter.build(month.year, month.month) == "built"
+
+        bowl = events.index("draw Make a Bowl!")
+        assert "save" in events[:bowl]  # the cover and the cup were saved before the bowl was drawn
+        assert Newsletter.objects.get(month=month).class_count == 2
+
     def it_leaves_a_sent_newsletter_alone_and_empties_a_month_with_no_classes(media):
         month = _month()
         offering = _publish(month.replace(day=5), "Make a Cup!")

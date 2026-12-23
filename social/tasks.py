@@ -72,6 +72,24 @@ def _upcoming_class_months() -> set[tuple[int, int]]:
     return {(day.year, day.month) for day in (timezone.localtime(start) for start in starts)}
 
 
+def release_memory() -> None:
+    """Hand the memory a month's drawing used back to the system before the next month starts.
+
+    Pillow's pixels are freed when the pictures go, but glibc keeps the freed pages for the process, so one run
+    over every month grew until the 512 MiB worker was killed (bugs/2026-12-23-newsletter-held-every-picture).
+    ``malloc_trim`` returns them; it exists only on glibc (Render's Linux), so elsewhere this only collects.
+    """
+    import ctypes
+    import ctypes.util
+    import gc
+
+    gc.collect()
+    libc = ctypes.util.find_library("c")
+    trim = getattr(ctypes.CDLL(libc), "malloc_trim", None) if libc else None
+    if trim is not None:
+        trim(0)
+
+
 def _redraw_months(months: set[tuple[int, int]]) -> list[str]:
     """Build each of ``months``' newsletters, then redraw the catalog of each of them and of every open catalog,
     each once. One month that breaks is logged and passed over (#1570 review). Returns a line per month."""
@@ -86,6 +104,7 @@ def _redraw_months(months: set[tuple[int, int]]) -> list[str]:
             outcome = f"failed ({type(error).__name__}: {error})"
             logger.warning("the %d-%02d newsletter couldn't be built: %s", year, month, type(error).__name__)
         lines.append(f"newsletter {year}-{month:02d}: {outcome}")
+        release_memory()
     for year, month in sorted(months | class_posts.open_catalog_months()):
         try:
             outcome = class_posts.file_catalog(year, month)
@@ -93,6 +112,7 @@ def _redraw_months(months: set[tuple[int, int]]) -> list[str]:
             outcome = f"failed ({type(error).__name__}: {error})"
             logger.warning("the %d-%02d catalog couldn't be redrawn: %s", year, month, type(error).__name__)
         lines.append(f"catalog {year}-{month:02d}: {outcome}")
+        release_memory()
     return lines
 
 

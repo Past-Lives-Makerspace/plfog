@@ -190,14 +190,17 @@ def build(year: int, month: int) -> str:
     from classes.emails import _absolute_url
 
     catalog_url = _utm(_absolute_url(reverse("classes:public_list")), month_start)
-    rows = render.sections(month_start.strftime("%B"), chapters, catalog_url, any_time_for(year, month))
-    saved, n = [], 0
-    for row in rows:
+    saved: list[list[tuple[str, render.Piece]]] = []
+
+    def keep(row: list[render.Piece]) -> None:
+        """Save a row's pictures the moment they are drawn and let go of their pixels (bugs/2026-12-23-newsletter-held-every-picture)."""
         saved_row = []
         for piece in row:
-            n += 1
-            saved_row.append((_save_piece(piece, month_start, n), piece))
+            saved_row.append((_save_piece(piece, month_start, sum(map(len, saved)) + len(saved_row) + 1), piece))
+            piece.release()
         saved.append(saved_row)
+
+    render.sections(month_start.strftime("%B"), chapters, catalog_url, any_time_for(year, month), sink=keep)
     letter.html = email_html(month_start.strftime("%B"), saved, _backdrop_url())
     letter.class_count = sum(len(cs) for _g, cs in chapters)
     letter.built_at = timezone.now()
