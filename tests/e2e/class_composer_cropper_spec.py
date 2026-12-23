@@ -163,6 +163,20 @@ def _wait_ready(page) -> None:
     )
 
 
+def _reopen_photos_step(page) -> None:
+    """Go back to the Photos step and block until the cropper its reveal rebuilds is ready.
+
+    The frame from the last visit is on screen for a moment before the rebuild takes it down,
+    so waiting for a visible frame alone can measure the old one, or nothing.
+    """
+    page.evaluate(f"window.__lastCropper = document.querySelector('{PREVIEW}').cropper")
+    page.locator('[data-step-tab="2"]').click()
+    page.wait_for_function(
+        f"() => {{ const cropper = document.querySelector('{PREVIEW}').cropper;"
+        " return !!(cropper && cropper !== window.__lastCropper && cropper.ready); }"
+    )
+
+
 def _pick_wide(page) -> None:
     """Pick Wide on a live cropper, so the frame no longer fills a taller photo and can be dragged."""
     _wait_ready(page)
@@ -205,7 +219,7 @@ def describe_hero_cropper():
 
         page.locator('[data-step-tab="3"]').click()
         expect(frame).to_be_hidden()
-        page.locator('[data-step-tab="2"]').click()
+        _reopen_photos_step(page)
         expect(frame).to_be_visible()
         assert _width(page, FRAME) == pytest.approx(first_width, abs=1)
         expect(page.locator(CROP_INPUT)).to_have_value("")
@@ -486,10 +500,9 @@ def describe_hero_cropper():
         page.locator('[data-step-tab="3"]').click()
         expect(page.locator(FRAME)).to_be_hidden()
         page.set_viewport_size({"width": 1000, "height": 900})
-        page.locator('[data-step-tab="2"]').click()
+        _reopen_photos_step(page)
 
         expect(page.locator(FRAME)).to_be_visible()
-        _wait_ready(page)
         assert _width(page, ".cropper-crop-box") > 0
         assert _width(page, FRAME) == pytest.approx(_width(page, "#hero-preview"), abs=1)
         # The drag survived the rebuild, on screen and in the field the form posts.
@@ -777,9 +790,9 @@ def describe_crop_shape_picker():
         assert json.loads(rendered) == {"x": 0, "y": 262, "w": 1200, "h": 675}
 
         page.locator('[data-step-tab="3"]').click()
-        page.locator('[data-step-tab="2"]').click()
+        expect(page.locator(FRAME)).to_be_hidden()
+        _reopen_photos_step(page)
         expect(page.locator(FRAME)).to_be_visible()
-        _wait_ready(page)
         expect(_shape_radio(page, "wide")).to_be_checked()
         expect(page.locator(CROP_INPUT)).to_have_value(rendered)
 
