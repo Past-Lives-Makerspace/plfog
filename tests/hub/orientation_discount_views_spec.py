@@ -181,6 +181,15 @@ def describe_reading_the_price_fields():
         form = _form(_type(), price_kind="sliding", sliding_minimum=minimum, sliding_suggested=suggested)
         assert form.errors == {field: [message]}
 
+    @pytest.mark.parametrize("minimum", ["50", "60"])
+    def it_refuses_a_sliding_minimum_that_is_no_discount(minimum: str):
+        form = _form(_type(), price_kind="sliding", sliding_minimum=minimum, sliding_suggested="70")
+        assert form.errors == {"sliding_minimum": ["Set the minimum below the regular price, $50."]}
+
+    def it_lets_the_suggestion_be_above_the_regular_price():
+        form = _form(_type(), price_kind="sliding", sliding_minimum="49.99", sliding_suggested="70")
+        assert form.is_valid(), form.errors
+
     def it_never_stops_a_save_for_a_number_the_picked_option_hides():
         form = _form(_type(), price_kind="regular", percent_off="x", sliding_minimum="x")
         assert form.is_valid(), form.errors
@@ -238,6 +247,20 @@ def describe_the_shared_guild_hours():
         page = client.get(reverse("hub_guild_orientations", args=[guild.pk])).content.decode()
         assert 'name="guild_rules-0-price_kind"' in page
         assert '<span class="pl-price-chip pl-price-chip--time">50% off</span>' in page
+
+    @pytest.mark.parametrize("terms", [PriceTerms(), HALF, SLIDING])
+    def it_reads_a_price_block_that_was_not_posted_as_untouched(terms: PriceTerms):
+        rule = OrientationAvailabilityFactory(guild=_guild(), **terms.fields())
+        prices = {"price_kind", "percent_off", "sliding_minimum", "sliding_suggested"}
+        assert not prices & set(OrientationAvailabilityForm({"seats": "3"}, instance=rule).changed_data)
+
+    def it_goes_back_to_the_regular_price_when_that_is_picked(client: Client):
+        guild = _guild(_login(client, "od_shared_back"))
+        rule = OrientationAvailabilityFactory(guild=guild, orientation_type=_type(guild), **HALF.fields())
+        # The percent box is disabled once Regular price is picked, so only the kind is posted.
+        assert _save(client, guild, rule, price_kind="regular").status_code == 200
+        rule.refresh_from_db()
+        assert rule.terms == PriceTerms()
 
     def it_answers_a_bad_percent_on_its_field(client: Client):
         guild = _guild(_login(client, "od_shared_bad"))
@@ -503,6 +526,30 @@ def describe_changing_time():
         client.post(url, {"time": f"slot:{same.pk}"})
         booking.refresh_from_db()
         assert booking.slot_id == same.pk
+
+    def it_says_why_when_only_times_at_another_price_are_open(client: Client):
+        member = _login(client, "od_change_none")
+        orientation_type = _type()
+        booking = OrientationBookingFactory(
+            slot=_slot(orientation_type, HALF),
+            member=member,
+            regular_price_cents=5000,
+            discount_kind="percent",
+            discount_percent=50,
+        )
+        url = reverse("hub_orientation_change_mine", args=[booking.pk])
+        assert "No other open times right now. Write to the Orientors" in client.get(url).content.decode()
+        start = timezone.now() + timedelta(days=5)
+        _slot(orientation_type, starts_at=start, ends_at=start + timedelta(hours=1))
+        with CaptureQueriesContext(connection) as one:
+            page = client.get(url).content.decode()
+        assert "No other open times have the same price as yours right now. Write to the Orientors" in page
+        for day in (6, 7, 8):
+            start = timezone.now() + timedelta(days=day)
+            _slot(orientation_type, starts_at=start, ends_at=start + timedelta(hours=1))
+        with CaptureQueriesContext(connection) as four:
+            client.get(url)
+        assert len(four) == len(one)
 
 
 def describe_the_words():

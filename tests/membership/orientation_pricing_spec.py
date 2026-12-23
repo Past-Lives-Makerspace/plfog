@@ -134,6 +134,13 @@ def describe_the_pricing_rule():
     ):
         assert percent_off_cents(regular, percent) == expected
 
+    @pytest.mark.parametrize("cents", [100, 50])
+    def it_calls_a_percent_the_floor_cancels_out_the_regular_price(cents: int):
+        slot = _slot(_type(price_cents=cents), HALF)
+        assert slot.price == slot.orientation_type.price_at(None)
+        assert slot.discount_label == ""
+        assert _recorded(orientations.request_orientation(slot, MemberFactory())) == (cents, "", None)
+
     @pytest.mark.parametrize("terms", [HALF, SLIDING])
     def it_ignores_a_times_terms_once_the_type_is_free_or_sliding_scale(terms: PriceTerms):
         slot = _slot(_type(), terms)
@@ -282,18 +289,77 @@ def describe_terms_from_hours():
         orientations.generate_slots(guild=orientation_type.guild)
         assert {window.terms for window in rule.windows.all()} == {SLIDING}
 
-    def it_never_puts_terms_on_a_window_still_for_any_orientation():
+    def _turned(orientation_type: OrientationType, terms: PriceTerms, **fields: Any) -> tuple[Any, OrientationType]:
+        """A row of ``orientation_type`` at ``terms`` with its times generated, and the guild's other orientation."""
+        rule = _rule(orientation_type, terms, **fields)
+        orientations.generate_slots(guild=orientation_type.guild)
+        return rule, OrientationTypeFactory(guild=orientation_type.guild, name="Mill", price_cents=2000)
+
+    def _turn(rule: OrientationAvailability, to: OrientationType | None, terms: PriceTerms = REGULAR) -> None:
+        rule.orientation_type = to
+        rule.terms = terms
+        rule.save()
+        orientations.generate_slots(guild=rule.guild)
+
+    def it_replaces_the_open_times_when_the_row_turns_to_another_orientation():
+        rule, mill = _turned(_type(), HALF)
+        starts = set(rule.slots.values_list("starts_at", flat=True))
+        _turn(rule, mill)
+        assert starts and {slot.starts_at for slot in rule.slots.all()} == starts
+        assert {(slot.orientation_type, slot.terms) for slot in OrientationSlot.objects.all()} == {(mill, REGULAR)}
+
+    @patch("billing.stripe_utils.create_checkout_session", return_value=_SESSION)
+    def it_keeps_a_booked_time_and_an_open_checkout_capped_and_detached(mock_create: Any):
         orientation_type = _type()
-        rule = _rule(orientation_type, REGULAR, open_window=True, orientation_type=None)
+        rule, mill = _turned(orientation_type, HALF)
+        booked, paying = list(rule.slots.order_by("starts_at")[:2])
+        booking = orientations.request_orientation(booked, MemberFactory())
+        orientations.start_orientation_checkout(paying, MemberFactory())
+        _turn(rule, mill)
+        for slot in (booked, paying):
+            slot.refresh_from_db()
+            assert (slot.orientation_type, slot.terms, slot.seats) == (orientation_type, HALF, 1)
+            assert (slot.availability, slot.is_cancelled) == (None, False)
+            assert rule.slots.get(starts_at=slot.starts_at).orientation_type == mill
+        assert set(OrientationSlot.objects.filter(orientation_type=orientation_type)) == {booked, paying}
+        assert _recorded(booking) == (5000, "percent", 50)
+        # Its seat freed, the old time closes rather than going back on sale at the old price.
+        orientations.cancel_orientation(booking, actor_label="the member")
+        booked.refresh_from_db()
+        assert booked.is_cancelled
+
+    def it_cancels_an_old_time_that_only_carries_history():
+        rule, mill = _turned(_type(), HALF)
+        slot = rule.slots.order_by("starts_at").first()
+        booking = orientations.request_orientation(slot, MemberFactory())
+        orientations.decline_orientation(booking)
+        _turn(rule, mill)
+        slot.refresh_from_db()
+        assert (slot.is_cancelled, slot.availability) == (True, None)
+        assert rule.slots.get(starts_at=slot.starts_at).orientation_type == mill
+
+    @pytest.mark.parametrize("was_any", [True, False])
+    def it_replaces_windows_when_the_row_turns_to_or_from_any_orientation(was_any: bool):
+        orientation_type = _type()
+        before, after = (None, orientation_type) if was_any else (orientation_type, None)
+        terms_before, terms_after = (REGULAR, HALF) if was_any else (HALF, REGULAR)
+        rule = _rule(orientation_type, terms_before, open_window=True, orientation_type=before)
         rule.guild.guild_lead = rule.orienter
         rule.guild.save()
         orientations.generate_slots(guild=orientation_type.guild)
-        assert rule.windows.exists()
-        rule.orientation_type = orientation_type
-        rule.terms = HALF
-        rule.save()
-        orientations.generate_slots(guild=orientation_type.guild)
-        assert {(w.orientation_type_id, w.terms) for w in rule.windows.all()} == {(None, REGULAR)}
+        booked = rule.windows.order_by("starts_at").first()
+        booking = orientations.request_block_orientation(
+            booked, MemberFactory(), booked.starts_at, orientation_type=orientation_type
+        )
+        count = rule.windows.count()
+        _turn(rule, after, terms_after)
+        assert {(w.orientation_type, w.terms) for w in rule.windows.all()} == {(after, terms_after)}
+        assert rule.windows.count() == count
+        booked.refresh_from_db()
+        assert (booked.is_cancelled, booked.availability, booked.terms) == (True, None, terms_before)
+        booking.slot.refresh_from_db()
+        assert (booking.slot.is_cancelled, booking.slot.terms) == (False, terms_before)
+        assert OrientationAvailabilityBlock.objects.count() == count + 1
 
     def it_regenerates_a_retired_time_at_the_rows_terms_now():
         orientation_type = _type()
@@ -487,6 +553,15 @@ def describe_a_member_changing_between_prices():
         assert setup.offered() == {slot.pk, window.pk}
         assert setup.ask(slot).slot_id == slot.pk
         assert _recorded(setup.booking)[0] == 5000
+
+    def it_says_when_price_is_what_left_the_picker_empty():
+        setup = _Held("why", HALF, confirmed=False)
+        assert orientations.open_change_times(setup.booking) == ([], False)
+        slot = setup.slot(REGULAR, days=6)
+        assert orientations.open_change_times(setup.booking) == ([], True)
+        slot.delete()
+        _window(setup.type, REGULAR)
+        assert orientations.open_change_times(setup.booking) == ([], True)
 
     def it_goes_by_what_the_booking_recorded_when_the_row_changed_after():
         setup = _Held("edited", HALF, confirmed=False)

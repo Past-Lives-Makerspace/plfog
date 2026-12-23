@@ -16552,7 +16552,8 @@ class OrientationType(models.Model):
 
         Every page, both view roads and every Checkout ask it. A time's own terms count only
         while this type has a fixed price above $0 (:attr:`is_paid`); once it turns free or
-        sliding scale its own rule wins and stored terms are ignored.
+        sliding scale its own rule wins and stored terms are ignored. A percent off that the $1
+        floor cancels out is the regular price, not a discount.
 
         Args:
             time: The slot or open window being booked (or an hours row, for its label), or
@@ -16569,9 +16570,12 @@ class OrientationType(models.Model):
                 discount_kind=DiscountKind.SLIDING.value,
             )
         percent = cast(int, time.percent_off)  # ck_orient*_price_terms: a percent off time has one
+        reduced = percent_off_cents(self.price_cents, percent)
+        if reduced == self.price_cents:
+            return self._regular_price  # the $1 floor left nothing to take off
         return OrientationPrice(
             regular_cents=self.price_cents,
-            cents=percent_off_cents(self.price_cents, percent),
+            cents=reduced,
             discount_kind=DiscountKind.PERCENT.value,
             discount_percent=percent,
         )

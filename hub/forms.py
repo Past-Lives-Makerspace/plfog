@@ -3264,6 +3264,30 @@ class PricedTypeSelect(forms.Select):
         return option
 
 
+class _AbsentIsUnchanged:
+    """A field the POST leaves out counts as untouched, whatever its row holds.
+
+    The browser posts no disabled control: the whole price block while the picked orientation has
+    no fixed price, and the numbers of an option not picked. Read as a change, every such row of a
+    list that saves itself would be checked and written again with each edit of another row.
+    """
+
+    def has_changed(self, initial: Any, data: Any) -> bool:
+        return data is not None and bool(super().has_changed(initial, data))  # type: ignore[misc]
+
+
+class _PriceKindField(_AbsentIsUnchanged, forms.ChoiceField):
+    pass
+
+
+class _PercentField(_AbsentIsUnchanged, forms.IntegerField):
+    pass
+
+
+class _AmountField(_AbsentIsUnchanged, forms.DecimalField):
+    pass
+
+
 #: Price for these times (#1856): the fields each option shows, by option.
 _PRICE_TERM_FIELDS = {
     PriceKind.REGULAR.value: (),
@@ -3280,18 +3304,18 @@ def add_price_terms_fields(form: forms.BaseForm, stored: PriceTerms, *, name: st
     to the browser: which numbers a time needs depends on the option picked.
     """
 
-    def money(label: str, placeholder: str) -> forms.DecimalField:
+    def money(label: str, placeholder: str) -> _AmountField:
         widget = forms.NumberInput(attrs={"placeholder": placeholder, "min": "0", "max": "500", "step": "0.01"})
-        return forms.DecimalField(max_digits=6, decimal_places=2, required=False, label=label, widget=widget)
+        return _AmountField(max_digits=6, decimal_places=2, required=False, label=label, widget=widget)
 
     fields: dict[str, forms.Field] = {
-        "price_kind": forms.ChoiceField(
+        "price_kind": _PriceKindField(
             required=False,
             choices=PriceKind.choices,
             widget=forms.RadioSelect(attrs={"x-model": "kind"}),
             label="Price for these times",
         ),
-        "percent_off": forms.IntegerField(
+        "percent_off": _PercentField(
             required=False,
             label="Percent off",
             widget=forms.NumberInput(attrs={"placeholder": "1 to 99", "min": "1", "max": "99", "step": "1"}),
@@ -3311,6 +3335,25 @@ def add_price_terms_fields(form: forms.BaseForm, stored: PriceTerms, *, name: st
         form.initial[f"{name}{key}"] = initial[key]
 
 
+def _clean_sliding_terms(form: forms.BaseForm, name: str, price_cents: int, stored: PriceTerms) -> PriceTerms:
+    """A sliding scale time's terms, or regular with the refusal laid on its field.
+
+    The minimum sits below the regular price, or the time would discount nothing. Terms already
+    ``stored`` are not refused for it: the price may have come down since they were set.
+    """
+    amounts = _clean_sliding_amounts(form, f"{name}sliding_minimum", f"{name}sliding_suggested")
+    if amounts is None:
+        return PriceTerms()
+    terms = PriceTerms(
+        price_kind=PriceKind.SLIDING.value, sliding_minimum_cents=amounts[0], sliding_suggested_cents=amounts[1]
+    )
+    if terms != stored and amounts[0] >= price_cents:
+        regular = OrientationType.dollars(price_cents)
+        form.add_error(f"{name}sliding_minimum", f"Set the minimum below the regular price, {regular}.")
+        return PriceTerms()
+    return terms
+
+
 def clean_price_terms(
     form: forms.BaseForm, orientation_type: OrientationType | None, stored: PriceTerms, *, name: str = ""
 ) -> PriceTerms:
@@ -3321,7 +3364,8 @@ def clean_price_terms(
     terms the row already holds for this same orientation, regular for any other. The numbers of
     an option not picked are hidden, so nothing wrong in them stops a save.
     """
-    offered = orientation_type is not None and orientation_type.is_paid
+    price_cents = orientation_type.price_cents if orientation_type is not None and orientation_type.is_paid else 0
+    offered = price_cents > 0
     kind = str(form.cleaned_data.get(f"{name}price_kind") or "") if offered else ""
     for fields in (fields for option, fields in _PRICE_TERM_FIELDS.items() if option != kind):
         for field in fields:
@@ -3337,9 +3381,7 @@ def clean_price_terms(
         if f"{name}percent_off" not in form.errors:
             form.add_error(f"{name}percent_off", "Enter a percent from 1 to 99.")
     if kind == PriceKind.SLIDING:
-        amounts = _clean_sliding_amounts(form, f"{name}sliding_minimum", f"{name}sliding_suggested")
-        if amounts is not None:
-            return PriceTerms(price_kind=kind, sliding_minimum_cents=amounts[0], sliding_suggested_cents=amounts[1])
+        return _clean_sliding_terms(form, name, price_cents, stored)
     return PriceTerms()
 
 
@@ -5429,7 +5471,7 @@ class OrientationCustomRequestForm(forms.Form):
 class OrientationChangeForm(forms.Form):
     """The member's Change Time picker (#1738): one of the open times their booking may move to.
 
-    The choices are :func:`membership.orientations.change_options`, read fresh for the
+    The choices are :func:`membership.orientations.open_change_times`, read fresh for the
     booking, so a posted value that is no longer offered (taken, passed, made up) is refused
     here, and ``cleaned_data["target"]`` is the :class:`~membership.models.ChangeTarget` the
     service takes, checked again under its locks.
@@ -5438,10 +5480,11 @@ class OrientationChangeForm(forms.Form):
     time = forms.ChoiceField(label="New time", widget=forms.RadioSelect, help_text="Your current time is left out.")
 
     def __init__(self, *args: Any, booking: OrientationBooking, **kwargs: Any) -> None:
-        from membership.orientations import change_options
+        from membership.orientations import open_change_times
 
         super().__init__(*args, **kwargs)
-        self.options = change_options(booking)
+        #: Whether open times were left out because they cost differently (#1856): the picker says so.
+        self.options, self.others_cost_differently = open_change_times(booking)
         self._by_value = {option.value: option for option in self.options}
         time_field = cast(forms.ChoiceField, self.fields["time"])
         time_field.choices = [(option.value, option.value) for option in self.options]

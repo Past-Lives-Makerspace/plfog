@@ -2433,13 +2433,19 @@ class ChangeOption:
 
 
 def change_options(booking: OrientationBooking) -> list[ChangeOption]:
-    """The open times a member may change ``booking`` to, soonest first.
+    """The open times a member may change ``booking`` to, soonest first (:func:`open_change_times`)."""
+    return open_change_times(booking)[0]
+
+
+def open_change_times(booking: OrientationBooking) -> tuple[list[ChangeOption], bool]:
+    """The open times a member may change ``booking`` to, soonest first, and whether price left any out.
 
     The times the owner page offers a new booking of the same type: posted times with a free
     seat (``bookable()``, then the type's Booking notice, :meth:`OrientationType.offerable_slots`)
     and, for a guild's type, every start inside its open windows
     (:meth:`OrientationAvailabilityBlock.valid_starts_for`). The booking's own time is left out,
-    and so is any time that costs differently (:meth:`OrientationBooking.costs_the_same_at`).
+    and so is any time that costs differently (:meth:`OrientationBooking.costs_the_same_at`),
+    which the second answer reports so an empty picker can say why.
     A fixed number of queries: the slots, the windows and their free time.
     """
     from membership.models import ChangeTarget, OrientationAvailabilityBlock, OrientationSlot
@@ -2453,6 +2459,13 @@ def change_options(booking: OrientationBooking) -> list[ChangeOption]:
         .select_related("orientation_type", "orienter")
         .order_by("starts_at")
     )
+    open_slots = [
+        slot
+        for slot in orientation_type.offerable_slots([slot for slot in slots if not slot.is_full])
+        if slot.starts_at != current
+    ]
+    same_price = [slot for slot in open_slots if booking.costs_the_same_at(slot)]
+    others_cost_differently = len(same_price) < len(open_slots)
     options = [
         ChangeOption(
             value=f"slot:{slot.pk}",
@@ -2460,8 +2473,7 @@ def change_options(booking: OrientationBooking) -> list[ChangeOption]:
             ends_at=slot.ends_at,
             with_label=slot.with_label,
         )
-        for slot in orientation_type.offerable_slots([slot for slot in slots if not slot.is_full])
-        if slot.starts_at != current and booking.costs_the_same_at(slot)
+        for slot in same_price
     ]
     if orientation_type.guild_id is not None:
         blocks = list(
@@ -2473,11 +2485,12 @@ def change_options(booking: OrientationBooking) -> list[ChangeOption]:
         free_by_block = OrientationAvailabilityBlock.free_intervals_by_block(blocks)
         length = timedelta(minutes=orientation_type.duration_minutes)
         for block in blocks:
-            if not block.admits(orientation_type) or not booking.costs_the_same_at(block):
+            starts = block.valid_starts_for(orientation_type, free=free_by_block[block.pk])
+            starts = [start for start in starts if start != current]
+            if starts and not booking.costs_the_same_at(block):
+                others_cost_differently = True
                 continue
-            for start in block.valid_starts_for(orientation_type, free=free_by_block[block.pk]):
-                if start == current:
-                    continue
+            for start in starts:
                 options.append(
                     ChangeOption(
                         value=f"block:{block.pk}:{start.isoformat()}",
@@ -2486,7 +2499,7 @@ def change_options(booking: OrientationBooking) -> list[ChangeOption]:
                         with_label=f"with {block.orienter.display_name}",
                     )
                 )
-    return sorted(options, key=lambda option: (option.target.starts_at, option.value))
+    return sorted(options, key=lambda option: (option.target.starts_at, option.value)), others_cost_differently
 
 
 #: Refusing a member's move to a time that costs differently (#1856): no money moves with a change.
@@ -3203,22 +3216,34 @@ def _rule_generates(rule: OrientationAvailability, *, orientors: dict[tuple[str,
 
 def _follow_terms(
     rule: OrientationAvailability,
-    generated: Sequence[OrientationSlot | OrientationAvailabilityBlock],
+    kept: Sequence[OrientationSlot | OrientationAvailabilityBlock],
     rows: QuerySet[Any],
 ) -> None:
     """Put the row's price terms on its future generated times, booked or not (#1856).
 
-    ``generated`` are ``rows`` as already read, so a row whose times agree writes nothing. Bookings
-    and open checkouts keep what they were quoted: the booking holds its own numbers. A time
-    still for the orientation the row had before an edit keeps the terms set for that one.
+    ``kept`` are the times of ``rows`` still for the row's orientation, already read, so a row whose
+    times agree writes nothing. Bookings and open checkouts keep what they were quoted: the
+    booking holds its own numbers.
     """
-    ours = [time for time in generated if time.orientation_type_id == rule.orientation_type_id]
-    if any(time.terms != rule.terms for time in ours):
+    if any(time.terms != rule.terms for time in kept):
         rows.filter(orientation_type_id=rule.orientation_type_id).update(**rule.terms.fields())
 
 
+def _retire_other_orientations(rule: OrientationAvailability, slots: Sequence[OrientationSlot]) -> None:
+    """Retire ``slots``, generated while the row was for another orientation, so its times now can take their place.
+
+    :func:`_retire_slots` as for a time off the grid. One holding a seat is also detached from the
+    row, whose (row, start) key it would otherwise keep: it stays the member's, capped, and closes
+    when its last seat frees (:func:`recap_orphaned_slot`) instead of going back on sale.
+    """
+    _retire_slots(slots)
+    held = [slot.pk for slot in slots if slot.seat_holding_count]
+    if held:
+        rule.slots.filter(pk__in=held).update(availability=None)
+
+
 def _retire_off_grid(rule: OrientationAvailability, spans: list[tuple[datetime, datetime]]) -> None:
-    """Off-grid cleanup: retire the rule's future generated slots whose TIME fell off its current grid.
+    """Off-grid cleanup: retire the rule's future generated slots whose TIME or ORIENTATION is no longer its own.
 
     A kept old-grid slot whose booking was since cancelled must not linger and
     block the new grid. Booked off-grid slots survive (capped) exactly as in a
@@ -3228,7 +3253,9 @@ def _retire_off_grid(rule: OrientationAvailability, spans: list[tuple[datetime, 
     per-equipment occupied set is loaded clean.
     """
     grid = set(spans)
-    candidates = list(_retire_candidates(rule))
+    found = list(_retire_candidates(rule))
+    _retire_other_orientations(rule, [slot for slot in found if slot.orientation_type_id != rule.orientation_type_id])
+    candidates = [slot for slot in found if slot.orientation_type_id == rule.orientation_type_id]
     _follow_terms(rule, candidates, _future_generated(rule))
     _retire_slots([slot for slot in candidates if (slot.starts_at, slot.ends_at) not in grid])
     _reseat([slot for slot in candidates if (slot.starts_at, slot.ends_at) in grid], seats=rule.seats)
@@ -3338,11 +3365,18 @@ def _retire_windows(windows: Any) -> tuple[int, int]:
 
 
 def _retire_off_grid_windows(rule: OrientationAvailability, spans: list[tuple[datetime, datetime]]) -> None:
-    """The window twin of :func:`_retire_off_grid`: retire future windows whose span fell off the row's grid."""
+    """The window twin of :func:`_retire_off_grid`: retire future windows off the row's grid or for another orientation.
+
+    Any orientation is an orientation of its own here: a row changed to or from it starts afresh.
+    """
     grid = set(spans)
-    windows = list(_future_generated_windows(rule))
-    _follow_terms(rule, windows, _future_generated_windows(rule))
-    _retire_windows([window for window in windows if (window.starts_at, window.ends_at) not in grid])
+    kept: list[OrientationAvailabilityBlock] = []
+    gone: list[OrientationAvailabilityBlock] = []
+    for window in _future_generated_windows(rule):
+        ours = window.orientation_type_id == rule.orientation_type_id and (window.starts_at, window.ends_at) in grid
+        (kept if ours else gone).append(window)
+    _retire_windows(gone)
+    _follow_terms(rule, kept, _future_generated_windows(rule))
 
 
 def generate_slots(

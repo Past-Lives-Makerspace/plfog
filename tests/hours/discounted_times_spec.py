@@ -5,13 +5,14 @@ from __future__ import annotations
 import re
 from datetime import time, timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
-from hours.edit import held_owners
+from hours.edit import HoursEdit, held_owners
 from hours.models import Hours
 from hours.open_all import kinds, open_all
 from membership.models import Member, OrientationAvailability, OrientationType
@@ -36,12 +37,10 @@ def _paid_orientor() -> tuple[Member, str, OrientationType]:
     return person, f"guild-{guild.pk}-", orientation_type
 
 
-def _hours_at(person: Member, orientation_type: OrientationType, terms: PriceTerms, **fields: Any) -> Any:
+def _hours_at(person: Member, orientation_type: OrientationType, terms: PriceTerms, /, **fields: Any) -> Any:
     return OrientationAvailabilityFactory(
         guild=orientation_type.guild,
-        orientation_type=orientation_type,
-        orienter=person,
-        **{**terms.fields(), **fields},
+        **{"orienter": person, "orientation_type": orientation_type, **terms.fields(), **fields},
     )
 
 
@@ -145,6 +144,110 @@ def describe_setting_a_price():
         row = _new(person, weekday="1", start_time="10:00", end_time="12:00", **changes)
         assert _autosave(signed_in(person), _post(person, [row])).status_code == 200
         assert not OrientationAvailability.objects.exists()
+
+
+def _browser(row: dict[str, Any], name: str, *, index: int, offered: bool, kind: str = "regular") -> dict[str, Any]:
+    """``row`` as the browser posts it: no disabled control, so no price block, or no number of an option not picked."""
+    lead = f"weekly-{index}-{name}"
+    numbers = {"percent": {"percent_off"}, "sliding": {"sliding_minimum", "sliding_suggested"}}.get(kind, set())
+    left_out = {"percent_off", "sliding_minimum", "sliding_suggested"} - numbers
+    if not offered:
+        left_out = {"price_kind", "percent_off", "sliding_minimum", "sliding_suggested"}
+    return {key: value for key, value in row.items() if key not in {f"{lead}{field}" for field in left_out}}
+
+
+def describe_rows_nobody_touched():
+    """Each autosave posts every row; one with no price to set posts no price block at all."""
+
+    def _free_orientor() -> tuple[Member, str, OrientationType]:
+        person, name, orientation_type = _paid_orientor()
+        orientation_type.price_cents = 0
+        orientation_type.save()
+        return person, name, orientation_type
+
+    def _rows(person: Member, name: str, *, offered: bool = False, **edited: Any) -> list[dict[str, Any]]:
+        """Every saved set as the browser posts it, ``edited`` applied to the first."""
+        count = Hours.objects.filter(member=person, date__isnull=True).count()
+        return [
+            _browser(_saved(person, index, **(edited if index == 0 else {})), name, index=index, offered=offered)
+            for index in range(count)
+        ]
+
+    def it_leaves_a_paused_row_and_an_off_grid_row_out_of_another_sets_save():
+        person, name, orientation_type = _free_orientor()
+        edited = _hours_at(person, orientation_type, PriceTerms(), weekday=0, start_time=time(9), end_time=time(10))
+        paused = _hours_at(person, orientation_type, PriceTerms(), weekday=1, is_active=False)
+        off_grid = _hours_at(
+            person, orientation_type, PriceTerms(), weekday=2, start_time=time(9, 15), end_time=time(10, 15)
+        )
+        rows = _rows(person, name, **{f"{name}seats": "2"})
+        written: list[int] = []
+        real_save = OrientationAvailability.save
+
+        def save(self: OrientationAvailability, *args: Any, **kwargs: Any) -> None:
+            written.append(self.pk)
+            real_save(self, *args, **kwargs)
+
+        with patch.object(OrientationAvailability, "save", save):
+            response = _autosave(signed_in(person), _post(person, rows, initial=3))
+        assert response.status_code == 200, response.content
+        edited.refresh_from_db()
+        assert edited.seats == 2
+        assert set(written) == {edited.pk}
+        assert not {paused.pk, off_grid.pk} & set(written)
+
+    @pytest.mark.parametrize("terms", [PriceTerms(), HALF, SLIDING])
+    @pytest.mark.parametrize("price", [0, 5000])
+    def it_writes_nothing_when_no_row_changed(terms: PriceTerms, price: int):
+        person, name, orientation_type = _paid_orientor()
+        for weekday in range(5):
+            _hours_at(person, orientation_type, terms, weekday=weekday)
+        orientation_type.price_cents = price
+        orientation_type.save()
+        rows = [
+            _browser(_saved(person, index), name, index=index, offered=price > 0, kind=terms.price_kind)
+            for index in range(5)
+        ]
+        with patch.object(HoursEdit, "save") as save, patch.object(HoursEdit, "problems") as problems:
+            assert _autosave(signed_in(person), _post(person, rows, initial=5)).status_code == 200
+        save.assert_not_called()
+        problems.assert_not_called()
+
+    def it_leaves_any_orientation_alone():
+        person, name, orientation_type = _paid_orientor()
+        _hours_at(person, orientation_type, PriceTerms(), orientation_type=None, booking_style="open")
+        rows = _rows(person, name)
+        with patch.object(HoursEdit, "save") as save:
+            assert _autosave(signed_in(person), _post(person, rows, initial=1)).status_code == 200
+        save.assert_not_called()
+
+    def it_does_not_refuse_a_stored_minimum_the_price_has_dropped_to():
+        person, name, orientation_type = _paid_orientor()
+        rule = _hours_at(person, orientation_type, SLIDING)
+        orientation_type.price_cents = 400
+        orientation_type.save()
+        row = _browser(_saved(person, **{f"{name}seats": "2"}), name, index=0, offered=True, kind="sliding")
+        assert _autosave(signed_in(person), _post(person, [row], initial=1)).status_code == 200
+        rule.refresh_from_db()
+        assert (rule.seats, rule.terms) == (2, SLIDING)
+
+    def it_still_saves_a_real_switch_back_to_the_regular_price():
+        person, name, orientation_type = _paid_orientor()
+        rule = _hours_at(person, orientation_type, HALF)
+        row = _browser(_saved(person, **{f"{name}price_kind": "regular"}), name, index=0, offered=True)
+        assert f"weekly-0-{name}percent_off" not in row
+        assert _autosave(signed_in(person), _post(person, [row], initial=1)).status_code == 200
+        rule.refresh_from_db()
+        assert rule.terms == PriceTerms()
+
+    def it_refuses_a_new_minimum_at_the_regular_price():
+        person, name, orientation_type = _paid_orientor()
+        _hours_at(person, orientation_type, PriceTerms())
+        changes = {f"{name}price_kind": "sliding", f"{name}sliding_minimum": "50"}
+        response = _autosave(signed_in(person), _post(person, [_saved(person, **changes)], initial=1))
+        assert response.json()["errors"] == {
+            f"weekly-0-{name}sliding_minimum": ["Set the minimum below the regular price, $50."]
+        }
 
 
 def describe_keeping_a_price():
