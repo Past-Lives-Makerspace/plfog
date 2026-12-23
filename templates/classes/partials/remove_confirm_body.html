@@ -9,7 +9,7 @@ starting at everything a refund here can send back, or Remove without refunding.
 Its inputs sit in #remove-refund-<pk>, which the confirm's form posts through
 confirm_hx_include. Everyone else reads the old "does not refund" line.
 
-Context: reg, claim_email_will_fire, viewer_has_refund_authority,
+Context: reg, claim_email_will_fire, claim_email_needs_places (a class with price options), viewer_has_refund_authority,
 viewer_may_choose_share, share_sent_registration_ids.
 {% endcomment %}
 {% if reg.status == 'waitlisted' %}
@@ -17,7 +17,7 @@ viewer_may_choose_share, share_sent_registration_ids.
 {% else %}
 <p style="margin:0 0 1rem;">
     {{ reg.first_name }}'s seat is freed and they'll be emailed that their registration was cancelled.
-    {% if claim_email_will_fire %}
+    {% if claim_email_will_fire or claim_email_needs_places and reg.places >= claim_email_needs_places %}
         <strong>The next person on the waitlist is automatically emailed a claim link for the open seat.</strong>
     {% else %}
         No waitlist claim email will go out right now (no one is waiting who hasn't already been notified, or the class is still full).

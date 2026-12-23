@@ -34,6 +34,11 @@
         {% endif %}
         <div class="reg-summary pl-reg-summary">
           <div>{{ offering.title|strip_date_suffix }}</div>
+          {% if form.price_choices %}{% include "classes/public/_price_option_picker.html" %}
+          {% elif form.claimed_choice %}
+          {# The option picked when they joined the waitlist (#1842), at the price it had then. #}
+          <div class="pl-option-claimed" data-claimed-option>Your option: <strong>{{ form.claimed_choice.name }}</strong>. {{ form.claimed_choice.people_label }}.{% if form.claimed_choice.included %}<span class="pl-option-card__included">{{ form.claimed_choice.included|linebreaksbr }}</span>{% endif %}</div>
+          {% endif %}
           {% if form.seats %}
           {# Who's Coming? (#1671): the seat count beside the price, one Who's Coming? row per seat. #}
           <div class="pl-seats-count" data-guidance-target="classes.seats">
@@ -52,9 +57,9 @@
           <div id="reg-price-summary">
             {% if form.shows_bill or form.seats %}
               {% if form.seat_count > 1 %}
-              <ul class="pl-reg-bill"><li class="pl-reg-bill__row"><span>Class &times; {{ form.seat_count }}</span><span><span class="pl-reg-bill__each{% if offering.seat_people_note %} pl-reg-bill__each--seat{% endif %}">{{ quoted_price_cents|cents_as_dollars }} {% if offering.seat_people_note %}per seat{% else %}each{% endif %}</span> {{ quoted_total_cents|cents_as_dollars }}</span></li></ul>
+              <ul class="pl-reg-bill"><li class="pl-reg-bill__row"><span>{% if form.choice %}{{ form.choice.name }}{% else %}Class{% endif %} &times; {{ form.seat_count }}</span><span><span class="pl-reg-bill__each{% if offering.seat_people_note or form.choice.people > 1 %} pl-reg-bill__each--seat{% endif %}">{{ quoted_price_cents|cents_as_dollars }} {% if offering.seat_people_note or form.choice.people > 1 %}per seat{% else %}each{% endif %}</span> {{ quoted_total_cents|cents_as_dollars }}</span></li></ul>
               {% else %}
-              <ul class="pl-reg-bill"><li class="pl-reg-bill__row"><span>Class</span><span>{% if offering.sale_is_active %}<span class="reg-was">{{ offering.price_cents|cents_as_dollars }}</span> {% endif %}{{ quoted_price_cents|cents_as_dollars }}</span></li></ul>
+              <ul class="pl-reg-bill"><li class="pl-reg-bill__row"><span>{% if form.choice %}{{ form.choice.name }}{% else %}Class{% endif %}</span><span>{% if offering.sale_is_active %}<span class="reg-was">{{ form.full_price_cents|cents_as_dollars }}</span> {% endif %}{{ quoted_price_cents|cents_as_dollars }}</span></li></ul>
               {% endif %}
               {% if form.shows_credit_line %}
               <div class="pl-credit-line">
@@ -70,7 +75,7 @@
               {% if credit_quote.member_cents and credit_quote.left_cents %}<p class="pl-reg-bill__after">{{ credit_quote.left_cents|cents_as_dollars }} credit stays on My Tab.</p>{% endif %}
               {% if credit_quote.code_cents %}<p class="pl-reg-bill__after">{% if credit_quote.code_left_cents %}{{ credit_quote.code_left_cents|cents_as_dollars }} stays on the code for next time.{% else %}The code is used up by this class.{% endif %}</p>{% endif %}
             {% elif offering.sale_is_active %}
-              <div class="total"><span class="reg-was">{{ offering.price_cents|cents_as_price }}</span> {{ quoted_price_cents|cents_as_price }}</div>
+              <div class="total"><span class="reg-was">{{ form.full_price_cents|cents_as_price }}</span> {{ quoted_price_cents|cents_as_price }}</div>
               <div class="reg-sale-badge">{{ offering.sale_savings_display }}</div>
             {% else %}
               <div class="total">{{ quoted_price_cents|cents_as_price }}</div>
@@ -215,9 +220,9 @@
             {% comment %}Free-vs-paid stays keyed on price_cents — a paid class on sale is
             still a paid class (validation guarantees sale_price_cents > 0 here).{% endcomment %}
             {# Credit covering the whole price confirms with no card (#1490 part 4). #}
-            <span id="reg-submit-text">{% if offering.price_cents == 0 or credit_quote.covers %}Confirm Registration{% elif form.shows_bill or form.seats %}Next: <span id="reg-submit-label">{{ credit_quote.card_cents|cents_as_dollars }}</span>{% else %}Next: <span id="reg-submit-label">{{ quoted_price_cents|cents_as_price }}</span>{% endif %}</span>
+            <span id="reg-submit-text">{% if is_waitlist and form.choice %}Join the Waitlist{% elif offering.price_cents == 0 or credit_quote.covers %}Confirm Registration{% elif form.shows_bill or form.seats %}Next: <span id="reg-submit-label">{{ credit_quote.card_cents|cents_as_dollars }}</span>{% else %}Next: <span id="reg-submit-label">{{ quoted_price_cents|cents_as_price }}</span>{% endif %}</span>
           </button>
-          <div class="reg-help" id="reg-pay-help" style="text-align:center">{% if credit_quote.covers and not credit_quote.member_cents %}No card needed: your gift code pays for this class.{% elif credit_quote.covers %}No card needed: your credit pays for this class.{% else %}Payment is processed securely by Stripe. We never see your card details.{% endif %}</div>
+          <div class="reg-help" id="reg-pay-help" style="text-align:center">{% if is_waitlist and form.choice %}Nothing is charged now.{% elif credit_quote.covers and not credit_quote.member_cents %}No card needed: your gift code pays for this class.{% elif credit_quote.covers %}No card needed: your credit pays for this class.{% else %}Payment is processed securely by Stripe. We never see your card details.{% endif %}</div>
           {% if form.seats %}
           <div class="pl-seats-next" x-show="rows.length > 1 || !hasMe" x-cloak>
             <b>What Happens Next</b>

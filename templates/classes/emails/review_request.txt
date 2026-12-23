@@ -2,7 +2,7 @@
 
 {{ offering.title }}
 by {{ offering.staff_instructor_names }}{% if offering.category %} · {{ offering.category.name }}{% endif %}
-Price {{ offering.price_cents }} cents · Capacity {{ offering.capacity }}{% if offering.minimum_signups_at_stake %} · Needs {{ offering.minimum_signups }} to run{% endif %}
+Price {% if offering.has_price_options %}{{ offering.price_label }}{% else %}{{ offering.price_cents }} cents{% endif %} · Capacity {{ offering.capacity }}{% if offering.minimum_signups_at_stake %} · Needs {{ offering.minimum_signups }} to run{% endif %}
 
 {% if guildless %}This class has no guild yet. Move it into your guild from its review
 page, and your guild supports the instructor and earns

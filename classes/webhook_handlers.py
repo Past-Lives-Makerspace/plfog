@@ -8,6 +8,7 @@ event more than once.
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from django.db import IntegrityError, transaction
@@ -27,9 +28,11 @@ from classes.models import (
     FAILED_PAYMENT_CANCEL_REASON,
     SELF_CANCEL_REASON,
     ClassOffering,
+    ClassPriceOption,
     DiscountCode,
     Registration,
 )
+from classes.pricing import PriceChoice
 
 if TYPE_CHECKING:
     from billing.models import LateCancellationFee
@@ -49,6 +52,7 @@ _Outcome = Literal["confirmed", "orphaned", "ignored", "class_cancelled"]
 _ORPHAN_SEAT_ALREADY_CONFIRMED = "this signup was already confirmed, so the payment bought nothing"
 _ORPHAN_SEAT_TAKEN_BY_ANOTHER_SIGNUP = "seat already held by another signup for this email"
 _ORPHAN_SELF_CANCELLED = "the registrant cancelled this signup before paying, so the payment bought no seat"
+_ORPHAN_OPTION_HAS_NO_ROOM = "it paid for a price option this signup had moved off, and that one has no room left"
 
 
 def handle_checkout_session_completed(event: dict[str, Any]) -> None:
@@ -395,10 +399,41 @@ def _apply_paid_session(registration: Registration, session: dict[str, Any], pay
         # be spent already. Confirming would sell the seat for the card part alone (#1490 part 4).
         _record_orphaned_payment(registration, session, reason=_ORPHAN_SELF_CANCELLED)
         return "orphaned"
+    if not _match_paid_option(registration, session):
+        _record_orphaned_payment(registration, session, reason=_ORPHAN_OPTION_HAS_NO_ROOM)
+        return "orphaned"
     if _confirm_paid_registration(registration, session, payment_intent):
         return "confirmed"
     _record_orphaned_payment(registration, session, reason=_ORPHAN_SEAT_TAKEN_BY_ANOTHER_SIGNUP)
     return "orphaned"
+
+
+def _match_paid_option(registration: Registration, session: dict[str, Any]) -> bool:
+    """Make the row's price option the one this payment was for (#1842); False when that one has no room left.
+
+    An unpaid signup may change its option, which opens a new Checkout and closes the old one best effort. Money
+    paid on the old page bought the option that page named, at its price, so the row goes back to it. The caller
+    holds the row and its class locked, so the places counted here cannot be sold to anyone else.
+    """
+    metadata = session.get("metadata") or {}
+    paid = PriceChoice.paid(metadata)
+    if paid is None and not registration.option_name:
+        return True
+    held_now = PriceChoice.paid(registration.option_metadata())
+    if paid is not None and held_now is not None and replace(paid, included="") == replace(held_now, included=""):
+        return True
+    needed = 1 if paid is None else paid.people
+    spots = registration.class_offering.spots_remaining
+    held = registration.places if registration.consumes_seat else 0
+    if spots is not None and needed > max(held, spots + held):
+        return False
+    if paid is not None and paid.pk is not None and not ClassPriceOption.objects.filter(pk=paid.pk).exists():
+        paid = replace(paid, pk=None)  # the option's class is gone; its name and price stay on the signup
+    registration.take_choice(paid)
+    if paid is None:
+        registration.places = registration.places_in(registration.class_offering)
+    registration.save(update_fields=[*Registration.CHOICE_FIELDS])
+    return True
 
 
 def _confirm_paid_registration(registration: Registration, session: dict[str, Any], payment_intent: str) -> bool:

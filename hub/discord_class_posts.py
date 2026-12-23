@@ -223,7 +223,6 @@ def _class_photo_urls(offering: ClassOffering) -> list[str]:
 
 def _class_fields(offering: ClassOffering, sessions: list[ClassSession]) -> list[dict[str, Any]]:
     """The bold labelled rows, each present only when it has a value, capped at Discord's 1,024."""
-    from classes.templatetags.classes_tags import cents_as_price
 
     rows: list[tuple[str, str]] = [("When", _class_when(offering, sessions))]
     # A flexible class may keep old session rows that nothing reads (bookable()), so only a
@@ -236,7 +235,7 @@ def _class_fields(offering: ClassOffering, sessions: list[ClassSession]) -> list
     if offering.area is not None:
         rows.append(("Location", offering.area.name))
     rows.append(("Instructor", offering.instructor_names))
-    rows.append(("Price", cents_as_price(offering.price_cents)))
+    rows.append(("Price", offering.price_label))
     if not offering.is_flexible:
         rows.append(("Spots", str(offering.capacity)))
         if offering.minimum_signups_at_stake:

@@ -39,7 +39,7 @@
     <tr>
     <td style="background-color: #FFFFFF; padding: 28px 28px 8px;">
         <p style="margin: 0 0 8px; font-size: 15px; color: #55697a;">Hi {{ registration.greeting_name }},</p>
-        <p style="margin: 0 0 22px; font-size: 15px; line-height: 1.6; color: #33424f;">{% if giver %}{{ giver.display_name }} gave you{% else %}You have{% endif %} a seat in <a href="{{ class_url }}" style="color: #0d4876; font-weight: 700; text-decoration: none;">{{ offering.title }}</a>{% if giver_teaches %}, a class they teach{% else %} with {{ offering.public_instructor_names }}{% endif %}. It's yours; nothing to pay.{% if offering.spot_people_note %} {{ offering.spot_people_note }}.{% endif %}</p>
+        <p style="margin: 0 0 22px; font-size: 15px; line-height: 1.6; color: #33424f;">{% if giver %}{{ giver.display_name }} gave you{% else %}You have{% endif %} a seat in <a href="{{ class_url }}" style="color: #0d4876; font-weight: 700; text-decoration: none;">{{ offering.title }}</a>{% if giver_teaches %}, a class they teach{% else %} with {{ offering.public_instructor_names }}{% endif %}. It's yours; nothing to pay.{% if registration.spot_note %} {{ registration.spot_note }}.{% endif %}</p>
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 24px;">
         <tr>
             <td width="8" style="width: 8px; background-color: #EEB44B; border-radius: 10px 0 0 10px;">&nbsp;</td>

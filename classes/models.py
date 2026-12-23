@@ -42,6 +42,7 @@ from django.db.models import (
 )
 from django.db.models.fields.files import ImageFieldFile
 from django.db.models.functions import Cast, Coalesce, Greatest, Now, NullIf
+from django.template.defaultfilters import pluralize
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.html import strip_tags
@@ -49,6 +50,7 @@ from django.utils.safestring import SafeString, mark_safe
 from django.utils.timezone import localtime
 from PIL import UnidentifiedImageError
 
+from classes.pricing import EVENTBRITE_REFUSAL, STANDARD_KEY, STANDARD_NAME, PriceChoice
 from core.files import delete_after_commit, delete_orphan_on_replace
 from core.html_sanitize import is_editor_html, rich_body_to_text, rich_html_to_text
 from core.images import cut_hero_crop, normalize_field_if_uploaded
@@ -576,12 +578,7 @@ class ClassRecord(models.Model):
         if image:
             data["image"] = [image if urlsplit(image).netloc else book_absolute_url(image)]
         lead = dates[0] if dates else page_run  # the soonest open date, else the run the page shows
-        data["offers"] = {
-            "@type": "Offer",
-            "price": f"{lead.price_cents / 100:.2f}",
-            "priceCurrency": "USD",
-            "category": "Paid" if lead.price_cents else "Free",
-        }
+        data["offers"] = lead._offers_json_ld({"category": "Paid" if lead.price_cents else "Free"})
         instances = []
         for run in dates:
             spots = run.spots_left  # type: ignore[attr-defined]  # counted onto each date by the class page
@@ -1063,30 +1060,25 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
         ``CAPACITY_CONSUMING_REGISTRATION_STATUSES`` one ``spots_remaining`` reads, plus the
         waitlisted people still inside their time to claim a freed seat
         (:meth:`ClassOffering.outstanding_waitlist_claims`, the count Restore holds back for), so a
-        gift never takes a seat just offered to someone waiting.
+        gift never takes a seat just offered to someone waiting. A gift of a class with price options
+        is its first option, so the class needs that many places left (#1842).
         """
-        from django.db.models import Count
-
-        used = Count(
-            "registrations",
-            filter=Q(registrations__status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES),
-            distinct=True,
-        )
         window = timedelta(hours=ClassSettings.load().waitlist_claim_window_hours)
-        claims = Count(
-            "registrations",
-            filter=Q(
-                registrations__status=RegistrationStatus.WAITLISTED,
-                registrations__waitlist_notified_at__gte=timezone.now() - window,
-            ),
-            distinct=True,
-        )
+        used = Registration.objects.filter(status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES).places_per_class()
+        claims = Registration.objects.filter(
+            status=RegistrationStatus.WAITLISTED, waitlist_notified_at__gte=timezone.now() - window
+        ).places_per_class()
+        options = ClassPriceOption.objects.filter(class_offering=OuterRef("pk"), removed_at__isnull=True)
         return (
             self.registration_open()
-            .annotate(gift_seats_used=used, gift_seats_claimed=claims)
+            .annotate(
+                gift_seats_used=used,
+                gift_seats_claimed=claims,
+                gift_seats_needed=Case(When(Exists(options), then=F("people_per_signup")), default=Value(1)),
+            )
             .filter(
                 Q(scheduling_model=ClassOffering.SchedulingModel.FLEXIBLE)
-                | Q(capacity__gt=F("gift_seats_used") + F("gift_seats_claimed"))
+                | Q(capacity__gte=F("gift_seats_used") + F("gift_seats_claimed") + F("gift_seats_needed"))
             )
         )
 
@@ -1097,19 +1089,13 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
         ``minimum_decided_at`` (that start less the cutoff, the twin of
         :attr:`ClassOffering.registration_closes_at`) and ``confirmed_signups`` (a subquery, so
         the session join never multiplies it). A class whose confirmed signups already reach its
-        minimum is still listed; :meth:`under_minimum` narrows to the ones short of it.
+        minimum is still listed; :meth:`under_minimum` narrows to the ones short of it. A class with
+        price options counts the people its confirmed signups cover (``Registration.places``, #1842).
         """
-        from django.db.models import Count, DateTimeField, Min
+        from django.db.models import DateTimeField, Min
 
         hours = Cast("registration_cutoff_hours", IntegerField())
         cutoff = ExpressionWrapper(hours * Value(timedelta(hours=1)), output_field=DurationField())
-        confirmed = (
-            Registration.objects.filter(class_offering=OuterRef("pk"), status=RegistrationStatus.CONFIRMED)
-            .order_by()
-            .values("class_offering")
-            .annotate(total=Count("pk"))
-            .values("total")
-        )
         return self.filter(
             status=ClassOffering.Status.PUBLISHED,
             scheduling_model=ClassOffering.SchedulingModel.FIXED,
@@ -1118,7 +1104,7 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
         ).annotate(
             first_session_at=Min("sessions__starts_at"),
             minimum_decided_at=ExpressionWrapper(F("first_session_at") - cutoff, output_field=DateTimeField()),
-            confirmed_signups=Coalesce(Subquery(confirmed, output_field=IntegerField()), Value(0)),
+            confirmed_signups=Registration.objects.filter(status=RegistrationStatus.CONFIRMED).places_per_class(),
         )
 
     def under_minimum(self) -> "ClassOfferingQuerySet":
@@ -1389,14 +1375,8 @@ class ClassOfferingQuerySet(models.QuerySet["ClassOffering"]):
         catalog can show per-date seat counts without an N+1 of count queries. A flexible
         class maps to ``None``, as the property answers: no seat cap, never full.
         """
-        from django.db.models import Count, Q
-
-        rows = self.annotate(
-            used=Count(
-                "registrations",
-                filter=Q(registrations__status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES),
-            )
-        ).values("pk", "capacity", "used", "scheduling_model")
+        taken = Registration.objects.filter(status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES).places_per_class()
+        rows = self.annotate(used=taken).values("pk", "capacity", "used", "scheduling_model")
         return {
             row["pk"]: (
                 None
@@ -1859,6 +1839,21 @@ class ClassOffering(HeroCropMixin, models.Model):
             "How many people one sign-up covers (#1842). Said to buyers at 2 or more; price, capacity, "
             "the minimum and payouts all count sign-ups."
         ),
+    )
+    # With price options (#1842 part 2) the class's own price and people above are its first option, and
+    # these name it. Capacity, spots left and the minimum then count people (Registration.places).
+    standard_option_name = models.CharField(
+        max_length=80,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="What the class's own price is called beside its price options; blank reads Standard.",
+    )
+    standard_option_included = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text="What the class's own price includes, shown only beside price options.",
     )
     # Nullable on purpose: the column lands while the previous release still serves, and its
     # INSERTs omit it (STANDARDS.md section 10). Null is no minimum (#1182).
@@ -4021,6 +4016,8 @@ class ClassOffering(HeroCropMixin, models.Model):
         """
         if not self.eventbrite_enabled or self.is_flexible or self.is_demo:
             return False
+        if self.has_price_options:
+            return False  # one Eventbrite ticket has one price; every save refuses the pair first (#1842)
         if not self.sessions.exists():
             return False
         return type(self).objects.public().filter(pk=self.pk).exists()
@@ -4239,6 +4236,12 @@ class ClassOffering(HeroCropMixin, models.Model):
         return went_down
 
     @property
+    def on_eventbrite(self) -> bool:
+        """Switched on for Eventbrite, or with a listing there that has not been ended: price options wait (#1842)."""
+        live = bool(self.eventbrite_event_id) and self.eventbrite_sync_state != self.EventbriteSyncState.ENDED
+        return self.eventbrite_enabled or live
+
+    @property
     def holds_eventbrite_orders(self) -> bool:
         """Someone bought a ticket on Eventbrite, as plfog recorded it; read locally, never from Eventbrite."""
         return self.registrations.exclude(eventbrite_order_id="").exists()
@@ -4251,8 +4254,11 @@ class ClassOffering(HeroCropMixin, models.Model):
         caller set, and syncs in the request, like the admin's Sync to Eventbrite.
 
         Raises:
-            ValueError: The listing was taken down by Eventbrite; plfog never publishes it again.
+            ValueError: The listing was taken down by Eventbrite; plfog never publishes it again. Or the
+                class has price options, which Eventbrite cannot sell yet (#1842).
         """
+        if self.has_price_options:
+            raise ValueError(EVENTBRITE_REFUSAL)
         if self.eventbrite_stage == self.EventbriteStage.TAKEN_DOWN:
             raise ValueError("Eventbrite took this listing down, so plfog does not submit it again.")
         check = self.eventbrite_listing_check()
@@ -4424,7 +4430,8 @@ class ClassOffering(HeroCropMixin, models.Model):
             locked = type(self).objects.select_for_update().get(pk=self.pk)
             if not type(self).objects.giftable().filter(pk=self.pk).exists():
                 spots = locked.spots_remaining
-                if spots is not None and spots <= locked.outstanding_waitlist_claims():
+                needed = locked.people_per_signup if locked.has_price_options else 1
+                if spots is not None and spots < locked.outstanding_waitlist_claims() + needed:
                     raise GiftRefusedError("That class just filled up. Pick another.", field="offering")
                 raise GiftRefusedError("That class is no longer open for sign up. Pick another.", field="offering")
             if locked.registrations.seat_holding().filter(email__iexact=email).exists():
@@ -4497,12 +4504,13 @@ class ClassOffering(HeroCropMixin, models.Model):
         """Waitlisted people emailed a claim link whose time to claim has not run out (#1450).
 
         Each holds a promise of a freed seat for ``ClassSettings.waitlist_claim_window_hours``,
-        though the seat itself is not held; a staff Restore must not take it from them.
+        though the seat itself is not held; a staff Restore must not take it from them. Counted in
+        places, so a pair's offer keeps two (#1842).
         """
         window = timedelta(hours=ClassSettings.load().waitlist_claim_window_hours)
         return self.registrations.filter(
             status=Registration.Status.WAITLISTED, waitlist_notified_at__gte=timezone.now() - window
-        ).count()
+        ).places_total()
 
     def promote_next_from_waitlist(self) -> "Registration | None":
         """Notify the next waitlisted person when a confirmed spot opens.
@@ -4518,16 +4526,32 @@ class ClassOffering(HeroCropMixin, models.Model):
         from; it answers ``None`` without looking (#545). Only a live class promotes: a
         refund on a cancelled class frees a seat in a class that will not run, so offering
         it would send a claim link to a dead page (#1182).
+
+        With price options (#1842) the place goes to the first person whose option fits what is left,
+        so a pair waits for two places while one person behind them can take one. A pair leaving opens
+        two places, so more than one person may be told; places already offered are not offered twice.
         """
         if self.status != self.Status.PUBLISHED:
             return None
         spots = self.spots_remaining
         if spots is None or spots <= 0:
             return None
+        if not self.has_price_options:
+            return self._offer_open_places(spots)
+        first = None
+        free = spots - self.outstanding_waitlist_claims()
+        while free > 0 and (offered := self._offer_open_places(free)) is not None:
+            first = first or offered
+            free -= offered.places
+        return first
+
+    def _offer_open_places(self, places: int) -> "Registration | None":
+        """Tell the first person waiting whose signup fits in ``places`` that a spot opened; None when nobody fits."""
         next_up = (
             self.registrations.filter(
                 status=Registration.Status.WAITLISTED,
                 waitlist_notified_at__isnull=True,
+                places__lte=places,
             )
             .order_by("registered_at")
             .first()
@@ -4651,8 +4675,14 @@ class ClassOffering(HeroCropMixin, models.Model):
         ``N/capacity`` renders the same N. Narrower than
         ``active_registration_count``, deliberately: a waitlisted person is still on
         the books but holds no seat, so counting them against capacity would make a
-        class with room read as full.
+        class with room read as full. Each row counts its ``places``: 1, or in a class with price
+        options the people its option covers (#1842).
         """
+        return self.registrations.filter(status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES).places_total()
+
+    @property
+    def seat_holder_count(self) -> int:
+        """How many signups hold those seats: :attr:`seats_taken` when each takes one."""
         return self.registrations.filter(status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES).count()
 
     @property
@@ -4779,8 +4809,8 @@ class ClassOffering(HeroCropMixin, models.Model):
 
     @property
     def confirmed_signup_count(self) -> int:
-        """How many signups are confirmed: what the minimum is checked against."""
-        return self.registrations.filter(status=RegistrationStatus.CONFIRMED).count()
+        """How many signups are confirmed, or people with price options: what the minimum is checked against."""
+        return self.registrations.filter(status=RegistrationStatus.CONFIRMED).places_total()
 
     def registration_status_chips(self) -> list[tuple[str, str]]:
         """The live edit page's status chips (#1827): registration open or closed, seats, minimum.
@@ -4804,13 +4834,146 @@ class ClassOffering(HeroCropMixin, models.Model):
 
     @property
     def spot_people_note(self) -> str:
-        """What buyers read when one spot of this class covers several people (:func:`spot_people_note`)."""
-        return spot_people_note(self.people_per_signup)
+        """What buyers read when one spot of this class covers several people (:func:`spot_people_note`).
+
+        Blank with price options: each option says its own number.
+        """
+        return "" if self.has_price_options else spot_people_note(self.people_per_signup)
+
+    # --- Price options (#1842 part 2) ---------------------------------------------
+
+    @property
+    def live_price_options(self) -> list["ClassPriceOption"]:
+        """The options offered beside the class's own price, in order; read off a prefetch when there is one."""
+        return [option for option in self.price_options.all() if option.removed_at is None]
+
+    @property
+    def has_price_options(self) -> bool:
+        """Whether buyers pick an option, which is also when capacity and the minimum count people."""
+        return bool(self.live_price_options)
+
+    @property
+    def price_choices(self) -> list[PriceChoice]:
+        """Every price a buyer can pick, the class's own first; empty for a class with one price."""
+        options = self.live_price_options
+        if not options:
+            return []
+        own = PriceChoice(
+            pk=None,
+            name=self.standard_option_name or STANDARD_NAME,
+            price_cents=self.price_cents,
+            sale_price_cents=self.sale_price_cents,
+            people=self.people_per_signup,
+            included=self.standard_option_included,
+        )
+        return [
+            own,
+            *(
+                PriceChoice(
+                    pk=option.pk,
+                    name=option.name,
+                    price_cents=option.price_cents,
+                    sale_price_cents=self.option_sale_price(option.price_cents),
+                    people=option.people,
+                    included=option.included,
+                )
+                for option in options
+            ),
+        ]
+
+    def option_sale_price(self, price_cents: int) -> int:
+        """:meth:`sale_price_for` for a price option, or its full price where the sale would go too deep.
+
+        The forms refuse a sale and an option that do not fit together. This holds for a price they never
+        see: one agreed before the sale was set, or in the class a signup moved from.
+        """
+        return price_cents if self.sale_goes_too_low(price_cents) else self.sale_price_for(price_cents)
+
+    def sale_goes_too_low(self, price_cents: int) -> bool:
+        """Whether the sale running now would bring ``price_cents`` to nothing, or under what Stripe charges."""
+        from billing.credit_spend import STRIPE_MIN_CHARGE_CENTS
+
+        if not self.sale_is_active:
+            return False
+        if self.sale_kind == self.SaleKind.FIXED and (self.sale_amount_cents or 0) >= price_cents:
+            return True
+        return 0 < self.sale_price_for(price_cents) < STRIPE_MIN_CHARGE_CENTS
+
+    @property
+    def lowest_price_cents(self) -> int:
+        """The price before any sale of the cheapest choice; the class's price when it has one."""
+        return min([self.price_cents, *(option.price_cents for option in self.live_price_options)])
+
+    @property
+    def lowest_sale_price_cents(self) -> int:
+        """:attr:`lowest_price_cents` after the sale, which takes off every option alike."""
+        return self.sale_price_for(self.lowest_price_cents)
+
+    @property
+    def has_several_prices(self) -> bool:
+        """Whether its options cost different amounts, so one price reads "From $100"."""
+        return any(option.price_cents != self.price_cents for option in self.live_price_options)
+
+    @property
+    def price_label(self) -> str:
+        """The price before any sale as one line prints it: "$95", or "From $100" with several prices."""
+        return self._from_price(self.lowest_price_cents)
+
+    @property
+    def sale_price_label(self) -> str:
+        """:attr:`price_label` after the sale; the same with none running."""
+        return self._from_price(self.lowest_sale_price_cents)
+
+    def _from_price(self, lowest_cents: int) -> str:
+        """``lowest_cents`` in words, led by "From" when some option costs something else."""
+        from classes.templatetags.classes_tags import cents_as_price
+
+        return f"{'From ' if self.has_several_prices else ''}{cents_as_price(lowest_cents)}"
+
+    @property
+    def fewest_places(self) -> int:
+        """The places its smallest option takes: with fewer left than this, nobody can sign up."""
+        return min((choice.people for choice in self.price_choices), default=1)
+
+    def people_held_once_counted(self, people_per_signup: int) -> int:
+        """The people already holding a place, counted as price options would: what a first option must fit beside."""
+        held = self.registrations.filter(status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES)
+        plain = held.filter(option_name="").count()
+        return plain * people_per_signup + held.exclude(option_name="").places_total()
+
+    def save_price_options(self, rows: "Sequence[Mapping[str, Any]]") -> None:
+        """Save the edit form's option rows, in their order (``classes.forms._PriceOptionsMixin``).
+
+        A row with an ``id`` changes that option, one without is new, and ``removed`` takes it off sale.
+        A removed option's row stays, because people may have bought it: their signup keeps pointing at
+        it, and what they agreed to is copied on the signup itself.
+
+        The first options on a class that already has signups turn its capacity from signups to people,
+        so each earlier signup takes the places of the people it covers from then on.
+        """
+        with transaction.atomic():
+            type(self).objects.select_for_update().get(pk=self.pk)
+            saved = {option.pk: option for option in ClassPriceOption.objects.filter(class_offering=self)}
+            counted_people = any(option.removed_at is None for option in saved.values())
+            for index, row in enumerate(rows):
+                option = saved[row["id"]] if row["id"] else ClassPriceOption(class_offering=self)
+                if row["removed"]:
+                    option.removed_at = option.removed_at or timezone.now()
+                else:
+                    option.name = row["name"]
+                    option.price_cents = row["price_cents"]
+                    option.people = row["people"]
+                    option.included = row["included"]
+                    option.sort_order = index
+                option.save()
+            getattr(self, "_prefetched_objects_cache", {}).pop("price_options", None)
+            if self.has_price_options and not counted_people:
+                self.registrations.filter(option_name="").update(places=self.people_per_signup)
 
     @property
     def seat_people_note(self) -> str:
         """What Register says at its Seats counter when one seat covers several people (:func:`seat_people_note`)."""
-        return seat_people_note(self.people_per_signup)
+        return "" if self.has_price_options else seat_people_note(self.people_per_signup)
 
     @property
     def shows_minimum_signups(self) -> bool:
@@ -4932,11 +5095,15 @@ class ClassOffering(HeroCropMixin, models.Model):
     def sale_price_cents(self) -> int:
         """Public (non-member) price after the sale. Equals price_cents when no sale is
         active, so callers can use it unconditionally in place of price_cents."""
+        return self.sale_price_for(self.price_cents)
+
+    def sale_price_for(self, price_cents: int) -> int:
+        """``price_cents`` after this class's sale, which works on every price option the same (#1842)."""
         if not self.sale_is_active:
-            return self.price_cents
+            return price_cents
         if self.sale_kind == self.SaleKind.PERCENT:
-            return int(self.price_cents * (100 - self.sale_percent) / 100)  # type: ignore[operator]
-        return max(0, self.price_cents - self.sale_amount_cents)  # type: ignore[operator]
+            return int(price_cents * (100 - self.sale_percent) / 100)  # type: ignore[operator]
+        return max(0, price_cents - self.sale_amount_cents)  # type: ignore[operator]
 
     @property
     def sale_savings_display(self) -> str:
@@ -5612,13 +5779,12 @@ class ClassOffering(HeroCropMixin, models.Model):
             "eventAttendanceMode": "https://schema.org/OfflineEventAttendanceMode",
             "location": MAKERSPACE_PLACE,
             "url": self.public_url,
-            "offers": {
-                "@type": "Offer",
-                "price": f"{self.price_cents / 100:.2f}",
-                "priceCurrency": "USD",
-                "availability": "https://schema.org/SoldOut" if spots == 0 else "https://schema.org/InStock",
-                "url": self.public_url,
-            },
+            "offers": self._offers_json_ld(
+                {
+                    "availability": "https://schema.org/SoldOut" if spots == 0 else "https://schema.org/InStock",
+                    "url": self.public_url,
+                }
+            ),
         }
         if end is not None:
             data["endDate"] = end.isoformat()
@@ -5626,6 +5792,18 @@ class ClassOffering(HeroCropMixin, models.Model):
         if image:
             data["image"] = [image if urlsplit(image).netloc else book_absolute_url(image)]
         return data
+
+    def _offers_json_ld(self, extra: dict[str, str]) -> dict[str, str] | list[dict[str, str]]:
+        """The class's price as a schema.org Offer, or one named Offer for each price option (#1842)."""
+
+        def offer(price_cents: int, name: dict[str, str]) -> dict[str, str]:
+            price = {"price": f"{price_cents / 100:.2f}", "priceCurrency": "USD"}
+            return {"@type": "Offer", **name, **price, **extra}
+
+        choices = self.price_choices
+        if not choices:
+            return offer(self.price_cents, {})
+        return [offer(choice.price_cents, {"name": choice.name}) for choice in choices]
 
     def booking_event_json_ld(self, spots: int | None) -> dict[str, Any] | None:
         """:meth:`event_json_ld` pointing at this run's own register page, for a class page listing its dates (#1260).
@@ -5640,7 +5818,9 @@ class ClassOffering(HeroCropMixin, models.Model):
             return None
         register_url = book_absolute_url(self.register_path)
         data["url"] = register_url
-        data["offers"]["url"] = register_url
+        offers = data["offers"]
+        for offer in offers if isinstance(offers, list) else [offers]:
+            offer["url"] = register_url
         return data
 
     def finalize_recurring_slug(self) -> None:
@@ -5786,6 +5966,19 @@ class ClassOffering(HeroCropMixin, models.Model):
             for faq in ClassFaq.objects.filter(class_offering_id=source_pk).order_by("sort_order", "pk")
             if not is_locked_class_faq(faq.question)
         )
+        # The options still offered (#1842); the class's own price and its texts are columns, already copied.
+        ClassPriceOption.objects.bulk_create(
+            ClassPriceOption(
+                class_offering=self,
+                name=option.name,
+                price_cents=option.price_cents,
+                people=option.people,
+                included=option.included,
+                sort_order=option.sort_order,
+            )
+            for option in ClassPriceOption.objects.filter(class_offering_id=source_pk, removed_at__isnull=True)
+        )
+        getattr(self, "_prefetched_objects_cache", {}).pop("price_options", None)
         # Every instructor comes across in the source's order (#686). A source with nobody listed
         # (six legacy runs carry no instructor) clones with nobody.
         source_instructors = [
@@ -5921,6 +6114,36 @@ class ClassInstructor(models.Model):
 
     def __str__(self) -> str:
         return f"{self.member} teaches {self.class_offering}"
+
+
+class ClassPriceOption(models.Model):
+    """A price a class sells beside its own (#1842 part 2): "Two people, walnut frame", $150, for 2 people.
+
+    A class with none sells at its own price. Taking one off sale stamps ``removed_at`` and never deletes
+    the row, because signups point at it. A signup copies the name, price, people and what is included as
+    it was bought (:meth:`Registration.take_choice`), so a later edit here changes nothing it agreed to.
+    """
+
+    class_offering = models.ForeignKey(
+        ClassOffering, on_delete=models.CASCADE, related_name="price_options", help_text="The class that sells it."
+    )
+    name = models.CharField(max_length=80, help_text="What buyers pick, such as Two people, walnut frame.")
+    price_cents = models.PositiveIntegerField(help_text="Its full price, before any sale or code.")
+    people = models.PositiveSmallIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+        help_text="How many people one signup covers; it takes that many of the class's places.",
+    )
+    included = models.TextField(blank=True, default="", help_text="What it includes, in the instructor's words.")
+    sort_order = models.PositiveSmallIntegerField(default=0, help_text="Its place in the list, lowest first.")
+    removed_at = models.DateTimeField(null=True, blank=True, help_text="When it was taken off sale; blank while sold.")
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When it was added.")
+
+    class Meta:
+        ordering = ["sort_order", "pk"]
+
+    def __str__(self) -> str:
+        return f"{self.name} (class {self.class_offering_id})"
 
 
 class ClassApprovalQuerySet(models.QuerySet["ClassApproval"]):
@@ -7959,6 +8182,19 @@ class RegistrationQuerySet(models.QuerySet["Registration"]):
         )
         return int(rows.aggregate(total=Coalesce(Sum("_net_paid_cents"), 0))["total"])
 
+    def places_total(self) -> int:
+        """The class places these signups take: one each, or their option's people (#1842)."""
+        return int(self.aggregate(total=Sum("places", default=0))["total"])
+
+    def places_per_class(self, outer: str = "pk") -> Coalesce:
+        """:meth:`places_total` as a subquery annotation: this queryset's rows of each class, never inflated by a join.
+
+        ``outer`` is the annotated row's path to the class: ``pk`` on a class queryset.
+        """
+        rows = self.filter(class_offering=OuterRef(outer)).order_by().values("class_offering")
+        total = rows.annotate(total=Sum("places")).values("total")
+        return Coalesce(Subquery(total, output_field=IntegerField()), Value(0))
+
     def seat_holding(self) -> "RegistrationQuerySet":
         """Rows still occupying a place: confirmed, pending payment, or waitlisted."""
         return self.filter(status__in=SEAT_HOLDING_REGISTRATION_STATUSES)
@@ -8109,6 +8345,34 @@ class Registration(models.Model):
         blank=True,
         on_delete=models.SET_NULL,
         help_text="Discount code used at registration, if any.",
+    )
+    # The price option as it was picked (#1842 part 2), copied so an edit to the option never changes what
+    # this person agreed to. All blank, and one place, on a class with one price.
+    price_option = models.ForeignKey(
+        "ClassPriceOption",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,  # the copy below is what was bought; a signup may outlive its first class (move_to)
+        related_name="registrations",
+        help_text="The option picked. Blank for the class's own price, or once the option's class was deleted.",
+    )
+    option_name = models.CharField(
+        max_length=80,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The option's name when picked. Blank when the class had one price.",
+    )
+    option_price_cents = models.PositiveIntegerField(
+        null=True, blank=True, help_text="The option's full price when picked, before any sale or code."
+    )
+    option_included = models.TextField(
+        blank=True, default="", db_default="", help_text="What the option included when picked."
+    )
+    places = models.PositiveSmallIntegerField(
+        default=1,
+        db_default=1,
+        help_text="The class places this signup takes: the people its option covers, else 1.",
     )
     amount_paid_cents = models.PositiveIntegerField(default=0, help_text="Amount actually paid (after discount).")
     credit_cents = models.PositiveIntegerField(
@@ -8433,12 +8697,98 @@ class Registration(models.Model):
             self.self_serve_token = secrets.token_urlsafe(48)
         if creating and not self.order_number:
             self.order_number = self._generate_order_number()
+        if creating and not self.option_name:
+            # A seat made without a pick (a gift, a staff or Eventbrite seat) is the class's own price (#1842).
+            choices = self.class_offering.price_choices
+            if choices:
+                self.take_choice(choices[0])
         super().save(*args, **kwargs)
         if creating and self.member_id is None:
             self.link_member_by_email()
         self._dispatch_status_notification(creating, prior_status)
         self._queue_eventbrite_quantity_push(prior_status, prior_class_id)
         self._queue_mailchimp_tag_sync(prior_status)
+
+    # --- The price option picked (#1842 part 2) -------------------------------------
+
+    #: What :meth:`take_choice` writes.
+    CHOICE_FIELDS: ClassVar[tuple[str, ...]] = (
+        "price_option",
+        "option_name",
+        "option_price_cents",
+        "option_included",
+        "places",
+    )
+
+    def take_choice(self, choice: PriceChoice | None) -> None:
+        """Copy ``choice`` onto this signup as bought, None for a class with one price; the caller saves."""
+        if choice is None:
+            self.price_option = None
+            self.option_name = self.option_included = ""
+            self.option_price_cents = None
+            self.places = 1
+            return
+        self.price_option_id = choice.pk
+        self.option_name = choice.name
+        self.option_price_cents = choice.price_cents
+        self.option_included = choice.included
+        self.places = choice.people
+
+    def holds_choice(self, choice: PriceChoice | None) -> bool:
+        """Whether this signup was made with exactly ``choice``: same option, name, price, people and texts."""
+        return (PriceChoice.agreed(self) if self.option_name else None) == choice
+
+    def places_in(self, target: "ClassOffering") -> int:
+        """The places this signup takes once moved into ``target``: the people its option covers, or with no option
+        1, unless ``target`` counts people."""
+        if self.option_name:
+            return self.places
+        return self.class_offering.people_per_signup if target.has_price_options else 1
+
+    def option_metadata(self) -> dict[str, str]:
+        """The option on this signup as its Checkout carries it, for :meth:`classes.pricing.PriceChoice.paid`; {} with none.
+
+        Stripe keeps 500 characters a value and drops an empty one, so a longer list of what is included is
+        cut there and a blank one is left out.
+        """
+        if not self.option_name:
+            return {}
+        included = {"option_included": self.option_included[:500]} if self.option_included else {}
+        return {
+            **included,
+            "option_id": str(self.price_option_id or STANDARD_KEY),
+            "option_name": self.option_name,
+            "option_price_cents": str(self.option_price_cents),
+            "option_people": str(self.places),
+        }
+
+    def is_at_checkout(self, *session_ids: str) -> bool:
+        """Whether the row is still this unpaid signup: its option, and no Checkout but ``session_ids`` (#1842).
+
+        True for a signup with no option, which has nothing to disagree about. Inside a transaction the row
+        is locked, so nothing changes between this answer and the caller's save.
+        """
+        if not self.option_name:
+            return True
+        with transaction.atomic():
+            row = type(self)._default_manager.select_for_update().get(pk=self.pk)
+        return (
+            row.status == self.Status.PENDING
+            and row.stripe_session_id in session_ids
+            and row.option_metadata() == self.option_metadata()
+        )
+
+    @property
+    def option_summary(self) -> str:
+        """The option bought in one line for a roster or an email: "Walnut frame (2 people)"; else ""."""
+        if not self.option_name:
+            return ""
+        return f"{self.option_name} ({self.places} {'person' if self.places == 1 else 'people'})"
+
+    @property
+    def spot_note(self) -> str:
+        """What this person's emails say their spot is: the option bought, else the class's people per sign-up."""
+        return self.option_summary or self.class_offering.spot_people_note
 
     def _queue_mailchimp_tag_sync(self, prior_status: str | None) -> None:
         """A booking that starts or stops counting changes the registrant's Mailchimp series tags (#1396).
@@ -8643,10 +8993,13 @@ class Registration(models.Model):
         blocks codes (``sale_allow_discount_codes`` off), in which case the stored
         code is ignored exactly as the form would have refused it. The code is
         applied as stored, with no re-validation — the person entered it in good
-        faith. The linked member never changes the price.
+        faith. The linked member never changes the price. Someone who picked a price option when they
+        joined owes that option's price as it was then (#1842).
         """
         offering = self.class_offering
         price = offering.sale_price_cents
+        if self.option_name:
+            price = PriceChoice.agreed(self).sale_price_cents
         sale_blocks_codes = offering.sale_is_active and not offering.sale_allow_discount_codes
         if self.discount_code is not None and not sale_blocks_codes:
             price = self.discount_code.apply_to(price)
@@ -9242,7 +9595,9 @@ class Registration(models.Model):
         moving a seat-holding row there would give this person two seats in the
         same class — ``uq_registration_seat_email`` would reject that write, and a
         staff action deserves a sentence rather than a 500. A cancelled row moves
-        freely: it holds no seat, so it collides with nothing.
+        freely: it holds no seat, so it collides with nothing. What they bought stays on the row,
+        option and people included; moved into a class that counts people, a signup with no option
+        takes a place for each person it covers (#1842).
 
         The registrant is emailed the move notice from here rather than from the two
         calling views (the teaching portal roster and the admin registrations tab), so
@@ -9258,6 +9613,8 @@ class Registration(models.Model):
         source = self.class_offering
         held_spot = self.status in (self.Status.CONFIRMED, self.Status.PENDING)
         should_notify = self.status in (self.Status.CONFIRMED, self.Status.PENDING, self.Status.WAITLISTED)
+        places = self.places
+        self.places = self.places_in(target)
         self.class_offering = target
         try:
             # Savepointed: the check above is a read, so two staff moving at once (or a
@@ -9265,9 +9622,10 @@ class Registration(models.Model):
             # constraint is what actually decides, and the loser gets the same sentence
             # as the reader who lost, never a 500.
             with transaction.atomic():
-                self.save(update_fields=["class_offering"])
+                self.save(update_fields=["class_offering", "places"])
         except IntegrityError:
             self.class_offering = source
+            self.places = places
             raise ValueError(already_there) from None
         from classes import activity
 
@@ -9418,7 +9776,9 @@ class Registration(models.Model):
         spots = offering.spots_remaining
         if spots == 0:
             return "This class has no seat left."
-        if spots is not None and offering.outstanding_waitlist_claims() >= spots:
+        if spots is not None and spots < self.places:
+            return f"Their option is for {self.places} people and this class has {spots} spot{pluralize(spots)} left."
+        if spots is not None and offering.outstanding_waitlist_claims() + self.places > spots:
             return "Someone on the waitlist was offered this spot. Restore once their time to claim it has passed."
         if offering.live_registration_for_email(self.email):
             return f"{self.first_name} already has a signup for this class."
@@ -9547,6 +9907,7 @@ class Registration(models.Model):
             "prior_experience",
             "looking_for",
             "wants_newsletter",
+            *self.CHOICE_FIELDS,
         )
         fresh = Registration(
             status=self.Status.CONFIRMED,

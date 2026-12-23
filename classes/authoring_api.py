@@ -24,6 +24,7 @@ registration.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
@@ -146,6 +147,15 @@ def _errors(form: BaseForm, *formsets: Any) -> dict[str, list[str]]:
 
     for field, messages in form.errors.items():
         add(field, [str(message) for message in messages])
+    if isinstance(form, ClassOfferingForm) and "price_options" in errors:
+        # The composer draws each row's own problem under it; here they are named by option (#1842).
+        problems = [
+            f"{row['name'] or 'New option'}: {message}"
+            for row in form.price_options_state()["rows"]
+            for messages in row.get("errors", {}).values()
+            for message in messages
+        ]
+        errors["price_options"] = problems or errors["price_options"]
     for formset in formsets:
         for row in formset.errors:
             for field, messages in row.items():
@@ -182,12 +192,33 @@ def _as_slugs(data: dict[str, Any]) -> None:
     data["also_listed_under"] = [slugs[pk] for pk in data["also_listed_under"] or ()]  # None on a new class
 
 
-def _class_changes(body: Mapping[str, Any]) -> dict[str, Any]:
+def _price_option_rows(offering: ClassOffering | None, options: list[dict[str, Any]]) -> str:
+    """``price_options`` as the composer's editor posts it: dollars, and each saved option left out marked removed."""
+    # ``typed`` checks a partial body, so a field left out is absent here: the row form says what it needs.
+    rows: list[dict[str, Any]] = [
+        {
+            "id": option.get("id"),
+            "name": option.get("name", ""),
+            "price": str(Decimal(option["price_cents"]) / 100) if "price_cents" in option else "",
+            "people": option.get("people", 1),
+            "included": option.get("included", ""),
+        }
+        for option in options
+    ]
+    kept = {row["id"] for row in rows}
+    saved = offering.live_price_options if offering is not None else []
+    rows += [{"id": option.pk, "removed": True} for option in saved if option.pk not in kept]
+    return json.dumps(rows)
+
+
+def _class_changes(offering: ClassOffering | None, body: Mapping[str, Any]) -> dict[str, Any]:
     """The body as the composer posts it: dollars for cents, the cutoff as its switch and hours."""
     changes: dict[str, Any] = {}
     for name, value in body.items():
         if name == "price_cents":
             changes[name] = Decimal(value) / 100
+        elif name == "price_options":
+            changes[name] = _price_option_rows(offering, value)
         elif name == "registration_cutoff_hours":
             changes["registration_cutoff_enabled"] = value is not None
             changes[name] = value
@@ -209,7 +240,7 @@ def class_form(offering: ClassOffering | None, body: Mapping[str, Any]) -> Class
         # rules. A class made here is not listed; that follows publish (#1794).
         data["eventbrite_enabled"] = False
     _as_slugs(data)
-    data.update(_class_changes(body))
+    data.update(_class_changes(offering, body))
     form = ClassOfferingForm(data, instance=offering)
     for name in SLUG_FIELDS:
         # Matched by slug, so a pk or an unknown slug is no choice and the form refuses it.

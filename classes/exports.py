@@ -51,6 +51,9 @@ REGISTRATIONS_CSV_HEADERS = [
     "Amount Paid",
 ]
 
+#: Added at the end only when someone in the export picked a price option (#1842), so every other export is unchanged.
+OPTION_CSV_HEADERS = ["Option", "People"]
+
 
 def _class_date(offering: ClassOffering, first: datetime | None, last: datetime | None) -> str:
     """The class's date as a spreadsheet sorts it: "2026-10-05", or "2026-10-05 to 2026-10-19".
@@ -91,12 +94,15 @@ def stream_registrations_query_csv(
         .order_by("-registered_at")
     )
 
+    options = registrations.exclude(option_name="").exists()
+
     def iter_rows() -> Iterator[str]:
-        yield writer.writerow(REGISTRATIONS_CSV_HEADERS)
+        yield writer.writerow([*REGISTRATIONS_CSV_HEADERS, *(OPTION_CSV_HEADERS if options else [])])
         for chunk in batched(registrations.iterator(chunk_size=_CHUNK), _CHUNK):
             payouts = registration_payouts(reg.pk for reg in chunk)
             for reg in chunk:
-                yield writer.writerow(_registration_cells(reg, payouts.get(reg.pk, [])))
+                cells = _registration_cells(reg, payouts.get(reg.pk, []))
+                yield writer.writerow([*cells, *(_option_cells(reg) if options else [])])
 
     response = StreamingHttpResponse(iter_rows(), content_type="text/csv")
     stamp = timezone.now().strftime("%Y%m%d")
@@ -135,6 +141,11 @@ def _registration_cells(reg: Registration, parts: list[PayoutPart]) -> list[str]
         reg.phone,
         f"{reg.net_paid_cents / 100:.2f}",
     ]
+
+
+def _option_cells(reg: Registration) -> list[str]:
+    """The price option picked and the people it covers; blank for a signup in a class with one price."""
+    return [_neutralise_formula(reg.option_name), str(reg.places)] if reg.option_name else ["", ""]
 
 
 _FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r")

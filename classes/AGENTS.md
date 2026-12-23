@@ -17,7 +17,20 @@ The class catalog, registrations and reviews. The app map is `CODEBASE_INDEX.md`
 
 ## People per sign-up
 
-`ClassOffering.people_per_signup` (#1842) is how many people one sign-up covers, normally 1. It is only said, never counted: price, capacity, spots left, the minimum and payouts all count sign-ups. Every surface but Register prints `models.spot_people_note` ("Each spot is for 2 people", blank at 1) through `ClassOffering.spot_people_note`; Register, which counts seats, prints `seat_people_note` ("1 seat covers 2 people") at its Seats counter; the catalog card prints it only when all its dates agree (`CatalogGroup.spot_people_note`), and the Eventbrite ticket carries the number in `ticket_name`.
+`ClassOffering.people_per_signup` (#1842) is how many people one sign-up covers, normally 1. It is only said, never counted, on a class with one price: price, capacity, spots left, the minimum and payouts all count sign-ups. Every surface but Register prints `models.spot_people_note` ("Each spot is for 2 people", blank at 1) through `ClassOffering.spot_people_note`; Register, which counts seats, prints `seat_people_note` ("1 seat covers 2 people") at its Seats counter; the catalog card prints it only when all its dates agree (`CatalogGroup.spot_people_note`), and the Eventbrite ticket carries the number in `ticket_name`.
+
+## Price options
+
+A class sells at one price until it has a live `ClassPriceOption` (#1842 part 2); then buyers pick one and capacity, spots left and the minimum count people. The class's own `price_cents` and `people_per_signup`, with `standard_option_name` and `standard_option_included`, are its first option. `ClassOffering.price_choices` lists every one as a `classes.pricing.PriceChoice` and is empty for a class with one price; every surface reads it, or `price_label` ("From $100").
+
+- **What was agreed stays agreed.** `Registration.take_choice` copies the option's name, price, people and texts onto the signup. A promotion or a waitlist claim is priced from that copy, less today's sale and code; charges, refunds and payouts read what was paid, as always. Taking an option off sale stamps `removed_at`; the row is never deleted.
+- **Places.** `Registration.places` is what a signup takes: 1, or its option's people. Count seats with `RegistrationQuerySet.places_total` or `places_per_class`, never `.count()`. The first options on a class with signups restamp them at the people they cover.
+- **The last places.** With options, a signup, a group order, a claim and a changed pick each re-read the places under the class row's lock (`RegistrationForm.places_are_open`, `take_places`).
+- **The payment names its option.** The Checkout metadata carries the option it sells (`Registration.option_metadata`), and the payment webhook puts that option back on the row when the row has moved on (`_match_paid_option`), or alerts the admins when it no longer fits. `is_at_checkout` keeps one open page per signup. An agreed price belongs to its waitlist row's own address (`_own_option_claim`), and a sale too deep for it is not applied (`option_sale_price`).
+- **The waitlist.** `promote_next_from_waitlist` offers open places to the first person whose option fits, and more than one person when a pair leaves.
+- **A gift** (`gift_seat`) and any row made without a pick is the class's own price.
+- **Eventbrite.** Options and Eventbrite refuse each other in both directions (`_PriceOptionsMixin`, `submit_to_eventbrite`) until its own part ships.
+- **Editing.** `_PriceOptionsMixin` reads one hidden JSON field on the three class forms, saved by `save_price_options` in the form's `_save_m2m`; the API posts the same field.
 
 ## Duplicate classes fold into one
 

@@ -1,7 +1,8 @@
 ON THE WAITLIST
 
 {{ offering.title }}
-
+{% if registration.option_name %}Your option: {{ registration.option_summary }}
+{% endif %}
 You're number {{ position }} in line for this class. If a spot opens,
 we'll email you a link to register. There's no charge to hold your
 spot on the waitlist.

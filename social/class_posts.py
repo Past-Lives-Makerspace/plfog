@@ -262,6 +262,12 @@ def price(cents: int) -> str:
     return f"${cents // 100}" if cents % 100 == 0 else f"${cents / 100:.2f}"
 
 
+def listed_price(offering: ClassOffering) -> str:
+    """The class's price as a post says it: "$95", or "From $100" when its price options differ (#1842)."""
+    lowest = price(offering.lowest_price_cents)
+    return f"From {lowest}" if offering.has_several_prices else lowest
+
+
 def caption(title: str, about: str, when: str, who: str, cost: str) -> str:
     """Title, the class's full description, when, who and price, then how to book; cut at a sentence to fit."""
     facts = f"{when}\n{taught_by(who)}" + (f" · {cost}" if cost else "")
@@ -406,7 +412,7 @@ def _runs_of(record: ClassRecord) -> list[RunRow]:
         ClassOffering.objects.filter(class_record=record, status=ClassOffering.Status.PUBLISHED, is_private=False)
         # Everything the post and the catalog read from a run, fetched with it rather than once per class.
         .select_related("category__guild")
-        .prefetch_related("sessions", "instructor_rows", "also_listed_under__guild")
+        .prefetch_related("sessions", "instructor_rows", "also_listed_under__guild", "price_options")
         .order_by("pk")
     )
     rows: list[RunRow] = []
@@ -436,7 +442,7 @@ def _build(record: ClassRecord, rows: list[RunRow], post_on: datetime.date | Non
         focus=_focus(lead.card_object_position),
         square=square,
         who=person(lead.public_instructor_names).replace(" and ", " & "),
-        cost=price(lead.price_cents),
+        cost=listed_price(lead),
         about=listed_text(lead.description),
         open_seats=open_seats,
         registration_closes_at=None if any(c is None for c in closes) else max(closes),  # type: ignore[type-var]
@@ -1023,7 +1029,7 @@ def flexible_entries(year: int, month: int) -> tuple[list[FlexibleEntry], list[s
         .exclude(flexible_ends_on__lt=first)
         .exclude(flexible_starts_on__gt=last)
         .select_related("class_record", "category")
-        .prefetch_related("instructor_rows")
+        .prefetch_related("instructor_rows", "price_options")
         .order_by("title", "pk")
     )
     kept, skipped = [], []
@@ -1035,7 +1041,7 @@ def flexible_entries(year: int, month: int) -> tuple[list[FlexibleEntry], list[s
             FlexibleEntry(
                 title=offering.title,
                 who=person(offering.public_instructor_names.strip()).replace(" and ", " & "),
-                cost=price(offering.price_cents),
+                cost=listed_price(offering),
                 offering=offering,
             )
         )

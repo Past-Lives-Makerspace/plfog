@@ -260,6 +260,9 @@ def _full_payload(category, **extra) -> dict:
         "price_cents": "80.00",
         "capacity": "8",
         "people_per_signup": "2",
+        "standard_option_name": "Pine frame",
+        "standard_option_included": "One canvas",
+        "price_options": "[]",
         "minimum_signups": "",
         "minimum_signups_enabled": "on",
         "scheduling_model": "flexible",
@@ -308,6 +311,7 @@ def _assert_round_trip(offering: ClassOffering, category) -> None:
     assert offering.price_cents == 8000
     assert offering.capacity == 8
     assert offering.people_per_signup == 2
+    assert (offering.standard_option_name, offering.standard_option_included) == ("Pine frame", "One canvas")
     assert (offering.space_open, offering.space_note) == (True, "Both presses are free.")
     assert offering.scheduling_model == "flexible"
     assert offering.scheduling_type == "series_package"

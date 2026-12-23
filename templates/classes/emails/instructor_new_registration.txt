@@ -2,7 +2,8 @@
 
 Status: {{ registration.get_status_display }}
 Paid: {% if registration.is_gifted %}gifted{% if registration.gifted_by %} by {{ registration.gifted_by.staff_label }}{% endif %}, free seat{% else %}${{ amount_paid }}{% endif %}
-Came from (tracking): {{ came_from }}
+{% if registration.option_name %}Option: {{ registration.option_summary }}
+{% endif %}Came from (tracking): {{ came_from }}
 They said: {{ they_said }}
 Spots filled: {{ spots_filled }}/{{ capacity }}
 {% if minimum_signups %}Needs {{ minimum_signups }} to run. If fewer are confirmed once registration closes, the class is cancelled and everyone is refunded.

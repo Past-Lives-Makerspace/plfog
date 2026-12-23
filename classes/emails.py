@@ -186,6 +186,7 @@ def order_receipt_context(rows: Sequence[Registration]) -> dict[str, object]:
     lead = rows[0]
     return {
         "offering": offering,
+        "option_summary": lead.option_summary,  # one option for the whole order (#1842)
         "buyer_first_name": lead.payer_first_name,
         "order_number": lead.order_number,
         "ordered_on": lead.confirmed_at or lead.registered_at,
@@ -402,6 +403,7 @@ def send_admin_registration_notification(registration: "Registration") -> None:
         f"{who} "
         f'registered for "{offering.title}" (instructor: {offering.staff_instructor_names or "N/A"}).\n\n'
         f"Status: {registration.get_status_display()}\n"
+        + (f"Option: {registration.option_summary}\n" if registration.option_name else "")
         + paid_line
         + "".join(f"{line}\n" for line in came_from_lines(registration))
         + f"Capacity: {offering.seats_taken}/{offering.capacity}\n"
@@ -1202,6 +1204,11 @@ def send_orphaned_payment_alert(
         why = (
             "They cancelled this signup themselves before paying, and any credit or gift code it held went "
             "back, so this payment bought no seat."
+        )
+    elif registration.status == registration.Status.PENDING:
+        why = (
+            "They had changed to another price option, and the option this payment was for has no room left, so it "
+            "bought no seat. They may still pay for the option they changed to."
         )
     else:
         why = "That seat already belongs to another live signup for the same person, so this payment could not be applied."

@@ -17,6 +17,7 @@
       <p style="margin:0 0 14px;color:#33424f;font-size:16px;line-height:1.55;">
         Still want to attend? You have <strong>{{ claim_window_hours }} hours</strong> to confirm your spot.
       </p>
+      {% if registration.option_name %}<p style="margin:14px 0;color:#33424f;font-size:15px;line-height:1.55;">Your option: <strong>{{ registration.option_summary }}</strong></p>{% endif %}
       <p style="margin:18px 0;">
         <a href="{{ register_url }}"
            style="display:inline-block;padding:14px 28px;background:#0d4876;color:#FFFFFF;font-weight:800;letter-spacing:0.04em;text-decoration:none;border-radius:6px;font-size:14px;text-transform:uppercase;">Claim my spot</a>

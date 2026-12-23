@@ -1,7 +1,8 @@
 CONGRATULATIONS, YOU GOT IN!
 
 {{ offering.title }}
-
+{% if registration.option_name %}Your option: {{ registration.option_summary }}
+{% endif %}
 Still want to attend? You have {{ claim_window_hours }} hours to
 confirm your spot.
 

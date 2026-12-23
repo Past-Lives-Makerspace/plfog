@@ -1,0 +1,279 @@
+"""The price charged, the places held and the option recorded never disagree (#1842 part 2, security review).
+
+Someone else's waitlist claim, a sale set after a price was agreed, and an older Checkout page paid after the
+option changed: each could sell a seat for another option's price.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from django.test import Client
+from django.utils import timezone
+
+from classes.emails import send_orphaned_payment_alert
+from classes.forms import RegistrationForm
+from classes.models import ClassOffering, ClassSettings, CmsActivity, Registration
+from classes.pricing import PriceChoice
+from classes.webhook_handlers import handle_checkout_session_completed
+from tests.classes.price_options import add_option, choice, me, options_class, signup
+from tests.classes.seat_orders import (
+    CHECKOUT,
+    EXPIRE,
+    JORDAN,
+    checkout_session,
+    order,
+    paid_class,
+    paid_event,
+    seats_on,
+)
+
+pytestmark = pytest.mark.django_db
+
+RETRIEVE = "billing.stripe_utils.retrieve_checkout_session"
+WAITING = Registration.Status.WAITLISTED
+
+
+@pytest.fixture
+def checkout() -> Any:
+    with patch(CHECKOUT) as mock:
+        mock.return_value = checkout_session("cs_one")
+        yield mock
+
+
+def _open(session_id: str = "cs_one") -> dict[str, Any]:
+    return {"id": session_id, "status": "open", "payment_status": "unpaid", "amount_total": 1, "url": "https://x.test"}
+
+
+def describe_a_waitlist_claim():
+    @pytest.fixture
+    def claim() -> tuple[ClassOffering, Any, Registration, str]:
+        """Kristen joined for the walnut frame at $150; it costs $200 now."""
+        offering, walnut = options_class()
+        row = signup(offering, walnut, status=WAITING, email="kristen@example.com")
+        walnut.price_cents = 20000
+        walnut.save()
+        return offering, walnut, row, f"{offering.register_path}?waitlist_token={row.self_serve_token}"
+
+    def it_does_not_give_its_old_price_to_another_email(claim, checkout, client: Client):
+        offering, walnut, row, url = claim
+        client.post(url, me(walnut, email="friend@example.com"))
+        assert checkout.call_args.kwargs["amount_cents"] == 20000
+        row.refresh_from_db()
+        assert row.status == WAITING
+
+    def it_asks_another_email_to_pick(claim, checkout, client: Client):
+        _offering, walnut, _row, url = claim
+        data = me(walnut, email="friend@example.com")
+        del data["price_option"]
+        response = client.post(url, data)
+        assert response.context["form"].errors["price_option"] == ["Pick an option."]
+        checkout.assert_not_called()
+
+    def it_knows_its_own_person_in_any_letter_case(claim, checkout, client: Client):
+        offering, walnut, row, url = claim
+        client.post(url, me(walnut, email="KRISTEN@Example.com"))
+        assert checkout.call_args.kwargs["amount_cents"] == 15000
+        row.refresh_from_db()
+        assert row.status == Registration.Status.PENDING
+        assert offering.registrations.count() == 1
+
+    def it_fills_in_the_claims_own_address(claim, client: Client):
+        *_, url = claim
+        form = client.get(url).context["form"]
+        assert form["email"].value() == "kristen@example.com"
+        assert form.claimed_choice is not None
+
+    def it_is_refused_by_the_form_itself_for_another_address(claim):
+        offering, walnut, row, _url = claim
+        form = RegistrationForm(
+            me(walnut, email="friend@example.com"), offering=offering, settings_obj=ClassSettings.load(), claim=row
+        )
+        assert not form.is_valid()
+        assert "sent to another email" in form.errors["email"][0]
+
+
+def describe_a_sale_set_after_a_price_was_agreed():
+    def it_does_not_take_an_older_price_to_nothing():
+        offering, _walnut = options_class()
+        cheap = add_option(offering, name="Postcard", price_cents=1500, people=1)
+        row = signup(offering, cheap, status=WAITING)
+        cheap.removed_at = timezone.now()
+        cheap.save()
+        ClassOffering.objects.filter(pk=offering.pk).update(
+            sale_enabled=True, sale_kind="fixed", sale_amount_cents=2000
+        )
+        row = Registration.objects.get(pk=row.pk)
+        assert PriceChoice.agreed(row).sale_price_cents == 1500
+        assert row.compute_promote_price_cents() == 1500
+
+    def it_does_not_free_someone_moved_into_a_class_on_a_deeper_sale():
+        offering, _walnut = options_class()
+        cheap = add_option(offering, name="Postcard", price_cents=1500, people=1)
+        row = signup(offering, cheap, status=WAITING)
+        row.move_to(
+            paid_class(slug="t", price_cents=9000, sale_enabled=True, sale_kind="fixed", sale_amount_cents=2000)
+        )
+        assert Registration.objects.get(pk=row.pk).compute_promote_price_cents() == 1500
+
+    def it_still_takes_a_sale_the_older_price_can_bear():
+        offering, walnut = options_class(sale_enabled=True, sale_kind="fixed", sale_amount_cents=2000)
+        row = signup(offering, walnut, status=WAITING)
+        assert row.compute_promote_price_cents() == 13000
+
+
+def describe_an_older_checkout_paid_after_the_option_changed():
+    def _switched(checkout: Any, client: Client, *, capacity: int = 10) -> tuple[ClassOffering, Any, Registration]:
+        """Started at the $100 pine frame (cs_one), then changed to the $150 walnut one for two (cs_two)."""
+        offering, walnut = options_class(capacity=capacity)
+        client.post(offering.register_path, me(None))
+        event = paid_event(checkout, payment_intent="pi_old")
+        checkout.return_value = checkout_session("cs_two")
+        with patch(RETRIEVE, return_value=_open()), patch(EXPIRE):
+            client.post(offering.register_path, me(walnut))
+        return offering, event, Registration.objects.get()
+
+    def it_records_the_option_that_was_paid_for(checkout, client: Client):
+        offering, event, row = _switched(checkout, client)
+        assert row.option_name == "Walnut frame"
+        handle_checkout_session_completed(event)
+        row.refresh_from_db()
+        assert row.status == Registration.Status.CONFIRMED
+        assert (row.option_name, row.option_price_cents, row.places) == ("Pine frame", 10000, 1)
+        assert row.option_included == "Canvas and a pine frame"
+        assert row.amount_paid_cents == 10000
+        assert offering.seats_taken == 1
+
+    def it_hands_a_bigger_option_with_no_room_left_to_a_person(checkout, client: Client):
+        offering, walnut = options_class(capacity=2)
+        client.post(offering.register_path, me(walnut))
+        event = paid_event(checkout, payment_intent="pi_old")
+        checkout.return_value = checkout_session("cs_two")
+        with patch(RETRIEVE, return_value=_open()), patch(EXPIRE):
+            client.post(offering.register_path, me(None))
+        signup(offering)
+        with patch("classes.webhook_handlers.send_orphaned_payment_alert") as alert:
+            handle_checkout_session_completed(event)
+        alert.assert_called_once()
+        with patch("core.events.senders.emit_flat_email") as email:
+            send_orphaned_payment_alert(*alert.call_args.args, **alert.call_args.kwargs)
+        assert "the option this payment was for has no room left" in email.call_args.kwargs["text_body"]
+        row = Registration.objects.get(email="kristen@example.com")
+        assert (row.status, row.option_name, row.places) == (Registration.Status.PENDING, "Pine frame", 1)
+        assert CmsActivity.objects.filter(kind=CmsActivity.Kind.DUPLICATE_PAYMENT, registration=row).exists()
+
+    def it_reads_a_page_opened_before_the_class_had_options_as_the_class_price(checkout, client: Client):
+        offering = paid_class(price_cents=10000)
+        client.post(offering.register_path, me(None))
+        event = paid_event(checkout)
+        walnut = add_option(offering)
+        row = Registration.objects.get()
+        row.take_choice(choice(offering, walnut))
+        row.save()
+        handle_checkout_session_completed(event)
+        row.refresh_from_db()
+        assert (row.status, row.option_name, row.amount_paid_cents) == (Registration.Status.CONFIRMED, "", 10000)
+
+    def it_keeps_the_name_and_price_when_the_option_itself_is_gone(checkout, client: Client):
+        offering, walnut = options_class()
+        client.post(offering.register_path, me(walnut))
+        event = paid_event(checkout)
+        Registration.objects.update(option_name="Pine frame", option_price_cents=10000, price_option=None)
+        walnut.delete()
+        handle_checkout_session_completed(event)
+        row = Registration.objects.get()
+        assert (row.price_option, row.option_name, row.option_price_cents) == (None, "Walnut frame", 15000)
+
+    def it_carries_the_option_on_a_group_orders_checkout(checkout, client: Client):
+        seats_on()
+        offering, walnut = options_class()
+        client.post(offering.register_path, order("me", JORDAN, price_option=str(walnut.pk)))
+        event = paid_event(checkout)
+        Registration.objects.update(option_name="Pine frame", option_price_cents=10000, places=1, price_option=None)
+        handle_checkout_session_completed(event)
+        assert {(r.option_name, r.places) for r in Registration.objects.all()} == {("Walnut frame", 2)}
+
+
+def describe_two_tabs_at_once():
+    def it_keeps_only_the_checkout_of_the_option_on_the_row(checkout, client: Client):
+        """While the first tab waits on Stripe for its page, the second changes the option."""
+        offering, walnut = options_class()
+
+        def slow(**kwargs: Any) -> dict[str, str]:
+            row = Registration.objects.get()
+            row.take_choice(choice(offering, walnut))
+            row.stripe_session_id = "cs_second_tab"
+            row.save()
+            return checkout_session("cs_first_tab")
+
+        checkout.side_effect = slow
+        with patch(EXPIRE) as expire:
+            response = client.post(offering.register_path, me(None))
+        expire.assert_called_once_with(session_id="cs_first_tab")
+        assert "stripe.com" not in response.url
+        row = Registration.objects.get()
+        assert (row.stripe_session_id, row.option_name) == ("cs_second_tab", "Walnut frame")
+
+    def it_leaves_the_webhook_to_sort_out_a_page_that_will_not_close(checkout, client: Client):
+        offering, _walnut = options_class()
+
+        def slow(**kwargs: Any) -> dict[str, str]:
+            Registration.objects.update(stripe_session_id="cs_second_tab")
+            return checkout_session("cs_first_tab")
+
+        checkout.side_effect = slow
+        with patch(EXPIRE, side_effect=RuntimeError):
+            client.post(offering.register_path, me(None))
+        assert Registration.objects.get().stripe_session_id == "cs_second_tab"
+
+    def it_opens_no_page_for_a_row_another_tab_already_moved(checkout, client: Client):
+        offering, walnut = options_class()
+        real = RegistrationForm.save
+
+        def slow(form: RegistrationForm, commit: bool = True) -> Registration:
+            row = real(form, commit)
+            Registration.objects.filter(pk=row.pk).update(option_name="Walnut frame", places=2)
+            return row
+
+        with patch.object(RegistrationForm, "save", slow):
+            client.post(offering.register_path, me(None))
+        checkout.assert_not_called()
+
+    def it_takes_a_claim_once_on_a_double_click(checkout, client: Client):
+        offering, walnut = options_class()
+        row = signup(offering, walnut, status=WAITING, email="kristen@example.com")
+        real = RegistrationForm.is_valid
+
+        def first_click_wins(form: RegistrationForm) -> bool:
+            ok = real(form)
+            Registration.objects.update(status=Registration.Status.PENDING)
+            return ok
+
+        with patch.object(RegistrationForm, "is_valid", first_click_wins):
+            response = client.post(f"{offering.register_path}?waitlist_token={row.self_serve_token}", me(walnut))
+        assert row.self_serve_token in response.url
+        checkout.assert_not_called()
+
+    def it_does_not_change_the_option_of_a_signup_paid_meanwhile(checkout, client: Client):
+        offering, walnut = options_class()
+        client.post(offering.register_path, me(None))
+
+        def paid(**_: Any) -> None:
+            Registration.objects.update(status=Registration.Status.CONFIRMED)
+
+        with patch(RETRIEVE, return_value=_open()), patch(EXPIRE, side_effect=paid):
+            client.post(offering.register_path, me(walnut))
+        assert checkout.call_count == 1
+        assert Registration.objects.get().option_name == "Pine frame"
+
+    def it_quotes_the_new_option_before_its_page_opens(checkout, client: Client):
+        offering, walnut = options_class()
+        client.post(offering.register_path, me(None))
+        checkout.side_effect = RuntimeError("Stripe is down")
+        with patch(RETRIEVE, return_value=_open()), patch(EXPIRE), pytest.raises(RuntimeError):
+            client.post(offering.register_path, me(walnut))
+        row = Registration.objects.get()
+        row.confirm_pending_payment(None)
+        assert (row.option_name, row.payment_due_cents) == ("Walnut frame", 15000)

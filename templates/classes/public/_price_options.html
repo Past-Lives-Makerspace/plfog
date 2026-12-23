@@ -1,0 +1,19 @@
+{% load classes_tags %}
+{% comment %}
+What a class with price options costs (#1842), listed on the class page's booking card: each option's name,
+price, people and what it includes. An option with too few spots left for it says so and offers the waitlist.
+Context: run (a ClassOffering), spots (its spots left, or None to say nothing about room).
+{% endcomment %}
+<ul class="cp-detail__options" data-price-options data-guidance-target="class.price-options">
+  {% for choice in run.price_choices %}
+  <li class="cp-detail__option" data-price-option="{{ choice.key }}">
+    <div class="cp-detail__option-top">
+      <span class="cp-detail__option-name">{{ choice.name }}</span>
+      <span class="cp-detail__option-price">{% if run.sale_is_active %}<s>{{ choice.price_cents|cents_as_price }}</s> {% endif %}{{ choice.sale_price_cents|cents_as_price }}</span>
+    </div>
+    <div class="cp-detail__option-people">{{ choice.people_label }}</div>
+    {% if choice.included %}<div class="cp-detail__option-included">{{ choice.included|linebreaksbr }}</div>{% endif %}
+    {% if spots is not None and spots > 0 and spots < choice.people %}<div class="cp-detail__option-full">Needs {{ choice.people }} spots. <a href="{{ run.register_path }}?waitlist=1&amp;price_option={{ choice.key }}">Join the waitlist</a></div>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
