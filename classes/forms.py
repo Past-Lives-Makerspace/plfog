@@ -838,8 +838,13 @@ class _PriceOptionsMixin:
         """A class sells options here or a ticket on Eventbrite, never both for now (#1842, Felix)."""
         data = self.cleaned_data  # type: ignore[attr-defined]
         if "eventbrite_enabled" in self.fields:  # type: ignore[attr-defined]
-            if data.get("eventbrite_enabled"):
+            if self.eventbrite_ticked:  # type: ignore[attr-defined]
                 self.add_error("eventbrite_enabled", EVENTBRITE_REFUSAL_ON_COMPOSER)  # type: ignore[attr-defined]
+            elif self.instance.pk and self.instance.eventbrite_listing_stands:  # type: ignore[attr-defined]
+                if posted is not None:
+                    self.add_error("price_options", EVENTBRITE_REFUSAL)  # type: ignore[attr-defined]
+            else:
+                data["eventbrite_enabled"] = False  # unticked, though keep_unagreed_opt_in left it on
         elif posted is not None and self.instance.pk and self.instance.on_eventbrite:  # type: ignore[attr-defined]
             self.add_error("price_options", EVENTBRITE_REFUSAL)  # type: ignore[attr-defined]
 

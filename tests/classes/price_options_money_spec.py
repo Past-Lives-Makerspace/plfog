@@ -265,10 +265,11 @@ def describe_two_tabs_at_once():
         offering, walnut = options_class()
         client.post(offering.register_path, me(None))
 
-        def paid(**_: Any) -> None:
+        def paid(**_: Any) -> dict[str, Any]:
             Registration.objects.update(status=Registration.Status.CONFIRMED)
+            return _open()
 
-        with patch(RETRIEVE, return_value=_open()), patch(EXPIRE, side_effect=paid):
+        with patch(RETRIEVE, side_effect=paid), patch(EXPIRE):
             client.post(offering.register_path, me(walnut))
         assert checkout.call_count == 1
         assert Registration.objects.get().option_name == "Pine frame"
@@ -296,13 +297,14 @@ def describe_what_the_second_review_found():
         gold = add_option(offering, name="Gold frame", price_cents=30000, people=1)
         client.post(offering.register_path, me(None))
 
-        def other_tab(**_: Any) -> None:
+        def other_tab(**_: Any) -> dict[str, Any]:
             row = Registration.objects.get()
             row.take_choice(choice(offering, walnut))
             row.stripe_session_id = "cs_other_tab"
             row.save()
+            return _open()
 
-        with patch(RETRIEVE, return_value=_open()), patch(EXPIRE, side_effect=other_tab):
+        with patch(RETRIEVE, side_effect=other_tab), patch(EXPIRE):
             response = client.post(offering.register_path, me(gold))
         # Back to the page that can pay, on the option the signup holds, never a dead end.
         assert response.url == f"{offering.register_path}?price_option={walnut.pk}"

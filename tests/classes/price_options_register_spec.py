@@ -212,17 +212,29 @@ def describe_going_back_before_paying():
         row.refresh_from_db()
         assert row.option_name == "Pine frame"
 
-    def it_keeps_the_first_option_when_the_places_go_while_it_closes_the_old_page(unpaid, client: Client):
+    def it_keeps_the_first_option_when_the_places_go_while_it_asks_stripe(unpaid, client: Client):
         offering, walnut, row = unpaid
-        with patch(RETRIEVE, return_value=_open()), patch(EXPIRE, side_effect=lambda **_: signup(offering)):
+
+        def someone_else(**_: Any) -> dict[str, Any]:
+            signup(offering)
+            return _open()
+
+        with patch(RETRIEVE, side_effect=someone_else), patch(EXPIRE) as expire:
             client.post(offering.register_path, me(walnut))
+        expire.assert_not_called()
         row.refresh_from_db()
         assert row.option_name == "Pine frame"
 
-    @pytest.mark.parametrize("session", [_open(), _open("complete")], ids=["wont_close", "bank_payment"])
-    def it_keeps_the_first_option_while_its_page_may_be_taking_money(unpaid, checkout, client: Client, session):
+    def it_opens_the_new_page_even_when_the_old_one_will_not_close(unpaid, checkout, client: Client):
         offering, walnut, row = unpaid
-        with patch(RETRIEVE, return_value=session), patch(EXPIRE, side_effect=RuntimeError):
+        checkout.return_value = checkout_session("cs_two")
+        with patch(RETRIEVE, return_value=_open()), patch(EXPIRE, side_effect=RuntimeError):
+            response = client.post(offering.register_path, me(walnut))
+        assert response.url.endswith("cs_two")
+
+    def it_keeps_the_first_option_while_a_bank_payment_is_on_its_way(unpaid, checkout, client: Client):
+        offering, walnut, row = unpaid
+        with patch(RETRIEVE, return_value=_open("complete")):
             client.post(offering.register_path, me(walnut))
         assert checkout.call_count == 1
         row.refresh_from_db()

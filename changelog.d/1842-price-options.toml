@@ -11,6 +11,7 @@ changes = [
   "In a class with price options, an option for two people takes two spots, and capacity and the minimum count people.",
   "The roster, the emails and the export say which option each person bought, at the price they agreed to.",
   "A class with price options sells only on our site for now, not on Eventbrite.",
+  "The link in a waitlist email keeps your spot's price for the hours the email gives you. After that it works like any new sign-up.",
 ]
 
 [[shots]]

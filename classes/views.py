@@ -1103,11 +1103,12 @@ def _resume_pending_checkout(request: HttpRequest, registration: Registration, f
         messages.info(request, "We're finishing up your payment. Your confirmation email is on its way.")
         return redirect(_paid_landing(registration))
 
+    stale_id = registration.stripe_session_id if session is not None and session["status"] == "open" else ""
     if not registration.holds_choice(form.choice):
         refusal = _change_picked_option(request, registration, form, session)
         if refusal is not None:
             return refusal
-        session = None  # the old page is closed; the new option gets its own
+        session = None  # the old page sells the old option; the new one gets its own
 
     # The card part, with the credit as this submission plans it; the open page is still honest only when
     # it charges that and the row still holds that credit (#1490 part 4).
@@ -1118,7 +1119,6 @@ def _resume_pending_checkout(request: HttpRequest, registration: Registration, f
             return redirect(session["url"])
     from billing.exceptions import CreditChangedError
 
-    stale_id = registration.stripe_session_id if session is not None and session["status"] == "open" else ""
     try:
         response = _start_registration_payment(request, form, registration, rollback_on_failure=False)
     except CreditChangedError as error:
@@ -1172,25 +1172,16 @@ def _change_picked_option(
 ) -> HttpResponse | None:
     """Put the option picked this time on an unpaid signup (#1842), or answer why it stays as it was.
 
-    ``session`` is its Stripe session, None when it has none. The old page is closed before the row
-    changes: while it may still be taking money, for the option it was opened with, the row keeps that
-    option. The new option's places are checked under the class's lock.
+    ``session`` is its Stripe session, None when it has none. The old page is closed once the row names its new
+    one (:func:`_close_replaced_checkout`); paid before that, it still buys the option it was opened with
+    (``classes.webhook_handlers._match_paid_option``). The new option's places are checked under the class's lock.
     """
-    from billing import stripe_utils
-
-    if form.places_are_open(registration):
-        if session is not None and session["status"] == "complete":
-            return _self_serve_redirect(request, registration)  # a bank payment still on its way
-        if session is not None and session["status"] == "open":
-            try:
-                stripe_utils.expire_checkout_session(session_id=registration.stripe_session_id)
-            except Exception:
-                logger.exception("Could not close the old option's Checkout for registration %s.", registration.pk)
-                return _self_serve_redirect(request, registration)
-        if form.take_places(registration):
-            return None
-        if not registration.is_unchanged():
-            return _moved_on(request, registration)
+    if session is not None and session["status"] == "complete":
+        return _self_serve_redirect(request, registration)  # a bank payment still on its way
+    if form.take_places(registration):
+        return None
+    if not registration.is_unchanged():
+        return _moved_on(request, registration)
     messages.error(request, form.places_refusal())
     return redirect(request.get_full_path())
 
@@ -1226,7 +1217,10 @@ def _save_registration(form: RegistrationForm, offering: ClassOffering, email: s
                 if first is not None:
                     return first, False
                 raise PlacesTakenError(form.places_refusal())
-            return form.save(), True
+            registration = form.save()
+            if form.choice is None:
+                registration.count_people_if_options_came()
+            return registration, True
     except IntegrityError:
         winner = offering.live_registration_for_email(email)
         if winner is None:
@@ -1285,8 +1279,8 @@ def _convert_waitlist_claim(
     # The claim link's token came from the registrant's inbox, which is proof enough to
     # hand this browser the row for the rest of its session.
     _remember_registration(request, registration)
-    if form.choice is not None:
-        # Read under the class row's lock: a pair needs two places still open (#1842).
+    if form.choice is not None or registration.option_name:
+        # The second is an option picked before the class went back to one price: it comes off here. Read under the class row's lock: a pair needs two places still open (#1842).
         if not form.take_places(registration, status=Registration.Status.PENDING):
             registration.refresh_from_db()
             if registration.status != Registration.Status.WAITLISTED:
@@ -1379,7 +1373,7 @@ def _start_registration_payment(
     except CreditChangedError as error:
         if not rollback_on_failure:
             raise  # a row that existed before this request: its caller decides where it goes
-        registration.delete()
+        registration.delete_unpaid()
         messages.error(request, str(error))
         return redirect(request.get_full_path())
 
@@ -1421,7 +1415,7 @@ def _start_registration_payment(
         )
     except Exception:
         if rollback_on_failure:
-            registration.delete()  # roll back the half-created registration
+            registration.delete_unpaid()  # roll back the half-created registration
         raise
 
     if _attach_checkout(registration, checkout, replaces=previous_session_id, price_cents=final_price):
@@ -1630,6 +1624,9 @@ def _start_group_order(request: HttpRequest, form: RegistrationForm) -> HttpResp
                 form.add_error(None, seats_left_refusal(max(spots, 0)))
                 return None
             rows = form.save_group_order(stamp=lambda registration: stamp_visit_source(request, registration))
+            if form.choice is None:
+                for row in rows:
+                    row.count_people_if_options_came()
     except IntegrityError:
         form.add_error(None, f"{SEAT_ALREADY_SEATED}. Check the people under Who's Coming?")
         return None
@@ -1643,7 +1640,7 @@ def _start_group_order(request: HttpRequest, form: RegistrationForm) -> HttpResp
 def _delete_order(rows: list[Registration]) -> None:
     """Delete an order's rows that never reached a payment page: half built, and seen by nobody."""
     for row in rows:
-        row.delete()
+        row.delete_unpaid()
 
 
 def _order_moved_on(request: HttpRequest, rows: list[Registration]) -> HttpResponse:
@@ -1923,7 +1920,7 @@ def register_cancelled(request: HttpRequest, class_slug: str, pk: int) -> HttpRe
         ):
             # Closed first, so browser Back to the Stripe page cannot pay for a signup that is gone.
             row.expire_checkout_session_best_effort()
-            row.delete()
+            row.delete_unpaid()
     order = request.GET.get("order", "").strip()
     if order.isdigit() and int(order) in request.session.get(_SESSION_REGISTRATION_KEY, []):
         lead = Registration.objects.filter(pk=int(order), class_offering=offering).first()

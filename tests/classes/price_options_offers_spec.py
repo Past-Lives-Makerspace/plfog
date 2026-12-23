@@ -11,8 +11,17 @@ from django.utils import timezone
 
 from classes.models import ClassOffering, CmsActivity, Registration
 from classes.webhook_handlers import handle_checkout_session_completed
-from tests.classes.price_options import choice, expired_claim, me, options_class, signup
-from tests.classes.seat_orders import CHECKOUT, EXPIRE, checkout_session, paid_class, paid_event
+from tests.classes.price_options import add_option, choice, expired_claim, me, options_class, signup
+from tests.classes.seat_orders import (
+    CHECKOUT,
+    EXPIRE,
+    JORDAN,
+    checkout_session,
+    order,
+    paid_class,
+    paid_event,
+    seats_on,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -195,3 +204,63 @@ def describe_a_payment_for_an_option_with_no_room_left():
         assert (row.status, row.stripe_payment_id, row.amount_paid_cents) == (Status.PENDING, "", 10000)
         noted = CmsActivity.objects.get(kind=CmsActivity.Kind.DUPLICATE_PAYMENT, registration=row)
         assert (noted.payload["payment_intent"], noted.payload["amount_cents"]) == ("pi_old", 15000)
+
+
+def describe_an_option_taken_off_sale_while_they_wait():
+    def it_sells_the_class_price_for_one_place(checkout, client: Client):
+        offering, walnut = options_class(capacity=2)
+        signup(offering)
+        row = signup(offering, walnut, status=WAITING, email=ME)
+        offering.save_price_options([{"id": walnut.pk, "removed": True}])
+        client.post(_link(row), me(None))
+        assert checkout.call_args.kwargs["amount_cents"] == 10000
+        assert "option_name" not in checkout.call_args.kwargs["metadata"]
+        row.refresh_from_db()
+        assert (row.status, row.option_name, row.places) == (Status.PENDING, "", 1)
+
+
+def describe_a_late_payment_on_a_signup_let_go():
+    @pytest.fixture
+    def let_go(checkout, client: Client) -> tuple[ClassOffering, Any, Registration, dict[str, Any]]:
+        offering, walnut = options_class(capacity=2)
+        client.post(offering.register_path, me(walnut))
+        row = Registration.objects.get()
+        row.release_hold(reason="Expired")
+        return offering, walnut, row, paid_event(checkout, payment_intent="pi_late")
+
+    def it_takes_its_places_again_when_they_are_open(let_go):
+        offering, _walnut, row, event = let_go
+        handle_checkout_session_completed(event)
+        row.refresh_from_db()
+        assert (row.status, row.places) == (Status.CONFIRMED, 2)
+
+    def it_goes_to_a_person_when_they_are_gone(let_go):
+        offering, walnut, row, event = let_go
+        signup(offering, walnut)
+        with patch("core.events.senders.emit_flat_email") as email:
+            handle_checkout_session_completed(event)
+        assert "let go before this payment landed" in email.call_args.kwargs["text_body"]
+        row.refresh_from_db()
+        assert (row.status, row.stripe_payment_id) == (Status.CANCELLED, "pi_late")
+        assert offering.seats_taken == 2
+
+
+def describe_the_first_options_saved_while_someone_signs_up():
+    @pytest.mark.parametrize("several", [False, True])
+    def it_counts_the_people_each_signup_covers(several: bool, checkout, client: Client):
+        from classes.forms import RegistrationForm
+
+        if several:
+            seats_on()
+        offering = paid_class(people_per_signup=2)
+        real = RegistrationForm.is_valid
+
+        def options_come(form: RegistrationForm) -> bool:
+            ok = real(form)
+            add_option(offering)
+            return ok
+
+        data = order("me", JORDAN) if several else me(None)
+        with patch.object(RegistrationForm, "is_valid", options_come):
+            client.post(offering.register_path, data)
+        assert {row.places for row in Registration.objects.all()} == {2}

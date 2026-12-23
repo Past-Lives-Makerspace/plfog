@@ -10,6 +10,7 @@ from django.contrib.messages import get_messages
 from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 
 from billing import credit_spend
 from billing.credit_spend import hold_for_order, hold_for_registration, release_request_hold
@@ -230,6 +231,35 @@ def describe_coming_back_to_a_signup():
         expire.assert_called_once_with(session_id="cs_first_tab")
         assert "option" not in str(list(get_messages(response.wsgi_request))[0])
         assert response.url == offering.register_path
+
+    def it_keeps_a_signup_whose_option_changes_when_its_old_page_closes(checkout, client: Client):
+        offering, walnut = options_class()
+        client.post(offering.register_path, me(None))
+        pk = Registration.objects.get().pk
+        checkout.return_value = checkout_session("cs_two")
+
+        def closed(*, session_id: str) -> None:
+            metadata = {"kind": "class_registration", "registration_id": str(pk)}
+            handle_checkout_session_expired({"data": {"object": {"id": session_id, "metadata": metadata}}})
+
+        with patch(RETRIEVE, return_value=_open()), patch(EXPIRE, side_effect=closed):
+            client.post(offering.register_path, me(walnut))
+        row = Registration.objects.get()
+        assert (row.status, row.stripe_session_id, row.option_name) == (Status.PENDING, "cs_two", "Walnut frame")
+
+    def it_never_deletes_one_paid_while_they_come_back_from_stripe(checkout, client: Client):
+        offering = paid_class(price_cents=10000)
+        client.post(offering.register_path, me(None))
+        row = Registration.objects.get()
+
+        def paid(**_: Any) -> None:
+            Registration.objects.update(status=Status.CONFIRMED)
+
+        with patch(EXPIRE, side_effect=paid):
+            client.get(
+                reverse("classes:register_cancelled", kwargs=offering.register_kwargs), {"reg": row.self_serve_token}
+            )
+        assert Registration.objects.get().status == Status.CONFIRMED
 
 
 def describe_a_free_order():

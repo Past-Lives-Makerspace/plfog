@@ -1210,6 +1210,11 @@ def send_orphaned_payment_alert(
             "They had changed to another price option, and the option this payment was for has no room left, so it "
             "bought no seat. They may still pay for the option they changed to."
         )
+    elif not offering.live_registration_for_email(registration.email):
+        why = (
+            "The signup was let go before this payment landed, and the class has no room left for the price option "
+            "it was for, so it bought no seat."
+        )
     else:
         why = "That seat already belongs to another live signup for the same person, so this payment could not be applied."
     body = (

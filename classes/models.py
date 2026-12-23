@@ -4237,8 +4237,12 @@ class ClassOffering(HeroCropMixin, models.Model):
     @property
     def on_eventbrite(self) -> bool:
         """Switched on for Eventbrite, or with a listing there that has not been ended: price options wait (#1842)."""
-        live = bool(self.eventbrite_event_id) and self.eventbrite_sync_state != self.EventbriteSyncState.ENDED
-        return self.eventbrite_enabled or live
+        return self.eventbrite_enabled or self.eventbrite_listing_stands
+
+    @property
+    def eventbrite_listing_stands(self) -> bool:
+        """Whether a listing on Eventbrite was made and has not been ended, whatever the switch says."""
+        return bool(self.eventbrite_event_id) and self.eventbrite_sync_state != self.EventbriteSyncState.ENDED
 
     @property
     def holds_eventbrite_orders(self) -> bool:
@@ -8803,6 +8807,23 @@ class Registration(models.Model):
             self.waitlist_notified_at is not None and self.waitlist_notified_at >= ClassSettings.claim_window_start()
         )
 
+    def count_people_if_options_came(self) -> None:
+        """Take a place for each person this new signup covers when the class got its first options meanwhile (#1842).
+
+        Call in the transaction that inserted the row: the insert waits for a save of the options and holds off
+        the next one, so either this or :meth:`ClassOffering.save_price_options` counts the row.
+        """
+        if ClassPriceOption.objects.filter(class_offering=self.class_offering_id, removed_at__isnull=True).exists():
+            self.places = self.class_offering.people_per_signup
+            self.save(update_fields=["places"])
+
+    def delete_unpaid(self) -> None:
+        """Delete this signup if it is still unpaid under its lock; one paid or confirmed meanwhile stays."""
+        with transaction.atomic():
+            row = type(self)._default_manager.select_for_update().filter(pk=self.pk, status=self.Status.PENDING).first()
+            if row is not None:
+                row.delete()
+
     def start_claim(self) -> bool:
         """Take a waitlist place to payment on a class with one price; False when it left the waitlist meanwhile."""
         with transaction.atomic():
@@ -9325,6 +9346,8 @@ class Registration(models.Model):
         self.cancelled_at = timezone.now()
         self.cancellation_reason = reason
         with transaction.atomic():
+            # The signup before its credit, the order a hold and a payment take them in.
+            type(self)._default_manager.select_for_update().filter(pk=self.pk).first()
             update_fields = ["status", "cancelled_at", "cancellation_reason"]
             if was_pending:
                 # An unfinished checkout's credit was only ever a hold, so it goes back (#1490 part 4).

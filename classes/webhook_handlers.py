@@ -53,7 +53,7 @@ _Outcome = Literal["confirmed", "orphaned", "ignored", "class_cancelled"]
 _ORPHAN_SEAT_ALREADY_CONFIRMED = "this signup was already confirmed, so the payment bought nothing"
 _ORPHAN_SEAT_TAKEN_BY_ANOTHER_SIGNUP = "seat already held by another signup for this email"
 _ORPHAN_SELF_CANCELLED = "the registrant cancelled this signup before paying, so the payment bought no seat"
-_ORPHAN_OPTION_HAS_NO_ROOM = "it paid for a price option this signup had moved off, and that one has no room left"
+_ORPHAN_OPTION_HAS_NO_ROOM = "it paid for a price option that has no room left in the class"
 
 
 def handle_checkout_session_completed(event: dict[str, Any]) -> None:
@@ -414,26 +414,33 @@ def _match_paid_option(registration: Registration, session: dict[str, Any]) -> b
 
     An unpaid signup may change its option, which opens a new Checkout and closes the old one best effort. Money
     paid on the old page bought the option that page named, at its price, so the row goes back to it. The caller
-    holds the row and its class locked, so the places counted here cannot be sold to anyone else.
+    holds the row and its class locked, so the places counted here cannot be sold to anyone else. In a class with
+    options, a signup let go before this payment landed needs its places open again too.
     """
+    offering = registration.class_offering
+    keeps_places = registration.consumes_seat or not offering.has_price_options
     metadata = session.get("metadata") or {}
     paid = PriceChoice.paid(metadata)
-    if paid is None and not registration.option_name:
+    if keeps_places and paid is None and not registration.option_name:
         return True
     held_now = PriceChoice.paid(registration.option_metadata())
-    if paid is not None and held_now is not None and replace(paid, included="") == replace(held_now, included=""):
+    same = paid is not None and held_now is not None and replace(paid, included="") == replace(held_now, included="")
+    if keeps_places and same:
         return True
-    needed = 1 if paid is None else paid.people
-    spots = registration.class_offering.spots_remaining
+    plain = offering.people_per_signup if offering.has_price_options else 1
+    needed = plain if paid is None else paid.people
+    spots = offering.spots_remaining
     held = registration.places if registration.consumes_seat else 0
     if spots is not None and needed > max(held, spots + held):
         return False
+    if same:
+        return True
     if paid is not None and paid.pk is not None and not ClassPriceOption.objects.filter(pk=paid.pk).exists():
         paid = replace(paid, pk=None)  # the option's class is gone; its name and price stay on the signup
     before = copy(registration)
     registration.take_choice(paid)
     if paid is None:
-        registration.places = registration.places_in(registration.class_offering)
+        registration.places = plain
     registration.save(update_fields=[*Registration.CHOICE_FIELDS])
     registration.offer_freed_places(before)
     return True

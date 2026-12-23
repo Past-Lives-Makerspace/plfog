@@ -245,6 +245,18 @@ def describe_eventbrite():
         offering = paid_class(eventbrite_event_id="9", eventbrite_sync_state="ended")
         assert _live_form(offering, price_options=rows({})).is_valid()
 
+    def it_refuses_options_on_a_draft_whose_listing_still_stands(composer_form):
+        offering = paid_class(status="draft", eventbrite_event_id="9", eventbrite_sync_state="failed")
+        form = composer_form(data=_composer_data(price_options=rows({})), instance=offering)
+        assert not form.is_valid()
+        assert form.errors["price_options"] == [EVENTBRITE_REFUSAL]
+
+    def it_takes_options_once_an_older_drafts_box_is_unticked(composer_form):
+        offering = paid_class(status="draft", eventbrite_enabled=True)
+        form = composer_form(data=_composer_data(price_options=rows({})), instance=offering)
+        assert form.is_valid(), form.errors
+        assert form.cleaned_data["eventbrite_enabled"] is False
+
     def it_refuses_submit_on_the_eventbrite_tab_and_says_why(client: Client):
         offering, _walnut = instructor_of(client)
         tab = client.get(reverse("classes:teach_class_eventbrite", args=[offering.pk])).content.decode()
