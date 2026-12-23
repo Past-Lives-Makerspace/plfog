@@ -15,6 +15,7 @@ from django.contrib.auth import SESSION_KEY
 from django.contrib.sessions.backends.base import SessionBase
 from django.http import HttpRequest, HttpResponse
 from django.utils import timezone
+from django.utils.cache import get_max_age
 
 #: The session key holding the day a visit last pushed the login's end out.
 RENEWED_ON_KEY = "login_renewed_on"
@@ -45,8 +46,8 @@ class LoginSessionMiddleware:
 
     Runs on the way out, so a password sign in is renewed on its own response and a logout has
     already emptied the session. The session must hold the login itself: an API request signed in by
-    a token has a user but no login to renew. A response marked public may be kept by a shared cache,
-    so it never carries the login cookie; the next request renews instead.
+    a token has a user but no login to renew. A response a shared cache may keep (public, or with a
+    lifetime) is never given the login cookie by a renewal; the next request renews instead.
     """
 
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
@@ -57,8 +58,27 @@ class LoginSessionMiddleware:
         if (
             request.user.is_authenticated
             and SESSION_KEY in request.session
-            and "public" not in response.get("Cache-Control", "")
+            and not self._cacheable(response)
             and renewal_due(request.session)
         ):
-            renew(request.session)
+            self._renew_latest(request)
         return response
+
+    @staticmethod
+    def _cacheable(response: HttpResponse) -> bool:
+        return "public" in response.get("Cache-Control", "") or bool(get_max_age(response))
+
+    @staticmethod
+    def _renew_latest(request: HttpRequest) -> None:
+        """Renew the session as it is stored now, not as this request read it when it began.
+
+        Saving writes the whole session, so a slow page's old copy would undo what another tab changed
+        meanwhile (a View as role, a shared iPad's chosen maker). A session this request changed is saved
+        anyway and is renewed as it is; one that ended meanwhile is left ended.
+        """
+        session = request.session
+        if not session.modified:
+            session = type(session)(session.session_key)
+        if SESSION_KEY in session:
+            renew(session)
+            request.session = session

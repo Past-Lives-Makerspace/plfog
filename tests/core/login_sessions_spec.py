@@ -7,7 +7,7 @@ in both places it lives: the session row's ``expire_date`` and the cookie's ``Ma
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from datetime import datetime, timedelta
 from typing import Any
@@ -15,19 +15,23 @@ from unittest.mock import patch
 
 import pytest
 from django.conf import settings
+from django.contrib.auth import get_user
 from django.contrib.auth.models import User
+from django.contrib.sessions.backends.base import SessionBase
+from django.contrib.sessions.backends.db import SessionStore
 from django.contrib.sessions.models import Session
 from django.core import signing
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connection
-from django.test import Client
+from django.http import HttpRequest, HttpResponse
+from django.test import Client, RequestFactory
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.authtoken.models import Token
 
-from core.login_sessions import RENEWED_ON_KEY
+from core.login_sessions import RENEWED_ON_KEY, LoginSessionMiddleware
 from core.models import BiometricCredential
 from hub.view_as import ROLE_MEMBER, SESSION_ROLE_KEY
 from kiln.access import Station
@@ -110,6 +114,21 @@ def _by_biometric(client: Client, user: User) -> Any:
 def _by_relay(client: Client, user: User) -> Any:
     token = signing.dumps(user.pk, salt="session-relay")
     return client.get(reverse("relay_accept"), {"token": token, "next": "/"})
+
+
+def _slow_page(client: Client, meanwhile: Callable[[SessionBase], None]) -> HttpRequest:
+    """Run the middleware over a view during which ``meanwhile`` happens to the stored session."""
+    key = client.cookies[COOKIE].value
+
+    def view(request: HttpRequest) -> HttpResponse:
+        meanwhile(SessionStore(key))
+        return HttpResponse()
+
+    request = RequestFactory().get(HOME)
+    request.session = SessionStore(key)
+    request.user = get_user(request)
+    LoginSessionMiddleware(view)(request)
+    return request
 
 
 def describe_logging_in():
@@ -212,11 +231,39 @@ def describe_who_is_left_alone():
         assert COOKIE not in response.cookies
         assert not Session.objects.exists()
 
-    def it_never_sets_the_cookie_on_a_response_a_shared_cache_may_keep(client: Client, user: User):
+    @pytest.mark.parametrize("cache_control", ["public", "public, max-age=300", "max-age=3600"])
+    def it_never_renews_on_a_response_a_shared_cache_may_keep(client: Client, user: User, cache_control: str):
+        _older_login(client, user, expiry=None)
+        request = RequestFactory().get(HOME)
+        request.session, request.user = client.session, user
+        LoginSessionMiddleware(lambda _: HttpResponse(headers={"Cache-Control": cache_control}))(request)
+        assert not request.session.modified
+
+    def it_sets_no_cookie_on_the_public_classes_feed(client: Client, user: User):
         _older_login(client, user, expiry=None)
         response = client.get("/classes/feed/open.json")
         assert "public" in response["Cache-Control"]
         assert COOKIE not in response.cookies
+
+
+def describe_a_slow_page_that_renews():
+    """What another tab did while the page was being built stands."""
+
+    def it_keeps_what_another_tab_changed(client: Client, user: User):
+        def view_as_member(session: SessionBase) -> None:
+            session[SESSION_ROLE_KEY] = ROLE_MEMBER
+            session.save()
+
+        _older_login(client, user, expiry=None)
+        request = _slow_page(client, view_as_member)
+        assert request.session[SESSION_ROLE_KEY] == ROLE_MEMBER
+        assert request.session.get_expiry_age() == NINETY_DAYS
+
+    def it_leaves_a_login_that_another_tab_ended(client: Client, user: User):
+        _older_login(client, user, expiry=None)
+        request = _slow_page(client, lambda session: session.flush())
+        assert not request.session.modified
+        assert not Session.objects.exists()
 
 
 def describe_what_still_works():
