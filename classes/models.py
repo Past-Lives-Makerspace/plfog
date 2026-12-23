@@ -1698,6 +1698,11 @@ def spot_people_note(people: int) -> str:
     return f"Each spot is for {people} people" if people > 1 else ""
 
 
+def seat_people_note(people: int) -> str:
+    """:func:`spot_people_note` in Register's word, a seat, for the line at its Seats counter; blank for the usual one."""
+    return f"1 seat covers {people} people" if people > 1 else ""
+
+
 def _and_list(names: list[str]) -> str:
     """ "A", "A and B", "A, B and C": one line of names in the order given; "" for none."""
     if len(names) <= 1:
@@ -4801,6 +4806,11 @@ class ClassOffering(HeroCropMixin, models.Model):
     def spot_people_note(self) -> str:
         """What buyers read when one spot of this class covers several people (:func:`spot_people_note`)."""
         return spot_people_note(self.people_per_signup)
+
+    @property
+    def seat_people_note(self) -> str:
+        """What Register says at its Seats counter when one seat covers several people (:func:`seat_people_note`)."""
+        return seat_people_note(self.people_per_signup)
 
     @property
     def shows_minimum_signups(self) -> bool:

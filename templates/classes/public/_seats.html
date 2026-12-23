@@ -5,6 +5,7 @@ so a redraw after an error keeps every row as typed. The rows post as the "seat"
 {% endcomment %}
 <section class="pl-seats" aria-labelledby="pl-seats-title">
   <h3 class="pl-seats__title" id="pl-seats-title">Who's Coming?</h3>
+  {% if offering.seat_people_note %}<p class="pl-seats__shared" data-seats-shared>List one person per seat. {% if offering.people_per_signup == 2 %}The person sharing their seat does{% else %}The people sharing their seat do{% endif %} not need a row.</p>{% endif %}
   <input type="hidden" name="seat-TOTAL_FORMS" :value="rows.length" value="{{ form.seat_count }}">
   <input type="hidden" name="seat-INITIAL_FORMS" value="0">
   <input type="hidden" name="seat-MIN_NUM_FORMS" value="1">
@@ -60,7 +61,7 @@ so a redraw after an error keeps every row as typed. The rows post as the "seat"
       </div>
     </div>
   </template>
-  <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm pl-seats__add" @click="add()" :disabled="rows.length >= cap">+ Add Another Person</button>
+  <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm pl-seats__add" @click="add()" :disabled="rows.length >= cap">+ Add Another {% if offering.seat_people_note %}Seat{% else %}Person{% endif %}</button>
 </section>
 {{ form.seats_state|json_script:"pl-seats-state" }}
 <script>

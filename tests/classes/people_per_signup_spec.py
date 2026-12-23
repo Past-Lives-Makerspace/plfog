@@ -35,11 +35,12 @@ from classes.factories import (
 from classes.forms import ClassOfferingForm, TeachClassOfferingForm, TeachPublishedClassForm
 from classes.models import ClassOffering, Registration, RegistrationGift
 from classes.spec.live_edit import live_facts
-from tests.classes.seat_orders import CHECKOUT, checkout_session, order, paid_class
+from tests.classes.seat_orders import CHECKOUT, checkout_session, order, paid_class, seats_on
 
 pytestmark = pytest.mark.django_db
 
 NOTE = "Each spot is for 2 people"
+SEAT_NOTE = "1 seat covers 2 people"
 
 
 def _another_date(of: ClassOffering, **overrides: Any) -> ClassOffering:
@@ -141,10 +142,10 @@ def describe_the_copies():
 
 def describe_what_buyers_read():
     def _pages(client: Client, offering: ClassOffering) -> list[str]:
-        paths = [reverse("classes:public_list"), offering.public_path, offering.register_path]
+        paths = [reverse("classes:public_list"), offering.public_path]
         return [client.get(path).content.decode() for path in paths]
 
-    def it_says_it_once_on_the_card_the_class_page_and_register(client: Client):
+    def it_says_it_once_on_the_card_and_the_class_page(client: Client):
         for page in _pages(client, paid_class(people_per_signup=2)):
             assert page.count(NOTE) == 1
 
@@ -156,10 +157,35 @@ def describe_what_buyers_read():
         for page in _pages(client, paid_class()):
             assert "Each spot is for" not in page
 
+    @pytest.mark.parametrize("counter", [True, False])
+    def it_says_it_once_on_register_as_seats(client: Client, counter: bool):
+        if counter:
+            seats_on()
+        page = client.get(paid_class(people_per_signup=2, capacity=2).register_path).content.decode()
+        assert page.count(SEAT_NOTE) == 1
+        assert "Each spot is for" not in page
+        assert "Only 2 seats left" in page
+        assert ("data-seats-shared" in page) is counter
+        assert "Add Another Person" not in page
+
+    def it_puts_it_at_the_seats_counter(client: Client):
+        seats_on()
+        page = client.get(paid_class(people_per_signup=4).register_path).content.decode()
+        counter = page[page.index('class="pl-seats-count"') : page.index("pl-seats-count__left")]
+        assert "1 seat covers 4 people" in counter
+        assert "The people sharing their seat do not need a row." in page
+        assert "Add Another Seat" in page
+
+    def it_leaves_register_as_it_was_at_one(client: Client):
+        seats_on()
+        page = client.get(paid_class(capacity=2).register_path).content.decode()
+        assert "seat covers" not in page and "data-seats-shared" not in page
+        assert "Only 2 spots left" in page and "Add Another Person" in page
+
     def it_says_it_on_the_waitlist_form(client: Client):
         offering = paid_class(people_per_signup=2, capacity=1)
         RegistrationFactory(class_offering=offering, status=Registration.Status.CONFIRMED)
-        assert NOTE in client.get(f"{offering.register_path}?waitlist=1").content.decode()
+        assert SEAT_NOTE in client.get(f"{offering.register_path}?waitlist=1").content.decode()
 
     def it_says_it_on_each_date(client: Client):
         first = paid_class(people_per_signup=2)

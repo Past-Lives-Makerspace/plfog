@@ -17,7 +17,7 @@ The class catalog, registrations and reviews. The app map is `CODEBASE_INDEX.md`
 
 ## People per sign-up
 
-`ClassOffering.people_per_signup` (#1842) is how many people one sign-up covers, normally 1. It is only said, never counted: price, capacity, spots left, the minimum and payouts all count sign-ups. Every surface prints `models.spot_people_note` ("Each spot is for 2 people", blank at 1) through `ClassOffering.spot_people_note`; the catalog card prints it only when all its dates agree (`CatalogGroup.spot_people_note`), and the Eventbrite ticket carries the number in `ticket_name`.
+`ClassOffering.people_per_signup` (#1842) is how many people one sign-up covers, normally 1. It is only said, never counted: price, capacity, spots left, the minimum and payouts all count sign-ups. Every surface but Register prints `models.spot_people_note` ("Each spot is for 2 people", blank at 1) through `ClassOffering.spot_people_note`; Register, which counts seats, prints `seat_people_note` ("1 seat covers 2 people") at its Seats counter; the catalog card prints it only when all its dates agree (`CatalogGroup.spot_people_note`), and the Eventbrite ticket carries the number in `ticket_name`.
 
 ## Duplicate classes fold into one
 
