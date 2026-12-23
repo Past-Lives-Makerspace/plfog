@@ -2330,11 +2330,13 @@ class Member(HeroCropMixin):
         at their next password sign in. A blank one keeps the current password; it is only allowed
         while password sign in is already on. Turning it on writes one Granted row naming ``by``,
         which also posts to #member-portal-activity; a change while it is on writes none. A typed
-        password emails the member that it was set or changed (#1844), except on a dummy account.
+        password emails the member that it was set or changed (#1844), except on a dummy account, and
+        replacing one revokes face and fingerprint sign in, as the member's own change does.
 
         Raises:
             ValueError: The member has no login account, or the password is blank while it is off.
         """
+        from core.models import BiometricCredential
         from membership import password_notices
         from membership.permission_grants import GRANTED, PASSWORD_SIGN_IN, log_change
 
@@ -2348,6 +2350,8 @@ class Member(HeroCropMixin):
                 self.user.set_password(password)
                 self.user.save(update_fields=["password"])
                 self.password_sign_in = self.PasswordSignIn.TEMPORARY
+                if was_on:
+                    BiometricCredential.objects.revoke_all(self.user)
             self.shared_device = shared_device
             self.save(update_fields=["password_sign_in", "shared_device"])
             if not was_on:
@@ -2364,6 +2368,7 @@ class Member(HeroCropMixin):
         that it was removed (#1844), except on a dummy account. It is not a ban: the member may set
         their own again in Settings.
         """
+        from core.models import BiometricCredential
         from membership import password_notices
         from membership.permission_grants import PASSWORD_SIGN_IN, REMOVED, log_change
 
@@ -2373,8 +2378,10 @@ class Member(HeroCropMixin):
             self._clear_password()
             if was_on:
                 log_change(self, PASSWORD_SIGN_IN, REMOVED, by=by)
-                if self.user is not None and not was_shared:
-                    password_notices.notify(self, password_notices.REMOVED, by_admin=True)
+                if self.user is not None:
+                    BiometricCredential.objects.revoke_all(self.user)
+                    if not was_shared:
+                        password_notices.notify(self, password_notices.REMOVED, by_admin=True)
 
     def _clear_password(self) -> None:
         """An unusable password, password sign in off and the dummy box cleared, in the caller's transaction."""

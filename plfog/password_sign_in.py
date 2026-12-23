@@ -111,10 +111,11 @@ def choose_password(request: HttpRequest) -> HttpResponse:
     """Set your password: the first page after a password sign in on an admin's temporary password.
 
     Anyone else who opens it (a member who already picked one, a dummy account, a code sign in)
-    goes to where a sign in lands. Saving keeps the member signed in on this session.
+    goes to where a sign in lands: typing the temporary password is this page's proof that it is
+    them, and Settings asks everyone else for one (#1844). Saving keeps the member signed in on this session.
     """
     member = getattr(request.user, "member", None)
-    if member is None or not member.needs_password_choice:
+    if member is None or not member.needs_password_choice or PASSWORD_SESSION_KEY not in request.session:
         request.session.pop(PASSWORD_SESSION_KEY, None)
         return redirect(get_adapter(request).get_login_redirect_url(request))
     if request.method == "POST":

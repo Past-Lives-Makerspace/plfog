@@ -242,6 +242,23 @@ def describe_setting_and_changing_it():
         assert _reload(user).check_password(NEXT)
         assert not BiometricCredential.objects.active_for(user).exists()
 
+    @pytest.mark.parametrize("path", ["/settings/password/", "/settings/password/remove/"])
+    def it_ends_other_sessions_on_a_change_and_a_removal(client: Client, user: User, path: str):
+        user.member.choose_password(MINE)
+        elsewhere = Client()
+        for browser in (client, elsewhere):
+            browser.force_login(user, backend="django.contrib.auth.backends.ModelBackend")
+        _prove_by_code(client, user, path)
+        client.post(path, {"new_password1": NEXT, "new_password2": NEXT})
+        assert client.get(ACCOUNT_TAB).status_code == 200
+        assert elsewhere.get("/settings/password/")["Location"].startswith("/accounts/login/")
+
+    def it_takes_no_new_password_on_the_temporary_password_page_from_a_code_sign_in(client: Client, user: User):
+        user.member.set_password_sign_in(password="temp-pw", shared_device=False, by=acting_admin())
+        client.force_login(user, backend="django.contrib.auth.backends.ModelBackend")
+        client.post(reverse("account_choose_password"), {"new_password1": MINE, "new_password2": MINE})
+        assert _reload(user).check_password("temp-pw")
+
     def it_replaces_an_admins_temporary_password(client: Client, user: User):
         user.member.set_password_sign_in(password="temp-pw", shared_device=False, by=acting_admin())
         client.force_login(user, backend="django.contrib.auth.backends.ModelBackend")

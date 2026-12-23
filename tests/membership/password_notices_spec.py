@@ -49,7 +49,7 @@ def describe_the_members_own_change():
             ]
             for message in sent:
                 assert message.subject == f"Your Past Lives password was {change}"
-                assert f"was {change} in Settings" in message.body
+                assert f"The password on your Past Lives account was {change}." in message.body
                 assert "/settings/?tab=account" in message.body
                 html = message.alternatives[0][0]
                 assert "Wasn't you?" in html

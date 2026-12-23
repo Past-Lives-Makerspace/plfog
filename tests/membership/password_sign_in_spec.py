@@ -180,6 +180,16 @@ def describe_choose_password():
         ondine.choose_password("Picked-Again-88")
         assert BiometricCredential.objects.active_for(ondine.user).count() == 0
 
+    def it_revokes_phones_when_an_admin_replaces_or_turns_off_a_password_too(ondine: Member):
+        ondine.choose_password("Member-Picked-77")
+        for act in (
+            lambda: ondine.set_password_sign_in(password="temp-pw", shared_device=False, by=acting_admin()),
+            lambda: ondine.turn_off_password_sign_in(by=acting_admin()),
+        ):
+            BiometricCredential.objects.issue(ondine.user, device_label="Pixel", platform="android")
+            act()
+            assert BiometricCredential.objects.active_for(ondine.user).count() == 0
+
 
 def describe_remove_password():
     def it_goes_back_to_login_codes_and_revokes_the_phones_with_no_activity(ondine: Member):
