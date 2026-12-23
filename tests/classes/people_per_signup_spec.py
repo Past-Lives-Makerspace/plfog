@@ -7,6 +7,7 @@ part of the price or the seat count. The API's side is in ``tests/api/``.
 from __future__ import annotations
 
 from datetime import timedelta
+from functools import partial
 from typing import Any
 from unittest.mock import patch
 
@@ -17,7 +18,12 @@ from django.urls import reverse
 from django.utils import timezone
 
 from classes.composer import step_for_field
-from classes.emails import send_gift_emails, send_registration_confirmation
+from classes.emails import (
+    send_gift_emails,
+    send_payment_link_email,
+    send_registration_confirmation,
+    send_waitlist_promoted,
+)
 from classes.factories import (
     CategoryFactory,
     ClassOfferingFactory,
@@ -182,6 +188,18 @@ def describe_the_emails():
         offering = paid_class(people_per_signup=people)
         send_registration_confirmation(
             RegistrationFactory(class_offering=offering, status=Registration.Status.CONFIRMED)
+        )
+        assert [body.count("Each spot is for") for body in _bodies()] == [times, times]
+
+    @pytest.mark.parametrize("send", [send_waitlist_promoted, partial(send_payment_link_email, actor=None)])
+    @pytest.mark.parametrize(("people", "times"), [(2, 1), (1, 0)])
+    def it_says_it_when_staff_add_someone_from_the_waitlist(people: int, times: int, send: Any):
+        send(
+            RegistrationFactory(
+                class_offering=paid_class(people_per_signup=people),
+                status=Registration.Status.CONFIRMED,
+                payment_due_cents=4500,
+            )
         )
         assert [body.count("Each spot is for") for body in _bodies()] == [times, times]
 
