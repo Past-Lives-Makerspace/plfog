@@ -346,6 +346,25 @@ def describe_a_deleted_class_post_is_never_filed_again():
         refresh_class_posts.call(offering.class_record_id)
         assert _live(offering) == []
 
+    @pytest.mark.parametrize("change", ["moved", "second day"])
+    def it_stays_away_when_it_was_a_later_post_an_earlier_one_also_names(change):
+        first = _ahead(40)
+        later = first + datetime.timedelta(days=14)
+        offering = _single_days([first, later])
+        refresh_class_posts.call(offering.class_record_id)
+        kept, gone = _live(offering)
+        assert gone.submitted_by is not None
+        gone.delete_by_submitter(gone.submitted_by)
+        run = ClassOffering.objects.filter(class_record=offering.class_record).exclude(pk=offering.pk).get()
+        assert _kept(gone).deleted_run_ids == [run.pk]
+        if change == "moved":
+            _move_run(run, later + datetime.timedelta(days=14))
+        else:
+            second = later + datetime.timedelta(days=1)
+            ClassSessionFactory(class_offering=run, starts_at=_at(second), ends_at=_at(second, 20))
+        refresh_class_posts.call(offering.class_record_id)
+        assert _live(offering) == [kept]
+
     @pytest.mark.parametrize("days", [3, 45])
     def it_files_no_second_copy_while_the_team_decides(days):
         offering = _run([_ahead(40)])

@@ -575,8 +575,8 @@ def _live_posts(record: ClassRecord) -> list[Submission]:
 
 
 def runs_only_in(post: Submission) -> list[int]:
-    """The runs a class post stands for that no other post still waiting names, by pk (#1841); ``[]`` for any
-    other post. Kept on a post its member deletes, so the same runs under new dates are known again.
+    """The runs a class post stands for, by pk (#1841): the one that leads it, unless another post still waiting
+    is led by it too, and any other that no post still waiting names. ``[]`` for any other post. Kept on a post its member deletes, so the same runs under new dates are known again.
 
     A repeated class's posts each name every date ahead, so without the others' runs taken out, deleting one
     would speak for all of them. A post whose period has gone (filed by month before the cadence, or its dates
@@ -587,17 +587,22 @@ def runs_only_in(post: Submission) -> list[int]:
     record = _record_of(post)
     if record is None or not post.post_key:
         return []
-    named = {period.key: {row[1].pk for row in period.rows} for period in periods(record)}
+    named = {period.key: [row[1].pk for row in period.rows] for period in periods(record)}
+    lead: int | None
     if post.post_key in named:
-        mine = named[post.post_key]
+        lead, mine = named[post.post_key][0], set(named[post.post_key])
     else:
+        lead = post.class_offering_id
         mine = {row[1].pk for row in _runs_of(record) if row[0].replace(day=1) == post.plan_month}
-        if post.class_offering_id is not None:
-            mine.add(post.class_offering_id)
     waiting = (Submission.Status.INBOX, Submission.Status.SCHEDULED)
-    for other in _live_posts(record):
-        if other.pk != post.pk and other.status in waiting:
-            mine = mine - named.get(other.post_key, set())
+    others = [
+        named[other.post_key]
+        for other in _live_posts(record)
+        if other.pk != post.pk and other.status in waiting and other.post_key in named
+    ]
+    mine = mine.difference(*others)
+    if lead is not None and lead not in {runs[0] for runs in others}:
+        mine.add(lead)
     return sorted(mine)
 
 
