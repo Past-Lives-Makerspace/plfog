@@ -1,0 +1,9 @@
+bump = "patch"
+audience = ["guild-leads", "orientors", "equipment-managers"]
+date = "2026-12-23"
+title = "Orientation hours survive a staff change"
+changes = [
+  "Take an Orientor off your guild's staff and add them back, and their repeating orientation hours come back with them. Before, the hours were deleted.",
+  "The same goes for a tool's managers.",
+  "While someone is off the staff, their open times are hidden and nobody can book them. Orientations already booked stay booked.",
+]
