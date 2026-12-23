@@ -148,7 +148,9 @@ instagram_handle (the header's row of tabs for the team, #1457 part 3).
     My Submissions (#1457 part 3): the member's own, newest first, each with where it stands. A click on
     its picture or words opens it in the same post popup as the Content Calendar. Edit opens
     social:edit_mine for anything not yet posted; a scheduled one's edit waits for the team, and the row
-    says so while it waits. Nobody else's submissions, and no one else's requests, ever show here.
+    says so while it waits. Delete (#1841, social:delete_mine) follows the same rule after a confirm: at once,
+    or for a scheduled post once the team approves. A monthly catalog has none: it covers every class.
+    Nobody else's submissions, and no one else's requests, ever show here.
     {% endcomment %}
     {% if mine %}
     <section class="pl-social-mine" id="my-submissions" data-social-mine>
@@ -161,13 +163,28 @@ instagram_handle (the header's row of tabs for the team, #1457 part 3).
                     {% if card.cover.url %}{% if card.cover.is_video %}<video src="{{ card.cover.url }}" muted playsinline preload="metadata"></video>{% else %}<img src="{{ card.cover.url }}" alt="" loading="lazy">{% endif %}{% endif %}
                 </a>
                 <a href="{% url 'social:post' submission.pk %}" hx-boost="false" data-social-cal-open data-social-mine-open class="pl-social-list__text pl-social-list__open">
-                    <span class="pl-social-list__day" data-social-mine-status="{{ submission.status }}">{% if submission.status == "inbox" %}In review{% elif submission.status == "scheduled" %}Scheduled for {{ submission.scheduled_for|date:"l, M j" }}{% elif submission.status == "posted" %}Posted{% else %}Declined{% endif %}{% if submission.has_pending_change %} · <span class="pl-social-posted">Your change is waiting for approval</span>{% endif %}</span>
+                    <span class="pl-social-list__day" data-social-mine-status="{{ submission.status }}">{% if submission.status == "inbox" %}In review{% elif submission.status == "scheduled" %}Scheduled for {{ submission.scheduled_for|date:"l, M j" }}{% elif submission.status == "posted" %}Posted{% else %}Declined{% endif %}{% if submission.has_pending_change %} · <span class="pl-social-posted">Your {% if submission.has_pending_delete %}delete{% else %}change{% endif %} is waiting for approval</span>{% endif %}</span>
                     <span class="pl-social-list__caption">{{ submission.caption|truncatechars:110|default:"No caption" }} · sent {{ submission.created_at|date:"M j" }}</span>
                 </a>
                 {% if submission.status == "posted" %}
                 {% if submission.instagram_url %}<a href="{{ submission.instagram_url }}" target="_blank" rel="noopener" class="pl-btn pl-btn--ghost pl-btn--sm">View</a>{% endif %}
                 {% else %}
-                <a href="{% url 'social:edit_mine' submission.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm" data-social-mine-edit>{% if submission.status == "declined" %}Edit and Resubmit{% else %}Edit{% endif %}</a>
+                <div class="pl-social-mine__actions">
+                    <a href="{% url 'social:edit_mine' submission.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm" data-social-mine-edit>{% if submission.status == "declined" %}Edit and Resubmit{% else %}Edit{% endif %}</a>
+                    {% if submission.deletable_by_submitter and not submission.has_pending_delete or submission.deletable_by_submitter and submission.status != "scheduled" %}
+                    <button type="button" class="pl-btn pl-btn--danger pl-btn--sm" @click="$dispatch('open-confirm', 'pl-social-delete-{{ submission.pk }}')" data-social-mine-delete data-guidance-target="social.delete-mine">Delete</button>
+                    {% url 'social:delete_mine' submission.pk as delete_url %}
+                    {% with pk_text=submission.pk|stringformat:"s" %}{% with confirm_id="pl-social-delete-"|add:pk_text %}
+                    {% if submission.status == "scheduled" %}
+                    {% include "components/confirm_modal.html" with confirm_title="Ask to Delete This Post?" confirm_message="It's on the Content Calendar, so the social media team has to approve. Until they do, it can still go out on its day." confirm_action_url=delete_url confirm_button_text="Ask to Delete" %}
+                    {% elif submission.plan_kind == "single" %}
+                    {% include "components/confirm_modal.html" with confirm_title="Delete This Post?" confirm_message="It won't be posted, and the portal won't make it again. Posts for the class's other dates still get made." confirm_action_url=delete_url confirm_button_text="Delete" %}
+                    {% else %}
+                    {% include "components/confirm_modal.html" with confirm_title="Delete This Post?" confirm_message="The social media team won't see it any more, and it won't be posted." confirm_action_url=delete_url confirm_button_text="Delete" %}
+                    {% endif %}
+                    {% endwith %}{% endwith %}
+                    {% endif %}
+                </div>
                 {% endif %}
             </li>
             {% endwith %}

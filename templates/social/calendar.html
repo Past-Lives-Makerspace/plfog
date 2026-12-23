@@ -81,7 +81,7 @@ its day's list and the month list.
                     {% if can_manage %}
                     <span class="pl-social-hover__row">From {% if card.submission.posted_outside_portal %}Instagram{% else %}{{ card.submission.submitted_by.display_name|default:"a former member" }}{% endif %}</span>
                     {% if card.submission.is_boosted %}<span class="pl-social-hover__row pl-social-hover__boost">Boosted {{ card.submission.boost_budget_dollars }}{% if card.submission.boost_starts_on %} · {{ card.submission.boost_starts_on|date:"M j" }}–{{ card.submission.boost_ends_on|date:"M j" }}{% endif %}{% if card.submission.boost_per_day_dollars %} · {{ card.submission.boost_per_day_dollars }}{% endif %}</span>{% else %}<span class="pl-social-hover__row">Not boosted</span>{% endif %}
-                    {% if card.submission.has_pending_change %}<span class="pl-social-hover__row"><span class="pl-social-change-badge">Change requested</span></span>{% endif %}
+                    {% if card.submission.has_pending_change %}<span class="pl-social-hover__row"><span class="pl-social-change-badge">{% if card.submission.has_pending_delete %}Delete{% else %}Change{% endif %} requested</span></span>{% endif %}
                     {% endif %}
                 </span>
                 </span>
