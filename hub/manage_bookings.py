@@ -174,7 +174,10 @@ def _guild_cards(request: HttpRequest) -> list[GuildCard]:
         .prefetch_related(Prefetch("orientation_types", queryset=active_types, to_attr="active_orientations"))
         .annotate(
             hours_people=Count(
-                "orientation_rules__orienter", distinct=True, filter=Q(orientation_rules__is_active=True)
+                "orientation_rules__orienter",
+                distinct=True,
+                filter=Q(orientation_rules__in=OrientationAvailability.objects.with_current_orientor())
+                & Q(orientation_rules__is_active=True),
             )
         )
     ):

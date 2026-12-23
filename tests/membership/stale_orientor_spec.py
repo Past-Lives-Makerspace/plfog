@@ -154,7 +154,7 @@ def describe_replacing_or_clearing_a_lead():
 
         orientations.retire_stale_orientor_hours()
 
-        assert not OrientationAvailability.objects.filter(pk=rule.pk).exists()
+        assert OrientationAvailability.objects.filter(pk=rule.pk).exists()  # kept for their return (#1857)
         assert not OrientationSlot.objects.filter(pk__in=[slot.pk for slot in slots[1:]]).exists()
         assert not OrientationSlot.objects.filter(pk=manual.pk).exists()
         # The booked time stays, so a lead can move or cancel it.
@@ -170,8 +170,9 @@ def describe_replacing_or_clearing_a_lead():
 
         orientations.retire_stale_orientor_hours()
 
-        assert not OrientationAvailability.objects.filter(pk=tool_rule.pk).exists()
-        assert OrientationAvailability.objects.filter(pk=kept_rule.pk).exists()
+        assert not tool_rule.slots.exists()
+        assert kept_rule.slots.exists()
+        assert OrientationAvailability.objects.filter(pk__in=[tool_rule.pk, kept_rule.pk]).count() == 2
 
     def it_hides_a_cleared_leads_times_and_the_job_retires_them_unless_they_are_staff():
         gone = MemberFactory()
@@ -187,8 +188,9 @@ def describe_replacing_or_clearing_a_lead():
         assert not _bookable_pks() & {slot.pk for slot in slots}
         orientations.retire_stale_orientor_hours()
 
-        assert not OrientationAvailability.objects.filter(pk=rule.pk).exists()
-        assert OrientationAvailability.objects.filter(pk=kept.pk).exists()
+        assert not rule.slots.exists()
+        assert kept.slots.exists()
+        assert OrientationAvailability.objects.filter(pk__in=[rule.pk, kept.pk]).count() == 2
 
     def it_clears_a_guild_with_no_lead_quietly():
         assert _guild().clear_lead(changed_by=acting_admin()) is None
@@ -224,7 +226,7 @@ def describe_a_member_leaving_active():
         with django_capture_on_commit_callbacks(execute=True):
             _leave_active(orientor, status)
 
-        assert not OrientationAvailability.objects.filter(pk__in=[rule.pk, other_rule.pk, tool_rule.pk]).exists()
+        assert OrientationAvailability.objects.filter(pk__in=[rule.pk, other_rule.pk, tool_rule.pk]).count() == 3
         assert not OrientationSlot.objects.filter(orienter=orientor).exclude(pk=booked.pk).exists()
         assert not OrientationSlot.objects.filter(pk=manual.pk).exists()
         assert not OrientationAvailabilityBlock.objects.filter(pk=window.pk).exists()
@@ -237,7 +239,7 @@ def describe_a_member_leaving_active():
         rule, _slots = _hours(_guild(orientor), orientor)
         with django_capture_on_commit_callbacks() as callbacks:
             _leave_active(orientor, Member.Status.FORMER)
-            assert OrientationAvailability.objects.filter(pk=rule.pk).exists()
+            assert rule.slots.exists()
         assert len(_sweeps(callbacks)) == 1
 
     def it_keeps_the_status_change_when_the_sweep_fails(django_capture_on_commit_callbacks):
@@ -284,7 +286,7 @@ def describe_a_member_leaving_active():
 
 
 def describe_the_daily_job():
-    def it_removes_stale_rules_and_open_times_and_leaves_booked_ones():
+    def it_removes_stale_open_times_and_keeps_the_hours_and_booked_ones():
         lead = MemberFactory()
         departed = MemberFactory()
         guild = _guild(lead)
@@ -299,12 +301,13 @@ def describe_the_daily_job():
         out = StringIO()
         call_command("retire_stale_orientor_hours", stdout=out)
 
-        assert not OrientationAvailability.objects.filter(pk=stale_rule.pk).exists()
+        assert OrientationAvailability.objects.filter(pk=stale_rule.pk).exists()
         assert set(OrientationSlot.objects.filter(orienter=departed).values_list("pk", flat=True)) == {booked.pk}
         assert OrientationSlot.objects.filter(pk=booked.pk, is_cancelled=False).exists()
         assert OrientationAvailability.objects.filter(pk=current_rule.pk).exists()
         assert OrientationSlot.objects.filter(orienter=lead).count() == len(current_slots)
-        assert f"Retired 1 hours row(s) and {len(stale_slots) - 1} open time(s)" in out.getvalue()
+        assert f"Removed {len(stale_slots) - 1} open time(s)" in out.getvalue()
+        assert "emptying 1 hours row(s)" in out.getvalue()
         assert "kept 1 booked time(s)" in out.getvalue()
 
     def it_catches_a_status_change_that_skipped_save():
@@ -316,7 +319,8 @@ def describe_the_daily_job():
         sweep = orientations.retire_stale_orientor_hours()
 
         assert sweep.rules == 1
-        assert not OrientationAvailability.objects.filter(pk=rule.pk).exists()
+        assert not rule.slots.exists()
+        assert OrientationAvailability.objects.filter(pk=rule.pk).exists()
 
     def it_catches_a_lead_changed_in_django_admin_on_a_tool_too():
         old_lead = MemberFactory()
@@ -332,7 +336,7 @@ def describe_the_daily_job():
 
         orientations.retire_stale_orientor_hours()
 
-        assert not OrientationAvailability.objects.filter(pk=tool_rule.pk).exists()
+        assert not tool_rule.slots.exists()
         assert not OrientationSlot.objects.filter(pk=manual_tool_slot.pk).exists()
 
     def it_cancels_a_stale_posted_time_with_booking_history_instead_of_deleting_it():
@@ -371,10 +375,10 @@ def describe_the_daily_job():
         rule, slots = _hours(guild, orientor)
         slot = slots[0]
         booking = OrientationBookingFactory(slot=slot)
+        orientations.retire_rule(rule)
         Member.objects.filter(pk=orientor.pk).update(status=Member.Status.FORMER)
-        orientations.retire_stale_orientor_hours()
         slot.refresh_from_db()
-        assert slot.availability_id is None  # the rule went; the booked time stayed, detached
+        assert slot.availability_id is None  # the hours were deleted; the booked time stayed, detached
         booking.cancel()
         untouched = OrientationSlotFactory(
             guild=guild, orienter=orientor, source=OrientationSlot.Source.GENERATED, availability=None
@@ -387,7 +391,6 @@ def describe_the_daily_job():
         assert OrientationBooking.objects.filter(pk=booking.pk).exists()
         assert not OrientationSlot.objects.filter(pk=untouched.pk).exists()
         assert sweep.times == 2
-        assert not OrientationAvailability.objects.filter(pk=rule.pk).exists()
 
     def it_leaves_shared_slots_and_a_bookings_own_times_alone():
         departed = MemberFactory(status=Member.Status.FORMER)
