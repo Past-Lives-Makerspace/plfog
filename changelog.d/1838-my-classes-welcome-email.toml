@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-12-23"
+audience = ["instructors"]
+feature = "classes.welcome-email"
+guidance = "shots"
+target = "classes.welcome-email"
+requests = [84]
+title = "See which classes have a welcome email on"
+changes = [
+  "My Classes now says Welcome email on or Welcome email off under each class, so you can check them all at once.",
+  "Press it to open that class's Emails tab, where you write the message and turn it on.",
+]
+
+[[shots]]
+caption = "On My Classes, look under a class's title for Welcome email on or Welcome email off, and press it."
+
+[[shots]]
+caption = "On the Emails tab, write a subject and a message, turn on Active, and press Save."
