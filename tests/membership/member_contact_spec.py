@@ -192,6 +192,25 @@ def describe_MemberContact():
             contact = MemberContactFactory(value="  hi@example.com  ")
             assert contact.as_link == '<a href="mailto:hi@example.com">hi@example.com</a>'
 
+    def describe_social_name():
+        @pytest.mark.parametrize(
+            ("label", "name"),
+            [
+                ("blizzard", "Battle.net"),
+                ("friend code", "Nintendo"),
+                ("steam id", "Steam"),
+                ("XBOX live", "Xbox"),
+                ("psn", "PlayStation"),
+                ("twitch.tv", "Twitch"),
+            ],
+        )
+        def it_is_the_platforms_own_name_not_what_was_typed(label: str, name: str):
+            assert MemberContactFactory.build(label=label).social_name == name
+
+        @pytest.mark.parametrize("label", ["Instagram", "YouTube", "Facebook", "TikTok", "LinkedIn", "X", "Mastodon"])
+        def it_is_blank_where_the_icon_stands_alone(label: str):
+            assert MemberContactFactory.build(label=label).social_name == ""
+
     def describe_gaming_names():
         @pytest.mark.parametrize("value", ["makerjane", "@makerjane"])
         def it_links_a_twitch_handle_to_the_channel(value: str):

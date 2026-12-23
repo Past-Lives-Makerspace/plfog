@@ -3,6 +3,8 @@ Small monochrome platform glyph for a profile contact row.
 Parameters:
   platform — one of instagram / youtube / facebook / tiktok / linkedin / x / twitch /
              battlenet / xbox / playstation / steam / nintendo / link.
+  name     — optional text printed after the glyph (MemberContact.social_name). The glyph is
+             aria-hidden, so a screen reader hears the name once.
 Anything unrecognized falls back to the generic link glyph. Simple geometric shapes
 drawn in currentColor (no brand-exact marks), sized by .pl-social-icon in components.css.
 {% endcomment %}
@@ -32,4 +34,5 @@ drawn in currentColor (no brand-exact marks), sized by .pl-social-icon in compon
 <svg class="pl-social-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2H7a5 5 0 0 0-5 5v10a5 5 0 0 0 5 5h3z"/><path d="M14 2h3a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5h-3z" fill="currentColor"/><circle cx="6" cy="8" r="1" fill="currentColor"/></svg>
 {% else %}
 <svg class="pl-social-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-{% endif %}
+{% endif %}{% if name %}
+<span class="pl-social-name">{{ name }}</span>{% endif %}

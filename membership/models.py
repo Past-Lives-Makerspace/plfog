@@ -2962,7 +2962,8 @@ class _ContactPlatform:
     and yarn"). ``phrases`` name it as whole words in a row, whatever separates them ("Battle.net",
     "battle net"). ``url_template`` turns a handle into the profile URL; None where a handle makes
     no URL. ``digit_ids`` marks a platform whose IDs can be all digits (a Steam friend code), so a
-    value under its label is never read as a phone number.
+    value under its label is never read as a phone number. ``name`` is printed beside the icon, for a
+    platform whose small glyph does not say which one it is; blank shows the icon alone.
     """
 
     icon: str
@@ -2972,6 +2973,7 @@ class _ContactPlatform:
     phrases: tuple[str, ...] = ()
     url_template: str | None = None
     digit_ids: bool = False
+    name: str = ""
 
     def names(self, text: str) -> bool:
         """Whether ``text`` (a label or a value prefix) names this platform."""
@@ -3004,16 +3006,19 @@ _CONTACT_PLATFORMS: tuple[_ContactPlatform, ...] = (
     _ContactPlatform("link", exact_names=frozenset({"threads"}), url_template="https://www.threads.net/@{}"),
     # Gaming (#1840). Only a Twitch name is its profile's address. A Steam display name is not the
     # name in a Steam profile URL, and the others have no public page to open, so those show as text.
-    _ContactPlatform("twitch", whole_words=frozenset({"twitch", "twitchtv"}), url_template="https://www.twitch.tv/{}"),
+    _ContactPlatform(
+        "twitch", whole_words=frozenset({"twitch", "twitchtv"}), url_template="https://www.twitch.tv/{}", name="Twitch"
+    ),
     _ContactPlatform(
         "battlenet",
         ("battlenet", "battletag"),
         frozenset({"bnet", "blizzard"}),
         phrases=("battle net", "battle tag"),
         digit_ids=True,
+        name="Battle.net",
     ),
-    _ContactPlatform("xbox", ("xbox",), digit_ids=True),
-    _ContactPlatform("playstation", ("playstation",), frozenset({"psn"}), digit_ids=True),
+    _ContactPlatform("xbox", ("xbox",), digit_ids=True, name="Xbox"),
+    _ContactPlatform("playstation", ("playstation",), frozenset({"psn"}), digit_ids=True, name="PlayStation"),
     # "Steam" and "Switch" are shop words too (steam bending, a light switch): only these whole labels.
     _ContactPlatform(
         "steam",
@@ -3021,12 +3026,14 @@ _CONTACT_PLATFORMS: tuple[_ContactPlatform, ...] = (
             {"steam", "steam id", "steam name", "steam username", "steam profile", "steam account", "steam friend code"}
         ),
         digit_ids=True,
+        name="Steam",
     ),
     _ContactPlatform(
         "nintendo",
         ("nintendo",),
         exact_names=frozenset({"switch", "switch 2", "switch code", "switch friend code", "friend code"}),
         digit_ids=True,
+        name="Nintendo",
     ),
 )
 
@@ -3096,6 +3103,12 @@ class MemberContact(models.Model):
         """Best-guess platform icon key for a Social-kind contact, matched against its label."""
         platform = self._platform_for(self.label)
         return platform.icon if platform is not None else "link"
+
+    @property
+    def social_name(self) -> str:
+        """The platform's own name to print beside its icon, or "" where the icon stands alone."""
+        platform = self._platform_for(self.label)
+        return platform.name if platform is not None else ""
 
     def _profile_url(self, value: str) -> str | None:
         """The profile URL for a handle, from a "Platform:" prefix in ``value`` or the label."""
