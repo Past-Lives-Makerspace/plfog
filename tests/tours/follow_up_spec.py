@@ -131,6 +131,29 @@ def describe_send_follow_up_view():
             assert "Founder" not in body
         assert f'href="mailto:{dayzie.primary_email}"' in html
 
+    def it_capitalises_a_name_booked_all_lowercase(dayzie: Member):
+        # A guest booked as "bob" got "Tour Follow Up - bob" (QC 2026-12-22); own casing stays as typed.
+        booking = _past(dayzie, visitor_name="bob de la cruz")
+        signed_in(dayzie).post(_url(booking), **HTMX)
+        sent = mail.outbox[0]
+        assert sent.subject == "Tour Follow Up - Bob De La Cruz"
+        assert "Hi Bob," in sent.body and "Hi Bob," in sent.alternatives[0][0]
+
+    def it_keeps_a_name_the_guest_cased_themselves(dayzie: Member):
+        booking = _past(dayzie, visitor_name="deAndre Nieto-Cruz")
+        signed_in(dayzie).post(_url(booking), **HTMX)
+        sent = mail.outbox[0]
+        assert sent.subject == "Tour Follow Up - deAndre Nieto-Cruz"
+        assert "Hi deAndre," in sent.body
+
+    def it_says_27000_square_feet(dayzie: Member):
+        # PLM is 27,000 sq ft (Morlock 2026-12-11); the email said 26,000.
+        signed_in(dayzie).post(_url(_past(dayzie)), **HTMX)
+        sent = mail.outbox[0]
+        for body in (sent.body, sent.alternatives[0][0]):
+            assert "27,000 square feet" in body
+            assert "26,000" not in body
+
     def it_records_the_send_and_swaps_the_row_with_a_toast(dayzie: Member):
         booking = _past(dayzie, visitor_name="Sam Rivera")
         response = signed_in(dayzie).post(_url(booking), **HTMX)
