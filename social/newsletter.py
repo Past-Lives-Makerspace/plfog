@@ -194,7 +194,7 @@ def build(year: int, month: int) -> str:
 
     def keep(row: list[render.Piece]) -> None:
         """Save a row's pictures the moment they are drawn and let go of their pixels (bugs/2026-12-23-newsletter-held-every-picture)."""
-        saved_row = []
+        saved_row: list[tuple[str, render.Piece]] = []
         for piece in row:
             saved_row.append((_save_piece(piece, month_start, sum(map(len, saved)) + len(saved_row) + 1), piece))
             piece.release()
