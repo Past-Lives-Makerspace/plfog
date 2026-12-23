@@ -3556,7 +3556,7 @@
       "On a live class you teach, Edit now has a Dates card. Add a date, or remove one and add the new one to move it, then Save.",
       "Everyone signed up gets one email with the old and new dates, and the guild lead is told (the CMS Administrators for a class with no lead). The class stays live with no new review.",
       "Capacity can no longer go below the seats people already hold.",
-      "Take Out of Catalog on the class page sends a class back to draft while nobody is signed up. Once people are signed up, use Cancel class, which tells them.",
+      "Take Back to Draft on the class page takes a class out of the catalog while nobody is signed up. Once people are signed up, use Cancel class, which tells them.",
       "Request a change is gone."
     ],
     "slug": "1243-live-class-dates",
@@ -3573,7 +3573,7 @@
         "frame": "desktop"
       },
       {
-        "caption": "With nobody signed up, Take Out of Catalog on the class page sends it back to draft.",
+        "caption": "With nobody signed up, Take Back to Draft on the class page takes it out of the catalog.",
         "frame": "desktop"
       }
     ]
