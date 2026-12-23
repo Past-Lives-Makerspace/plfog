@@ -15,6 +15,10 @@ The class catalog, registrations and reviews. The app map is `CODEBASE_INDEX.md`
 - Commands in `classes/management/commands/`, run as jobs from `core/scheduled_jobs.py`.
 - Specs: `classes/spec/` and `tests/classes/`.
 
+## People per sign-up
+
+`ClassOffering.people_per_signup` (#1842) is how many people one sign-up covers, normally 1. It is only said, never counted: price, capacity, spots left, the minimum and payouts all count sign-ups. Every surface prints `models.spot_people_note` ("Each spot is for 2 people", blank at 1) through `ClassOffering.spot_people_note`; the catalog card prints it only when all its dates agree (`CatalogGroup.spot_people_note`), and the Eventbrite ticket carries the number in `ticket_name`.
+
 ## Duplicate classes fold into one
 
 Classes with the same Class Type, the same instructors and the same description as plain text (`classes.folding.signature`) are one class. `classes/folding.py` is the live path; migration `0126_fold_duplicate_classes` folded the groups that existed on 2026-12-11 with its own frozen copy of the rules, so editing `folding.py` never changes that migration.

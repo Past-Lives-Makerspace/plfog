@@ -121,6 +121,7 @@ _CREATE_EXAMPLE = {
     "description": "<p>Learn the lathe from mounting a blank to the last cut.</p>",
     "price_cents": 9500,
     "capacity": 6,
+    "people_per_signup": 1,
     "minimum_signups": 2,
     "registration_cutoff_hours": 48,
 }
@@ -144,6 +145,7 @@ _CLASS_EXAMPLE = {
     "age_guardian_note": "",
     "price_cents": 9500,
     "capacity": 6,
+    "people_per_signup": 1,
     "minimum_signups": 2,
     "scheduling_model": "fixed",
     "scheduling_type": "single_session",

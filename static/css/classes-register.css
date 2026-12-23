@@ -109,6 +109,7 @@
     color: var(--gold-text);
     font-family: var(--heading);
 }
+.cp-page .reg-people { margin-top: 4px; font-size: 14px; font-weight: 700; }
 .cp-page .reg-was {
     text-decoration: line-through;
     color: var(--text3);

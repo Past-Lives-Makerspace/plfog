@@ -92,6 +92,7 @@ RUN_KEYS = {
     "sale_price_cents",
     "sale_label",
     "capacity",
+    "people_per_signup",
     "spots_left",
     "sold_out",
     "waitlist_open",
@@ -382,7 +383,7 @@ def describe_one_class():
             "Forge Basics", 4, capacity=2, sale_enabled=True, sale_kind="percent", sale_percent=20, price_cents=10000
         )
         _fill(first)
-        second = _another_run(first, 30, registration_cutoff_hours=24, minimum_signups=3)
+        second = _another_run(first, 30, registration_cutoff_hours=24, minimum_signups=3, people_per_signup=2)
         RegistrationFactory(class_offering=second, status=RegistrationStatus.CONFIRMED)
 
         runs = _detail(client, first)["runs"]
@@ -397,6 +398,7 @@ def describe_one_class():
             "capacity": 2,
             "spots_left": 0,
             "sold_out": True,
+            "people_per_signup": 1,
             "waitlist_open": True,
             "register_url": f"{settings.BOOK_BASE_URL}{first.register_path}?waitlist=1",
         }
@@ -411,6 +413,7 @@ def describe_one_class():
             "waitlist_open": False,
             "registration_closes_at": _iso(start - timedelta(hours=24)),
             "minimum_signups": 3,
+            "people_per_signup": 2,
             "register_url": f"{settings.BOOK_BASE_URL}{second.register_path}",
         }
 

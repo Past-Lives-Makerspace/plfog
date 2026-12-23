@@ -34,6 +34,7 @@
         {% endif %}
         <div class="reg-summary pl-reg-summary">
           <div>{{ offering.title|strip_date_suffix }}</div>
+          {% if offering.spot_people_note %}<div class="reg-people" data-people-per-signup="{{ offering.people_per_signup }}">{{ offering.spot_people_note }}</div>{% endif %}
           {% if form.seats %}
           {# Who's Coming? (#1671): the seat count beside the price, one Who's Coming? row per seat. #}
           <div class="pl-seats-count" data-guidance-target="classes.seats">

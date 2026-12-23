@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-12-23"
+audience = ["instructors", "members", "admins"]
+feature = "classes.teach"
+target = "classes.people-per-signup"
+guidance = "shots"
+title = "Classes say when a spot is for two people"
+changes = [
+  "When one sign-up covers two or more people, the class page, each date and the Register page now say so: \"Each spot is for 2 people\".",
+  "Instructors set People per sign-up on the class builder's Dates & Price step, or when editing a live class. It is usually 1, and then nothing changes.",
+  "The price, the spots left and the minimum still count sign-ups, not people.",
+]
+
+[[shots]]
+caption = "On the Dates & Price step, set People per sign-up."
+
+[[shots]]
+caption = "Students read it under the price, before they register."

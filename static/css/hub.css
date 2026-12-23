@@ -5540,6 +5540,9 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
 @media (max-width: 560px) { .pl-date-window { grid-template-columns: 1fr; } }
 /* Capacity on its own above the closing choice (#1827). */
 .pl-seats-capacity { max-width: 14rem; margin-bottom: 1.25rem; }
+/* Its number is as narrow as Capacity's; its hint keeps the full line (#1842). */
+.pl-seats-people { margin: 1.25rem 0; }
+.pl-seats-people input { max-width: 14rem; }
 .pl-date-window__hint { margin: 0 0 1rem; }
 /* "When registration closes" (#1827): one choice tying the cutoff and the minimum together, on the
    composer's step 3 and the live edit page. Each option is a .pl-radio-option card whose radio sits in
