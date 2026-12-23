@@ -1,5 +1,6 @@
 bump = "patch"
 audience = ["guild-leads", "orientors", "equipment-managers"]
+feature = "orientations.hours"
 date = "2026-12-23"
 title = "Orientation hours survive a staff change"
 changes = [
