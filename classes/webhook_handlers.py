@@ -8,6 +8,7 @@ event more than once.
 from __future__ import annotations
 
 import logging
+from copy import copy
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -429,10 +430,12 @@ def _match_paid_option(registration: Registration, session: dict[str, Any]) -> b
         return False
     if paid is not None and paid.pk is not None and not ClassPriceOption.objects.filter(pk=paid.pk).exists():
         paid = replace(paid, pk=None)  # the option's class is gone; its name and price stay on the signup
+    before = copy(registration)
     registration.take_choice(paid)
     if paid is None:
         registration.places = registration.places_in(registration.class_offering)
     registration.save(update_fields=[*Registration.CHOICE_FIELDS])
+    registration.offer_freed_places(before)
     return True
 
 

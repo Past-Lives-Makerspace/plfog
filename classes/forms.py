@@ -3253,12 +3253,14 @@ class RegistrationForm(forms.ModelForm):
         """Put the option picked on ``registration``, and ``status`` when given, if its places are open; saved at once.
 
         The row is locked first, then its class, the order the payment webhook takes them in. False too when the
-        row has moved on since it was read (paid, or claimed by a second click). An unpaid signup's quote moves
+        row has moved on since it was read (paid, claimed by a second click, or taken to a newer Checkout by another
+        tab, whose page sells that tab's option). A smaller option offers what it frees to the waitlist. An unpaid signup's quote moves
         with its option, so staff who confirm it by hand ask for the right price.
         """
         with transaction.atomic():
             current = Registration.objects.select_for_update().get(pk=registration.pk)
-            if current.status != registration.status or not self.places_are_open(current):
+            same = (current.status, current.stripe_session_id) == (registration.status, registration.stripe_session_id)
+            if not same or not self.places_are_open(current):
                 return False
             fields = ["status", *Registration.CHOICE_FIELDS]
             registration.take_choice(self.choice)
@@ -3267,6 +3269,7 @@ class RegistrationForm(forms.ModelForm):
                 fields.append("amount_paid_cents")
             registration.status = status or registration.status
             registration.save(update_fields=fields)
+            registration.offer_freed_places(current)
         return True
 
     def _drop_money_fields_not_offered(self) -> None:

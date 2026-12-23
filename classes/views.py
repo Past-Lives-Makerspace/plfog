@@ -844,17 +844,30 @@ def _stale_claim_link_redirect(request: HttpRequest, offering: ClassOffering) ->
     return redirect("classes:my_registration", token=claiming.self_serve_token)
 
 
-def _confirm_free_registration(request: HttpRequest, registration: Registration) -> HttpResponse:
+def _confirm_free_registration(request: HttpRequest, registration: Registration, *, session_id: str) -> HttpResponse:
     """Nothing for a card to pay: confirm + email immediately, no Stripe round-trip.
 
     A $0 total, or one the signup's held credit covers whole (#1490 part 4), which is then what it paid.
     """
-    _confirm_free_seat(request, registration)
+    with transaction.atomic():
+        # Under the row's lock: another tab's option is never confirmed at this one's price (#1842).
+        ours = registration.is_at_checkout(session_id)
+        if ours:
+            _mark_free_seat_confirmed(request, registration)
+    if not ours:
+        return _moved_on(request, registration)
+    _announce_free_seat(registration)
     return redirect("classes:register_success", **registration.class_offering.register_kwargs)
 
 
 def _confirm_free_seat(request: HttpRequest, registration: Registration) -> None:
-    """Confirm one seat nothing is left for a card to pay, and send its emails: one signup, or a seat of a group order.
+    """Confirm one seat nothing is left for a card to pay, and send its emails: a seat of a group order."""
+    _mark_free_seat_confirmed(request, registration)
+    _announce_free_seat(registration)
+
+
+def _mark_free_seat_confirmed(request: HttpRequest, registration: Registration) -> None:
+    """Write the confirm of a seat nothing is left to pay on.
 
     Attributes the confirmation to the acting user (registrant) so the audit
     feed records who confirmed, not "System".
@@ -871,6 +884,10 @@ def _confirm_free_seat(request: HttpRequest, registration: Registration) -> None
     if registration.discount_code_id:
         _bump_discount_use_count(registration.discount_code_id)
         _log_discount_redeemed(registration)
+
+
+def _announce_free_seat(registration: Registration) -> None:
+    """Send a confirmed free seat's emails and set up its account, once its confirm is saved."""
     send_registration_confirmation(registration)
     send_class_welcome_email(registration)
     emit_instructor_new_registration(registration)
@@ -1093,6 +1110,19 @@ def _resume_pending_checkout(request: HttpRequest, registration: Registration, f
         return redirect(request.get_full_path())
 
 
+def _moved_on(request: HttpRequest, registration: Registration) -> HttpResponse:
+    """Answer a tab whose signup another tab has since paid or changed (#1842).
+
+    A paid one shows where it stands. An unpaid one goes back to Register, the only page that can take it to
+    payment, which starts on the option it holds now.
+    """
+    registration.refresh_from_db()
+    if registration.status != Registration.Status.PENDING:
+        return _self_serve_redirect(request, registration)
+    messages.info(request, "You changed this signup in another tab. Check the option below, then continue.")
+    return redirect(request.get_full_path())
+
+
 def _change_picked_option(
     request: HttpRequest, registration: Registration, form: RegistrationForm, session: Any
 ) -> HttpResponse | None:
@@ -1115,9 +1145,8 @@ def _change_picked_option(
                 return _self_serve_redirect(request, registration)
         if form.take_places(registration):
             return None
-        registration.refresh_from_db()
-        if registration.status != Registration.Status.PENDING:
-            return _self_serve_redirect(request, registration)  # paid while the old page was closing
+        if not registration.is_unchanged():
+            return _moved_on(request, registration)
     messages.error(request, form.places_refusal())
     return redirect(request.get_full_path())
 
@@ -1148,6 +1177,10 @@ def _save_registration(form: RegistrationForm, offering: ClassOffering, email: s
     try:
         with transaction.atomic():
             if form.choice is not None and not form.is_waitlist and not form.places_are_open(None):
+                # A double click: the first one took the places, and this one belongs on its signup.
+                first = offering.live_registration_for_email(email)
+                if first is not None:
+                    return first, False
                 raise PlacesTakenError(form.places_refusal())
             return form.save(), True
     except IntegrityError:
@@ -1282,7 +1315,7 @@ def _start_registration_payment(
     registration.save(update_fields=["discount_code"])
 
     if not registration.is_at_checkout(previous_session_id):
-        return _self_serve_redirect(request, registration)  # another tab changed the option since (#1842)
+        return _moved_on(request, registration)
 
     # Credit pays first, held on the row under the member's lock, so the card is asked only for the rest.
     try:
@@ -1302,7 +1335,7 @@ def _start_registration_payment(
         return redirect(request.get_full_path())
 
     if spend.card_cents == 0:
-        return _confirm_free_registration(request, registration)
+        return _confirm_free_registration(request, registration, session_id=previous_session_id)
 
     # Paid class — kick off Stripe Checkout.
     from billing import stripe_utils
@@ -1344,7 +1377,7 @@ def _start_registration_payment(
 
     if _attach_checkout(registration, checkout, replaces=previous_session_id, price_cents=final_price):
         return redirect(checkout["url"])
-    return _self_serve_redirect(request, registration)
+    return _moved_on(request, registration)
 
 
 def _checkout_product_name(registration: Registration) -> str:

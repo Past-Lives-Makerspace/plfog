@@ -4949,9 +4949,12 @@ class ClassOffering(HeroCropMixin, models.Model):
         it, and what they agreed to is copied on the signup itself.
 
         The first options on a class that already has signups turn its capacity from signups to people,
-        so each earlier signup takes the places of the people it covers from then on.
+        so each earlier signup takes the places of the people it covers from then on. Taking the last one
+        off sale turns it back: those take one again. Whoever bought an option keeps its places.
         """
         with transaction.atomic():
+            # Signups before the class, the order a payment takes them in, so the two never wait on each other.
+            list(self.registrations.select_for_update().order_by("pk").values_list("pk", flat=True))
             type(self).objects.select_for_update().get(pk=self.pk)
             saved = {option.pk: option for option in ClassPriceOption.objects.filter(class_offering=self)}
             counted_people = any(option.removed_at is None for option in saved.values())
@@ -4967,8 +4970,9 @@ class ClassOffering(HeroCropMixin, models.Model):
                     option.sort_order = index
                 option.save()
             getattr(self, "_prefetched_objects_cache", {}).pop("price_options", None)
-            if self.has_price_options and not counted_people:
-                self.registrations.filter(option_name="").update(places=self.people_per_signup)
+            if self.has_price_options != counted_people:
+                places = self.people_per_signup if self.has_price_options else 1
+                self.registrations.filter(option_name="").update(places=places)
 
     @property
     def seat_people_note(self) -> str:
@@ -8761,6 +8765,16 @@ class Registration(models.Model):
             "option_price_cents": str(self.option_price_cents),
             "option_people": str(self.places),
         }
+
+    def offer_freed_places(self, before: "Registration") -> None:
+        """Once this commits, tell the waitlist when this row now takes fewer places than it did ``before`` (#1842)."""
+        if before.consumes_seat and self.places < before.places:
+            transaction.on_commit(self.class_offering.promote_next_from_waitlist)
+
+    def is_unchanged(self) -> bool:
+        """Whether the saved row still has the status and Checkout this copy was read with."""
+        row = type(self)._default_manager.values_list("status", "stripe_session_id").get(pk=self.pk)
+        return row == (self.status, self.stripe_session_id)
 
     def is_at_checkout(self, *session_ids: str) -> bool:
         """Whether the row is still this unpaid signup: its option, and no Checkout but ``session_ids`` (#1842).

@@ -10,15 +10,20 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 from django.utils import timezone
 
+from billing.credit_spend import hold_for_registration
 from classes.emails import send_orphaned_payment_alert
+from classes.factories import DiscountCodeFactory
 from classes.forms import RegistrationForm
 from classes.models import ClassOffering, ClassSettings, CmsActivity, Registration
 from classes.pricing import PriceChoice
 from classes.webhook_handlers import handle_checkout_session_completed
-from tests.classes.price_options import add_option, choice, me, options_class, signup
+from tests.classes.price_options import add_option, choice, instructor_of, me, options_class, signup
 from tests.classes.seat_orders import (
     CHECKOUT,
     EXPIRE,
@@ -277,3 +282,114 @@ def describe_two_tabs_at_once():
         row = Registration.objects.get()
         row.confirm_pending_payment(None)
         assert (row.option_name, row.payment_due_cents) == ("Walnut frame", 15000)
+
+
+def describe_what_the_second_review_found():
+    @pytest.fixture
+    def unpaid(checkout, client: Client) -> tuple[ClassOffering, Any, Registration]:
+        offering, walnut = options_class(capacity=2)
+        client.post(offering.register_path, me(walnut))
+        return offering, walnut, Registration.objects.get()
+
+    def it_leaves_the_option_of_a_checkout_another_tab_opened(checkout, client: Client):
+        offering, walnut = options_class()
+        gold = add_option(offering, name="Gold frame", price_cents=30000, people=1)
+        client.post(offering.register_path, me(None))
+
+        def other_tab(**_: Any) -> None:
+            row = Registration.objects.get()
+            row.take_choice(choice(offering, walnut))
+            row.stripe_session_id = "cs_other_tab"
+            row.save()
+
+        with patch(RETRIEVE, return_value=_open()), patch(EXPIRE, side_effect=other_tab):
+            response = client.post(offering.register_path, me(gold))
+        assert response.url == offering.register_path  # back to the page that can pay, never a dead end
+        row = Registration.objects.get()
+        assert (row.option_name, row.stripe_session_id) == ("Walnut frame", "cs_other_tab")
+
+    def it_does_not_confirm_another_tabs_option_at_this_ones_price(client: Client):
+        offering, walnut = options_class()
+        DiscountCodeFactory(code="FREE", discount_pct=100)
+        real = hold_for_registration
+
+        def slow(registration: Registration, *args: Any, **kwargs: Any) -> Any:
+            spend = real(registration, *args, **kwargs)
+            Registration.objects.update(option_name="Walnut frame", option_price_cents=15000, places=2)
+            return spend
+
+        with patch("billing.credit_spend.hold_for_registration", slow):
+            client.post(offering.register_path, me(None, discount_code="FREE"))
+        assert Registration.objects.get().status == Registration.Status.PENDING
+
+    def it_counts_signups_again_once_the_last_option_goes():
+        offering = paid_class(capacity=6, people_per_signup=2)
+        for _ in range(3):
+            signup(offering)
+        base = {"name": "Oak frame", "price_cents": 15000, "people": 1, "included": "", "removed": False}
+        offering.save_price_options([{**base, "id": None}])
+        assert offering.spots_remaining == 0
+        pair = signup(offering, offering.live_price_options[0], status=WAITING)
+        offering.save_price_options([{"id": offering.live_price_options[0].pk, "removed": True}])
+        assert offering.spots_remaining == 3
+        pair.refresh_from_db()
+        assert pair.option_name == "Oak frame"
+
+    def it_offers_the_place_a_smaller_option_frees(
+        unpaid, checkout, client: Client, django_capture_on_commit_callbacks: Any
+    ):
+        offering, _walnut, _row = unpaid
+        waiting = signup(offering, status=WAITING, email="next@example.com")
+        checkout.return_value = checkout_session("cs_two")
+        with (
+            patch(RETRIEVE, return_value=_open()),
+            patch(EXPIRE),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            client.post(offering.register_path, me(None))
+        waiting.refresh_from_db()
+        assert waiting.waitlist_notified_at is not None
+
+    def it_offers_the_place_a_payment_for_a_smaller_option_frees(
+        checkout, client: Client, django_capture_on_commit_callbacks: Any
+    ):
+        offering, walnut = options_class(capacity=2)
+        client.post(offering.register_path, me(None))
+        row = Registration.objects.get()
+        row.take_choice(choice(offering, walnut))
+        row.save()
+        waiting = signup(offering, status=WAITING, email="next@example.com")
+        with django_capture_on_commit_callbacks(execute=True):
+            handle_checkout_session_completed(paid_event(checkout))
+        waiting.refresh_from_db()
+        assert waiting.waitlist_notified_at is not None
+
+    def it_sends_a_double_click_on_the_last_places_to_its_own_signup(checkout, client: Client):
+        offering, walnut = options_class(capacity=2)
+        real = RegistrationForm.is_valid
+
+        def first_click_wins(form: RegistrationForm) -> bool:
+            ok = real(form)
+            signup(offering, walnut, status=Registration.Status.PENDING, email="kristen@example.com")
+            return ok
+
+        with patch.object(RegistrationForm, "is_valid", first_click_wins):
+            response = client.post(offering.register_path, me(walnut))
+        assert response.status_code == 302
+        assert Registration.objects.count() == 1
+
+    @pytest.mark.postgres_only
+    def it_locks_signups_before_the_class_as_the_webhook_does():
+        offering = paid_class()
+        signup(offering)
+        with CaptureQueriesContext(connection) as queries:
+            offering.save_price_options([])
+        locks = [q["sql"] for q in queries.captured_queries if "FOR UPDATE" in q["sql"]]
+        assert '"classes_registration"' in locks[0]
+        assert '"classes_classoffering"' in locks[1]
+
+    def it_previews_a_sale_on_the_cheapest_option(client: Client):
+        offering, _walnut = instructor_of(client)
+        add_option(offering, name="Postcard", price_cents=6000, people=1)
+        html = client.get(reverse("classes:teach_class_detail", args=[offering.pk])).content.decode()
+        assert "full: 6000," in html
