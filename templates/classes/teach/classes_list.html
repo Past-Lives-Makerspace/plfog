@@ -3,7 +3,7 @@
 {% block extra_head %}
 <link rel="stylesheet" href="{% static 'css/instructor-codes.css' %}">
 {% endblock %}
-{% block portal_whats_new %}{% whats_new_button "classes.gift-a-class" %}{% endblock %}
+{% block portal_whats_new %}{% whats_new_button "classes" %}{% endblock %}
 {% block tab_content %}
 {% include "classes/_components/personal_code_card.html" with code=personal_code %}
 <div style="display:flex; justify-content:flex-end; flex-wrap:wrap; gap:0.5rem; margin-bottom:1rem;">
@@ -34,7 +34,10 @@
     <tbody>
     {% for offering in page %}
         <tr{% if offering.status == 'archived' %} class="pl-class-list__row--archived"{% endif %}>
-            <td class="pl-class-list__title"><a href="{% url 'classes:teach_class_detail' pk=offering.pk %}">{{ offering.title }}</a></td>
+            <td class="pl-class-list__title"><a href="{% url 'classes:teach_class_detail' pk=offering.pk %}">{{ offering.title }}</a>
+                {# Under the title, not in a column of its own: this cell is on screen on a phone before the table scrolls (#1838). #}
+                <a class="pl-class-list__welcome" href="{% url 'classes:teach_class_emails' pk=offering.pk %}" data-welcome-email="{% if offering.welcome_email_ready %}on{% else %}off{% endif %}"{% if forloop.first %} data-guidance-target="classes.welcome-email"{% endif %}><span class="hub-pill {% if offering.welcome_email_ready %}hub-pill--ok{% else %}hub-pill--neutral{% endif %}">Welcome email {% if offering.welcome_email_ready %}on{% else %}off{% endif %} <span aria-hidden="true">&rsaquo;</span></span></a>
+            </td>
             <td>{{ offering.category.name }}</td>
             <td class="pl-class-list__dates">{% if offering.is_flexible %}{% firstof offering.flexible_window_label "Flexible" %}{% elif offering.first_session %}{{ offering.first_session|date:"M j" }}{% if offering.last_session != offering.first_session %} – {{ offering.last_session|date:"M j" }}{% endif %}, {{ offering.last_session|date:"Y" }}{% else %}<span class="pl-class-list__no-dates">—</span>{% endif %}</td>
             <td>{% include "classes/_components/lifecycle_badge.html" with offering=offering show_note=True %}</td>

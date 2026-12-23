@@ -1091,6 +1091,26 @@ _GUIDANCE_LIST = (
         ),
     ),
     Guidance(
+        key="classes.welcome-email",
+        audiences=("instructors",),
+        title="Welcome Email",
+        keywords=(
+            "welcome email",
+            "day of instructions",
+            "what to bring",
+            "registration email",
+            "students",
+        ),
+        summary="The email each student gets when they sign up for your class.",
+        url_name="classes:teach_dashboard",
+        target="classes.welcome-email",
+        steps=(
+            "Open Teaching, then My Classes. Under each class it says Welcome email on or Welcome email off.",
+            "Press it to open that class's Emails tab.",
+            "Write a subject and a message, turn on Active, and press Save.",
+        ),
+    ),
+    Guidance(
         key="classes.personal-code",
         audiences=("instructors",),
         title="Your Discount Code",
