@@ -8769,7 +8769,8 @@ class Registration(models.Model):
     def offer_freed_places(self, before: "Registration") -> None:
         """Once this commits, tell the waitlist when this row now takes fewer places than it did ``before`` (#1842)."""
         if before.consumes_seat and self.places < before.places:
-            transaction.on_commit(self.class_offering.promote_next_from_waitlist)
+            # Robust: a failed email to the waitlist must not stop the buyer's own confirmation after it.
+            transaction.on_commit(self.class_offering.promote_next_from_waitlist, robust=True)
 
     def is_unchanged(self) -> bool:
         """Whether the saved row still has the status and Checkout this copy was read with."""

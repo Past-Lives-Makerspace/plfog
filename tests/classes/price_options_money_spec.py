@@ -304,7 +304,8 @@ def describe_what_the_second_review_found():
 
         with patch(RETRIEVE, return_value=_open()), patch(EXPIRE, side_effect=other_tab):
             response = client.post(offering.register_path, me(gold))
-        assert response.url == offering.register_path  # back to the page that can pay, never a dead end
+        # Back to the page that can pay, on the option the signup holds, never a dead end.
+        assert response.url == f"{offering.register_path}?price_option={walnut.pk}"
         row = Registration.objects.get()
         assert (row.option_name, row.stripe_session_id) == ("Walnut frame", "cs_other_tab")
 

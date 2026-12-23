@@ -101,7 +101,7 @@ from classes.grouping import CatalogGroup, admin_group_rows, catalog_key, groupe
 from classes.lifecycle import ADMIN_FACETS, INSTRUCTOR_FACETS, facet_rows, resolve_facet
 from classes import class_images, lifecycle_actions
 from classes.exceptions import PlacesTakenError
-from classes.pricing import CHOICE_PARAM, EVENTBRITE_REFUSAL
+from classes.pricing import CHOICE_PARAM, EVENTBRITE_REFUSAL, STANDARD_KEY
 from classes.authoring_api import QUESTION_ANSWERED
 from classes.questions import prefill_answers
 from classes.table import prepare_table, table_search
@@ -1120,7 +1120,10 @@ def _moved_on(request: HttpRequest, registration: Registration) -> HttpResponse:
     if registration.status != Registration.Status.PENDING:
         return _self_serve_redirect(request, registration)
     messages.info(request, "You changed this signup in another tab. Check the option below, then continue.")
-    return redirect(request.get_full_path())
+    query = request.GET.copy()
+    if registration.option_name:
+        query[CHOICE_PARAM] = str(registration.price_option_id or STANDARD_KEY)
+    return redirect(f"{request.path}?{query.urlencode()}")
 
 
 def _change_picked_option(
