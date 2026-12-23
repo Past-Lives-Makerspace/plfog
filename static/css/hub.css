@@ -4412,6 +4412,7 @@ mark { background: color-mix(in srgb, var(--color-tuscan-yellow) 30%, transparen
 .pl-booking-style__label { font-size: 0.8125rem; font-weight: 600; color: var(--hub-text-muted); margin-right: 0.25rem; }
 /* Price for these times (#1856): the option chips, then only the picked option's fields. */
 .pl-price-terms { flex-basis: 100%; min-width: 0; margin: 0 0 1rem; padding: 0; border: 0; }
+[data-formset-row] > .pl-price-terms { margin-top: 1rem; }
 .pl-price-terms > legend { margin-bottom: 0.5rem; padding: 0; }
 .pl-price-terms .pl-booking-style { margin-bottom: 0; }
 .pl-price-terms__fields { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; min-width: 0; margin: 0.75rem 0 0; padding: 0; border: 0; }
@@ -8377,7 +8378,7 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
 .pl-orient-card__slot:has(.pl-price-chip--time) { margin-bottom: 0.35rem; }
 /* The regular price and what the member pays, above a confirm step's amount or button. */
 .pl-orient-price-line { margin: 0 0 1rem; font-size: 0.95rem; font-weight: 600; color: var(--hub-text); }
-.hub-form .pl-orient-price-line { margin: 1rem 0 0; }
+.hub-form .pl-orient-price-line { margin: 1rem 0; }
 /* The refund-consequence one-liner above Decline/Cancel controls. */
 .pl-refund-note {
     margin: 0 0 0.5rem;

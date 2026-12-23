@@ -61,7 +61,7 @@ No stretched name link: the Book buttons are the tap targets.
       {% for slot in sec.slots %}
       {% with pks=slot.pk|stringformat:"s" price=sec.type|price_at:slot %}
       <li class="pl-orient-card__slot">
-        <span class="pl-orient-card__when">{{ slot.starts_at|date:"D, M j" }} · {{ slot.starts_at|time:"g:i A" }}{% if slot.with_display %}<small>{{ slot.with_display }}</small>{% endif %}{% if price.discount_kind %}<span class="pl-price-chip pl-price-chip--time" data-time-price>{{ price.label }}</span>{% endif %}</span>
+        <span class="pl-orient-card__when">{{ slot.starts_at|date:"D, M j" }} · {{ slot.starts_at|time:"g:i A" }}{% if slot.with_display %}<small>{{ slot.with_display }}</small>{% endif %}{% if price.discount_kind %}<span class="pl-price-chip pl-price-chip--time" data-guidance-target="orientations.time-price" data-time-price>{{ price.label }}</span>{% endif %}</span>
         <button type="button" class="hub-btn hub-btn--sm hub-btn--primary" @click="$dispatch('open-confirm', 'book-slot-{{ slot.pk }}')">Book</button>
         {% include "hub/partials/_orientation_slot_confirm.html" with confirm_id="book-slot-"|add:pks %}
       </li>
@@ -69,7 +69,7 @@ No stretched name link: the Book buttons are the tap targets.
       {% endfor %}
       {% for block in sec.blocks %}
       <li class="pl-orient-card__slot">
-        <span class="pl-orient-card__when">{{ block.starts_at|date:"D, M j" }} · {{ block.starts_at|time:"g:i A" }} to {{ block.ends_at|time:"g:i A" }}<small>with {{ block.orienter.display_name }}</small>{% with price=sec.type|price_at:block %}{% if price.discount_kind %}<span class="pl-price-chip pl-price-chip--time" data-time-price>{{ price.label }}</span>{% endif %}{% endwith %}</span>
+        <span class="pl-orient-card__when">{{ block.starts_at|date:"D, M j" }} · {{ block.starts_at|time:"g:i A" }} to {{ block.ends_at|time:"g:i A" }}<small>with {{ block.orienter.display_name }}</small>{% with price=sec.type|price_at:block %}{% if price.discount_kind %}<span class="pl-price-chip pl-price-chip--time" data-guidance-target="orientations.time-price" data-time-price>{{ price.label }}</span>{% endif %}{% endwith %}</span>
         <button type="button" class="hub-btn hub-btn--sm hub-btn--primary"
                 @click="$dispatch('open-modal', 'block-pick-{{ sec.type.pk }}')"
                 hx-get="{% url 'hub_orientation_block_starts' block.pk sec.type.pk %}?next={{ next_url|urlencode }}"

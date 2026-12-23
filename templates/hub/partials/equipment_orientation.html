@@ -71,7 +71,7 @@ _orientation_type_state.html and _orientation_slot_confirm.html (#502).
         {% with pks=slot.pk|stringformat:"s" price=sec.type|price_at:slot %}
         <li x-show="{{ forloop.counter0 }} >= page * size && {{ forloop.counter0 }} < (page + 1) * size" class="pl-orient-slots__row">
           <span class="pl-orient-slots__date">{{ slot.starts_at|date:"D M j" }}</span>
-          <span class="pl-orient-slots__time">{{ slot.starts_at|time:"g:i A" }} to {{ slot.ends_at|time:"g:i A" }}{% if price.discount_kind %}<span class="pl-price-chip pl-price-chip--time" data-time-price>{{ price.label }}</span>{% endif %}</span>
+          <span class="pl-orient-slots__time">{{ slot.starts_at|time:"g:i A" }} to {{ slot.ends_at|time:"g:i A" }}{% if price.discount_kind %}<span class="pl-price-chip pl-price-chip--time" data-guidance-target="orientations.time-price" data-time-price>{{ price.label }}</span>{% endif %}</span>
           <span class="pl-orient-slots__with">
             {% if slot.with_display %}
             {% if slot.orienter.display_photo and slot.orienter|is_public:"profile_photo" %}<img src="{{ slot.orienter.display_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ slot.orienter.greeting_name|slice:":1" }}</span>{% endif %}

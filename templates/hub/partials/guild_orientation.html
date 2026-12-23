@@ -91,7 +91,7 @@ hides the Orientations tab otherwise), so there is no empty state here. Context:
             {# People going (#1473): a count only, never who; set by guild_detail on a time with seats left. #}
             {% if slot.going %}<span class="pl-orient-going" data-orientation-going="{{ slot.going }}">{{ slot.going }} {{ slot.going|pluralize:"person,people" }} going, join them</span>{% endif %}
             <span class="pl-orient-slots__date">{{ slot.starts_at|date:"D M j" }}</span>
-            <span class="pl-orient-slots__time">{{ slot.starts_at|time:"g:i A" }} – {{ slot.ends_at|time:"g:i A" }}{% if price.discount_kind %}<span class="pl-price-chip pl-price-chip--time" data-time-price>{{ price.label }}</span>{% endif %}</span>
+            <span class="pl-orient-slots__time">{{ slot.starts_at|time:"g:i A" }} – {{ slot.ends_at|time:"g:i A" }}{% if price.discount_kind %}<span class="pl-price-chip pl-price-chip--time" data-guidance-target="orientations.time-price" data-time-price>{{ price.label }}</span>{% endif %}</span>
             <span class="pl-orient-slots__with">
               {% if slot.with_display %}
               {% if slot.orienter.display_photo and slot.orienter|is_public:"profile_photo" %}<img src="{{ slot.orienter.display_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ slot.orienter.greeting_name|slice:":1" }}</span>{% endif %}
@@ -128,7 +128,7 @@ hides the Orientations tab otherwise), so there is no empty state here. Context:
           {% for block in sec.blocks %}
           <li class="pl-orient-slots__row">
             <span class="pl-orient-slots__date">{{ block.starts_at|date:"D M j" }}</span>
-            <span class="pl-orient-slots__time">{{ block.starts_at|time:"g:i A" }} – {{ block.ends_at|time:"g:i A" }}{% with price=sec.type|price_at:block %}{% if price.discount_kind %}<span class="pl-price-chip pl-price-chip--time" data-time-price>{{ price.label }}</span>{% endif %}{% endwith %}</span>
+            <span class="pl-orient-slots__time">{{ block.starts_at|time:"g:i A" }} – {{ block.ends_at|time:"g:i A" }}{% with price=sec.type|price_at:block %}{% if price.discount_kind %}<span class="pl-price-chip pl-price-chip--time" data-guidance-target="orientations.time-price" data-time-price>{{ price.label }}</span>{% endif %}{% endwith %}</span>
             <span class="pl-orient-slots__with">
               {% if block.orienter.display_photo and block.orienter|is_public:"profile_photo" %}<img src="{{ block.orienter.display_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ block.orienter.greeting_name|slice:":1" }}</span>{% endif %}
               <span>with {{ block.orienter.display_name }}</span>
