@@ -4,6 +4,7 @@ copy aria-hidden and inert). Home's ticker (hub/partials/_home_announcements.htm
 Tools > Spotlight (#942) both render it, so the preview is the real thing. Paced by hub/partials/_ticker_pace_script.html.
 
   items  — the Announcements to crawl, in order
+  readable — True puts a button beside each message in the first list, for the keyboard, that opens it in full (Home, #1843)
   sample — the line to crawl when items is empty (the preview with nothing live)
   inert  — True makes the whole track inert (the preview: its links are a picture, never a stop for the keyboard; the
            line still pauses while hovered, since the pointer lands on the viewport behind it)
@@ -14,7 +15,7 @@ Tools > Spotlight (#942) both render it, so the preview is the real thing. Paced
 <div class="pl-ticker__viewport" data-ticker-viewport>
   <div class="pl-ticker__track" data-ticker-track{% if inert %} inert{% endif %}>
     <ul class="pl-ticker__list" data-ticker-list>
-      {% for announcement in items %}<li class="pl-ticker__item" data-announcement="{{ announcement.pk }}"><span class="pl-ann-body pl-ticker__text">{{ announcement.inline_html }}</span><span class="pl-ticker__sep" aria-hidden="true"></span></li>{% empty %}<li class="pl-ticker__item" data-ticker-sample><span class="pl-ann-body pl-ticker__text">{{ sample }}</span><span class="pl-ticker__sep" aria-hidden="true"></span></li>{% endfor %}
+      {% for announcement in items %}<li class="pl-ticker__item" data-announcement="{{ announcement.pk }}">{% if readable %}<button type="button" class="pl-ticker__read sr-only" id="spotlight-read-{{ announcement.pk }}" aria-label="Read in full:" aria-labelledby="spotlight-read-{{ announcement.pk }} spotlight-text-{{ announcement.pk }}" data-ticker-read></button>{% endif %}<span class="pl-ann-body pl-ticker__text"{% if readable %} id="spotlight-text-{{ announcement.pk }}"{% endif %}>{{ announcement.inline_html }}</span><span class="pl-ticker__sep" aria-hidden="true"></span></li>{% empty %}<li class="pl-ticker__item" data-ticker-sample><span class="pl-ann-body pl-ticker__text">{{ sample }}</span><span class="pl-ticker__sep" aria-hidden="true"></span></li>{% endfor %}
     </ul>
     <ul class="pl-ticker__list pl-ticker__list--copy" aria-hidden="true" inert data-ticker-copy>
       {% for announcement in items %}<li class="pl-ticker__item"><span class="pl-ann-body pl-ticker__text">{{ announcement.inline_html }}</span><span class="pl-ticker__sep"></span></li>{% empty %}<li class="pl-ticker__item"><span class="pl-ann-body pl-ticker__text">{{ sample }}</span><span class="pl-ticker__sep"></span></li>{% endfor %}
