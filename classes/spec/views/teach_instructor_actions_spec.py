@@ -103,6 +103,9 @@ def describe_workspace_action_row():
         assert reverse("classes:teach_class_cancel", kwargs={"pk": offering.pk}) in html
         # Nobody is signed up, so the instructor may take it out of the catalog (#1186).
         assert reverse("classes:teach_class_unpublish", kwargs={"pk": offering.pk}) in html
+        assert ">Take Back to Draft</button>" in html
+        assert "Take this class back to draft?" in html
+        assert ">Take Out of Catalog</button>" not in html
         assert "Take back this submission?" not in html
         assert reverse("classes:admin_class_delete", kwargs={"pk": offering.pk}) not in html
 

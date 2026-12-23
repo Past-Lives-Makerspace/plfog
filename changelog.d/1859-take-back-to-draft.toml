@@ -1,0 +1,10 @@
+bump = "patch"
+audience = ["instructors"]
+feature = "classes.teach"
+guidance = "link"
+target = "classes.take-out-of-catalog"
+date = "2026-12-23"
+title = "Take Out of Catalog is now Take Back to Draft"
+changes = [
+  "On a live class you teach with nobody signed up, the button that takes it out of the catalog now says Take Back to Draft. It does the same thing: the class goes back to a draft, and you submit it for review again to put it back.",
+]
