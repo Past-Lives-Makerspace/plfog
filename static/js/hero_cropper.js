@@ -38,8 +38,14 @@
  * (setAspectRatio re-fits the box, centred), then writes and announces the box
  * exactly as a drag does, so the hidden input and the card previews follow the
  * choice. Every mount checks the radio matching the box the input holds (the
- * same 2 percent detection as SHAPE_OF below; no box is Wide), so a rebuild on a
- * step reveal and a reload of the composer show the shape that was saved.
+ * same 2 percent detection as shapeOf below), so a rebuild on a step reveal and a
+ * reload of the composer show the shape that was saved.
+ *
+ * With no saved box the frame opens on Wide, unless the field carries
+ * data-hero-crop-start="whole" (the class banner, #1851). The class page shows an
+ * uncropped photo whole, so there the frame opens around the whole photo, on the
+ * shape the photo has: Square, Free, or Wide for one about 16:9 or wider. The event
+ * photo field leaves it off, because the event page fits its photo into a wide band.
  *
  * A field carrying data-hero-crop-lock="square" is the member photo's crop frame
  * (templates/components/image_field.html with crop_field, #1814): the same frame
@@ -105,14 +111,19 @@
     }
 
     /* The shape whose ratio a box {w, h} is within SHAPE_TOLERANCE of: "wide", "square"
-     * or "free". No box (null, or the Adjust tool's focal point with w and h 0) is
-     * "wide", the shape the cropper has always opened with. */
+     * or "free". */
     function shapeOf(box) {
-        if (!box || !box.w || !box.h) return "wide";
         var ratio = box.w / box.h;
         if (Math.abs(ratio / SHAPES.wide - 1) <= SHAPE_TOLERANCE) return "wide";
         if (Math.abs(ratio / SHAPES.square - 1) <= SHAPE_TOLERANCE) return "square";
         return "free";
+    }
+
+    /* The shape a photo with no saved box opens on in a data-hero-crop-start="whole" field:
+     * its own, so the frame holds the whole photo, except that one wider than 16:9 is Wide. */
+    function shapeOfPhoto(img) {
+        if (img.naturalWidth / img.naturalHeight > SHAPES.wide) return "wide";
+        return shapeOf({ w: img.naturalWidth, h: img.naturalHeight });
     }
 
     function writeCrop(input, data) {
@@ -145,6 +156,7 @@
         var mount = container.querySelector("#hero-preview, [data-hero-crop-mount]");
         if (!cropInput || !mount) return null;
         var lock = container.getAttribute("data-hero-crop-lock"); // "square", or null for the hero
+        var startsWhole = container.getAttribute("data-hero-crop-start") === "whole";
         var picker = container.querySelector("[data-hero-crop-shape]");
         var radios = picker ? picker.querySelectorAll('input[name="hero_crop_shape"]') : [];
 
@@ -242,11 +254,18 @@
             return !!document.querySelector("img[data-hero-source]");
         }
 
+        /* No box is null, or the Adjust tool's focal point (w and h 0). */
+        function openingShape(box, preview) {
+            if (lock) return lock;
+            if (box && box.w && box.h) return shapeOf(box);
+            return startsWhole ? shapeOfPhoto(preview) : "wide";
+        }
+
         function mountOn(preview) {
             var initial = readInitialCrop(cropInput);
             // The radio follows the box, never the other way round: the input is the
             // truth on a rebuild (a step reveal re-mounts from it) and on a reload.
-            var shape = lock || shapeOf(initial);
+            var shape = openingShape(initial, preview);
             checkShape(shape);
             var options = {
                 aspectRatio: SHAPES[shape],
