@@ -35,6 +35,7 @@ Tabs (`social_tabs`, `{% tab_picker %}` in `templates/social/partials/_top.html`
 
 - `class_posts.periods`: a series run is posted monthly (key `month:YYYY-MM`); single-day runs every 14 days while a date is ahead (`schedule.repeat_post_days`, from the class's first date ever), key `every14:<post day>`.
 - **Never a second copy.** `class_record` + `plan_key` are unique among live posts, declined included (`social_sub_class_key`). `file_post` leaves a posted, declined or imported post alone.
+- **A guild can opt out** (#1868): with `Guild.makes_class_posts` off (Guild Settings, Basic Information), `file_post` files no new post for a class under its own Class Types. Posts already filed, the catalog and the newsletter are unaffected.
 - **A full class never auto posts** (`class_posts.full_post_ids`; card says why via `PostCard.not_posting`).
 - A failed, missed or let-go post queues `tasks.redraw_post`; the daily `refresh_class_posts` rolls 14-day posts forward.
 - A class save redraws that class only: `tasks.refresh_class_posts` files its posts, then queues `tasks.redraw_class_months` through `core.tasks.enqueue_unless_waiting`, so a day of saves queues one month redraw, not one per save (per save redraws held the one worker for hours).

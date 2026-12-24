@@ -3458,6 +3458,14 @@ class Guild(HeroCropMixin, models.Model):
         db_default=True,
         help_text="Show whether each of the guild's locations is free, starting soon or in use on the guild page.",
     )
+    makes_class_posts = models.BooleanField(
+        default=True,
+        db_default=True,
+        help_text=(
+            "Make Instagram posts for the classes under this guild's own Class Types (#1868). "
+            "Off makes no new ones; posts already made stay."
+        ),
+    )
     is_featured = models.BooleanField(
         default=False, help_text="Pin this guild to the top of the public guilds directory."
     )

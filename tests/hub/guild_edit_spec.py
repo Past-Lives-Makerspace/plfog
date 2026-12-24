@@ -1325,6 +1325,52 @@ def describe_guild_announcement_reach():
 
 
 @pytest.mark.django_db
+def describe_the_class_posts_setting():
+    """Guild Settings' "Make Instagram posts for this guild's classes" toggle (#1868), on the Basic tab."""
+
+    def _post(client: Client, guild: Guild, **extra: str):
+        return client.post(
+            reverse("hub_guild_edit", args=[guild.pk]),
+            {"name": guild.name, "calendar_color": "#4B9FEE", **extra, **_empty_guild_formsets()},
+            HTTP_X_AUTOSAVE="1",
+        )
+
+    def _lead(client: Client, **fields: object) -> Guild:
+        user = _user_with_role("posts_lead")
+        client.login(username="posts_lead", password="pass")
+        return GuildFactory(guild_lead=user.member, **fields)
+
+    def it_is_on_for_every_guild_until_someone_turns_it_off(client: Client):
+        guild = _lead(client)
+        html = client.get(reverse("hub_guild_edit", args=[guild.pk])).content.decode()
+        basic = html.split("x-show=\"section === 'basic'\"")[1].split("x-show=\"section === 'meetings'\"")[0]
+        assert basic.split('name="makes_class_posts"')[1].split(">")[0].endswith(" checked")
+
+        assert _post(client, guild, class_posts_shown="1").json() == {"saved": True, "rows": {}}
+        guild.refresh_from_db()
+        assert guild.makes_class_posts is False
+
+        assert _post(client, guild, class_posts_shown="1", makes_class_posts="on").status_code == 200
+        guild.refresh_from_db()
+        assert guild.makes_class_posts is True
+
+    @pytest.mark.parametrize("current", [True, False])
+    def it_is_left_alone_by_a_page_opened_before_the_switch_existed(client: Client, current: bool):
+        guild = _lead(client, makes_class_posts=current)
+        assert _post(client, guild, about="Saved from an old tab").status_code == 200
+        guild.refresh_from_db()
+        assert (guild.about, guild.makes_class_posts) == ("Saved from an old tab", current)
+
+    def it_refuses_a_member_who_cannot_edit_the_guild(client: Client):
+        _user_with_role("posts_plain")
+        guild = GuildFactory()
+        client.login(username="posts_plain", password="pass")
+        assert _post(client, guild, class_posts_shown="1").status_code == 403
+        guild.refresh_from_db()
+        assert guild.makes_class_posts is True
+
+
+@pytest.mark.django_db
 def describe_the_location_lights_setting():
     """Guild Settings' "Show location lights on the guild page" toggle (#892), on the Basic tab."""
 
