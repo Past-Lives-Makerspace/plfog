@@ -1,0 +1,20 @@
+bump = "minor"
+date = "2026-12-23"
+audience = ["orientors", "members"]
+feature = "hours.my-hours"
+guidance = "shots"
+target = "hours.price-terms"
+title = "Discounted orientation times"
+changes = [
+  "Orientors can discount an orientation at the times they choose, like once a month, and keep the regular price the rest of the time.",
+  "Pick Sliding scale, where members choose what they pay, or Percent off, from 1 to 99.",
+  "Members see the discount on the time itself, and the regular price beside what they pay before booking.",
+  "A discounted time counts the same as a regular one, so it unlocks the same equipment.",
+  "Donation based orientations are now called Sliding scale.",
+]
+
+[[shots]]
+caption = "On My Hours, edit a set of hours. Under Price for these times, press Sliding scale or Percent off."
+
+[[shots]]
+caption = "Members see the discount on that time, with the regular price at the top of the card."

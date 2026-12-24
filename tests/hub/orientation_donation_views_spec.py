@@ -1,4 +1,4 @@
-"""BDD specs for donation based orientations in the hub (#636): the type editors, the three booking roads, the pages."""
+"""BDD specs for sliding scale orientations in the hub (#636): the type editors, the three booking roads, the pages."""
 
 from __future__ import annotations
 
@@ -270,7 +270,7 @@ def describe_the_amount_form():
             OrientationAmountForm({"amount": "lots"}).amount_cents()
 
     def it_starts_from_the_suggestion_with_the_types_hint():
-        form = OrientationAmountForm(orientation_type=_donation_type(minimum=500, suggested=1500))
+        form = OrientationAmountForm(price=_donation_type(minimum=500, suggested=1500).price_at(None))
         assert form.fields["amount"].initial == "15"
         assert form.fields["amount"].help_text == "At least $5, paid by card when you book."
 
@@ -467,7 +467,7 @@ def describe_the_member_pages():
         OrientationSlotFactory(guild=orientation_type.guild, orientation_type=orientation_type)
         content = client.get(reverse("hub_guild_detail", args=[orientation_type.guild.slug])).content.decode()
         section = content.split('id="guild-orientation"')[1].split("</section>")[0]
-        assert '<span class="pl-price-chip">Donation, $15 suggested</span>' in section
+        assert '<span class="pl-price-chip">Sliding scale, $15 suggested</span>' in section
         assert "$40" not in section
         assert "amount: '15'" in content
         assert 'min="0" max="500" step="0.01"' in content
@@ -504,7 +504,7 @@ def describe_the_member_pages():
         _login(client, "don_page_info")
         orientation_type = _donation_type(suggested=1000)
         content = client.get(reverse("hub_orientation_info", args=[orientation_type.guild.pk])).content.decode()
-        assert '<span class="pl-price-chip">Donation, $10 suggested</span>' in content
+        assert '<span class="pl-price-chip">Sliding scale, $10 suggested</span>' in content
 
     def it_shows_the_chip_on_the_equipment_page(client: Client):
         _login(client, "don_page_item")

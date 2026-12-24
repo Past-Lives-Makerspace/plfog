@@ -492,6 +492,7 @@ html.dark .cp-page {
 .cp-page .cls-schedule__row--pick:hover{background:var(--bg3)}
 .cp-page .cls-schedule__row--pick .cls-spots{white-space:nowrap}
 .cp-page .cls-spots--dates{color:var(--gold-text);text-transform:none;letter-spacing:0}
+.cp-page .cls-people{margin:8px 0;font-size:12px;font-weight:600;color:var(--text2)}
 .cp-page .cls-footer{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:auto;padding-top:8px;border-top:1px solid var(--border)}
 .cp-page .cls-price{font-size:18px;font-weight:900;color:var(--gold-text);font-family:var(--heading)}
 .cp-page .cls-spots{font-size:11px;font-weight:700}
@@ -1167,6 +1168,7 @@ a.cp-detail__cat-chip:hover { background: #f5ca6e; color: var(--color-navy); tex
 }
 .cp-detail__other-date a:hover { border-color: var(--gold); background: var(--bg4); }
 .cp-detail__other-date-when { font-weight: 600; font-size: 15px; color: var(--text); min-width: 0; }
+.cp-detail__other-date-people { font-size: 13px; color: var(--text2); }
 /* A series row lists every date and may wrap; the spots stay on one line at the right. */
 .cp-detail__other-date .cls-spots { white-space: nowrap; margin-left: auto; }
 /* Each date signs up for itself (#1260): the action reads as a button at the row's end. */
@@ -1185,7 +1187,7 @@ a.cp-detail__cat-chip:hover { background: #f5ca6e; color: var(--color-navy); tex
 /* On a phone the date takes the row's first line, the spots and the button the second. */
 @media (max-width: 560px) {
   .cp-detail__other-date a { flex-wrap: wrap; row-gap: 10px; }
-  .cp-detail__other-date-when { flex-basis: 100%; }
+  .cp-detail__other-date-when, .cp-detail__other-date-people { flex-basis: 100%; }
 }
 
 .cp-detail__flex-note {
@@ -1348,6 +1350,10 @@ a.cp-detail__cat-chip:hover { background: #f5ca6e; color: var(--color-navy); tex
   font-weight: 700;
   color: var(--gold-text);
 }
+/* How many people one spot covers (#1842): under the price, and on each date's own row. */
+.cp-detail__people { padding-top: 12px; font-size: 15px; font-weight: 700; color: var(--text); }
+/* With several dates, or a flexible class, the button follows it with no spots line between. */
+.cp-detail__people + .cp-detail__cta { margin-top: 16px; }
 .cp-detail__spots {
   padding: 12px 0 16px;
   font-size: 15px;

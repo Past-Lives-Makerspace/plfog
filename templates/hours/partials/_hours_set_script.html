@@ -16,6 +16,15 @@ whichever side of alpine:init this runs (FRONTEND.md, Scripts under hx-boost), a
     var count = input ? parseInt(input.value, 10) : NaN;
     return isNaN(count) ? '' : ' · ' + count + (count === 1 ? ' seat' : ' seats');
   }
+  // Price for these times (#1856), as HoldsPriceTerms.discount_label says it: only while the orientation has a fixed price.
+  function discountText(block) {
+    var type = block.querySelector('select[name$="-orientation_type"]');
+    var kind = block.querySelector('input[name$="-price_kind"]:checked');
+    if (!type || !type.selectedOptions[0] || !type.selectedOptions[0].hasAttribute('data-priced') || !kind) return '';
+    if (kind.value === 'sliding') return ' · Sliding scale';
+    var percent = block.querySelector('input[name$="-percent_off"]').value;
+    return kind.value === 'percent' && percent ? ' · ' + percent + '% off' : '';
+  }
   function chip(block) {
     var on = block.querySelector('input[type="checkbox"][name$="-on"]');
     if (!on || !on.checked) return null;
@@ -25,8 +34,9 @@ whichever side of alpine:init this runs (FRONTEND.md, Scripts under hx-boost), a
     }
     var open = block.querySelector('input[type="radio"][name$="-booking_style"][value="open"]:checked');
     var kind = text(block.querySelector('select[name$="-orientation_type"]')) || 'Any orientation';
-    if (open) return { css: css, text: kind + ' · any time in the window' };
-    return { css: css, text: kind + ' · fixed start times' + seatsText(block.querySelector('input[name$="-seats"]')) };
+    var discount = discountText(block);
+    if (open) return { css: css, text: kind + ' · any time in the window' + discount };
+    return { css: css, text: kind + ' · fixed start times' + seatsText(block.querySelector('input[name$="-seats"]')) + discount };
   }
   function definePlHoursSet() {
     Alpine.data('plHoursSet', function (open) {

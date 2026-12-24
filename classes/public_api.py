@@ -185,6 +185,7 @@ def run_entry(run: ClassOffering, *, registration_enabled: bool) -> dict[str, An
         "sale_price_cents": run.sale_price_cents,
         "sale_label": run.sale_savings_display,
         "capacity": None if run.is_flexible else run.capacity,
+        "people_per_signup": run.people_per_signup,
         "spots_left": spots_left,
         "sold_out": sold_out,
         "waitlist_open": sold_out,
@@ -202,7 +203,7 @@ def class_detail(request: HttpRequest, record: ClassRecord) -> dict[str, Any] | 
     (``ClassRecord.page_run``) supplies the words and photos.
     """
     content = record.page_run()
-    if content is None or record.state == ClassRecord.State.RETIRED:
+    if content is None or record.is_retired_now():
         return None
     runs = list(open_runs().filter(class_record=record))
     attach_spots(runs)

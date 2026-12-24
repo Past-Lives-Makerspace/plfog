@@ -109,6 +109,7 @@
     color: var(--gold-text);
     font-family: var(--heading);
 }
+.cp-page .reg-people { margin-top: 8px; font-size: 14px; font-weight: 700; }
 .cp-page .reg-was {
     text-decoration: line-through;
     color: var(--text3);
@@ -183,10 +184,14 @@
 .cp-page .pl-stepper__btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .cp-page .pl-stepper__value { min-width: 36px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
 .cp-page .pl-reg-bill__each { margin-right: 8px; font-size: 12px; color: var(--text2); }
+/* "per seat" is longer than "each": it takes its own line over the total, so a phone keeps "Class x 2" whole. */
+.cp-page .pl-reg-bill__each--seat { display: block; margin-right: 0; }
+.cp-page .pl-reg-bill__row > span:has(> .pl-reg-bill__each--seat) { text-align: right; }
 .cp-page .pl-seats-payer { font-size: 14px; color: var(--text2); }
 .cp-page .pl-seats-payer b { color: var(--text); }
 .cp-page .pl-seats { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
 .cp-page .pl-seats__title { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text2); }
+.cp-page .pl-seats__shared { font-size: 14px; color: var(--text2); }
 .cp-page .pl-seat { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--border2); border-radius: var(--r); }
 .cp-page .pl-seat--me { border-color: var(--gold); }
 .cp-page .pl-seat--gift { border-color: var(--gold); background: color-mix(in srgb, var(--color-tuscan-yellow) 6%, transparent); }

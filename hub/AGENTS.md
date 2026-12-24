@@ -132,6 +132,7 @@ Formerly Announcements; code names (`AnnouncementDraft`, `hub_compose*`, `hub_an
 ## Other entry points worth knowing
 
 - `views.event_rsvp_guest` (`hub_event_rsvp_guest`): POST only, no login; `core.abuse_limits.client_rate_key` caps an address at 10 an hour and 30 a day; the `website` honeypot answers like success and writes nothing.
+- Orientation prices: templates read `{% with price=sec.type|price_at:slot %}` (`hub_tags.price_at`), never the type's price, for a slot or window; `hub/partials/_price_terms_fields.html` with `static/js/price_terms.js` is the one Price for these times control (#1856).
 - Orientation bills (`hub_orientation_bill` and siblings): the member's own page, another member gets a 404, a GET never reaches Stripe; Pay is POST only; resend and cancel are gated by `_require_can_run_orientation_type`.
 - `hub_profile_settings` (`/settings/profile/`) is only a redirect to `hub_user_settings` (`/settings/`), the tabbed settings page.
 

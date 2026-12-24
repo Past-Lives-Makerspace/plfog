@@ -144,4 +144,5 @@ def _as_stored(rule: OrientationAvailability) -> OrientationOffer:
         seats=rule.seats,
         slot_minutes=rule.slot_minutes,
         buffer_minutes=rule.buffer_minutes,
+        terms=rule.terms,
     )

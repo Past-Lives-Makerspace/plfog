@@ -1784,6 +1784,12 @@ select[multiple] option:checked {
     flex-shrink: 0;
 }
 
+/* The platform's name after its glyph (a gaming contact, #1840). */
+.pl-social-name {
+    font-weight: 500;
+    white-space: nowrap;
+}
+
 /* ===== Refund UI (shared by the billing dashboard, CMS registration detail, teach portal) ===== */
 
 /* Theme-aware status badge for payment / refund states. */

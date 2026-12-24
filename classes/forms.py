@@ -611,6 +611,10 @@ class _RegistrationCutoffMixin:
 
 #: What the Minimum signups box starts at on a new class.
 NEW_CLASS_MINIMUM_SIGNUPS = 1
+PEOPLE_PER_SIGNUP_HELP_TEXT = (
+    "Usually 1. If one sign-up covers two people, put 2 and students read that each spot is for 2 people. "
+    "Price, capacity and the minimum still count sign-ups."
+)
 MINIMUM_SIGNUPS_OVER_CAPACITY_MESSAGE = "The minimum cannot be more than the class's {capacity} seats."
 MINIMUM_SIGNUPS_NEEDS_CUTOFF_MESSAGE = (
     "A minimum needs the registration cutoff switched on: the class is decided when registration closes."
@@ -635,6 +639,29 @@ def close_would_cancel_message(*, signed_up: int, minimum: int, already_closed: 
         closes="has closed" if already_closed else "closes on this save",
         minimum=minimum,
     )
+
+
+class _PeoplePerSignupMixin:
+    """How many people one sign-up covers, on both composers and the live edit form (#1842).
+
+    Usually 1. Buyers read it at 2 or more (:attr:`ClassOffering.spot_people_note`); price,
+    capacity, the minimum and payouts keep counting sign-ups. An emptied box means 1, and a post
+    without the box (a page opened before the release) keeps the saved number.
+    """
+
+    def setup_people_per_signup_field(self) -> None:
+        field = self.fields["people_per_signup"]  # type: ignore[attr-defined]
+        field.required = False
+        field.label = "People per sign-up"
+        field.help_text = PEOPLE_PER_SIGNUP_HELP_TEXT
+        field.widget.attrs["min"] = 1
+
+    def clean_people_per_signup(self) -> int:
+        people: int | None = self.cleaned_data["people_per_signup"]  # type: ignore[attr-defined]
+        if people is not None:
+            return people
+        posted = self.add_prefix("people_per_signup") in self.data  # type: ignore[attr-defined]
+        return 1 if posted else self.instance.people_per_signup  # type: ignore[attr-defined]
 
 
 class _MinimumSignupsMixin:
@@ -1332,6 +1359,7 @@ class ClassOfferingForm(
     _SchedulingTypeMixin,
     _FlexibleWindowMixin,
     _RegistrationCutoffMixin,
+    _PeoplePerSignupMixin,
     _MinimumSignupsMixin,
     forms.ModelForm,
 ):
@@ -1355,6 +1383,7 @@ class ClassOfferingForm(
             "age_guardian_note",
             "price_cents",
             "capacity",
+            "people_per_signup",
             "minimum_signups",
             "scheduling_model",
             "scheduling_type",
@@ -1404,6 +1433,7 @@ class ClassOfferingForm(
         self.setup_scheduling_type_field()
         self.setup_flexible_window_fields()
         self.setup_registration_cutoff_fields()
+        self.setup_people_per_signup_field()
         self.setup_minimum_signups_field()
         self.setup_eventbrite_fields()
         setup_location_field(self, hint=CLASS_LOCATION_HINT)
@@ -1446,6 +1476,7 @@ class TeachClassOfferingForm(
     _SchedulingTypeMixin,
     _FlexibleWindowMixin,
     _RegistrationCutoffMixin,
+    _PeoplePerSignupMixin,
     _MinimumSignupsMixin,
     _GuildTeachersMixin,
     forms.ModelForm,
@@ -1474,6 +1505,7 @@ class TeachClassOfferingForm(
             "age_guardian_note",
             "price_cents",
             "capacity",
+            "people_per_signup",
             "minimum_signups",
             "scheduling_model",
             "scheduling_type",
@@ -1534,6 +1566,7 @@ class TeachClassOfferingForm(
         self.setup_scheduling_type_field()
         self.setup_flexible_window_fields()
         self.setup_registration_cutoff_fields()
+        self.setup_people_per_signup_field()
         self.setup_minimum_signups_field()
         self.setup_eventbrite_fields()
         setup_location_field(self, hint=CLASS_LOCATION_HINT)
@@ -1890,6 +1923,7 @@ class TeachPublishedClassForm(
     _HeroCropMixin,
     _PricingRulesMixin,
     _LiveSaleGuardMixin,
+    _PeoplePerSignupMixin,
     _MinimumSignupsMixin,
     _RegistrationCutoffMixin,
     _GuildTeachersMixin,
@@ -1933,6 +1967,7 @@ class TeachPublishedClassForm(
             "also_listed_under",
             "price_cents",
             "capacity",
+            "people_per_signup",
             "minimum_signups",
             "area",
             "space_open",
@@ -1974,6 +2009,7 @@ class TeachPublishedClassForm(
         self.fields["category"].label = "Class Type"
         self.setup_also_listed_under_field()
         setup_location_field(self, hint=CLASS_LOCATION_HINT)
+        self.setup_people_per_signup_field()
         # The booking line exists only on a flexible class's page, and a flexible class has no
         # seat cap, so each class gets only the box that means something for it.
         if self.instance.is_flexible:
