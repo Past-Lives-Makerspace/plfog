@@ -55,6 +55,7 @@ def _flexible(title: str, **fields: Any) -> ClassOffering:
     )
     ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
     offering.refresh_from_db()
+    offering.class_record.refresh_state()  # the update above skips save, which would have done this
     return offering
 
 
