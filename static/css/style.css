@@ -634,6 +634,13 @@ p:last-child {
     margin-top: var(--spacing-md);
 }
 
+.auth-password__help {
+    margin: 1rem 0 0;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--color-text-muted);
+}
+
 .auth-password__error {
     color: var(--color-error);
     background-color: var(--color-error-bg);

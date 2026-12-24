@@ -1,4 +1,4 @@
-"""End-to-end: Log in with password, then Set your password (#1659, part 1).
+"""End-to-end: Log in with password, then Set your password (#1659, part 1), and your own in Settings (#1844).
 
 A real browser opens Log in with password on the login page, signs in with the admin's temporary
 password, is sent to Set your password before any other page, and lands in the portal after
@@ -12,6 +12,7 @@ import re
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
+from django.core import mail
 from django.core.cache import cache
 from playwright.sync_api import Page, expect
 
@@ -22,15 +23,20 @@ EMAIL = "pw-e2e@example.com"
 TEMP = "temp-pw-1659"
 
 
-def _turned_on() -> User:
+def _account() -> User:
     MembershipPlanFactory()
-    user = User.objects.create_user(username="pw-e2e", email=EMAIL)
+    user = User.objects.create_user(username=EMAIL, email=EMAIL)
     EmailAddress.objects.update_or_create(user=user, email=EMAIL, defaults={"verified": True, "primary": True})
     member = user.member
     member.status = Member.Status.ACTIVE
     member.save(update_fields=["status"])
-    member.set_password_sign_in(password=TEMP, shared_device=False, by=acting_admin())
     cache.clear()
+    return user
+
+
+def _turned_on() -> User:
+    user = _account()
+    user.member.set_password_sign_in(password=TEMP, shared_device=False, by=acting_admin())
     return user
 
 
@@ -80,3 +86,26 @@ def describe_log_in_with_password():
         expect(page.get_by_role("alert")).to_have_text(
             "The email address and/or password you specified are not correct."
         )
+
+
+def describe_your_own_password_in_settings():
+    def it_is_set_after_an_emailed_code_and_then_signs_the_member_in(live_server, page: Page, login_via_code):
+        _account()
+        login_via_code(EMAIL)
+        page.goto(f"{live_server.url}/settings/?tab=account")
+        page.get_by_role("link", name="Set Password").click()
+        page.get_by_role("button", name="Email Me a Code").click()
+        code = page.get_by_label("Code")
+        expect(code).to_be_visible()
+        match = re.search(r"is:\s+(\S+)", mail.outbox[-1].body)
+        assert match is not None
+        code.fill(match.group(1))
+        page.get_by_role("button", name="Confirm").click()
+        page.get_by_label("New password", exact=True).fill("Member-Picked-77")
+        page.get_by_label("New password again").fill("Member-Picked-77")
+        page.get_by_role("button", name="Save").click()
+        expect(page.get_by_role("link", name="Remove Password")).to_be_visible()
+
+        page.context.clear_cookies()
+        _sign_in(page, live_server.url, "Member-Picked-77")
+        expect(page).not_to_have_url(re.compile(r"/accounts/"))

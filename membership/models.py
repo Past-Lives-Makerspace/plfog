@@ -2327,7 +2327,7 @@ class Member(HeroCropMixin):
 
     @property
     def may_sign_in_with_password(self) -> bool:
-        """Whether an admin turned on password sign in for this account (#1659)."""
+        """Whether this account has a password to sign in with: its own (#1844) or an admin's (#1659)."""
         return self.password_sign_in != self.PasswordSignIn.OFF
 
     @property
@@ -2342,11 +2342,15 @@ class Member(HeroCropMixin):
         rules (those apply to the one the member picks), and the member is asked to pick their own
         at their next password sign in. A blank one keeps the current password; it is only allowed
         while password sign in is already on. Turning it on writes one Granted row naming ``by``,
-        which also posts to #member-portal-activity; a change while it is on writes none.
+        which also posts to #member-portal-activity; a change while it is on writes none. A typed
+        password emails the member that it was set or changed (#1844), except on a dummy account, and
+        replacing one revokes face and fingerprint sign in, as the member's own change does.
 
         Raises:
             ValueError: The member has no login account, or the password is blank while it is off.
         """
+        from core.models import BiometricCredential
+        from membership import password_notices
         from membership.permission_grants import GRANTED, PASSWORD_SIGN_IN, log_change
 
         if self.user is None:
@@ -2359,45 +2363,95 @@ class Member(HeroCropMixin):
                 self.user.set_password(password)
                 self.user.save(update_fields=["password"])
                 self.password_sign_in = self.PasswordSignIn.TEMPORARY
+                if was_on:
+                    BiometricCredential.objects.revoke_all(self.user)
             self.shared_device = shared_device
             self.save(update_fields=["password_sign_in", "shared_device"])
             if not was_on:
                 log_change(self, PASSWORD_SIGN_IN, GRANTED, by=by)
+            if password and not shared_device:
+                change = password_notices.CHANGED if was_on else password_notices.SET
+                password_notices.notify(self, change, by_admin=True)
 
     def turn_off_password_sign_in(self, *, by: "User") -> None:
         """Back to login codes only: an unusable password, the switch off, the dummy box cleared (#1659).
 
         Writes one Removed row naming ``by`` when it was on; turning off an account that was
-        already off writes none, though its password is still made unusable.
+        already off writes none, though its password is still made unusable. The member is emailed
+        that it was removed (#1844), except on a dummy account. It is not a ban: the member may set
+        their own again in Settings.
         """
+        from core.models import BiometricCredential
+        from membership import password_notices
         from membership.permission_grants import PASSWORD_SIGN_IN, REMOVED, log_change
 
         was_on = self.may_sign_in_with_password
+        was_shared = self.shared_device
         with transaction.atomic():
-            if self.user is not None:
-                self.user.set_unusable_password()
-                self.user.save(update_fields=["password"])
-            self.password_sign_in = self.PasswordSignIn.OFF
-            self.shared_device = False
-            self.save(update_fields=["password_sign_in", "shared_device"])
+            self._clear_password()
             if was_on:
                 log_change(self, PASSWORD_SIGN_IN, REMOVED, by=by)
+                if self.user is not None:
+                    BiometricCredential.objects.revoke_all(self.user)
+                    if not was_shared:
+                        password_notices.notify(self, password_notices.REMOVED, by_admin=True)
+
+    def _clear_password(self) -> None:
+        """An unusable password, password sign in off and the dummy box cleared, in the caller's transaction."""
+        if self.user is not None:
+            self.user.set_unusable_password()
+            self.user.save(update_fields=["password"])
+        self.password_sign_in = self.PasswordSignIn.OFF
+        self.shared_device = False
+        self.save(update_fields=["password_sign_in", "shared_device"])
 
     def choose_password(self, password: str) -> None:
-        """Store the password the member picked on Set your password, replacing the temporary one (#1659).
+        """Store the password the member picked: in Settings (#1844), or in place of a temporary one (#1659).
 
         The caller has already checked it against Django's password rules (``SetPasswordForm``).
+        Django ends the account's sessions when its password changes; the caller keeps its own with
+        ``update_session_auth_hash``. Replacing a password also revokes every face or fingerprint
+        sign in, so a change shuts everyone else out. The member is emailed. It writes no Activity
+        Feed row: a member's own password is not a permission.
 
         Raises:
-            ValueError: Password sign in is off for this account, or it has no login account.
+            ValueError: A shared iPad's dummy account, or a member with no login account.
         """
-        if self.user is None or not self.may_sign_in_with_password:
-            raise ValueError(f"Member {self.pk} does not have password sign in turned on")
+        from core.models import BiometricCredential
+        from membership import password_notices
+
+        user = self._user_with_own_password()
+        replacing = self.may_sign_in_with_password
         with transaction.atomic():
-            self.user.set_password(password)
-            self.user.save(update_fields=["password"])
+            user.set_password(password)
+            user.save(update_fields=["password"])
             self.password_sign_in = self.PasswordSignIn.CHOSEN
             self.save(update_fields=["password_sign_in"])
+            if replacing:
+                BiometricCredential.objects.revoke_all(user)
+            change = password_notices.CHANGED if replacing else password_notices.SET
+            password_notices.notify(self, change, by_admin=False)
+
+    def remove_password(self) -> None:
+        """The member goes back to login codes only (#1844): sessions, phones and the email as in :meth:`choose_password`.
+
+        Raises:
+            ValueError: A shared iPad's dummy account, or a member with no login account.
+        """
+        from core.models import BiometricCredential
+        from membership import password_notices
+
+        user = self._user_with_own_password()
+        with transaction.atomic():
+            self._clear_password()
+            BiometricCredential.objects.revoke_all(user)
+            password_notices.notify(self, password_notices.REMOVED, by_admin=False)
+
+    def _user_with_own_password(self) -> "User":
+        """The login account, once it may have a password the member picks."""
+        if self.user is None or self.shared_device:
+            raise ValueError(f"Member {self.pk} has no login account that sets its own password")
+        return self.user
 
     def completed_orientation_type_ids(self, orientation_types: Iterable[OrientationType] | None = None) -> set[int]:
         """Pks of every orientation type this member has completed, by booking or by admin record.
