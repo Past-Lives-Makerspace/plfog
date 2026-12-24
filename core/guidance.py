@@ -161,6 +161,7 @@ TAB_NAMES = {
     "admin": "Admin",
     "announcements": "Email Members",
     "api": "API",
+    "basic": "Basic Information",
     "bookings": "Bookings",
     "brand": "Brand",
     "calendar": "Calendar",
