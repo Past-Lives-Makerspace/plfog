@@ -87,7 +87,7 @@ def describe_the_crawl():
         _open_home(page, live_server, login_via_code, "tick-crawl-e2e@example.com")
 
         assert _style(page, TRACK, "animationName") == "pl-ticker-crawl"
-        assert _style(page, TRACK, "animationPlayState") == "running"
+        expect(page.locator(TRACK)).to_have_css("animation-play-state", "running")
         before = _offset(page)
         page.wait_for_timeout(600)
         assert _offset(page) > before
@@ -139,19 +139,19 @@ def describe_holding_still():
         _open_home(page, live_server, login_via_code, "tick-hover-e2e@example.com")
 
         page.locator(TICKER).hover()
-        assert _style(page, TRACK, "animationPlayState") == "paused"
+        expect(page.locator(TRACK)).to_have_css("animation-play-state", "paused")
         held = _offset(page)
         page.wait_for_timeout(400)
         assert _offset(page) == held
         page.mouse.move(0, 900)
-        assert _style(page, TRACK, "animationPlayState") == "running"
+        expect(page.locator(TRACK)).to_have_css("animation-play-state", "running")
 
     def it_pauses_while_a_link_in_it_has_focus(page, live_server, login_via_code):
         AnnouncementFactory(body='<p>Zorblax <a href="/feedback/">feedback link</a></p>', position=0)
         _open_home(page, live_server, login_via_code, "tick-focus-e2e@example.com", count=0)
 
         page.locator(f"{LIST} a").focus()
-        assert _style(page, TRACK, "animationPlayState") == "paused"
+        expect(page.locator(TRACK)).to_have_css("animation-play-state", "paused")
 
     def it_lets_a_link_be_clicked(page, live_server, login_via_code):
         AnnouncementFactory(body='<p>Zorblax <a href="/feedback/">feedback link</a></p>', position=0)
@@ -249,7 +249,7 @@ def describe_opening_a_message():
         expect(page.locator(FULL)).to_be_hidden()
         expect(page.locator(f"{TICKER} [data-announcement-close]")).to_be_visible()
         page.mouse.move(0, 900)
-        assert _style(page, TRACK, "animationPlayState") == "running"
+        expect(page.locator(TRACK)).to_have_css("animation-play-state", "running")
         assert held <= _offset(page) < held + 60
 
     def it_opens_and_closes_with_the_keyboard(page, live_server, login_via_code):
@@ -321,7 +321,7 @@ def describe_opening_a_message():
             expect(touch.locator(FULL_TEXT)).to_have_text(LONG)
             touch.get_by_role("button", name="Show less").tap()
             expect(touch.locator(FULL)).to_be_hidden()
-            assert _style(touch, TRACK, "animationPlayState") == "running"
+            expect(touch.locator(TRACK)).to_have_css("animation-play-state", "running")
         finally:
             phone.close()
 
@@ -455,7 +455,7 @@ def describe_the_crawl_speed_slider():
         _open_spotlight(page, live_server, login_via_code, "speed-hover-e2e@example.com")
 
         page.locator(PREVIEW).hover()
-        assert _style(page, PREVIEW_TRACK, "animationPlayState") == "paused"
+        expect(page.locator(PREVIEW_TRACK)).to_have_css("animation-play-state", "paused")
 
     def it_goes_back_to_the_stored_speed_when_the_save_is_refused(page, live_server, login_via_code):
         _set_speed(40)
