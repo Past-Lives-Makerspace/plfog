@@ -165,7 +165,9 @@ class MyHours:
                 Prefetch("tour_hours", queryset=TourHours.objects.order_by("pk")),
                 Prefetch(
                     "orientation_rules",
+                    # Paused rows, and rows of a guild or tool they have left (#1857), offer nothing.
                     queryset=OrientationAvailability.objects.filter(is_active=True)
+                    .with_current_orientor()
                     .select_related("guild", "orientation_type__guild", "orientation_type__equipment")
                     .order_by("pk"),
                 ),

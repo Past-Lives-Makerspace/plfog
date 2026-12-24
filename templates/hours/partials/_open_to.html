@@ -9,7 +9,7 @@ editors have them. Context: form (an hours.forms.HoursSetForm or AddDatesForm), 
   <p class="pl-hours-open-to__title" id="{{ form.prefix }}-open-to">Open To</p>
   <p class="pl-hours-open-to__hint">Everything you offer starts ticked. Each kind keeps its own settings.</p>
   {% for block, f in form.block_rows %}
-  <div class="pl-hours-kind pl-kind {% if block.is_tours %}pl-kind--tours{% else %}{{ kind_css|get_item:block.owner.key }}{% endif %}" :class="on ? '' : 'pl-hours-kind--off'" x-data="{ on: {{ f.on.value|yesno:'true,false' }}, style: '{{ f.booking_style.value|default:'fixed' }}' }" data-hours-kind="{{ block.key }}" data-kind-label="{{ block.label }}">
+  <div class="pl-hours-kind pl-kind {% if block.is_tours %}pl-kind--tours{% else %}{{ kind_css|get_item:block.owner.key|default:'' }}{% endif %}" :class="on ? '' : 'pl-hours-kind--off'" x-data="{ on: {{ f.on.value|yesno:'true,false' }}, style: '{{ f.booking_style.value|default:'fixed' }}' }" data-hours-kind="{{ block.key }}" data-kind-label="{{ block.label }}">
     {% include "components/toggle.html" with field=f.on toggle_label=block.label toggle_description=block.hint %}
     {% for error in f.on.errors %}<p class="pl-field-error">{{ error }}</p>{% endfor %}
     <div class="pl-hours-kind__settings" x-show="on"{% if not f.on.value %} x-cloak{% endif %}>
