@@ -109,12 +109,12 @@ class SubmissionQuerySet(models.QuerySet["Submission"]):
 
     def for_cards(self) -> SubmissionQuerySet:
         """With what a preview card reads: who sent and posted it, its files in carousel order, and
-        ``has_pending_change`` for the team's Change Requested badge."""
+        ``has_pending_change`` and ``has_pending_delete`` for the team's Change and Delete Requested badges."""
         pending = SubmissionChange.objects.filter(submission=OuterRef("pk"), status=SubmissionChange.Status.PENDING)
         return (
             self.select_related("submitted_by", "posted_by")
             .prefetch_related("assets")
-            .annotate(has_pending_change=Exists(pending))
+            .annotate(has_pending_change=Exists(pending), has_pending_delete=Exists(pending.filter(asks_delete=True)))
         )
 
     def with_pending_change(self) -> SubmissionQuerySet:
@@ -382,6 +382,23 @@ class Submission(models.Model):
         blank=True,
         help_text="Set when deleted. Deleted submissions are hidden but kept, so a delete can be undone.",
     )
+    deleted_by_submitter = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text=(
+            "The member it belongs to deleted it (#1841), so the portal never files that class post again. "
+            "Off when the portal took it down itself: that one comes back with its class."
+        ),
+    )
+    deleted_run_ids = models.JSONField(
+        default=list,
+        db_default=[],
+        blank=True,
+        help_text=(
+            "For a class post its member deleted or asked to delete: the class runs only it stood for, so it is "
+            "known again when their dates move (social.class_posts.runs_only_in)."
+        ),
+    )
 
     objects = SubmissionManager()
     all_objects = models.Manager()
@@ -446,15 +463,33 @@ class Submission(models.Model):
             )
         return submission
 
-    def delete_softly(self) -> None:
-        """Hide the submission and keep it, so a delete can be undone."""
+    def delete_softly(self, *, by_submitter: bool = False) -> None:
+        """Hide the submission and keep it, so a delete can be undone.
+
+        Args:
+            by_submitter: The member it belongs to asked for this, so a class post is never filed again
+                (``social.class_posts.file_post``). The portal's own take downs leave it off.
+        """
+        if by_submitter:
+            self.remember_runs()
         self.deleted_at = timezone.now()
-        self.save(update_fields=["deleted_at"])
+        self.deleted_by_submitter = by_submitter
+        self.save(update_fields=["deleted_at", "deleted_by_submitter"])
+
+    def remember_runs(self) -> None:
+        """Add the class runs only this post stands for to ``deleted_run_ids``. Done when a delete is asked for
+        and again when it happens, so a date that moved while the ask waited is still known."""
+        from social.class_posts import runs_only_in
+
+        self.deleted_run_ids = sorted({*self.deleted_run_ids, *runs_only_in(self)})
+        self.save(update_fields=["deleted_run_ids"])
 
     def restore(self) -> None:
         """Undo :meth:`delete_softly`."""
         self.deleted_at = None
-        self.save(update_fields=["deleted_at"])
+        self.deleted_by_submitter = False
+        self.deleted_run_ids = []
+        self.save(update_fields=["deleted_at", "deleted_by_submitter", "deleted_run_ids"])
 
     # -- The team's moves (#1457, part 3). Each locks the row and checks the status it starts from,
     # so two people pressing at once cannot, say, schedule a post the other just declined.
@@ -767,6 +802,39 @@ class Submission(models.Model):
                 self._log("SOCIAL_SUBMITTED", member, {"files": len(order), "resubmitted": True})
         return None
 
+    @property
+    def deletable_by_submitter(self) -> bool:
+        """True while My Submissions offers Delete: not on Instagram yet, and not a monthly catalog, which is
+        filed under one instructor but covers every class."""
+        return self.status != Submission.Status.POSTED and self.plan_kind != Submission.PlanKind.CATALOG
+
+    def delete_by_submitter(self, member: Member) -> SubmissionChange | None:
+        """The submitter's own delete (#1841), following :meth:`edit_by_submitter`: in the Inbox or declined it
+        goes at once; a scheduled one stays on the Content Calendar until a Social Media Manager approves.
+
+        Returns:
+            The pending request for a scheduled submission, else None.
+
+        Raises:
+            NotYourSubmissionError: ``member`` did not send it in.
+            SubmissionStatusError: It is posted, being published right now, deleted already, or a monthly catalog.
+        """
+        if self.submitted_by_id != member.pk:
+            raise NotYourSubmissionError("Only the member who sent it in can delete a submission this way.")
+        if self.plan_kind == Submission.PlanKind.CATALOG:
+            raise SubmissionStatusError(
+                "The monthly catalog covers every class, so it stays with the social media team."
+            )
+        deletable = (Submission.Status.INBOX, Submission.Status.DECLINED, Submission.Status.SCHEDULED)
+        with transaction.atomic():
+            self._lock_in(deletable, "deleted")
+            if self.status == Submission.Status.SCHEDULED:
+                return SubmissionChange.propose_delete(self, member)
+            # An ask from when it was scheduled is answered by this.
+            self.changes.filter(status=SubmissionChange.Status.PENDING).delete()
+            self.delete_softly(by_submitter=True)
+        return None
+
     def _check_order(self, order: list[int]) -> None:
         """Refuse an order that is not some of this submission's files, each once, within Instagram's count.
 
@@ -805,14 +873,18 @@ class Submission(models.Model):
         someone else moved the post cannot undo their move.
 
         Raises:
-            SubmissionStatusError: The saved status is not ``allowed``.
+            SubmissionStatusError: The saved status is not ``allowed``, or it was deleted since the page was read.
         """
         statuses = (allowed,) if isinstance(allowed, str) else allowed
-        current, publishing, claimed_at = (
+        saved = (
             Submission.objects.select_for_update()
             .values_list("status", "publish_status", "publish_claimed_at")
-            .get(pk=self.pk)
+            .filter(pk=self.pk)
+            .first()
         )
+        if saved is None:
+            raise SubmissionStatusError(f"This post was deleted, so it can't be {verb}.")
+        current, publishing, claimed_at = saved
         if current not in statuses:
             label = Submission.Status(current).label.lower()
             raise SubmissionStatusError(f"This post is {label} now, so it can't be {verb}. Reload to see it.")
@@ -902,14 +974,18 @@ class Submission(models.Model):
         ``seen_status`` and ``seen_publish_status`` are what the redraw read before it spent seconds rendering.
         Call inside a transaction and write before it commits: a publishing run's claim
         (:meth:`claim_for_publishing`) waits on the lock. Refused: a post already on Instagram (the auto poster
-        may have claimed and finished it while the slides rendered), one being published (an expired hold
+        may have claimed and finished it while the slides rendered), one its member deleted since (#1841), one
+        being published (an expired hold
         too, since the run that resumes it reuses the Instagram containers made from the old files), and one
         that moved since it was read. The next refresh redraws what it should. A redraw that may write saves
         only the fields it owns, never the status or the publishing fields.
         """
-        status, publish_status = (
-            Submission.objects.select_for_update().values_list("status", "publish_status").get(pk=self.pk)
+        saved = (
+            Submission.objects.select_for_update().values_list("status", "publish_status").filter(pk=self.pk).first()
         )
+        if saved is None:
+            return "deleted since, left alone"
+        status, publish_status = saved
         if status == Submission.Status.POSTED or publish_status == Submission.PublishStatus.PUBLISHED:
             return "posted already"
         if publish_status == Submission.PublishStatus.PUBLISHING:
@@ -1181,11 +1257,12 @@ class Submission(models.Model):
 
 
 class SubmissionChange(models.Model):
-    """A submitter's edit to a post already on the Content Calendar, waiting for a Social Media Manager.
+    """A submitter's edit to a post already on the Content Calendar, or their ask to delete it
+    (``asks_delete``), waiting for a Social Media Manager.
 
     The calendar version is untouched until a manager approves it (:meth:`approve` applies it) or
-    declines it, with an optional note. At most one is pending per submission; a newer edit
-    replaces it (:meth:`propose`).
+    declines it, with an optional note. At most one is pending per submission; a newer edit or delete
+    replaces it (:meth:`propose`, :meth:`propose_delete`).
     """
 
     class Status(models.TextChoices):
@@ -1207,6 +1284,11 @@ class SubmissionChange(models.Model):
     instagram_handles = models.JSONField(default=list, blank=True, help_text="The proposed handles, without the @.")
     asset_order = models.JSONField(
         default=list, help_text="The proposed carousel: asset ids in order. A file left out would be removed."
+    )
+    asks_delete = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="The submitter asked to delete the post (#1841). Approving deletes it; the copy above is as it stood.",
     )
     status = models.CharField(
         max_length=10, choices=Status.choices, default=Status.PENDING, help_text="Pending until a manager decides."
@@ -1252,6 +1334,17 @@ class SubmissionChange(models.Model):
         submission._log("SOCIAL_CHANGE_REQUESTED", member, {"change": change.pk})
         return change
 
+    @classmethod
+    def propose_delete(cls, submission: Submission, member: Member) -> SubmissionChange:
+        """Record the submitter's ask to delete the post as the one pending change, replacing any earlier one.
+        It carries the post's own copy and files, so an edit made while it waits starts from them."""
+        order = list(submission.assets.values_list("pk", flat=True))
+        change = cls.propose(submission, member, submission.caption, submission.instagram_handles, order)
+        change.asks_delete = True
+        change.save(update_fields=["asks_delete"])
+        submission.remember_runs()
+        return change
+
     @property
     def proposed_assets(self) -> list[Asset]:
         """The files in the proposed order, skipping any removed since it was asked for."""
@@ -1259,20 +1352,25 @@ class SubmissionChange(models.Model):
         return [assets[pk] for pk in self.asset_order if pk in assets]
 
     def approve(self, *, by: Member) -> None:
-        """Apply the change to the post and record the decision.
+        """Apply the change to the post, or delete it when that is what was asked, and record the decision.
 
         Raises:
             ChangeRequestStatusError: It is no longer pending.
-            SubmissionStatusError: The post has been posted since it was asked for.
+            SubmissionStatusError: The post has been posted or deleted since it was asked for.
         """
         with transaction.atomic():
             self._decide(SubmissionChange.Status.APPROVED, by, "")
             submission = self.submission
-            submission._lock_in((Submission.Status.INBOX, Submission.Status.SCHEDULED), "changed")
-            submission.caption = self.caption
-            submission.instagram_handles = self.instagram_handles
-            submission.save(update_fields=["caption", "instagram_handles"])
-            submission._apply_order([asset.pk for asset in self.proposed_assets])
+            waiting = (Submission.Status.INBOX, Submission.Status.SCHEDULED)
+            if self.asks_delete:
+                submission._lock_in((*waiting, Submission.Status.DECLINED), "deleted")
+                submission.delete_softly(by_submitter=True)
+            else:
+                submission._lock_in(waiting, "changed")
+                submission.caption = self.caption
+                submission.instagram_handles = self.instagram_handles
+                submission.save(update_fields=["caption", "instagram_handles"])
+                submission._apply_order([asset.pk for asset in self.proposed_assets])
             submission._log("SOCIAL_CHANGE_APPROVED", by, {"change": self.pk})
 
     def decline(self, *, by: Member, note: str = "") -> None:

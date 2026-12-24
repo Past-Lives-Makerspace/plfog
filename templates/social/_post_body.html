@@ -10,7 +10,10 @@ Boost (the team's) and From. When and Boost each have a Change that opens their 
     {% if change %}
     {% with request_=change.request %}
     <section class="pl-social-panel pl-social-change" data-social-change="{{ request_.pk }}">
-        <h2 class="pl-social-panel__title"><span class="pl-social-change-badge">Change requested</span> by {% if request_.requested_by %}{{ request_.requested_by.display_name }}{% else %}a former member{% endif %} · {{ request_.created_at|date:"M j, g:i A" }}</h2>
+        <h2 class="pl-social-panel__title"><span class="pl-social-change-badge">{% if request_.asks_delete %}Delete{% else %}Change{% endif %} requested</span> by {% if request_.requested_by %}{{ request_.requested_by.display_name }}{% else %}a former member{% endif %} · {{ request_.created_at|date:"M j, g:i A" }}</h2>
+        {% if request_.asks_delete %}
+        <p class="pl-social-change__ask" data-social-delete-asked>Approve deletes this post and takes it off the calendar.{% if submission.plan_kind == "single" %} The portal won't make it again.{% endif %} Decline keeps it as it is.</p>
+        {% else %}
         <div class="pl-social-change__sides">
             <div class="pl-social-change__side" data-social-change-current>
                 <h3 class="pl-social-change__label">On the Calendar Now</h3>
@@ -25,10 +28,11 @@ Boost (the team's) and From. When and Boost each have a Change that opens their 
                 {% if request_.instagram_handles %}<p class="pl-ig__tagged">Tagged: {% for handle in request_.instagram_handles %}@{{ handle }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
             </div>
         </div>
+        {% endif %}
         <div class="pl-social-change__decide">
             <form method="post" action="{% url 'social:approve_change' request_.pk %}">
                 {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">
-                <button type="submit" class="pl-btn pl-btn--primary pl-btn--sm" data-social-approve-change>Approve</button>
+                <button type="submit" class="pl-btn pl-btn--{% if request_.asks_delete %}danger{% else %}primary{% endif %} pl-btn--sm" data-social-approve-change>{% if request_.asks_delete %}Approve and Delete{% else %}Approve{% endif %}</button>
             </form>
             <form method="post" action="{% url 'social:decline_change' request_.pk %}" class="pl-social-change__decline">
                 {% csrf_token %}<input type="hidden" name="next" value="{{ return_to }}">

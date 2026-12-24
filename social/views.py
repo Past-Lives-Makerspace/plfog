@@ -1,6 +1,6 @@
 """Submit Content, the Social Media tab's page for members (#1457, part 2), with My Submissions (part 3).
 
-Three views, all behind :func:`hub.view_as.social_submit_access_required` (every active member,
+Every view is behind :func:`hub.view_as.social_submit_access_required` (every active member,
 and admins): the page, the start endpoint the page posts its JSON to, which records the
 submission and returns a signed upload form per file, and the confirm endpoint the page posts
 to once each file is in the bucket. The file itself never passes through here.
@@ -40,6 +40,12 @@ SAVED_MESSAGE = "Saved. It's with the social media team."
 
 #: A member's edit of a scheduled post, waiting for the team.
 CHANGE_SENT_MESSAGE = "Sent to the social media team. The calendar keeps the current version until they approve it."
+
+#: A member's delete that took the post away at once (in the Inbox, or a declined one).
+DELETED_MESSAGE = "Deleted. It won't be posted."
+
+#: A member's delete of a scheduled post, waiting for the team.
+DELETE_SENT_MESSAGE = "Sent to the social media team. The post stays on the calendar until they approve deleting it."
 
 #: The confirm endpoint's answer when the bucket does not hold the file the browser said it sent.
 NOT_ARRIVED_MESSAGE = "A file didn't finish uploading. Press Submit to send it again."
@@ -154,6 +160,21 @@ def edit_mine(request: HttpRequest, pk: int) -> HttpResponse:
             ],
         },
     )
+
+
+@require_POST
+@social_submit_access_required
+def delete_mine(request: HttpRequest, pk: int) -> HttpResponse:
+    """A member's delete of their own submission (``Submission.delete_by_submitter``). Anyone else's is a 404."""
+    member = _member(request)
+    submission = get_object_or_404(Submission.objects.complete().filter(submitted_by=member), pk=pk)
+    try:
+        change = submission.delete_by_submitter(member)
+    except SubmissionStatusError as error:
+        messages.error(request, str(error))
+    else:
+        messages.success(request, DELETE_SENT_MESSAGE if change is not None else DELETED_MESSAGE)
+    return redirect(f"{reverse('social:submit')}#my-submissions")
 
 
 def _edit_form_for(submission: Submission) -> MemberEditForm:

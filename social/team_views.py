@@ -704,7 +704,7 @@ def unmark_posted(request: HttpRequest, pk: int) -> HttpResponse:
 @require_POST
 @social_manager_required
 def approve_change(request: HttpRequest, pk: int) -> HttpResponse:
-    """Apply a submitter's change to the post on the calendar."""
+    """Apply a submitter's change to the post on the calendar, or delete it when they asked for that."""
     change = get_object_or_404(SubmissionChange.objects.select_related("submission"), pk=pk)
     here = reverse("social:post", kwargs={"pk": change.submission_id})
     try:
@@ -712,6 +712,11 @@ def approve_change(request: HttpRequest, pk: int) -> HttpResponse:
     except (ChangeRequestStatusError, SubmissionStatusError) as error:
         messages.error(request, str(error))
     else:
+        if change.asks_delete:
+            messages.success(request, "Deleted. It's off the calendar.")
+            # The post's own page is gone with it; a calendar the popup was opened from is still there.
+            inbox_url = reverse("social:inbox")
+            return redirect(inbox_url) if request.POST.get("next") == here else _back(request, inbox_url)
         messages.success(request, "Change approved. The post now shows it.")
     return _back(request, here)
 
