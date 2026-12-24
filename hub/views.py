@@ -164,7 +164,10 @@ from membership.permissions import editable_meeting_scopes
 from membership.services.account_deletion import delete_own_account
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from hub.guild_tools import GuildToolsGuilds
+    from membership.models import OrientationAvailabilityBlock, OrientationSlot
     from membership.orientation_pricing import OrientationPrice
 
 logger = logging.getLogger("hub")
@@ -651,7 +654,9 @@ def _orientation_sections(
     line rides along as ``booking_notice_sentence``. ``slot_cap`` can bound each type's
     list; both pages pass ``None`` (the five per page pager bounds the view). Extras are
     layered on by each caller: the guild view adds availability blocks and custom
-    requests, the equipment page adds custom requests.
+    requests, the equipment page adds custom requests. ``is_new`` says whether the member would
+    get the type's first orientation discount (#1856), which ``price_at`` reads; each caller then
+    decides whether its page can offer it (:func:`offer_first_discount`).
     """
     from core.models import SiteConfiguration
     from hub.forms import ThreadMessageForm
@@ -665,6 +670,7 @@ def _orientation_sections(
     # One request audience lookup per owner on the page, however many bookings share it.
     audience_cache: AudienceCache = {}
     completed_type_ids: set[int] = set()
+    new_type_ids: set[int] = set()
     record_by_type: dict[int, OrientationRecord] = {}
     if member is not None and orientation_types:
         member_bookings = list(
@@ -673,6 +679,7 @@ def _orientation_sections(
             .select_related("slot", "slot__orienter")
         )
         completed_type_ids = member.completed_orientation_type_ids(orientation_types)
+        new_type_ids = member.first_discount_type_ids(orientation_types)
         # The records themselves are read for their date: the page says "Recorded on"
         # under the done line only where the completion came from a record, not a booking.
         record_by_type = {
@@ -705,6 +712,7 @@ def _orientation_sections(
             {
                 "type": orientation_type,
                 "is_oriented": done,
+                "is_new": orientation_type.pk in new_type_ids,
                 "record": record,
                 "booking": live_booking,
                 # The live booking's Messages composer, its ids kept apart from every other card's.
@@ -724,6 +732,39 @@ def _orientation_sections(
             }
         )
     return sections
+
+
+def offer_first_discount(
+    section: dict[str, Any],
+    times: Iterable[OrientationSlot | OrientationAvailabilityBlock],
+    *,
+    takes_custom: bool,
+) -> None:
+    """Set the section's ``first_price``: the first orientation discount to show by its price, or ``None`` (#1856).
+
+    Only for a member who is new, and only where they could use it: at one of ``times`` (what the
+    page lets them book) with no discount of its own, or at a time they propose. With nothing open
+    at all it still shows, since the next time posted may take it.
+    """
+    price = section["type"].price_at(None, is_new=section["is_new"])
+    open_times = list(times)
+    usable = (
+        takes_custom
+        or not open_times
+        or any(section["type"].price_at(time, is_new=True).is_first_discount for time in open_times)
+    )
+    section["first_price"] = price if price.is_first_discount and usable else None
+
+
+def _offer_guild_first_discounts(sections: list[dict[str, Any]]) -> set[int]:
+    """:func:`offer_first_discount` for each of the guild page's sections; returns the types the member is new to."""
+    for section in sections:
+        offer_first_discount(
+            section,
+            [*(slot for slot in section["slots"] if not slot.is_full), *section["blocks"]],
+            takes_custom=section["type"].allows_custom_requests,
+        )
+    return {section["type"].pk for section in sections if section["is_new"]}
 
 
 GUILD_ANNOUNCEMENTS_PAGE_SIZE = 10
@@ -936,7 +977,9 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
     from billing.late_fees import unpaid_fee_for
     from hub.forms import GuildJoinForm, OrientationAmountForm, OrientationCustomRequestForm
 
-    custom_request_form = OrientationCustomRequestForm(guild=guild)
+    custom_request_form = OrientationCustomRequestForm(
+        guild=guild, new_type_ids=_offer_guild_first_discounts(orientation_sections)
+    )
     custom_amount_form = OrientationAmountForm(follows_picker=True, auto_id="id_custom_amount_%s")
     join_form = GuildJoinForm()
     # The block until paid (#456): the orientation section shows the fee with a Pay button.
@@ -2449,18 +2492,23 @@ def guild_orientation_times_bulk_cancel(request: HttpRequest, pk: int) -> HttpRe
     return redirect(_guild_orientations_url(guild))
 
 
-def _booking_charge_cents(request: HttpRequest, price: OrientationPrice) -> int:
-    """What a booking at ``price`` charges, read from the POST: 0 books a free request, above 0 goes to checkout.
+def _booking_charge_cents(
+    request: HttpRequest, orientation_type: OrientationType, member: Member, price: OrientationPrice
+) -> int:
+    """What ``member`` booking ``orientation_type`` at ``price`` pays, read from the POST: 0 books a free request, above 0 goes to checkout.
 
     On a sliding scale (#636) the member's ``amount``; otherwise the price itself, whatever was
     posted. Shared by the three booking roads so each refuses a bad amount before anything is
-    booked, and a price that is no longer the ``quote`` the confirm step showed (#1856).
+    booked, and a price that is no longer the ``quote`` the confirm step showed (#1856). A member
+    who already holds this orientation is told that instead: booking it is what changed their price.
 
     Raises:
-        OrientationError: When the price changed, or an amount is unreadable, missing or too low.
+        OrientationError: When the member already has it, the price changed, or an amount is
+            unreadable, missing or too low.
     """
     from hub.forms import OrientationAmountForm
 
+    orientation_type.ensure_not_taken_by(member)
     price.ensure_quoted(request.POST.get("quote", ""))
     return price.charge_cents(OrientationAmountForm(request.POST).amount_cents() if price.member_chooses else None)
 
@@ -2481,9 +2529,9 @@ def orientation_book(request: HttpRequest, slot_pk: int) -> HttpResponse:
         return _orientation_return(request, slot.orientation_type)
     # Every refusal arrives as an OrientationError from OrientationSlot.ensure_bookable_for,
     # the choke point every booking road shares, and the handler below shows its sentence.
-    price = slot.price
+    price = slot.price_for(member)
     try:
-        charge_cents = _booking_charge_cents(request, price)
+        charge_cents = _booking_charge_cents(request, slot.orientation_type, member, price)
         if charge_cents:
             checkout_url = orientations.start_orientation_checkout(
                 slot, member, note=request.POST.get("note", ""), amount_cents=charge_cents, quote=price.quote
@@ -2551,8 +2599,9 @@ def _send_custom_request(
 
     starts = form.cleaned_data["starts_at"]
     orientation_type = form.cleaned_data["orientation_type"]
+    price = orientation_type.price_at(None, member)
     try:
-        charge_cents = _booking_charge_cents(request, orientation_type.price_at(None))
+        charge_cents = _booking_charge_cents(request, orientation_type, member, price)
     except OrientationError as exc:
         messages.error(request, str(exc))
         return _orientation_return(request, owner)
@@ -2565,6 +2614,7 @@ def _send_custom_request(
                 orientation_type=orientation_type,
                 note=form.cleaned_data["note"],
                 amount_cents=charge_cents,
+                quote=price.quote,
             )
         except OrientationError as exc:
             messages.error(request, str(exc))
@@ -2576,7 +2626,12 @@ def _send_custom_request(
         return redirect(checkout_url)
     try:
         orientations.request_custom_orientation(
-            owner, member, starts, orientation_type=orientation_type, note=form.cleaned_data["note"]
+            owner,
+            member,
+            starts,
+            orientation_type=orientation_type,
+            note=form.cleaned_data["note"],
+            quote=price.quote,
         )
     except OrientationError as exc:
         messages.error(request, str(exc))
@@ -2606,7 +2661,7 @@ def orientation_block_starts(request: HttpRequest, block_pk: int, type_pk: int) 
     orientation_type = get_object_or_404(OrientationType.objects.active(), pk=type_pk, guild_id=block.guild_id)
     form = OrientationBlockBookingForm(block=block, orientation_type=orientation_type)
     start_choices = list(form.fields["starts_at"].widget.choices)
-    price = orientation_type.price_at(block)
+    price = orientation_type.price_at(block, _get_member(request))
     # The Orientations page asks with ?next= so the booking lands back on it; only a local
     # path is carried into the form (the POST side checks it again).
     next_url = request.GET.get("next", "")
@@ -2652,9 +2707,9 @@ def orientation_block_book(request: HttpRequest, block_pk: int) -> HttpResponse:
     starts = form.cleaned_data["starts_at"]
     orientation_type = form.cleaned_data["orientation_type"]
     note = form.cleaned_data["note"]
-    price = orientation_type.price_at(block)
+    price = orientation_type.price_at(block, member)
     try:
-        charge_cents = _booking_charge_cents(request, price)
+        charge_cents = _booking_charge_cents(request, orientation_type, member, price)
     except OrientationError as exc:
         messages.error(request, str(exc))
         return _orientation_return(request, block.guild)
@@ -2697,6 +2752,9 @@ def orientation_info(request: HttpRequest, pk: int) -> HttpResponse:
 
     guild = get_object_or_404(Guild, pk=pk)
     ctx = _get_hub_context(request)
+    member = _get_member(request)
+    orientation_types = list(guild.orientation_types.active())
+    new_type_ids = member.first_discount_type_ids(orientation_types) if member is not None else set()
     return render(
         request,
         "hub/orientation_info.html",
@@ -2704,7 +2762,13 @@ def orientation_info(request: HttpRequest, pk: int) -> HttpResponse:
             **ctx,
             "guild": guild,
             "orientation": GuildOrientationSettings.objects.filter(guild=guild).first(),
-            "orientation_types": list(guild.orientation_types.active()),
+            "orientation_types": orientation_types,
+            # The member's first orientation discounts here (#1856), by orientation.
+            "first_prices": {
+                str(orientation_type.pk): orientation_type.price_at(None, is_new=True)
+                for orientation_type in orientation_types
+                if orientation_type.pk in new_type_ids
+            },
         },
     )
 

@@ -37,7 +37,7 @@ No stretched name link: the Book buttons are the tap targets.
     <h2 class="pl-orient-card__name">{{ sec.type.name }}</h2>
     <div class="pl-orient-card__meta">
       <span>{{ sec.type.duration_minutes }} min</span>
-      {% if sec.type.is_paid %}<span class="pl-price-chip">{{ sec.type.price_cents|cents_as_price }}</span>{% elif sec.type.is_donation %}<span class="pl-price-chip">{{ sec.type.donation_label }}</span>{% else %}<span>Free</span>{% endif %}
+      {% if sec.type.is_paid %}<span class="pl-price-chip">{{ sec.type.price_cents|cents_as_price }}</span>{% include "hub/partials/_first_orientation_chip.html" with price=sec.first_price %}{% elif sec.type.is_donation %}<span class="pl-price-chip">{{ sec.type.donation_label }}</span>{% else %}<span>Free</span>{% endif %}
     </div>
     {% if sec.booking_notice_sentence %}<p class="pl-orient-card__note">{{ sec.booking_notice_sentence }}</p>{% endif %}
 
@@ -59,9 +59,9 @@ No stretched name link: the Book buttons are the tap targets.
     {% if sec.slots or sec.blocks %}
     <ul class="pl-orient-card__slots">
       {% for slot in sec.slots %}
-      {% with pks=slot.pk|stringformat:"s" price=sec.type|price_at:slot %}
+      {% with pks=slot.pk|stringformat:"s" price=sec|price_at:slot %}
       <li class="pl-orient-card__slot">
-        <span class="pl-orient-card__when">{{ slot.starts_at|date:"D, M j" }} · {{ slot.starts_at|time:"g:i A" }}{% if slot.with_display %}<small>{{ slot.with_display }}</small>{% endif %}{% if price.discount_kind %}<span class="pl-price-chip pl-price-chip--time" data-guidance-target="orientations.time-price" data-time-price>{{ price.label }}</span>{% endif %}</span>
+        <span class="pl-orient-card__when">{{ slot.starts_at|date:"D, M j" }} · {{ slot.starts_at|time:"g:i A" }}{% if slot.with_display %}<small>{{ slot.with_display }}</small>{% endif %}{% if price.is_time_discount %}<span class="pl-price-chip pl-price-chip--time" data-guidance-target="orientations.time-price" data-time-price>{{ price.label }}</span>{% endif %}</span>
         <button type="button" class="hub-btn hub-btn--sm hub-btn--primary" @click="$dispatch('open-confirm', 'book-slot-{{ slot.pk }}')">Book</button>
         {% include "hub/partials/_orientation_slot_confirm.html" with confirm_id="book-slot-"|add:pks %}
       </li>
@@ -69,7 +69,7 @@ No stretched name link: the Book buttons are the tap targets.
       {% endfor %}
       {% for block in sec.blocks %}
       <li class="pl-orient-card__slot">
-        <span class="pl-orient-card__when">{{ block.starts_at|date:"D, M j" }} · {{ block.starts_at|time:"g:i A" }} to {{ block.ends_at|time:"g:i A" }}<small>with {{ block.orienter.display_name }}</small>{% with price=sec.type|price_at:block %}{% if price.discount_kind %}<span class="pl-price-chip pl-price-chip--time" data-guidance-target="orientations.time-price" data-time-price>{{ price.label }}</span>{% endif %}{% endwith %}</span>
+        <span class="pl-orient-card__when">{{ block.starts_at|date:"D, M j" }} · {{ block.starts_at|time:"g:i A" }} to {{ block.ends_at|time:"g:i A" }}<small>with {{ block.orienter.display_name }}</small>{% with price=sec|price_at:block %}{% if price.is_time_discount %}<span class="pl-price-chip pl-price-chip--time" data-guidance-target="orientations.time-price" data-time-price>{{ price.label }}</span>{% endif %}{% endwith %}</span>
         <button type="button" class="hub-btn hub-btn--sm hub-btn--primary"
                 @click="$dispatch('open-modal', 'block-pick-{{ sec.type.pk }}')"
                 hx-get="{% url 'hub_orientation_block_starts' block.pk sec.type.pk %}?next={{ next_url|urlencode }}"
@@ -113,6 +113,10 @@ No stretched name link: the Book buttons are the tap targets.
           {% include "components/form_field.html" with field=sec.custom_form.starts_at %}
           {% include "components/form_field.html" with field=sec.custom_form.note %}
           {% if sec.custom_amount_form %}{% include "components/form_field.html" with field=sec.custom_amount_form.amount %}{% endif %}
+          {% with price=sec|price_at:None %}
+          {% include "hub/partials/_orientation_price_line.html" %}
+          <input type="hidden" name="quote" value="{{ price.quote }}">
+          {% endwith %}
           <div class="pl-orient-card__actions">
             <button type="submit" class="hub-btn hub-btn--sm hub-btn--primary">Send request</button>
             <button type="button" class="hub-btn hub-btn--sm hub-btn--ghost" @click="showCustom = false">Cancel</button>

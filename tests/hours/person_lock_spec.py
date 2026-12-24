@@ -21,9 +21,20 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from hours.follow import lock_person
+from membership import equipment as equipment_service
 from membership import orientations
-from membership.models import Member, OrientationBooking, OrientationError, OrientationSlot
+from membership.models import (
+    EquipmentReservation,
+    Member,
+    OrientationBooking,
+    OrientationError,
+    OrientationSlot,
+    OrientationType,
+)
+from membership.orientation_pricing import PRICE_CHANGED_MESSAGE
 from tests.membership.factories import (
+    EquipmentFactory,
+    EquipmentHoursFactory,
     GuildFactory,
     GuildOrientationSettingsFactory,
     MemberFactory,
@@ -177,3 +188,144 @@ def describe_a_tour_and_an_orientation_racing_for_one_person():
 
         _race(hold, book)
         assert not OrientationBooking.objects.filter(slot=slot).exists()
+
+
+def _both(first: Callable[[], object], second: Callable[[], object], *, slow: tuple[Any, str]) -> list[object]:
+    """Run both at the same moment, each in its own thread and connection, and return what each gave or raised.
+
+    ``slow`` is a step that waits after it answers (a lock, or the read of who is new), so the two
+    always overlap there: a missing lock or a wrong order fails here every time, not now and then.
+    """
+    ready = threading.Barrier(2)
+    results: list[object] = [None, None]
+    real = getattr(*slow)
+
+    def slowly(*args: Any, **kwargs: Any) -> Any:
+        result = real(*args, **kwargs)
+        clock.sleep(0.3)
+        return result
+
+    def run(index: int, action: Callable[[], object]) -> None:
+        try:
+            ready.wait(5)
+            results[index] = action()
+        except Exception as exc:
+            results[index] = exc
+        finally:
+            connection.close()
+
+    with patch.object(*slow, slowly):
+        threads = [threading.Thread(target=run, args=pair) for pair in enumerate((first, second))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(20)
+    return results
+
+
+def _new_member_type(name: str, guild: Any = None, **fields: Any) -> OrientationType:
+    settings_obj = GuildOrientationSettingsFactory(guild=guild or GuildFactory(), allow_custom_requests=True)
+    return OrientationTypeFactory(
+        guild=settings_obj.guild, name=name, price_cents=5000, first_discount_percent=50, **fields
+    )
+
+
+def describe_the_booking_members_lock():
+    def it_locks_both_people_lowest_first_before_a_booking_whichever_is_the_orientor():
+        lower, higher = MemberFactory(), MemberFactory()
+        assert lower.pk < higher.pk
+        for orientor, member in ((lower, higher), (higher, lower)):
+            slot = _slot(orientor)
+            sql = _sql(lambda: orientations.request_orientation(slot, member))
+            locks = [text for text in sql if "FOR NO KEY UPDATE" in text and '"membership_member"' in text]
+            assert [str(person.pk) in text for person, text in zip((lower, higher), locks, strict=True)] == [True, True]
+            _locked_before(sql, member, 'INSERT INTO "membership_orientationbooking"')
+
+    def it_locks_the_member_before_carving_an_open_window():
+        member = MemberFactory()
+        window = OrientationAvailabilityBlockFactory(starts_at=_at(9), ends_at=_at(12))
+        kind = OrientationTypeFactory(guild=window.guild)
+        sql = _sql(lambda: orientations.request_block_orientation(window, member, _at(10), orientation_type=kind))
+        _locked_before(sql, member, 'INSERT INTO "membership_orientationslot"')
+
+    def it_takes_one_lock_when_a_person_books_their_own_time():
+        person = MemberFactory()
+        sql = _sql(lambda: orientations.request_orientation(_slot(person), person))
+        assert len([text for text in sql if "FOR NO KEY UPDATE" in text]) == 1
+
+
+def describe_two_first_orientations_booked_at_once():
+    @pytest.mark.parametrize("shown", [True, False])
+    @patch("billing.stripe_utils.create_checkout_session", return_value=SESSION)
+    def it_gives_the_discount_to_only_one_of_them(_create: Any, shown: bool):
+        """Two tabs on two orientations: the second waits, sees the first, and is refused or pays the regular price."""
+        lathe = _new_member_type("Lathe")
+        mill = _new_member_type("Mill", lathe.guild)
+        slots = [_slot(MemberFactory(), guild=lathe.guild, orientation_type=kind) for kind in (lathe, mill)]
+        for slot in slots:
+            slot.guild.staff_memberships.create(member=slot.orienter, role="orienter")
+        member = MemberFactory()
+        quote = lathe.price_at(None, member).quote if shown else ""
+
+        def book(slot: OrientationSlot) -> Callable[[], object]:
+            return lambda: orientations.start_orientation_checkout(slot, member, quote=quote)
+
+        results = _both(book(slots[0]), book(slots[1]), slow=(Member, "first_discount_type_ids"))
+        kinds = sorted(OrientationBooking.objects.filter(member=member).values_list("discount_kind", flat=True))
+        if shown:
+            assert kinds == ["first"]
+            assert [str(result) for result in results if isinstance(result, Exception)] == [PRICE_CHANGED_MESSAGE]
+        else:
+            assert kinds == ["", "first"]
+
+    @patch("billing.stripe_utils.create_checkout_session", return_value=SESSION)
+    def it_gives_it_to_only_one_of_a_custom_time_and_an_open_window(_create: Any):
+        lathe = _new_member_type("Lathe")
+        mill = _new_member_type("Mill", lathe.guild)
+        window = OrientationAvailabilityBlockFactory(guild=lathe.guild, starts_at=_at(9), ends_at=_at(12))
+        member = MemberFactory()
+        quote = lathe.price_at(None, member).quote
+        results = _both(
+            lambda: orientations.start_custom_orientation_checkout(
+                lathe.guild, member, _at(14), orientation_type=lathe, quote=quote
+            ),
+            lambda: orientations.start_block_orientation_checkout(
+                window, member, _at(10), orientation_type=mill, quote=quote
+            ),
+            slow=(Member, "first_discount_type_ids"),
+        )
+        assert [booking.discount_kind for booking in OrientationBooking.objects.all()] == ["first"]
+        assert [str(result) for result in results if isinstance(result, Exception)] == [PRICE_CHANGED_MESSAGE]
+        # The refused one leaves no time of its own behind.
+        assert OrientationSlot.objects.count() == 1
+
+
+def describe_two_people_orienting_each_other():
+    def it_books_both_and_never_deadlocks():
+        one, two = MemberFactory(), MemberFactory()
+        by_one, by_two = _slot(one, hour=10), _slot(two, hour=14)
+        results = _both(
+            lambda: orientations.request_orientation(by_one, two),
+            lambda: orientations.request_orientation(by_two, one),
+            slow=(orientations, "lock_person"),
+        )
+        assert [type(result) for result in results] == [OrientationBooking, OrientationBooking]
+
+
+def describe_an_orientation_and_a_reservation_on_one_tool_at_once():
+    def it_never_deadlocks_when_the_reservation_reads_the_members_credit():
+        member = MemberFactory(status=Member.Status.ACTIVE)
+        tool = EquipmentFactory()
+        EquipmentHoursFactory(equipment=tool, weekday=_day().weekday(), start_time=time(8), end_time=time(20))
+        orientor = MemberFactory()
+        slot = _slot(orientor)
+        slot.orientation_type.uses_equipment.add(tool)
+
+        def reserve() -> object:
+            clock.sleep(0.1)  # the orientation holds the member, and has not reached the tool
+            return equipment_service.reserve(tool, member, _at(16), 60, use_dollars=True)
+
+        results = _both(
+            lambda: orientations.request_orientation(slot, member), reserve, slow=(orientations, "_lock_people")
+        )
+        assert [type(result) for result in results] == [OrientationBooking, EquipmentReservation]

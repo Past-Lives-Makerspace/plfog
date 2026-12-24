@@ -890,6 +890,7 @@ _GUIDANCE_LIST = (
             "Guild leads and staff: open your guild's settings and press the Orientations tab.",
             "Press Edit on an orientation to change its name, description, length, price and Booking note.",
             "The Booking note goes in the email a member gets when their orientation is confirmed. Links work there.",
+            "To make a member's first orientation cheaper, put a percent in First orientation discount, beside the price.",
         ),
     ),
     Guidance(

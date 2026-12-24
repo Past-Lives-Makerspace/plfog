@@ -2,14 +2,15 @@
 
 The orientation type holds the regular price. A discount belongs to the time, never to a second
 type: :class:`HoldsPriceTerms` puts the same :class:`PriceTerms` on an hours row, an open window
-and a slot. :meth:`membership.models.OrientationType.price_at` is the one rule that reads them and
-answers with an :class:`OrientationPrice`, which every page, booking road and Stripe Checkout
-asks. Nothing else works out a percentage.
+and a slot. A member's first orientation discount belongs to the type, and applies at the times
+that carry none of their own. :meth:`membership.models.OrientationType.price_at` is the one rule
+that reads them all and answers with an :class:`OrientationPrice`, which every page, booking road
+and Stripe Checkout asks. Nothing else works out a percentage.
 """
 
 from __future__ import annotations
 
-from dataclasses import astuple, dataclass
+from dataclasses import dataclass, field, fields
 from typing import Any, ClassVar
 
 from django.db import models
@@ -46,6 +47,14 @@ class DiscountKind(models.TextChoices):
     SLIDING = "sliding", "Sliding scale time"
     PERCENT = "percent", "Percent off time"
     BILL = "bill", "Bill below the regular price"
+    FIRST = "first", "First orientation"
+
+
+class FirstDiscountScope(models.TextChoices):
+    """Who counts as first-time for an orientation's first orientation discount."""
+
+    GUILD = "guild", "New to this guild"
+    PAST_LIVES = "past_lives", "New to Past Lives"
 
 
 @dataclass(frozen=True)
@@ -173,6 +182,9 @@ class OrientationPrice:
     suggested_cents: int | None = None
     discount_kind: str = ""
     discount_percent: int | None = None
+    #: Whose first orientation is discounted, for :attr:`explainer`: "Tech Guild". Words only, so a
+    #: guild renamed while a member decides is still the price they were shown (:attr:`quote`).
+    first_with: str = field(default="", compare=False)
 
     CHOOSE_LABEL: ClassVar[str] = "Pay what you can"
 
@@ -182,13 +194,25 @@ class OrientationPrice:
         return self.cents is None
 
     @property
+    def is_time_discount(self) -> bool:
+        """True when the discount is the time's own, which its chip names. A first orientation's sits by the price."""
+        return self.discount_kind in (DiscountKind.PERCENT, DiscountKind.SLIDING)
+
+    @property
+    def is_first_discount(self) -> bool:
+        """True when the member pays less because this is their first orientation."""
+        return self.discount_kind == DiscountKind.FIRST
+
+    @property
     def pays(self) -> str:
         """A fixed charge as member copy, "$25"; "" while the member chooses."""
         return "" if self.cents is None else dollars(self.cents)
 
     @property
     def short_label(self) -> str:
-        """The discount alone: "50% off", "Sliding scale", or "" at the regular price."""
+        """The discount alone: "50% off", "First orientation 50% off", "Sliding scale", or "" at the regular price."""
+        if self.is_first_discount:
+            return f"First orientation {self.discount_percent}% off"
         if self.discount_kind == DiscountKind.PERCENT:
             return f"{self.discount_percent}% off"
         if self.discount_kind == DiscountKind.SLIDING:
@@ -197,7 +221,8 @@ class OrientationPrice:
 
     @property
     def label(self) -> str:
-        """What a chip shows: "$50", "Free", "50% off, $25", "Sliding scale, $25 suggested" or "Pay what you can"."""
+        """What a chip shows: "$50", "Free", "50% off, $25", "First orientation 50% off, $25",
+        "Sliding scale, $25 suggested" or "Pay what you can"."""
         if self.cents is None:
             if self.suggested_cents is None:
                 return self.CHOOSE_LABEL
@@ -208,12 +233,17 @@ class OrientationPrice:
 
     @property
     def explainer(self) -> str:
-        """The confirm step's line at a discounted time: the regular price, then what the member pays. Else ""."""
+        """The confirm step's line at a discount: the regular price, then what the member pays. Else ""."""
         if not self.discount_kind:
             return ""
         regular = f"The regular price is {dollars(self.regular_cents)}."
         if self.cents is None:
             return f"{regular} This time is on a sliding scale."
+        if self.is_first_discount:
+            return (
+                f"{regular} Your first {self.first_with} orientation is {self.discount_percent}% off, "
+                f"so you pay {dollars(self.cents)}."
+            )
         return f"{regular} This time is {self.short_label}, so you pay {dollars(self.cents)}."
 
     @property
@@ -270,10 +300,13 @@ class OrientationPrice:
     @property
     def quote(self) -> str:
         """This price's identity, posted by the confirm step it was shown on."""
-        return "-".join(str(part) for part in astuple(self))
+        return "-".join(str(getattr(self, part.name)) for part in fields(self) if part.compare)
 
     def ensure_quoted(self, quote: str) -> None:
-        """Refuse a booking whose member was shown another price: an Orientor may edit it while they decide.
+        """Refuse a booking whose member was shown another price.
+
+        An Orientor may edit it while they decide, and booking another orientation, or cancelling
+        one, changes whether this is their first.
 
         ``quote`` is "" when nothing was shown (a page from before this release), which passes: the
         charge is always this price, never the posted one.

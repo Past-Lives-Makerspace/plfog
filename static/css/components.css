@@ -1969,6 +1969,13 @@ select[multiple] option:checked {
 /* An orientation type's pricing block in the type editors: the donation fields sit in one row. */
 .pl-otype-pricing__row { display: flex; gap: 0.75rem; flex-wrap: wrap; }
 .pl-otype-pricing__field { flex: 1; min-width: 140px; }
+/* First orientation discount beside the price, and who gets it (#1856). Fieldsets, so hiding one disables it. */
+.pl-otype-pricing__fixed { margin: 0.75rem 0 1rem; }
+.pl-otype-pricing__set { margin: 0; padding: 0; border: 0; }
+.pl-otype-pricing__set input[type="number"] { width: 7rem; }
+.pl-otype-pricing__set.pl-otype-pricing__who { margin-top: 1rem; }
+.pl-otype-pricing__who > legend { margin-bottom: 0.5rem; padding: 0; }
+.pl-otype-pricing__who .pl-booking-style { margin-bottom: 0; }
 
 /* The refund modal body — context header, consequence line, busy state. */
 .pl-refund-context {

@@ -1,0 +1,5 @@
+{% comment %}
+A member's first orientation discount beside an orientation's regular price (#1856): "First orientation 50% off, $25".
+Only for a member who would get it. Context: price (an OrientationPrice from hub.views.offer_first_discount), or None.
+{% endcomment %}
+{% if price %}<span class="pl-price-chip pl-price-chip--first" data-guidance-target="orientations.first-discount-chip" data-first-price>{{ price.label }}</span>{% endif %}
