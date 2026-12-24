@@ -187,6 +187,11 @@ class SubmissionManager(models.Manager.from_queryset(SubmissionQuerySet)):  # ty
         return cast("SubmissionQuerySet", queryset)
 
 
+def _same_words(caption: str, other: str) -> bool:
+    """Whether two captions differ only in line endings: a browser sends a caption back with its own."""
+    return caption.splitlines() == other.splitlines()
+
+
 class Submission(models.Model):
     """One thing a member sent in to be posted: files plus the copy for them."""
 
@@ -220,6 +225,11 @@ class Submission(models.Model):
         help_text="The member who sent it in. Kept null if they are deleted, so the content survives.",
     )
     caption = models.TextField(blank=True, help_text="The post copy, as the member wrote it.")
+    caption_edited = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Someone changed the caption by hand (#1866), so a refresh of an automatic post leaves it alone.",
+    )
     instagram_handles = models.JSONField(
         default=list,
         blank=True,
@@ -485,18 +495,44 @@ class Submission(models.Model):
         Raises:
             SubmissionStatusError: An instructor has no handle on file, or the caption leaves one out.
         """
-        if self.plan_kind != Submission.PlanKind.SINGLE or self.class_offering is None:
-            return
-        from social.class_posts import handle_problems
-
-        caption = Submission.objects.filter(pk=self.pk).values_list("caption", flat=True).get()
-        problems = handle_problems(self.class_offering, caption)
+        problems = self.instructor_handle_problems()
         if problems:
             raise SubmissionStatusError(
                 f"Every class post names its instructors' Instagram, and this one can't yet: {'; '.join(problems)}. "
                 "Add a missing handle to the instructor's contacts (the post picks it up on its next refresh), "
                 "and keep each @handle in the caption."
             )
+
+    def instructor_handle_problems(self) -> list[str]:
+        """What keeps this class post off the calendar (``social.class_posts.handle_problems``), read from its saved
+        caption; empty for any other post."""
+        if self.plan_kind != Submission.PlanKind.SINGLE or self.class_offering is None:
+            return []
+        from social.class_posts import handle_problems
+
+        caption = Submission.objects.filter(pk=self.pk).values_list("caption", flat=True).get()
+        return handle_problems(self.class_offering, caption)
+
+    def _save_copy(self, caption: str, instagram_handles: list[str]) -> None:
+        """Save copy a person wrote, noting when they changed the caption so a refresh keeps it (#1866).
+
+        A scheduled class post keeps naming its instructors: a caption that would drop an @handle is refused, as
+        :meth:`schedule` refuses it. Call with the row locked.
+
+        Raises:
+            SubmissionStatusError: It is a scheduled class post and the new caption leaves an instructor's handle out.
+        """
+        saved = Submission.objects.filter(pk=self.pk).values_list("caption", flat=True).get()
+        changed = not _same_words(caption, saved)
+        self.caption = caption
+        self.instagram_handles = instagram_handles
+        fields = ["caption", "instagram_handles"]
+        if changed:
+            self.caption_edited = True
+            fields.append("caption_edited")
+        self.save(update_fields=fields)
+        if changed and self.status == Submission.Status.SCHEDULED:
+            self._check_instructor_handles()
 
     def ideal_plan(self) -> PostPlan | None:
         """The rule's own plan for this post, or ``None`` for a post no rule covers."""
@@ -681,14 +717,13 @@ class Submission(models.Model):
 
         Raises:
             InstagramLimitError: Something Instagram would refuse; the message says what to change.
-            SubmissionStatusError: It is posted or declined.
+            SubmissionStatusError: It is posted or declined, or it is a scheduled class post and the caption leaves
+                an instructor's @handle out.
         """
         instagram_limits.check_caption(caption, instagram_handles)
         with transaction.atomic():
             self._lock_in((Submission.Status.INBOX, Submission.Status.SCHEDULED), "edited")
-            self.caption = caption
-            self.instagram_handles = instagram_handles
-            self.save(update_fields=["caption", "instagram_handles"])
+            self._save_copy(caption, instagram_handles)
 
     def set_boost(
         self,
@@ -758,10 +793,9 @@ class Submission(models.Model):
             if self.status == Submission.Status.SCHEDULED:
                 return SubmissionChange.propose(self, member, caption, instagram_handles, order)
             resubmitted = self.status == Submission.Status.DECLINED
-            self.caption = caption
-            self.instagram_handles = instagram_handles
             self.status = Submission.Status.INBOX
-            self.save(update_fields=["caption", "instagram_handles", "status"])
+            self.save(update_fields=["status"])
+            self._save_copy(caption, instagram_handles)
             self._apply_order(order)
             if resubmitted:
                 self._log("SOCIAL_SUBMITTED", member, {"files": len(order), "resubmitted": True})
@@ -1204,6 +1238,11 @@ class SubmissionChange(models.Model):
         help_text="The submitter who asked for it.",
     )
     caption = models.TextField(blank=True, help_text="The proposed caption.")
+    changes_caption = models.BooleanField(
+        default=True,
+        db_default=True,
+        help_text="Off when only the tags or files change (#1866): approving then leaves the caption as it is by then.",
+    )
     instagram_handles = models.JSONField(default=list, blank=True, help_text="The proposed handles, without the @.")
     asset_order = models.JSONField(
         default=list, help_text="The proposed carousel: asset ids in order. A file left out would be removed."
@@ -1246,6 +1285,7 @@ class SubmissionChange(models.Model):
             submission=submission,
             requested_by=member,
             caption=caption,
+            changes_caption=not _same_words(caption, submission.caption),
             instagram_handles=instagram_handles,
             asset_order=order,
         )
@@ -1263,15 +1303,15 @@ class SubmissionChange(models.Model):
 
         Raises:
             ChangeRequestStatusError: It is no longer pending.
-            SubmissionStatusError: The post has been posted since it was asked for.
+            SubmissionStatusError: The post has been posted since it was asked for, or the change takes an
+                instructor's @handle out of a scheduled class post's caption.
         """
         with transaction.atomic():
             self._decide(SubmissionChange.Status.APPROVED, by, "")
             submission = self.submission
             submission._lock_in((Submission.Status.INBOX, Submission.Status.SCHEDULED), "changed")
-            submission.caption = self.caption
-            submission.instagram_handles = self.instagram_handles
-            submission.save(update_fields=["caption", "instagram_handles"])
+            submission.refresh_from_db(fields=["caption"])  # a refresh may have rewritten it since the page was read
+            submission._save_copy(self.caption if self.changes_caption else submission.caption, self.instagram_handles)
             submission._apply_order([asset.pk for asset in self.proposed_assets])
             submission._log("SOCIAL_CHANGE_APPROVED", by, {"change": self.pk})
 
