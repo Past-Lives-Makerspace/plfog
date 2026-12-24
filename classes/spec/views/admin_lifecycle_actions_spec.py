@@ -512,8 +512,8 @@ def describe_admin_class_unpublish():
         client.force_login(admin_user)
         live_html = client.get(reverse("classes:teach_class_detail", kwargs={"pk": live.pk})).content.decode()
         draft_html = client.get(reverse("classes:teach_class_detail", kwargs={"pk": draft.pk})).content.decode()
-        assert "Take back to draft" in live_html
-        assert "Take back to draft" not in draft_html
+        assert ">Take Back to Draft</button>" in live_html
+        assert ">Take Back to Draft</button>" not in draft_html
 
     def it_names_the_registration_count_in_the_confirm(admin_user, client, db):
         offering = _upcoming_published()

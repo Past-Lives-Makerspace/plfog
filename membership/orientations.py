@@ -1045,10 +1045,11 @@ _RETIRED_SLOT_REASON = "The hours this time came from are no longer posted."
 
 
 def recap_orphaned_slot(slot: OrientationSlot) -> None:
-    """Re-cap a kept GENERATED slot whose rule is gone or paused after a seat on it frees.
+    """Re-cap a kept GENERATED slot whose rule is gone, paused or away after a seat on it frees.
 
-    Retirement capped the slot to its taken seats so it could take no new booking
-    through the ``availability`` SET_NULL door or a paused rule; when a hold,
+    Away means the rule is kept while its orientor no longer runs the owner's orientations
+    (#1857). Retirement capped the slot to its taken seats so it could take no new booking
+    through the ``availability`` SET_NULL door, a paused rule or an away one; when a hold,
     booking, or request that counted toward that cap is released, cancelled, or
     declined, the freed seat must not reopen. With nothing seat-holding left the
     slot is cancelled outright (nothing remains to keep it for); otherwise it is
@@ -1066,12 +1067,12 @@ def recap_orphaned_slot(slot: OrientationSlot) -> None:
     if slot.is_cancelled:
         return
     rule = slot.availability
-    if rule is not None and rule.is_active:
+    if rule is not None and rule.is_active and _orientor_is_current(rule, {}):
         return
     remaining = slot.bookings.seat_holding().count()
     if remaining == 0:
-        # Detached as well as cancelled: a paused rule's kept slot must not own its
-        # (rule, start) key as a dead row, or the time never comes back on unpause.
+        # Detached as well as cancelled: a paused or away rule's kept slot must not own its
+        # (rule, start) key as a dead row, or the time never comes back when the rule does.
         slot.mark_retired(reason=_RETIRED_SLOT_REASON)
     elif slot.seats != remaining:
         slot.seats = remaining
@@ -3138,19 +3139,19 @@ def _orientor_ids_for(
     return cache[key]
 
 
+def _orientor_is_current(rule: OrientationAvailability, orientors: dict[tuple[str, int], set[int]]) -> bool:
+    """Whether the row is shared, or its orientor runs its owner's orientations now (:func:`_orientor_ids_for`)."""
+    return rule.orienter_id is None or rule.orienter_id in _orientor_ids_for(rule, orientors)
+
+
 def _rule_generates(rule: OrientationAvailability, *, orientors: dict[tuple[str, int], set[int]]) -> bool:
     """The per-rule gate: an accepting owner, and a personal rule's orientor still current.
 
-    A stale personal rule (its orientor left the guild's leadership, stopped running the
-    tool's orientations, or stopped being an Active member, without a retirement flow
-    running: a Django admin edit, a bulk status update) must never materialize new
-    slots. ``orientors`` is the run's :func:`_orientor_ids_for` cache.
+    A personal rule whose orientor left the guild's leadership, stopped running the tool's
+    orientations, or stopped being an Active member is kept (#1857) but must never materialize
+    slots until they are back. ``orientors`` is the run's :func:`_orientor_ids_for` cache.
     """
-    if not _owner_accepting(rule):
-        return False
-    if rule.orienter_id is None:
-        return True
-    return rule.orienter_id in _orientor_ids_for(rule, orientors)
+    return _owner_accepting(rule) and _orientor_is_current(rule, orientors)
 
 
 def _retire_off_grid(rule: OrientationAvailability, spans: list[tuple[datetime, datetime]]) -> None:
@@ -3445,7 +3446,9 @@ def retire_open_slots(rule: OrientationAvailability) -> tuple[int, int]:
     (deleted, or cancelled when they carry booking history); slots someone already
     booked survive, capped to their taken seats. Past, cancelled, and MANUAL slots
     are never touched. Used by delete (via :func:`retire_rule`), by a pause (Active
-    toggled off) and by a re-grid (slot length or break changed).
+    toggled off), by a re-grid (slot length or break changed) and when the orientor stops
+    running these orientations (:func:`retire_orienter`, :func:`retire_stale_orientor_hours`),
+    which leaves ``is_active`` alone so the row comes back as it was.
 
     The keep/remove guard runs at ``bookings.seat_holding()`` scope — an
     ``active()``-only test would cascade a live paid ``PENDING_PAYMENT`` hold away
@@ -3466,6 +3469,9 @@ def retire_open_slots(rule: OrientationAvailability) -> tuple[int, int]:
 def retire_rule(rule: OrientationAvailability) -> tuple[int, int]:
     """Delete a recurring rule AND its future open generated slots — the honest delete path.
 
+    Only for hours someone deletes (My Hours, the shared hours editors); an orientor who
+    leaves keeps their rows (#1857).
+
     :func:`retire_open_slots` then ``rule.delete()``: kept booked slots survive
     (keeping their ``orienter``; ``availability`` goes SET_NULL) to be handled
     individually via the Upcoming Slots card. Replaces the old silent slot-stranding.
@@ -3479,10 +3485,11 @@ def retire_rule(rule: OrientationAvailability) -> tuple[int, int]:
 
 
 def retire_orienter(guild: Guild, member: Member) -> tuple[int, int]:
-    """Retire all of ``member``'s personal rules in ``guild`` (they left its leadership).
+    """Remove the open times of ``member``'s personal rules in ``guild`` (they left its leadership).
 
-    Runs :func:`retire_rule` over each of their rules in this guild only — other guilds'
-    rules are untouched. Their booked future slots stay theirs (the ex-staffer may still
+    Runs :func:`retire_open_slots` over each of their rules in this guild only, so the hours
+    rows stay, offering nothing, for :func:`resume_orienter` to bring back (#1857). Other
+    guilds' rules are untouched. Their booked future slots stay theirs (the ex-staffer may still
     honor them, or a lead cancels each from the Upcoming Slots card).
 
     Returns:
@@ -3493,7 +3500,7 @@ def retire_orienter(guild: Guild, member: Member) -> tuple[int, int]:
 
     removed = 0
     for rule in OrientationAvailability.objects.filter(guild=guild, orienter=member):
-        rule_removed, _kept = retire_rule(rule)
+        rule_removed, _kept = retire_open_slots(rule)
         removed += rule_removed
     booked_remaining = (
         OrientationSlot.objects.filter(
@@ -3509,11 +3516,38 @@ def retire_orienter(guild: Guild, member: Member) -> tuple[int, int]:
     return removed, booked_remaining
 
 
-def retire_equipment_orienter(equipment: Equipment, member: Member) -> tuple[int, int]:
-    """Retire all of ``member``'s personal rules on ``equipment`` (they no longer manage it).
+def resume_orienter(guild: Guild, member: Member) -> None:
+    """Offer ``member``'s kept hours again now that they are back on ``guild``'s staff (#1857).
 
-    The equipment twin of :func:`retire_orienter`: runs :func:`retire_rule` over each
-    of their rules on this tool only. Their booked future slots stay theirs (the
+    The way back from :func:`retire_orienter`: generates the guild when they have active hours
+    in it, and each of the guild's tools they have active hours on (its staff run those too).
+    Paused rows stay paused. Someone who is not an Active member is still not an orientor, so
+    nothing is generated for them.
+    """
+    from membership.models import Equipment, OrientationAvailability
+
+    if OrientationAvailability.objects.filter(guild=guild, orienter=member, is_active=True).exists():
+        generate_slots(guild=guild)
+    tools = Equipment.objects.filter(
+        guild=guild, owned_orientation_types__rules__orienter=member, owned_orientation_types__rules__is_active=True
+    )
+    for equipment in tools.distinct():
+        generate_slots(equipment=equipment)
+
+
+def resume_equipment_orienter(equipment: Equipment, member: Member) -> None:
+    """Offer ``member``'s kept hours on ``equipment`` again (#1857), the equipment twin of :func:`resume_orienter`."""
+    from membership.models import OrientationAvailability
+
+    if OrientationAvailability.objects.for_equipment(equipment).filter(orienter=member, is_active=True).exists():
+        generate_slots(equipment=equipment)
+
+
+def retire_equipment_orienter(equipment: Equipment, member: Member) -> tuple[int, int]:
+    """Remove the open times of ``member``'s personal rules on ``equipment`` (they no longer manage it).
+
+    The equipment twin of :func:`retire_orienter`: runs :func:`retire_open_slots` over each
+    of their rules on this tool only, keeping the rows. Their booked future slots stay theirs (the
     former manager may still honor them, or a manager cancels each from the
     Upcoming Slots card).
 
@@ -3525,7 +3559,7 @@ def retire_equipment_orienter(equipment: Equipment, member: Member) -> tuple[int
 
     removed = 0
     for rule in OrientationAvailability.objects.for_equipment(equipment).filter(orienter=member):
-        rule_removed, _kept = retire_rule(rule)
+        rule_removed, _kept = retire_open_slots(rule)
         removed += rule_removed
     booked_remaining = (
         OrientationSlot.objects.filter(
@@ -3545,7 +3579,8 @@ def retire_equipment_orienter(equipment: Equipment, member: Member) -> tuple[int
 class StaleOrientorSweep:
     """What :func:`retire_stale_orientor_hours` retired (#1129)."""
 
-    #: Recurring hours rows deleted.
+    #: Recurring hours rows whose open times were removed on this run. The rows stay (#1857), so one
+    #: already emptied on an earlier run is not counted again.
     rules: int
     #: Open future times (generated or posted slots, open windows) removed.
     times: int
@@ -3554,15 +3589,16 @@ class StaleOrientorSweep:
 
 
 def retire_stale_orientor_hours(*, member: Member | None = None) -> StaleOrientorSweep:
-    """Retire every personal hours row and open future time whose orientor no longer runs its owner's orientations.
+    """Remove every open future time whose orientor no longer runs its owner's orientations, keeping their hours rows.
 
     Stale means outside the one predicate (:func:`_orientor_ids_for`): no longer an Active
     member, or no longer the guild's lead or staff (the tool's Orientors, for equipment). It
     catches every way someone stops: a lead replaced or cleared and not kept on as staff
     (the nightly job; ``bookable`` hides those times at once), a membership lapsing or
     suspended (after the status change commits), a staff row removed in Django admin. Each stale row goes through
-    :func:`retire_rule` (its open times removed, the row deleted). A stale posted time
-    (MANUAL), an orphaned generated time (its row retired while it held a booking that has
+    :func:`retire_open_slots`: its open times go and the row stays, so generation offers it again
+    once its orientor is back (#1857). A stale posted time
+    (MANUAL), an orphaned generated time (its row deleted while it held a booking that has
     since ended) or a one off window no row owns goes through the same retirement as a rule's
     own times: deleted when untouched, cancelled when it carries booking history, kept
     (capped to the seats taken) when it holds a live booking, so a lead can still move or
@@ -3584,7 +3620,7 @@ def retire_stale_orientor_hours(*, member: Member | None = None) -> StaleOriento
     )
     slots = (
         OrientationSlot.objects.filter(orienter__isnull=False, is_cancelled=False, starts_at__gte=now)
-        # A posted time, or a generated one left behind with no row (its rule retired while it
+        # A posted time, or a generated one left behind with no row (its rule deleted while it
         # held a booking that has since ended): neither has a rule whose retirement covers it.
         .filter(
             Q(source=OrientationSlot.Source.MANUAL)
@@ -3602,16 +3638,15 @@ def retire_stale_orientor_hours(*, member: Member | None = None) -> StaleOriento
         slots = slots.filter(orienter=member)
         windows = windows.filter(orienter=member)
     orientors: dict[tuple[str, int], set[int]] = {}
-    rules_retired = removed = kept = 0
+    rules_emptied = removed = kept = 0
     with transaction.atomic():
-        # Read the loose times before any row retires: a booked time its row keeps becomes an
-        # orphan below, and is already counted as kept there.
         stale_slots = [slot for slot in slots if slot.orienter_id not in _orientor_ids_for(slot, orientors)]
         for rule in rules:
-            if rule.orienter_id in _orientor_ids_for(rule, orientors):
+            if _orientor_is_current(rule, orientors):
                 continue
-            rule_removed, rule_kept = retire_rule(rule)
-            rules_retired += 1
+            rule_removed, rule_kept = retire_open_slots(rule)
+            if rule_removed:
+                rules_emptied += 1
             removed += rule_removed
             kept += rule_kept
         slots_removed, slots_kept = _retire_slots(stale_slots)
@@ -3619,7 +3654,7 @@ def retire_stale_orientor_hours(*, member: Member | None = None) -> StaleOriento
             [window for window in windows if window.orienter_id not in _orientor_ids_for(window, orientors)]
         )
     return StaleOrientorSweep(
-        rules=rules_retired, times=removed + slots_removed + windows_removed, kept=kept + slots_kept + windows_kept
+        rules=rules_emptied, times=removed + slots_removed + windows_removed, kept=kept + slots_kept + windows_kept
     )
 
 
