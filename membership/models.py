@@ -2959,24 +2959,32 @@ class _ContactPlatform:
     match; "Installation art" does not). ``whole_words`` name it only standing alone, so "IG"
     and "X" match and "Signal" and "Exhibits" do not. ``exact_names`` name it only as the
     whole text, for a platform whose name is also an everyday word ("Threads", not "Threads
-    and yarn"). ``url_template`` turns a handle into the profile URL; None where a handle makes
-    no URL.
+    and yarn"). ``phrases`` name it as whole words in a row, whatever separates them ("Battle.net",
+    "battle net"). ``url_template`` turns a handle into the profile URL; None where a handle makes
+    no URL. ``digit_ids`` marks a platform whose IDs can be all digits (a Steam friend code), so a
+    value under its label is never read as a phone number. ``name`` is printed beside the icon, for a
+    platform whose small glyph does not say which one it is; blank shows the icon alone.
     """
 
     icon: str
     word_starts: tuple[str, ...] = ()
     whole_words: frozenset[str] = frozenset()
     exact_names: frozenset[str] = frozenset()
+    phrases: tuple[str, ...] = ()
     url_template: str | None = None
+    digit_ids: bool = False
+    name: str = ""
 
     def names(self, text: str) -> bool:
         """Whether ``text`` (a label or a value prefix) names this platform."""
         lowered = text.strip().lower()
         words = _WORD_RE.findall(lowered)
+        spaced = f" {' '.join(words)} "
         return (
             lowered in self.exact_names
             or any(word in self.whole_words for word in words)
             or any(word.startswith(self.word_starts) for word in words)
+            or any(f" {phrase} " in spaced for phrase in self.phrases)
         )
 
     def profile_url(self, handle: str) -> str | None:
@@ -2996,6 +3004,37 @@ _CONTACT_PLATFORMS: tuple[_ContactPlatform, ...] = (
     _ContactPlatform("linkedin", ("linkedin",)),
     _ContactPlatform("x", ("twitter",), frozenset({"x"}), url_template="https://x.com/{}"),
     _ContactPlatform("link", exact_names=frozenset({"threads"}), url_template="https://www.threads.net/@{}"),
+    # Gaming (#1840). Only a Twitch name is its profile's address. A Steam display name is not the
+    # name in a Steam profile URL, and the others have no public page to open, so those show as text.
+    _ContactPlatform(
+        "twitch", whole_words=frozenset({"twitch", "twitchtv"}), url_template="https://www.twitch.tv/{}", name="Twitch"
+    ),
+    _ContactPlatform(
+        "battlenet",
+        ("battlenet", "battletag"),
+        frozenset({"bnet", "blizzard"}),
+        phrases=("battle net", "battle tag"),
+        digit_ids=True,
+        name="Battle.net",
+    ),
+    _ContactPlatform("xbox", ("xbox",), digit_ids=True, name="Xbox"),
+    _ContactPlatform("playstation", ("playstation",), frozenset({"psn"}), digit_ids=True, name="PlayStation"),
+    # "Steam" and "Switch" are shop words too (steam bending, a light switch): only these whole labels.
+    _ContactPlatform(
+        "steam",
+        exact_names=frozenset(
+            {"steam", "steam id", "steam name", "steam username", "steam profile", "steam account", "steam friend code"}
+        ),
+        digit_ids=True,
+        name="Steam",
+    ),
+    _ContactPlatform(
+        "nintendo",
+        ("nintendo",),
+        exact_names=frozenset({"switch", "switch 2", "switch code", "switch friend code", "friend code"}),
+        digit_ids=True,
+        name="Nintendo",
+    ),
 )
 
 
@@ -3065,6 +3104,12 @@ class MemberContact(models.Model):
         platform = self._platform_for(self.label)
         return platform.icon if platform is not None else "link"
 
+    @property
+    def social_name(self) -> str:
+        """The platform's own name to print beside its icon, or "" where the icon stands alone."""
+        platform = self._platform_for(self.label)
+        return platform.name if platform is not None else ""
+
     def _profile_url(self, value: str) -> str | None:
         """The profile URL for a handle, from a "Platform:" prefix in ``value`` or the label."""
         prefixed = self._PREFIXED_HANDLE_RE.match(value)
@@ -3112,7 +3157,8 @@ class MemberContact(models.Model):
         becomes an external link (``www.`` is promoted to ``https://``). A handle under a
         platform's label ("Instagram", "IG", "TikTok"), or written as ``Instagram: @name``,
         links to that profile; a bare domain (``name.com/path``) links over ``https://``; a
-        phone number becomes a ``tel:`` link. Anything else (a handle under a label no
+        phone number becomes a ``tel:`` link, except under a gaming platform's label, where digits
+        are an ID. Anything else (a handle under a label no
         platform matches, free text) renders as escaped plain text. The text shown is always
         what the member typed.
         """
@@ -3132,7 +3178,8 @@ class MemberContact(models.Model):
             return format_html(
                 '<a href="https://{}" target="_blank" rel="noopener">{}</a>', bare_domain.group(1), value
             )
-        tel = phone_tel_number(value)
+        platform = self._platform_for(self.label)
+        tel = "" if platform is not None and platform.digit_ids else phone_tel_number(value)
         if tel:
             return format_html('<a href="tel:{}">{}</a>', tel, value)
         return format_html("{}", value)
