@@ -9207,7 +9207,8 @@ class Registration(models.Model):
             self.status = self.Status.PENDING  # the locked row says so, whatever this copy held
             # Every caller releases a checkout that is already dead (expired, failed, or expired by the
             # restart itself), so there is no open page left to close.
-            self.cancel(reason=reason, expire_session=False)
+            self.cancel(reason=reason, expire_session=False, promote_waitlist=False)
+        self.class_offering.promote_next_from_waitlist()
         return True
 
     def return_to_waitlist(self) -> None:
@@ -9218,6 +9219,9 @@ class Registration(models.Model):
         from billing.credit_spend import release_registration_hold
 
         with transaction.atomic():
+            row = type(self)._default_manager.select_for_update().get(pk=self.pk)
+            if row.status != self.Status.PENDING:
+                return  # cancelled or paid meanwhile: that stands
             release_registration_hold(self)
             self.status = self.Status.WAITLISTED
             self.save(update_fields=["status", "credit_cents"])
@@ -9291,7 +9295,8 @@ class Registration(models.Model):
             The refund row, or ``None`` when no refund was asked for.
 
         Raises:
-            RegistrationStateError: If this registration is already cancelled/refunded; nothing changes.
+            RegistrationStateError: If this registration is already cancelled/refunded, or was paid or
+                changed since it was read; nothing changes.
             RefundError: If the refund fails; the removal stands.
         """
         from classes.exceptions import RegistrationStateError
@@ -9330,6 +9335,7 @@ class Registration(models.Model):
         *,
         refund_queued: bool = False,
         expire_session: bool = True,
+        promote_waitlist: bool = True,
     ) -> None:
         """Cancel this registration and record who did it.
 
@@ -9346,17 +9352,31 @@ class Registration(models.Model):
         A PENDING row's Checkout page is closed too (best effort), so an open tab cannot pay for a
         signup whose held credit just went back. ``expire_session=False`` is for a release whose
         checkout is already dead (:meth:`release_hold`).
+
+        ``promote_waitlist=False`` is for a caller inside its own transaction, which offers the place once
+        that commits: telling the next person writes their signup, and holding this one's lock meanwhile
+        could wait on a save of the class's options for good.
+
+        Raises:
+            RegistrationStateError: If the saved row was paid, cancelled or otherwise moved on since this
+                copy was read; nothing changes, so a payment that just landed is never cancelled unseen.
         """
+        from classes.exceptions import RegistrationStateError
+
         previously_held_a_spot = self.status in (self.Status.CONFIRMED, self.Status.PENDING)
         was_confirmed = self.status == self.Status.CONFIRMED
         was_waitlisted = self.status == self.Status.WAITLISTED
         was_pending = self.status == self.Status.PENDING
-        self.status = self.Status.CANCELLED
-        self.cancelled_at = timezone.now()
-        self.cancellation_reason = reason
         with transaction.atomic():
             # The signup before its credit, the order a hold and a payment take them in.
-            type(self)._default_manager.select_for_update().filter(pk=self.pk).first()
+            row = type(self)._default_manager.select_for_update().get(pk=self.pk)
+            if (row.status, row.stripe_payment_id) != (self.status, self.stripe_payment_id):
+                if row.status == self.Status.CANCELLED:
+                    raise RegistrationStateError("This registration is already cancelled.")
+                raise RegistrationStateError("This registration was just paid or changed. Check it, then try again.")
+            self.status = self.Status.CANCELLED
+            self.cancelled_at = timezone.now()
+            self.cancellation_reason = reason
             update_fields = ["status", "cancelled_at", "cancellation_reason"]
             if was_pending:
                 # An unfinished checkout's credit was only ever a hold, so it goes back (#1490 part 4).
@@ -9382,7 +9402,7 @@ class Registration(models.Model):
             # abandoned checkout, released here by the hold sweep, was never a registration.
             mirror=was_confirmed,
         )
-        if previously_held_a_spot:
+        if previously_held_a_spot and promote_waitlist:
             self.class_offering.promote_next_from_waitlist()
 
         try:
@@ -9779,7 +9799,8 @@ class Registration(models.Model):
             The cents queued to refund, 0 when nothing is.
 
         Raises:
-            RegistrationStateError: If this registration is already cancelled or refunded.
+            RegistrationStateError: If this registration is already cancelled or refunded, or was paid or
+                changed since it was read.
         """
         from classes.exceptions import RegistrationStateError
         from classes.tasks import refund_self_cancelled_payment
@@ -9789,9 +9810,12 @@ class Registration(models.Model):
             raise RegistrationStateError("This registration is already cancelled.")
         refund_cents = self.self_cancel_refund_cents
         with transaction.atomic():
-            self.cancel(reason=SELF_CANCEL_REASON, actor=actor, refund_queued=bool(refund_cents))
+            self.cancel(
+                reason=SELF_CANCEL_REASON, actor=actor, refund_queued=bool(refund_cents), promote_waitlist=False
+            )
             if refund_cents:
                 enqueue_in_transaction(refund_self_cancelled_payment, self.pk)
+        self.class_offering.promote_next_from_waitlist()
         return refund_cents
 
     @property

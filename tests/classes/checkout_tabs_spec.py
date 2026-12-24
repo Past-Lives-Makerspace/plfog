@@ -17,6 +17,7 @@ from billing.credit_spend import hold_for_order, hold_for_registration, release_
 from billing.exceptions import SignupMovedOnError
 from billing.models import Credit
 from classes import views
+from classes.exceptions import RegistrationStateError
 from classes.factories import DiscountCodeFactory, UserFactory
 from classes.models import EXPIRED_HOLD_CANCEL_REASON, ClassOffering, Registration
 from classes.webhook_handlers import handle_checkout_session_expired
@@ -318,3 +319,81 @@ def describe_the_emails_of_a_free_seat():
         ):
             client.post(offering.register_path, me(None, discount_code="FREE"))
         assert depths == [outside]
+
+
+def describe_a_payment_that_lands_during_a_cancel():
+    """The signup was read unpaid, and the payment confirmed it before the cancel took its lock."""
+
+    @pytest.fixture
+    def row(checkout) -> Registration:
+        return signup(paid_class(price_cents=10000), status=Status.PENDING)
+
+    def _paid_first(row: Registration) -> Any:
+        """Patch the read so the page's copy is from before the payment."""
+
+        def read(*_args: Any, **_kwargs: Any) -> Registration:
+            stale = Registration.objects.get(pk=row.pk)
+            Registration.objects.update(status=Status.CONFIRMED, amount_paid_cents=10000, stripe_payment_id="pi_one")
+            return stale
+
+        return read
+
+    def _still_paid(row: Registration) -> bool:
+        row.refresh_from_db()
+        return (row.status, row.stripe_payment_id, row.cancelled_at) == (Status.CONFIRMED, "pi_one", None)
+
+    def it_keeps_the_seat_and_says_so_to_the_registrant(row, client: Client):
+        with patch.object(views, "get_object_or_404", _paid_first(row)):
+            response = client.post(reverse("classes:my_registration_cancel", args=[row.self_serve_token]))
+        assert _still_paid(row)
+        assert "just paid" in str(list(get_messages(response.wsgi_request))[0])
+
+    def it_keeps_the_seat_and_says_so_to_an_admin(row, admin_client: Client):
+        with patch.object(views, "get_object_or_404", _paid_first(row)):
+            response = admin_client.post(reverse("classes:admin_registration_cancel", args=[row.pk]))
+        assert _still_paid(row)
+        assert "just paid" in str(list(get_messages(response.wsgi_request))[0])
+
+    def it_keeps_the_seat_when_staff_remove_them(row):
+        stale = _paid_first(row)()
+        with pytest.raises(RegistrationStateError, match="just paid"):
+            stale.remove_by_staff(None)
+        assert _still_paid(row)
+
+    def it_leaves_a_claim_that_was_cancelled_meanwhile_cancelled(row):
+        stale = Registration.objects.get(pk=row.pk)
+        row.cancel()
+        stale.return_to_waitlist()
+        row.refresh_from_db()
+        assert row.status == Status.CANCELLED
+
+    def it_says_a_second_cancel_is_already_done(row):
+        stale = Registration.objects.get(pk=row.pk)
+        row.cancel()
+        with pytest.raises(RegistrationStateError, match="already cancelled"):
+            stale.cancel()
+
+
+def describe_offering_a_freed_place():
+    @pytest.mark.parametrize("leave", ["release", "self_cancel"])
+    def it_waits_until_the_leaving_signup_is_saved_and_unlocked(leave: str):
+        """Locking the next person while holding the leaver's lock could deadlock with a save of the options."""
+        offering, _walnut = options_class(capacity=1)
+        leaver = signup(offering, status=Status.PENDING)
+        waiting = signup(offering, status=Status.WAITLISTED)
+        outside = len(connection.savepoint_ids)
+        depths: list[int] = []
+        promote = ClassOffering.promote_next_from_waitlist
+
+        def watched(self: ClassOffering) -> Any:
+            depths.append(len(connection.savepoint_ids))
+            return promote(self)
+
+        with patch.object(ClassOffering, "promote_next_from_waitlist", watched):
+            if leave == "release":
+                leaver.release_hold(reason=EXPIRED_HOLD_CANCEL_REASON)
+            else:
+                leaver.cancel_by_registrant(None)
+        assert depths == [outside]
+        waiting.refresh_from_db()
+        assert waiting.waitlist_notified_at is not None

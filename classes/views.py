@@ -2067,8 +2067,8 @@ def my_registration_cancel(request: HttpRequest, token: str) -> HttpResponse:
         refund_cents = registration.cancel_by_registrant(
             actor=request.user if request.user.is_authenticated else None,
         )
-    except RegistrationStateError:
-        messages.info(request, "This registration is already cancelled.")
+    except RegistrationStateError as exc:
+        messages.info(request, str(exc))
         return redirect("classes:my_registration", token=token)
     gift = registration.gift_or_none
     if gift is not None:
@@ -6624,11 +6624,17 @@ def admin_registration_detail(request: HttpRequest, pk: int) -> HttpResponse:
 
 @classes_admin_access_required
 def admin_registration_cancel(request: HttpRequest, pk: int) -> HttpResponse:
+    from classes.exceptions import RegistrationStateError
+
     registration = get_object_or_404(Registration, pk=pk)
     if request.method == "POST":
         actor = request.user if request.user.is_authenticated else None
-        registration.cancel(reason=request.POST.get("reason", ""), actor=actor)
-        messages.success(request, "Registration cancelled.")
+        try:
+            registration.cancel(reason=request.POST.get("reason", ""), actor=actor)
+        except RegistrationStateError as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.success(request, "Registration cancelled.")
     return redirect("classes:admin_registration_detail", pk=pk)
 
 
@@ -7122,6 +7128,7 @@ def registration_remove(request: HttpRequest, pk: int) -> HttpResponse:
             share_decision=refund_form.chosen_share_decision if refund_form else "",
         )
     except RegistrationStateError as exc:
+        registration.refresh_from_db()
         response = _row_response(request, registration)
         trigger_toast(response, str(exc), "error")
         return response
