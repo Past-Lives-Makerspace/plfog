@@ -321,20 +321,28 @@ def describe_retire_rule():
 
 
 def describe_retire_orienter():
-    def it_sweeps_only_the_members_rules_in_that_guild():
+    def it_empties_only_the_members_rules_in_that_guild_and_keeps_the_rows():
         guild, (bob,) = _staffed_guild("Bob Placeholder")
         other_guild, _ = _staffed_guild()
         GuildStaffMembershipFactory(guild=other_guild, member=bob, role=GuildStaffMembership.Role.ORIENTER)
-        OrientationAvailabilityFactory(guild=guild, orienter=bob)
-        OrientationAvailabilityFactory(guild=guild, orienter=bob, weekday=OrientationAvailability.Weekday.FRIDAY)
-        elsewhere = OrientationAvailabilityFactory(guild=other_guild, orienter=bob)
-        legacy = OrientationAvailabilityFactory(guild=guild)
+        mine = [
+            OrientationAvailabilityFactory(guild=guild, orienter=bob),
+            OrientationAvailabilityFactory(guild=guild, orienter=bob, weekday=OrientationAvailability.Weekday.FRIDAY),
+        ]
+        others = [
+            OrientationAvailabilityFactory(guild=other_guild, orienter=bob),
+            OrientationAvailabilityFactory(guild=guild),
+        ]
+        for rule in [*mine, *others]:
+            OrientationSlotFactory(
+                guild=rule.guild, orienter=rule.orienter, availability=rule, source=OrientationSlot.Source.GENERATED
+            )
 
         orientations.retire_orienter(guild, bob)
 
-        assert not OrientationAvailability.objects.filter(guild=guild, orienter=bob).exists()
-        assert OrientationAvailability.objects.filter(pk=elsewhere.pk).exists()
-        assert OrientationAvailability.objects.filter(pk=legacy.pk).exists()
+        assert OrientationAvailability.objects.count() == 4
+        assert not any(rule.slots.exists() for rule in mine)
+        assert all(rule.slots.exists() for rule in others)
 
     def it_counts_their_remaining_booked_future_slots():
         guild, (bob,) = _staffed_guild("Bob Placeholder")
@@ -1619,7 +1627,7 @@ def describe_retired_slots_regenerate():
 
 
 def describe_retire_equipment_orienter():
-    def it_sweeps_only_the_members_rules_on_that_tool_and_counts_booked_slots():
+    def it_empties_only_the_members_rules_on_that_tool_and_counts_booked_slots():
         from tests.membership.factories import EquipmentStaffMembershipFactory
 
         rule = _equipment_rule()
@@ -1639,10 +1647,10 @@ def describe_retire_equipment_orienter():
         removed, booked_remaining = orientations.retire_equipment_orienter(tool, dana)
 
         assert (removed, booked_remaining) == (1, 1)
-        assert not OrientationAvailability.objects.filter(pk=mine.pk).exists()
+        assert OrientationAvailability.objects.filter(pk=mine.pk).exists()  # kept for their return (#1857)
         assert OrientationAvailability.objects.filter(pk=shared.pk).exists()
         assert OrientationAvailability.objects.filter(pk=elsewhere.pk).exists()
         assert not OrientationSlot.objects.filter(pk=open_slot.pk).exists()
         booked.refresh_from_db()
-        assert booked.availability is None
+        assert booked.availability == mine
         assert booked.orienter == dana

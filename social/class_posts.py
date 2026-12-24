@@ -19,6 +19,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from PIL import Image, ImageOps
 
@@ -556,16 +557,79 @@ def _record_of(submission: Submission) -> ClassRecord | None:
     return offering.class_record if offering is not None else None
 
 
-def _live_posts(record: ClassRecord) -> list[Submission]:
-    """Every class post of ``record`` that is not soft-deleted, declined included, furthest along first."""
-    from django.db.models import Q
-
+def _posts_of(record: ClassRecord) -> Q:
+    """The filter for ``record``'s class posts, one filed before keys (no class link of its own) included."""
     from social.models import Submission
 
-    posts = Submission.objects.filter(plan_kind=Submission.PlanKind.SINGLE).filter(
+    return Q(plan_kind=Submission.PlanKind.SINGLE) & (
         Q(class_record=record) | Q(class_record__isnull=True, class_offering__class_record=record)
     )
+
+
+def _live_posts(record: ClassRecord) -> list[Submission]:
+    """Every class post of ``record`` that is not soft-deleted, declined included, furthest along first."""
+    from social.models import Submission
+
+    posts = Submission.objects.filter(_posts_of(record))
     return sorted(posts, key=lambda post: (_RANK.get(post.status, 9), post.pk))
+
+
+def runs_only_in(post: Submission) -> list[int]:
+    """The runs a class post stands for, by pk (#1841): the one that leads it, unless another post still waiting
+    is led by it too, and any other that no post still waiting names. ``[]`` for any other post. Kept on a post its member deletes, so the same runs under new dates are known again.
+
+    A repeated class's posts each name every date ahead, so without the others' runs taken out, deleting one
+    would speak for all of them. A post whose period has gone (filed by month before the cadence, or its dates
+    just moved) stands for the run it was filed for and its class's runs in its month.
+    """
+    from social.models import Submission
+
+    record = _record_of(post)
+    if record is None or not post.post_key:
+        return []
+    named = {period.key: [row[1].pk for row in period.rows] for period in periods(record)}
+    lead: int | None
+    if post.post_key in named:
+        lead, mine = named[post.post_key][0], set(named[post.post_key])
+    else:
+        lead = post.class_offering_id
+        mine = {row[1].pk for row in _runs_of(record) if row[0].replace(day=1) == post.plan_month}
+    waiting = (Submission.Status.INBOX, Submission.Status.SCHEDULED)
+    others = [
+        named[other.post_key]
+        for other in _live_posts(record)
+        if other.pk != post.pk and other.status in waiting and other.post_key in named
+    ]
+    mine = mine.difference(*others)
+    if lead is not None and lead not in {runs[0] for runs in others}:
+        mine.add(lead)
+    return sorted(mine)
+
+
+def _deleted_by_instructor(record: ClassRecord, period: Period) -> bool:
+    """True when the member a post was filed under deleted the post ``period`` would file again, or asked to and
+    is waiting for the team (#1841).
+
+    A key is made from the class's dates, so a class that changes can give the same post a new key. Besides its
+    key, a deleted post still stands for a period led by one of its own runs (:func:`runs_only_in`), wherever
+    that run has moved, and, for repeats, for one whose post day is less than one repeat away from its own.
+    """
+    from social.models import Submission, SubmissionChange
+
+    asked = SubmissionChange.objects.filter(status=SubmissionChange.Status.PENDING, asks_delete=True)
+    posts = Submission.all_objects.filter(_posts_of(record)).filter(
+        Q(deleted_at__isnull=False, deleted_by_submitter=True)
+        # Even once the portal takes it down for its dates: the ask still stands.
+        | Q(pk__in=asked.values("submission"))
+    )
+    lead = period.rows[0][1]
+    for post in posts:
+        if post.post_key == period.key or lead.pk in post.deleted_run_ids:
+            return True
+        if period.post_on is not None and post.plan_post_on is not None:
+            if abs((period.post_on - post.plan_post_on).days) < schedule.REPEAT_EVERY_DAYS:
+                return True
+    return False
 
 
 def _covering(live: list[Submission], period: Period) -> Submission | None:
@@ -594,6 +658,7 @@ def file_post(record_id: int, key: str) -> str:
     A post being published, or published or moved while its slides rendered, is left for the next refresh
     (``Submission.redraw_refusal``), and a redraw writes only the fields it owns. A post whose period has
     gone (its runs cancelled, unpublished or moved) comes off the calendar, softly, so it can be restored.
+    One its instructor deleted is never filed again (:func:`_deleted_by_instructor`).
     """
     from classes.models import ClassRecord
 
@@ -616,6 +681,8 @@ def file_post(record_id: int, key: str) -> str:
     if existing is None and not cadence_live():
         # Before the refile, a new post could land beside an import it has not linked yet.
         return "cadence not live yet, not filed"
+    if existing is None and _deleted_by_instructor(record, period):
+        return "deleted by its instructor, left alone"
     if existing is None and period.post_on is not None:
         cover = _covering(live, period)
         if cover is not None:

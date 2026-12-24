@@ -7,7 +7,7 @@ Hidden fields are disabled, so they neither post nor stop the browser's own chec
   f — the form, or a dict of its bound fields: price_kind, percent_off, sliding_minimum,
       sliding_suggested (hub.forms.add_price_terms_fields)
 {% endcomment %}
-<fieldset class="pl-price-terms" x-data="plPriceTerms('{{ f.price_kind.value|default:'regular' }}')" x-show="offered" :disabled="!offered" data-price-terms>
+<fieldset class="pl-price-terms" x-data="plPriceTerms('{{ f.price_kind.value|default:'regular'|escapejs }}')" x-show="offered" :disabled="!offered" data-price-terms>
   <legend class="pl-booking-style__label">{{ f.price_kind.label }}</legend>
   <div class="pl-booking-style" data-guidance-target="hours.price-terms">
     {% for radio in f.price_kind %}<label class="pl-chip" for="{{ radio.id_for_label }}">{{ radio.tag }} {{ radio.choice_label }}</label>{% endfor %}

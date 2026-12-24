@@ -474,7 +474,7 @@ def describe_taking_a_class_out_of_the_catalog():
         client.force_login(teacher.user)
         resp = client.post(reverse("classes:teach_class_unpublish", kwargs={"pk": offering.pk}))
         assert resp.status_code == 302
-        assert "Zz Spoon Carving is out of the catalog and back to draft. Submit it again to go live." in _messages(
+        assert "Zz Spoon Carving is back to draft and out of the catalog. Submit it again to go live." in _messages(
             resp
         )
         offering.refresh_from_db()

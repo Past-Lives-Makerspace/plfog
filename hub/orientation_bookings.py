@@ -421,10 +421,12 @@ def _staff_extras(request: HttpRequest, member: Member | None) -> dict[str, Any]
         else []
     )
     # "Post your hours": a lead or staffer with no personal hours anywhere gets a link to My Hours
-    # (#1300); it goes away with their first rule.
+    # (#1300); it goes away with their first rule. Rows kept from a guild or tool they have since
+    # left (#1857) offer nothing, so they do not count.
     hours_nudge_guilds = (
         leadership_guilds
-        if leadership_guilds and not OrientationAvailability.objects.filter(orienter=member).exists()
+        if leadership_guilds
+        and not OrientationAvailability.objects.filter(orienter=member).with_current_orientor().exists()
         else []
     )
     slots = list(_manageable_slots(request))
