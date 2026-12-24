@@ -497,7 +497,7 @@ class _PickedAnother(Exception):
 
 
 def _person_locked(read: Callable[[], OpenTour | None]) -> OpenTour | None:
-    """The tour ``read`` picks, read while its guide's person lock is held; None, with no lock kept, when it picks none.
+    """The tour ``read`` picks, read while its guide's person lock is held; None when it picks none.
 
     Who to lock is only known once read, so the pick is read, its guide locked
     (:func:`hours.follow.lock_person`) and the pick read again: an orientation that landed on them
@@ -505,7 +505,8 @@ def _person_locked(read: Callable[[], OpenTour | None]) -> OpenTour | None:
     picks someone else, the locks are let go (PostgreSQL releases a row lock when the savepoint it
     was taken in rolls back) and taken again with the new guide's, lower pk first, the order every
     road that holds two people takes them in (``membership.orientations._lock_people``, #1856).
-    Nothing read before the letting go is used after it. Each round adds a guide, so it ends.
+    Nothing read before the letting go is used after it. Each round adds a guide, so it ends. A guide
+    locked in an earlier round and no longer picked stays locked until the caller's transaction ends.
 
     ``read`` only reads: a round that is let go would undo a write. Call it under
     :func:`lock_bookings`, so no tour booking moves the pick.
@@ -580,7 +581,7 @@ def hand_off_tour(
     time no other tour may run, so then nobody is. A picked guide whose tour is too small for the
     party is passed over for the next. Every guide the visitor is skipping (:class:`TourLapse`) is
     skipped too, so a hand off never places them with one. Takes :func:`lock_bookings` and the
-    person lock of the guide it settles on, never of one it passed over (:func:`_person_locked`).
+    person lock of the guide it settles on, not of one passed over as too small (:func:`_person_locked`).
 
     A declined request (#1510) asks for more: ``automatic_only`` leaves out every guide on Confirm
     First (no settings row is Confirm Automatically), and ``guide_notice`` keeps only a guide whose
