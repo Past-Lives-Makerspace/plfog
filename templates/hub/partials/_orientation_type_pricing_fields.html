@@ -12,7 +12,7 @@ stored. Context:
   <div class="pl-otype-pricing__fixed" x-show="!donation" x-cloak>
     <div class="pl-otype-pricing__row">
       <div class="pl-otype-pricing__field" @input="price = $event.target.value">{% include "components/form_field.html" with field=type_form.price field_hint="In dollars. Blank means free." %}</div>
-      <fieldset class="pl-otype-pricing__field pl-otype-pricing__set" x-show="parseFloat(price) > 0" :disabled="donation || !(parseFloat(price) > 0)" @input="first = $event.target.value">{% include "components/form_field.html" with field=type_form.first_discount_percent field_hint="Percent off a member's first orientation, 1 to 99. Blank means none." %}</fieldset>
+      <fieldset class="pl-otype-pricing__field pl-otype-pricing__set" data-guidance-target="orientations.first-discount" x-show="parseFloat(price) > 0" :disabled="donation || !(parseFloat(price) > 0)" @input="first = $event.target.value">{% include "components/form_field.html" with field=type_form.first_discount_percent field_hint="Percent off a member's first orientation, 1 to 99. Blank means none." %}</fieldset>
     </div>
     <fieldset class="pl-otype-pricing__set pl-otype-pricing__who" x-show="parseFloat(price) > 0 && first !== ''" :disabled="donation || !(parseFloat(price) > 0) || first === ''" data-first-scope>
       <legend class="pl-booking-style__label">{{ type_form.first_discount_scope.label }}</legend>

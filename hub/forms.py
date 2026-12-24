@@ -3436,7 +3436,6 @@ class OrientationTypeForm(forms.ModelForm):
                 "min": "1",
                 "max": "99",
                 "step": "1",
-                "data-guidance-target": "orientations.first-discount",
             }
         ),
     )

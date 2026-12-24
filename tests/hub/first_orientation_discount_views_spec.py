@@ -213,7 +213,8 @@ def describe_the_editor():
         page = _page(client, reverse("hub_guild_orientations", args=[orientation_type.guild.pk]))
         percent = re.search(r'<input type="number" name="otypes-0-first_discount_percent"[^>]*>', page)
         assert percent is not None
-        assert 'value="50"' in percent[0] and 'data-guidance-target="orientations.first-discount"' in percent[0]
+        assert 'value="50"' in percent[0]
+        assert 'data-guidance-target="orientations.first-discount"' in page
         assert re.search(r'name="otypes-0-first_discount_scope" value="past_lives"[^>]*checked', page)
         assert "New to this guild" in page and "New to Past Lives" in page
         # Add New Orientation + clones this row: New to this guild is picked there already.
