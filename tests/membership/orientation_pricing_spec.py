@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import User
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from billing import orientation_bills
@@ -133,6 +134,15 @@ def describe_the_pricing_rule():
         regular: int, percent: int, expected: int
     ):
         assert percent_off_cents(regular, percent) == expected
+
+    def it_caps_a_stored_minimum_at_a_regular_price_that_came_down():
+        slot = _slot(_type(), SLIDING)
+        shown = slot.price.quote
+        slot.orientation_type.price_cents = 400
+        assert slot.price.minimum_cents == 400
+        assert slot.price.amount_hint == "At least $4, paid by card when you book."
+        assert slot.price.charge_cents(400) == 400
+        assert slot.price.quote != shown
 
     @pytest.mark.parametrize("cents", [100, 50])
     def it_calls_a_percent_the_floor_cancels_out_the_regular_price(cents: int):
@@ -327,6 +337,91 @@ def describe_terms_from_hours():
         orientations.cancel_orientation(booking, actor_label="the member")
         booked.refresh_from_db()
         assert booked.is_cancelled
+
+    def _booked_then_turned(**fields: Any) -> tuple[OrientationAvailability, OrientationSlot, OrientationBooking]:
+        """A 4 seat row at 50% off with one booking on its first time, turned to another orientation."""
+        rule, mill = _turned(_type(), HALF, **fields)
+        slot = rule.slots.order_by("starts_at").first()
+        booking = orientations.request_orientation(slot, MemberFactory())
+        _turn(rule, mill)
+        slot.refresh_from_db()
+        assert (slot.availability, slot.seats) == (None, 1)
+        return rule, slot, booking
+
+    def it_takes_its_booked_time_back_when_the_row_turns_back():
+        rule, slot, booking = _booked_then_turned()
+        _turn(rule, slot.orientation_type, SLIDING)
+        slot.refresh_from_db()
+        assert (slot.availability, slot.seats, slot.seats_remaining, slot.terms) == (rule, 4, 3, SLIDING)
+        assert OrientationSlot.objects.get(starts_at=slot.starts_at) == slot
+        booking.refresh_from_db()
+        assert booking.slot == slot
+        assert _recorded(booking) == (5000, "percent", 50)
+        before = list(OrientationSlot.objects.order_by("pk").values())
+        assert orientations.generate_slots(guild=rule.guild) == 0
+        assert list(OrientationSlot.objects.order_by("pk").values()) == before
+
+    def it_takes_back_a_personal_rows_time_so_its_other_seats_can_be_booked():
+        lead = MemberFactory()
+        orientation_type = _type()
+        orientation_type.guild.guild_lead = lead
+        orientation_type.guild.save()
+        rule = _rule(orientation_type, REGULAR, orienter=lead)
+        orientations.generate_slots(guild=rule.guild)
+        slot = rule.slots.order_by("starts_at").first()
+        orientations.request_orientation(slot, MemberFactory())
+        _turn(rule, OrientationTypeFactory(guild=rule.guild, name="Mill"))
+        _turn(rule, orientation_type)
+        open_then = OrientationSlot.objects.bookable().filter(starts_at=slot.starts_at)
+        assert [(time.pk, time.seats_remaining) for time in open_then] == [(slot.pk, 3)]
+
+    @pytest.mark.parametrize("other", ["orienter", "ends_at", "source", "is_cancelled"])
+    def it_leaves_a_detached_time_that_is_not_the_rows(other: str):
+        rule, slot, _booking = _booked_then_turned()
+        unlike = {
+            "orienter": MemberFactory(),
+            "ends_at": slot.ends_at + timedelta(minutes=30),
+            "source": OrientationSlot.Source.MANUAL,
+            "is_cancelled": True,
+        }
+        OrientationSlot.objects.filter(pk=slot.pk).update(**{other: unlike[other]})
+        _turn(rule, slot.orientation_type)
+        slot.refresh_from_db()
+        assert (slot.availability, slot.seats) == (None, 1)
+        assert rule.slots.get(starts_at=slot.starts_at) != slot
+
+    def it_never_takes_one_back_where_the_row_has_a_time_or_twice_at_one_start():
+        rule, slot, _booking = _booked_then_turned()
+        twin = OrientationSlot.objects.create(
+            **{
+                field.attname: getattr(slot, field.attname)
+                for field in OrientationSlot._meta.concrete_fields
+                if field.name != "id"
+            }
+        )
+        # A leader called the row's own time there off: it stays off.
+        own = rule.slots.get(starts_at=slot.starts_at)
+        own.mark_cancelled(reason="Away")
+        _turn(rule, slot.orientation_type)
+        assert set(OrientationSlot.objects.filter(availability=None)) == {slot, twin}
+        own.delete()
+        orientations.generate_slots(guild=rule.guild)
+        assert set(OrientationSlot.objects.filter(availability=None)) == {twin}
+
+    def it_costs_no_more_queries_to_take_three_times_back_than_one():
+        def queries(bookings: int) -> int:
+            rule, mill = _turned(_type(), HALF, seats=1)
+            lathe = rule.orientation_type
+            for slot in rule.slots.order_by("starts_at")[:bookings]:
+                orientations.request_orientation(slot, MemberFactory())
+            _turn(rule, mill)
+            assert OrientationSlot.objects.filter(guild=rule.guild, availability=None).count() == bookings
+            with CaptureQueriesContext(connection) as captured:
+                _turn(rule, lathe, HALF)
+            assert not OrientationSlot.objects.filter(guild=rule.guild, availability=None).exists()
+            return len(captured)
+
+        assert queries(3) <= queries(1)
 
     def it_cancels_an_old_time_that_only_carries_history():
         rule, mill = _turned(_type(), HALF)

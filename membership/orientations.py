@@ -3234,7 +3234,8 @@ def _retire_other_orientations(rule: OrientationAvailability, slots: Sequence[Or
 
     :func:`_retire_slots` as for a time off the grid. One holding a seat is also detached from the
     row, whose (row, start) key it would otherwise keep: it stays the member's, capped, and closes
-    when its last seat frees (:func:`recap_orphaned_slot`) instead of going back on sale.
+    when its last seat frees (:func:`recap_orphaned_slot`) instead of going back on sale, unless the
+    row turns back first (:func:`_take_back_detached`).
     """
     _retire_slots(slots)
     held = [slot.pk for slot in slots if slot.seat_holding_count]
@@ -3242,7 +3243,68 @@ def _retire_other_orientations(rule: OrientationAvailability, slots: Sequence[Or
         rule.slots.filter(pk__in=held).update(availability=None)
 
 
-def _retire_off_grid(rule: OrientationAvailability, spans: list[tuple[datetime, datetime]]) -> None:
+def _detached_times(*, guild: Guild | None, equipment: Equipment | None) -> list[OrientationSlot]:
+    """Every future generated time no row owns any more and nobody cancelled, oldest first, read once per run.
+
+    Kept for the seats held on them when their row was deleted or turned to another orientation.
+    They carry the seat count :func:`_reseat` reads. ``guild`` or ``equipment`` narrows them as the run is.
+    """
+    from membership.models import OrientationSlot
+
+    detached = OrientationSlot.objects.filter(
+        availability=None,
+        source=OrientationSlot.Source.GENERATED,
+        is_cancelled=False,
+        starts_at__gte=timezone.now(),
+    )
+    if guild is not None:
+        detached = detached.filter(guild=guild)
+    if equipment is not None:
+        detached = detached.filter(orientation_type__equipment=equipment)
+    return list(detached.with_seat_holding_count().order_by("pk"))
+
+
+def _take_back_detached(
+    rule: OrientationAvailability, grid: set[tuple[datetime, datetime]], detached: list[OrientationSlot]
+) -> list[OrientationSlot]:
+    """Put the row's kept times back on it when it is for their orientation again, in place of a second time there.
+
+    A row turned from one orientation to another and back would otherwise leave its booked time
+    capped and alone, beside a new one its orientor is too busy to give. A detached time no longer
+    names its row, so the match is everything else: the same orientation, guild and orientor, on the
+    row's grid by start and end, and only at a start the row has no time of its own at, cancelled ones
+    included. A deleted row's kept time matches too when the same hours are set again: it is the
+    same person giving the same orientation then, so its seats are this row's. Of two at one start
+    the older is taken.
+
+    ``detached`` is the run's :func:`_detached_times`; the times taken leave it, so no other row takes them.
+    """
+    from membership.models import OrientationSlot
+
+    matching = [
+        slot
+        for slot in detached
+        if (slot.orientation_type_id, slot.guild_id, slot.orienter_id)
+        == (rule.orientation_type_id, rule.guild_id, rule.orienter_id)
+        and (slot.starts_at, slot.ends_at) in grid
+    ]
+    if not matching:
+        return []
+    starts = [slot.starts_at for slot in matching]
+    taken = set(rule.slots.filter(starts_at__in=starts).values_list("starts_at", flat=True))
+    back: dict[datetime, OrientationSlot] = {}
+    for slot in matching:
+        if slot.starts_at not in taken:
+            back.setdefault(slot.starts_at, slot)
+    OrientationSlot.objects.filter(pk__in=[slot.pk for slot in back.values()]).update(availability=rule)
+    for slot in back.values():
+        detached.remove(slot)
+    return list(back.values())
+
+
+def _retire_off_grid(
+    rule: OrientationAvailability, spans: list[tuple[datetime, datetime]], *, detached: list[OrientationSlot]
+) -> None:
     """Off-grid cleanup: retire the rule's future generated slots whose TIME or ORIENTATION is no longer its own.
 
     A kept old-grid slot whose booking was since cancelled must not linger and
@@ -3256,6 +3318,7 @@ def _retire_off_grid(rule: OrientationAvailability, spans: list[tuple[datetime, 
     found = list(_retire_candidates(rule))
     _retire_other_orientations(rule, [slot for slot in found if slot.orientation_type_id != rule.orientation_type_id])
     candidates = [slot for slot in found if slot.orientation_type_id == rule.orientation_type_id]
+    candidates += _take_back_detached(rule, grid, detached)
     _follow_terms(rule, candidates, _future_generated(rule))
     _retire_slots([slot for slot in candidates if (slot.starts_at, slot.ends_at) not in grid])
     _reseat([slot for slot in candidates if (slot.starts_at, slot.ends_at) in grid], seats=rule.seats)
@@ -3446,11 +3509,12 @@ def generate_slots(
         for rule in rules
         if _rule_generates(rule, orientors=orientors)
     ]
+    detached = _detached_times(guild=guild, equipment=equipment)
     for rule, spans in eligible:
         if rule.is_open:
             _retire_off_grid_windows(rule, spans)
         else:
-            _retire_off_grid(rule, spans)
+            _retire_off_grid(rule, spans, detached=detached)
     occupied_by_equipment: dict[int, list[tuple[int | None, datetime, datetime]]] = {}
     created = 0
     for rule, spans in eligible:

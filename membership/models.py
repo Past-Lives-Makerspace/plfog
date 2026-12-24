@@ -16565,7 +16565,8 @@ class OrientationType(models.Model):
             return OrientationPrice(
                 regular_cents=self.price_cents,
                 cents=None,
-                minimum_cents=time.sliding_minimum_cents,
+                # The price may have come down since the minimum was set: never ask for more than it.
+                minimum_cents=min(time.sliding_minimum_cents, self.price_cents),
                 suggested_cents=time.sliding_suggested_cents,
                 discount_kind=DiscountKind.SLIDING.value,
             )
