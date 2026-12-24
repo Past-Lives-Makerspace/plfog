@@ -2046,11 +2046,15 @@ def hub_equipment_staff_add(request: HttpRequest, slug: str) -> HttpResponse:
         return forbidden
     form = EquipmentStaffAddForm(request.POST, equipment=equipment)
     if form.is_valid():
+        from membership import orientations
+
         EquipmentStaffMembership.objects.create(
             equipment=equipment,
             member=form.cleaned_data["member"],
             granted_by=_get_member(request),
         ).inherit_waiting_requests()
+        # Someone back on the tool finds the hours they left (#1857).
+        orientations.resume_equipment_orienter(equipment, form.cleaned_data["member"])
         messages.success(request, "Manager added.")
         return redirect(f"{reverse('hub_equipment_manage', args=[equipment.slug])}?tab=staff")
     return _render_manage(request, equipment, staff_add_form=form, active_tab="staff")
@@ -2069,7 +2073,8 @@ def hub_equipment_staff_remove(request: HttpRequest, slug: str, pk: int) -> Http
     member_name = removed_member.staff_label
     staff.delete()
     message = f"{member_name} no longer manages the {equipment.name}."
-    # Retire their personal hours ONLY when they no longer RUN orientations here at all —
+    # Remove their open times ONLY when they no longer RUN orientations here at all (their hours
+    # rows stay for hub_equipment_staff_add to resume, #1857) —
     # they may still be on the owning guild's leadership, and those hours keep generating.
     # is_run_by is the same narrow set generation, the roster, and the booking gate read.
     if not equipment.is_run_by(removed_member):

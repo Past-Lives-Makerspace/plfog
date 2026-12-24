@@ -751,7 +751,7 @@
 {% for staff in staff_memberships %}
   {% url 'hub_equipment_staff_remove' equipment.slug staff.pk as staff_remove_url %}
   {% with pks=staff.pk|stringformat:"s" name=staff.member.staff_label %}
-    {% include "components/confirm_modal.html" with confirm_id="del-equip-staff-"|add:pks confirm_action_url=staff_remove_url confirm_title="Remove this manager?" confirm_message="Remove "|add:name|add:" as a manager of the "|add:equipment.name|add:"? You can add them back anytime. Their upcoming orientation hours are removed too. Slots someone already booked stay until you cancel them." confirm_button_text="Remove" %}
+    {% include "components/confirm_modal.html" with confirm_id="del-equip-staff-"|add:pks confirm_action_url=staff_remove_url confirm_title="Remove this manager?" confirm_message="Remove "|add:name|add:" as a manager of the "|add:equipment.name|add:"? Their open orientation times are removed too. You can add them back anytime, and their orientation hours come back with them. Slots someone already booked stay until you cancel them." confirm_button_text="Remove" %}
   {% endwith %}
 {% endfor %}
 </div>

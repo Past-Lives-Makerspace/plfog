@@ -404,12 +404,15 @@ def describe_staff_remove_retirement():
         GuildStaffMembershipFactory(guild=guild, member=bob, role=GuildStaffMembership.Role.ORIENTER)
         treasurer_row = GuildStaffMembershipFactory(guild=guild, member=bob, role=GuildStaffMembership.Role.TREASURER)
         rule = OrientationAvailabilityFactory(guild=guild, orienter=bob)
+        open_slot = OrientationSlotFactory(
+            guild=guild, orienter=bob, availability=rule, source=OrientationSlot.Source.GENERATED
+        )
         client.login(username="rm_multi", password="pass")
         response = client.post(reverse("hub_guild_staff_remove", args=[guild.pk, treasurer_row.pk]))
         assert response.status_code == 302
-        assert OrientationAvailability.objects.filter(pk=rule.pk).exists()
+        assert OrientationSlot.objects.filter(pk=open_slot.pk).exists()
 
-    def it_retires_hours_when_the_last_row_goes_and_flags_booked_slots(client: Client):
+    def it_retires_open_times_when_the_last_row_goes_and_flags_booked_slots(client: Client):
         user = _member_user("rm_last", name="Lead Person")
         guild = GuildFactory(guild_lead=user.member)
         bob = MemberFactory(full_legal_name="Bob Placeholder")
@@ -419,10 +422,14 @@ def describe_staff_remove_retirement():
             guild=guild, orienter=bob, availability=rule, source=OrientationSlot.Source.GENERATED
         )
         OrientationBookingFactory(slot=booked)
+        open_slot = OrientationSlotFactory(
+            guild=guild, orienter=bob, availability=rule, source=OrientationSlot.Source.GENERATED
+        )
         client.login(username="rm_last", password="pass")
         response = client.post(reverse("hub_guild_staff_remove", args=[guild.pk, staff_row.pk]), follow=True)
         assert response.status_code == 200
-        assert not OrientationAvailability.objects.filter(pk=rule.pk).exists()
+        assert OrientationAvailability.objects.filter(pk=rule.pk).exists()  # kept (#1857)
+        assert not OrientationSlot.objects.filter(pk=open_slot.pk).exists()
         assert OrientationSlot.objects.filter(pk=booked.pk).exists()  # booked slots stay theirs
         joined = " ".join(str(m) for m in response.context["messages"])
         assert "They still have 1 upcoming booked orientation." in joined
