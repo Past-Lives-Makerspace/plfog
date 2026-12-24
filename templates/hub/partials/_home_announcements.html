@@ -12,14 +12,31 @@ preview (hub/partials/_ticker_track.html, _ticker_pace_script.html). Hover or fo
 can be clicked. Under prefers-reduced-motion it does not move: the copy is hidden and the messages wrap, all shown at
 once.
 
+A tap on a message opens it in full, in place of the line (#1843). The Read sign at the end of the line never crawls, so
+it says so however long the message is; it opens the one in the middle of the line. The copy is inert and cannot be
+tapped, so the script finds the message from where the tap landed. For the keyboard each message has its own button,
+which brings it into view. Show less or Escape closes it. While one is open the X is hidden, so closing a message never
+closes them all. Under reduced motion every message already shows in full, so the sign and the buttons are gone.
+
 The X closes it in this browser until the set of live messages changes: it keeps the ticker's signature
 (hub.home.HomeBanner, ids and last saves) in localStorage, and the script removes the ticker before first paint while the
 stored signature still matches. Every storage read and write is in a try, so with storage blocked the ticker simply shows.
 
   banner — a hub.home.HomeBanner
 {% endcomment %}
-<section class="pl-ticker" aria-label="Spotlight messages" data-home-announcements data-announcement-signature="{{ banner.signature }}" data-announcement-count="{{ banner.items|length }}" data-ticker-speed="{{ spotlight_crawl_speed }}">
-  {% include "hub/partials/_ticker_track.html" with items=banner.items %}
+<section class="pl-ticker" aria-label="Spotlight messages" data-home-announcements data-announcement-signature="{{ banner.signature }}" data-announcement-count="{{ banner.items|length }}" data-ticker-speed="{{ spotlight_crawl_speed }}" data-guidance-target="home.spotlight-line">
+  {% include "hub/partials/_ticker_track.html" with items=banner.items readable=True %}
+  <span class="pl-ticker__cue" aria-hidden="true" data-ticker-cue>
+    Read
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+  </span>
+  <div class="pl-ticker__full" data-ticker-full hidden>
+    <div class="pl-ann-body pl-ticker__full-text" tabindex="-1" data-ticker-full-text></div>
+    <button type="button" class="pl-ticker__less" data-ticker-less>
+      Show less
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 15 12 9 18 15"/></svg>
+    </button>
+  </div>
   <button type="button" class="pl-ticker__close" onclick="window.plHomeAnnouncements.close(this.closest('[data-home-announcements]'))" aria-label="Close the Spotlight messages" data-announcement-close>
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
   </button>
@@ -44,8 +61,66 @@ stored signature still matches. Every storage read and write is in a try, so wit
       return;
     }
     window.plTicker.pace(ticker);
-    // Tabbing to a link that has crawled out of view scrolls the clipped viewport to it; put it back on the way out, or the loop runs offset.
     var viewport = ticker.querySelector("[data-ticker-viewport]");
+    var track = ticker.querySelector("[data-ticker-track]");
+    var cue = ticker.querySelector("[data-ticker-cue]");
+    var full = ticker.querySelector("[data-ticker-full]");
+    var fullText = ticker.querySelector("[data-ticker-full-text]");
+    var messages = ticker.querySelectorAll("[data-ticker-list] > li");
+    var opened = null;
+
+    // The message under x, or the nearest one: the copy's messages stand for the list's own.
+    function messageAt(x) {
+      var nearest = 0, least = Infinity;
+      track.querySelectorAll("li").forEach(function (item, i) {
+        var box = item.getBoundingClientRect();
+        var away = Math.max(box.left - x, x - box.right, 0);
+        if (away < least) { least = away; nearest = i % messages.length; }
+      });
+      return messages[nearest];
+    }
+
+    function open(message) {
+      opened = message;
+      var text = message.querySelector(".pl-ticker__text").cloneNode(true);
+      fullText.replaceChildren.apply(fullText, Array.from(text.childNodes));
+      ticker.classList.add("is-open");
+      full.hidden = false;
+      fullText.focus({ preventScroll: true });
+    }
+
+    // Only the keyboard gets its focus back on the message: after a tap, focus there would hold the crawl still.
+    function showLess(byKeyboard) {
+      full.hidden = true;
+      ticker.classList.remove("is-open");
+      window.plTicker.pace(ticker);
+      if (byKeyboard) opened.querySelector("[data-ticker-read]").focus({ preventScroll: true });
+    }
+
+    ticker.addEventListener("click", function (e) {
+      if (e.target.closest("a")) return;
+      var read = e.target.closest("[data-ticker-read]");
+      if (read) { open(read.closest("li")); return; }
+      if (e.target.closest("[data-ticker-less]")) { showLess(e.detail === 0); return; }
+      if (!cue.offsetParent) return; // Reduced motion: nothing is cut off, so there is nothing to open.
+      if (e.target.closest("[data-ticker-cue]")) {
+        var line = viewport.getBoundingClientRect();
+        open(messageAt(line.left + line.width / 2));
+      } else if (e.target.closest("[data-ticker-viewport]")) {
+        open(messageAt(e.clientX));
+      }
+    });
+    ticker.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !full.hidden) showLess(true);
+    });
+
+    // The keyboard can land on a message or link that has crawled off: rewind the loop and scroll to it. Put the scroll back on the way out, or the loop runs offset.
+    track.addEventListener("focusin", function (e) {
+      if (!e.target.matches(":focus-visible")) return;
+      track.getAnimations().forEach(function (crawl) { crawl.currentTime = 0; });
+      var stop = e.target.matches("[data-ticker-read]") ? e.target.closest("li") : e.target;
+      viewport.scrollLeft += stop.getBoundingClientRect().left - viewport.getBoundingClientRect().left - 12;
+    });
     ticker.addEventListener("focusout", function () { viewport.scrollLeft = 0; });
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(function () { if (ticker.isConnected) window.plTicker.pace(ticker); });

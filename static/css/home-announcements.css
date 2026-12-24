@@ -10,7 +10,7 @@
 
 .pl-ticker {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     align-items: center;
     gap: 0.5rem;
     margin-bottom: 1.5rem;
@@ -45,9 +45,16 @@
     animation: pl-ticker-crawl var(--pl-ticker-duration, 30s) linear infinite;
 }
 
-.pl-ticker:hover .pl-ticker__track,
-.pl-ticker:focus-within .pl-ticker__track {
+.pl-ticker:focus-within .pl-ticker__track,
+.pl-ticker.is-open .pl-ticker__track {
     animation-play-state: paused;
+}
+
+/* Only where there is a pointer to move away: a tap leaves :hover on, which would hold the crawl for good. */
+@media (hover: hover) {
+    .pl-ticker:hover .pl-ticker__track {
+        animation-play-state: paused;
+    }
 }
 
 @keyframes pl-ticker-crawl {
@@ -71,6 +78,7 @@
 }
 
 .pl-ticker__item {
+    position: relative;
     display: inline-flex;
     align-items: center;
     white-space: nowrap;
@@ -88,6 +96,94 @@
     border-radius: 50%;
     background: currentColor;
     opacity: 0.6;
+}
+
+/* Tap to read (#1843): the sign at the end of the line, which stays put while the messages crawl. */
+.pl-ticker__cue {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    height: 1.75rem;
+    padding: 0 0.625rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--hub-text) 8%, transparent);
+    color: var(--hub-text);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.pl-ticker__cue,
+[data-home-announcements] .pl-ticker__viewport {
+    cursor: pointer;
+}
+
+.pl-ticker__viewport:hover + .pl-ticker__cue,
+.pl-ticker__cue:hover {
+    background: color-mix(in srgb, var(--hub-text) 16%, transparent);
+}
+
+/* The message the keyboard is on. Drawn inside the text's box, since the line clips anything past it. */
+.pl-ticker__read:focus-visible + .pl-ticker__text {
+    background: color-mix(in srgb, var(--color-tuscan-yellow) 22%, transparent);
+    box-shadow: inset 0 -2px 0 var(--color-tuscan-yellow);
+    color: var(--hub-text);
+}
+
+/* Open: the whole message takes the line's place. The line keeps its width and its spot in the loop, unseen. */
+.pl-ticker.is-open {
+    align-items: start;
+    padding: 0.75rem;
+    border-radius: 12px;
+}
+
+.pl-ticker.is-open .pl-ticker__icon {
+    padding-top: 0.25rem;
+}
+
+.pl-ticker.is-open .pl-ticker__viewport {
+    grid-area: 1 / 2;
+    height: 0;
+    visibility: hidden;
+}
+
+.pl-ticker.is-open .pl-ticker__cue,
+.pl-ticker.is-open .pl-ticker__close {
+    display: none;
+}
+
+.pl-ticker__full {
+    grid-area: 1 / 2 / auto / -1;
+    min-width: 0;
+}
+
+.pl-ticker__full-text {
+    color: var(--hub-text);
+    font-size: 0.9375rem;
+    overflow-wrap: anywhere;
+}
+
+.pl-ticker__full-text:focus {
+    outline: none;
+}
+
+.pl-ticker__less {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    height: 2rem;
+    margin-top: 0.75rem;
+    padding: 0 0.75rem;
+    border: 0;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--hub-text) 8%, transparent);
+    color: var(--hub-text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.pl-ticker__less:hover {
+    background: color-mix(in srgb, var(--hub-text) 16%, transparent);
 }
 
 .pl-ticker__close {
@@ -108,6 +204,7 @@
     color: var(--hub-text);
 }
 
+.pl-ticker__less:focus-visible,
 .pl-ticker__close:focus-visible {
     outline: 2px solid var(--color-tuscan-yellow);
     outline-offset: 2px;
@@ -136,8 +233,14 @@
         min-width: 0;
     }
 
-    .pl-ticker__list--copy {
+    .pl-ticker__list--copy,
+    .pl-ticker__cue,
+    .pl-ticker__read {
         display: none;
+    }
+
+    [data-home-announcements] .pl-ticker__viewport {
+        cursor: auto;
     }
 
     .pl-ticker__item {

@@ -428,6 +428,7 @@ _GUIDANCE_LIST = (
         url_name="hub_home",
         steps=(
             "Spotlight messages crawl across one line at the top of Home. Hover to hold them still and click a link.",
+            "Tap a message, or Read at the end of the line, to open it in full. Show less closes it.",
             "Press the X to hide the line until a new message arrives.",
             "Admins write them in Admin Tools under Spotlight, with start and end dates and a crawl speed slider.",
         ),
