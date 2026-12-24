@@ -20,14 +20,16 @@ from django.utils import timezone
 
 from hours.days_off import days_off_by_member
 from hours.edit import gives_tours, held_owners
-from hours.forms import PAUSED_HINT, Context, hours_formset
+from hours.forms import AWAY_HINT, PAUSED_HINT, Context, hours_formset
 from hours.models import DayOff
+from hours.page import MyHours
 from membership.models import AdminCapability, Member, OrientationAvailability, PermissionSetup
 from membership.staff_onboarding import tool_links
 from tests.membership.factories import (
     GuildFactory,
     GuildOrientationSettingsFactory,
     MemberFactory,
+    OrientationAvailabilityFactory,
     OrientationTypeFactory,
 )
 from tests.tours.conftest import make_guide, signed_in
@@ -114,6 +116,25 @@ def describe_the_admins_picker():
         page = signed_in(admin).get(URL).content.decode()
         assert ">Cora Connected</option>" in page
         assert "data-hours-calendar" not in page
+
+
+def describe_hours_kept_from_a_guild_they_left():
+    def it_shows_them_to_delete_but_never_as_open():
+        person = make_guide()
+        other = GuildFactory(name="Left Guild")
+        rule = OrientationAvailabilityFactory(
+            guild=other, orienter=person, orientation_type=OrientationTypeFactory(guild=other)
+        )
+        page = MyHours.for_member(person, week_offset=1)
+        assert [row.hours.pk for row in page.weekly] == [rule.hours_id]
+        assert page.weekly[0].offers == ()
+        assert all(day.chips == [] for day in page.week)
+        form = hours_formset(_context(person), dated=False).forms[0]
+        block = next(block for block in form.blocks if block.rule == rule)
+        assert block.hint == AWAY_HINT
+        html = signed_in(person).get(URL).content.decode()
+        assert AWAY_HINT in html
+        assert "pl-kind None" not in html
 
 
 def describe_a_paused_orientation():

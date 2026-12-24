@@ -3,7 +3,7 @@
 It crawls right to left at a steady pace set from the list's width, loops through a hidden copy without a jump, holds
 still while hovered or focused so a link can be clicked, and does not move under prefers-reduced-motion. Close hides it
 in this browser until the set changes: a new or edited message brings it back, and with storage blocked it simply
-shows. Its speed is the one admins set with the Crawl speed slider on Admin Tools > Spotlight (#942), whose preview
+shows. A tap on a message, or Enter on it, opens it in full in the line's place (#1843). Its speed is the one admins set with the Crawl speed slider on Admin Tools > Spotlight (#942), whose preview
 crawls at the slider's value as it moves and which saves when let go. Run with ``pytest -m e2e`` on PostgreSQL.
 """
 
@@ -28,6 +28,13 @@ WORDS = "[data-crawl-speed-value]"
 PREVIEW = "[data-crawl-speed-preview]"
 PREVIEW_TRACK = f"{PREVIEW} [data-ticker-track]"
 PREVIEW_LIST = f"{PREVIEW} [data-ticker-list]"
+FULL = f"{TICKER} [data-ticker-full]"
+FULL_TEXT = f"{TICKER} [data-ticker-full-text]"
+CUE = f"{TICKER} [data-ticker-cue]"
+LONG = (
+    "Zorblax potluck this Saturday at noon in the main hall, bring a dish and a friend, "
+    "and tell the front desk by Thursday so there are enough chairs."
+)
 TOAST = ".plt-toast .plt-msg"
 
 
@@ -181,6 +188,144 @@ def describe_on_a_phone():
         expect(page.locator(f"{TICKER} [data-announcement-close]")).to_be_in_viewport()
 
 
+def _tap(page, selector: str) -> None:
+    """Click where ``selector`` is on the line now, as a finger does: the crawl holds under the pointer first."""
+    page.locator(f"{TICKER} [data-ticker-viewport]").hover()
+    box = page.locator(selector).bounding_box()
+    line = page.locator(f"{TICKER} [data-ticker-viewport]").bounding_box()
+    left, right = max(box["x"], line["x"]), min(box["x"] + box["width"], line["x"] + line["width"])
+    page.mouse.click((left + right) / 2, box["y"] + box["height"] / 2)
+
+
+def describe_opening_a_message():
+    def it_opens_the_tapped_message_in_full_on_a_phone(page, live_server, login_via_code):
+        AnnouncementFactory(body=f"<p>{LONG}</p>", position=0)
+        _open_home(page, live_server, login_via_code, "tick-open-e2e@example.com", count=0, width=390)
+
+        expect(page.locator(CUE)).to_be_in_viewport()
+        _tap(page, f"{LIST} .pl-ticker__text")
+
+        expect(page.locator(FULL_TEXT)).to_have_text(LONG)
+        fits = page.locator(FULL_TEXT).evaluate("(el) => el.scrollWidth <= el.clientWidth && el.clientHeight > 40")
+        assert fits is True
+        expect(page.locator(f"{TICKER} [data-announcement-close]")).to_be_hidden()
+        expect(page.locator(CUE)).to_be_hidden()
+
+    def it_opens_the_message_under_the_tap(page, live_server, login_via_code):
+        _open_home(page, live_server, login_via_code, "tick-which-e2e@example.com")
+
+        second = page.locator(f"{LIST} > li").nth(1)
+        text = second.locator(".pl-ticker__text").inner_text()
+        _tap(page, f"{LIST} > li:nth-child(2) .pl-ticker__text")
+        expect(page.locator(FULL_TEXT)).to_have_text(text)
+
+    def it_opens_from_the_loops_copy(page, live_server, login_via_code):
+        AnnouncementFactory(body="<p>Zorblax only notice</p>", position=0)
+        _open_home(page, live_server, login_via_code, "tick-copy-tap-e2e@example.com", count=0)
+        # Nearly a whole loop in, so the copy is the one on the line.
+        page.locator(TRACK).evaluate(
+            "(el) => { const crawl = el.getAnimations()[0]; crawl.pause();"
+            " crawl.currentTime = crawl.effect.getComputedTiming().duration * 0.9; }"
+        )
+
+        _tap(page, f"{COPY} .pl-ticker__text")
+        expect(page.locator(FULL_TEXT)).to_have_text("Zorblax only notice")
+
+    def it_opens_the_message_in_the_middle_from_the_read_sign(page, live_server, login_via_code):
+        AnnouncementFactory(body=f"<p>{LONG}</p>", position=0)
+        _open_home(page, live_server, login_via_code, "tick-cue-e2e@example.com", count=0, width=390)
+
+        page.locator(CUE).click()
+        expect(page.locator(FULL_TEXT)).to_have_text(LONG)
+
+    def it_carries_on_from_where_it_stopped_after_show_less(page, live_server, login_via_code):
+        _open_home(page, live_server, login_via_code, "tick-less-e2e@example.com")
+        page.wait_for_timeout(600)
+        page.locator(CUE).click()
+        held = _offset(page)
+        assert held > 0
+
+        page.get_by_role("button", name="Show less").click()
+        expect(page.locator(FULL)).to_be_hidden()
+        expect(page.locator(f"{TICKER} [data-announcement-close]")).to_be_visible()
+        page.mouse.move(0, 900)
+        assert _style(page, TRACK, "animationPlayState") == "running"
+        assert held <= _offset(page) < held + 60
+
+    def it_opens_and_closes_with_the_keyboard(page, live_server, login_via_code):
+        AnnouncementFactory(body=f"<p>{LONG}</p>", position=0)
+        _open_home(page, live_server, login_via_code, "tick-keys-e2e@example.com", count=2)
+        region = page.get_by_role("region", name="Spotlight messages")
+        expect(region.get_by_role("button", name=f"Read in full: {LONG}")).to_have_count(1)
+        # The second message has crawled away to the left; reaching it brings it back into view.
+        page.locator(TRACK).evaluate("(el) => { el.getAnimations()[0].currentTime = 60000; }")
+
+        page.locator(f"{LIST} [data-ticker-read]").first.focus()
+        page.keyboard.press("Tab")
+        second = page.locator(f"{LIST} > li").nth(1)
+        expect(second.locator("[data-ticker-read]")).to_be_focused()
+        expect(second.locator(".pl-ticker__text")).to_be_in_viewport()
+        line = page.locator(f"{TICKER} [data-ticker-viewport]").bounding_box()
+        assert line["x"] <= second.bounding_box()["x"] <= line["x"] + line["width"] / 2
+
+        text = second.locator(".pl-ticker__text").inner_text()
+        page.keyboard.press("Enter")
+        expect(page.locator(FULL_TEXT)).to_have_text(text)
+        expect(page.locator(FULL_TEXT)).to_be_focused()
+        page.keyboard.press("Tab")
+        expect(page.get_by_role("button", name="Show less")).to_be_focused()
+        page.keyboard.press("Enter")
+        expect(second.locator("[data-ticker-read]")).to_be_focused()
+
+        page.keyboard.press("Enter")
+        page.keyboard.press("Escape")
+        expect(page.locator(FULL)).to_be_hidden()
+        expect(second.locator("[data-ticker-read]")).to_be_focused()
+
+    def it_follows_a_link_on_the_line_and_in_the_open_message(page, live_server, login_via_code):
+        page.context.route("https://example.org/**", lambda route: route.fulfill(body="Zorblax page"))
+        AnnouncementFactory(body='<p>Zorblax news, <a href="https://example.org/z">read it</a></p>', position=0)
+        _open_home(page, live_server, login_via_code, "tick-link-e2e@example.com", count=0)
+
+        with page.expect_popup() as from_line:
+            _tap(page, f"{LIST} a")
+        assert from_line.value.url == "https://example.org/z"
+        expect(page.locator(FULL)).to_be_hidden()
+
+        page.locator(CUE).click()
+        with page.expect_popup() as from_message:
+            page.locator(f"{FULL} a").click()
+        assert from_message.value.url == "https://example.org/z"
+
+    def it_opens_nothing_under_reduced_motion(page, live_server, login_via_code):
+        page.emulate_media(reduced_motion="reduce")
+        _open_home(page, live_server, login_via_code, "tick-still-e2e@example.com")
+
+        expect(page.locator(CUE)).to_be_hidden()
+        page.locator(f"{LIST} .pl-ticker__text").first.click()
+        expect(page.locator(FULL)).to_be_hidden()
+
+    def it_crawls_again_after_closing_on_a_touch_screen(browser, live_server, login_via_code, page):
+        AnnouncementFactory(body=f"<p>{LONG}</p>", position=0)
+        _open_home(page, live_server, login_via_code, "tick-touch-e2e@example.com", count=0, width=390)
+        phone = browser.new_context(
+            storage_state=page.context.storage_state(),
+            viewport={"width": 390, "height": 844},
+            has_touch=True,
+            is_mobile=True,
+        )
+        try:
+            touch = phone.new_page()
+            touch.goto(f"{live_server.url}{reverse('hub_home')}")
+            touch.locator(CUE).tap()
+            expect(touch.locator(FULL_TEXT)).to_have_text(LONG)
+            touch.get_by_role("button", name="Show less").tap()
+            expect(touch.locator(FULL)).to_be_hidden()
+            assert _style(touch, TRACK, "animationPlayState") == "running"
+        finally:
+            phone.close()
+
+
 def describe_closing_the_ticker():
     def it_stays_closed_until_a_new_message_arrives(page, live_server, login_via_code):
         _open_home(page, live_server, login_via_code, "tick-close-e2e@example.com")
@@ -297,6 +442,14 @@ def describe_the_crawl_speed_slider():
             "This is how fast the Spotlight messages crawl across the top of Home."
         )
         _expect_preview_pace(page, 25)
+
+    def it_opens_no_message_from_the_preview(page, live_server, login_via_code):
+        AnnouncementFactory(body="<p>Zorblax preview notice</p>", position=0)
+        _open_spotlight(page, live_server, login_via_code, "speed-open-e2e@example.com")
+
+        expect(page.locator(f"{PREVIEW} [data-ticker-cue], {PREVIEW} [data-ticker-read]")).to_have_count(0)
+        page.locator(PREVIEW).click()
+        expect(page.locator("[data-ticker-full]")).to_have_count(0)
 
     def it_pauses_while_hovered(page, live_server, login_via_code):
         _open_spotlight(page, live_server, login_via_code, "speed-hover-e2e@example.com")

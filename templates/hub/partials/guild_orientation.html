@@ -86,12 +86,12 @@ hides the Orientations tab otherwise), so there is no empty state here. Context:
         </div>
         <ul style="list-style:none; padding:0; margin:0;">
           {% for slot in sec.slots %}
-          {% with pks=slot.pk|stringformat:"s" %}
+          {% with pks=slot.pk|stringformat:"s" price=sec.type|price_at:slot %}
           <li x-show="{{ forloop.counter0 }} >= page * size && {{ forloop.counter0 }} < (page + 1) * size" class="pl-orient-slots__row{% if slot.going %} pl-orient-slots__row--going{% endif %}">
             {# People going (#1473): a count only, never who; set by guild_detail on a time with seats left. #}
             {% if slot.going %}<span class="pl-orient-going" data-orientation-going="{{ slot.going }}">{{ slot.going }} {{ slot.going|pluralize:"person,people" }} going, join them</span>{% endif %}
             <span class="pl-orient-slots__date">{{ slot.starts_at|date:"D M j" }}</span>
-            <span class="pl-orient-slots__time">{{ slot.starts_at|time:"g:i A" }} – {{ slot.ends_at|time:"g:i A" }}</span>
+            <span class="pl-orient-slots__time">{{ slot.starts_at|time:"g:i A" }} – {{ slot.ends_at|time:"g:i A" }}{% if price.discount_kind %}<span class="pl-price-chip pl-price-chip--time" data-guidance-target="orientations.time-price" data-time-price>{{ price.label }}</span>{% endif %}</span>
             <span class="pl-orient-slots__with">
               {% if slot.with_display %}
               {% if slot.orienter.display_photo and slot.orienter|is_public:"profile_photo" %}<img src="{{ slot.orienter.display_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ slot.orienter.greeting_name|slice:":1" }}</span>{% endif %}
@@ -128,7 +128,7 @@ hides the Orientations tab otherwise), so there is no empty state here. Context:
           {% for block in sec.blocks %}
           <li class="pl-orient-slots__row">
             <span class="pl-orient-slots__date">{{ block.starts_at|date:"D M j" }}</span>
-            <span class="pl-orient-slots__time">{{ block.starts_at|time:"g:i A" }} – {{ block.ends_at|time:"g:i A" }}</span>
+            <span class="pl-orient-slots__time">{{ block.starts_at|time:"g:i A" }} – {{ block.ends_at|time:"g:i A" }}{% with price=sec.type|price_at:block %}{% if price.discount_kind %}<span class="pl-price-chip pl-price-chip--time" data-guidance-target="orientations.time-price" data-time-price>{{ price.label }}</span>{% endif %}{% endwith %}</span>
             <span class="pl-orient-slots__with">
               {% if block.orienter.display_photo and block.orienter|is_public:"profile_photo" %}<img src="{{ block.orienter.display_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ block.orienter.greeting_name|slice:":1" }}</span>{% endif %}
               <span>with {{ block.orienter.display_name }}</span>
@@ -161,7 +161,7 @@ hides the Orientations tab otherwise), so there is no empty state here. Context:
     {# has_types is false when the guild has no active orientation type, so the picker would be empty. #}
     {% if orientation.allow_custom_requests and not orientation_all_done and custom_request_form.has_types %}
     {% if user.is_authenticated %}
-    {# The type picker drives the amount input (#636): shown for a donation type, refilled with its suggestion. #}
+    {# The type picker drives the amount input (#636): shown for a sliding scale type, refilled with its suggestion. #}
     <div x-data="{ showCustom: false, typePk: '{{ custom_request_form.orientation_type.value }}', suggestions: {{ custom_request_form.donation_suggestions_json }}, amount: '' }" x-init="amount = suggestions[typePk] ?? ''" style="margin-top:1rem; padding-top:1rem; border-top:1px solid var(--hub-border);" data-help-key="orientation.request-custom-time">
       <button type="button" class="hub-btn hub-btn--sm {% if orientation_has_posted_times %}hub-btn--ghost{% else %}hub-btn--primary{% endif %}" x-show="!showCustom" @click="showCustom = true">
         Schedule an Orientation
@@ -173,8 +173,8 @@ hides the Orientations tab otherwise), so there is no empty state here. Context:
           <div @change="amount = suggestions[typePk] ?? ''">{% include "components/form_field.html" with field=custom_request_form.orientation_type %}</div>
           {% include "components/form_field.html" with field=custom_request_form.starts_at %}
           {% include "components/form_field.html" with field=custom_request_form.note %}
-          <div x-show="typePk in suggestions" x-cloak>{% include "components/form_field.html" with field=custom_amount_form.amount field_hint="For a donation based orientation, you choose. $0 sends a free request; any other amount is at least $1." %}</div>
-          <p class="hub-text-muted" style="margin:0.75rem 0 0; font-size:0.85rem;">If the orientation you pick has a price or a donation, your card is held when you book and charged only when an Orientor confirms. If the guild can't make it work, the hold is released.</p>
+          <div x-show="typePk in suggestions" x-cloak>{% include "components/form_field.html" with field=custom_amount_form.amount field_hint="For a sliding scale orientation, you choose. $0 sends a free request; any other amount is at least $1." %}</div>
+          <p class="hub-text-muted" style="margin:0.75rem 0 0; font-size:0.85rem;">If the orientation you pick has a price or a sliding scale, your card is held when you book and charged only when an Orientor confirms. If the guild can't make it work, the hold is released.</p>
           <div style="display:flex; gap:0.5rem; margin-top:0.75rem;">
             <button type="submit" class="hub-btn hub-btn--sm hub-btn--primary">Send request</button>
             <button type="button" class="hub-btn hub-btn--sm hub-btn--ghost" @click="showCustom = false">Cancel</button>

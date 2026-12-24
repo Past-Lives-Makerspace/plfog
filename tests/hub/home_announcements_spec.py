@@ -162,7 +162,10 @@ def describe_the_ticker_on_home():
         items = _list(ticker)
 
         assert items.index(f'data-announcement="{first.pk}"') < items.index(f'data-announcement="{second.pk}"')
-        assert '<span class="pl-ann-body pl-ticker__text">Zorblax first <strong>bold</strong></span>' in items
+        assert (
+            f'<span class="pl-ann-body pl-ticker__text" id="spotlight-text-{first.pk}">Zorblax first <strong>bold</strong></span>'
+            in items
+        )
         assert items.count('<span class="pl-ticker__sep" aria-hidden="true"></span>') == 2
         assert "Zorblax off" not in ticker
         assert "Zorblax later" not in ticker
@@ -180,6 +183,20 @@ def describe_the_ticker_on_home():
         assert "data-announcement=" not in copy
         assert 'href="https://example.org/zorblax"' in copy
         assert ticker.count("Zorblax two") == 2
+
+    def it_gives_each_message_a_named_button_and_the_line_a_read_sign(member_client: Client):
+        announcement = AnnouncementFactory(body="<p>Zorblax notice</p>")
+
+        ticker = _ticker(_home(member_client))
+
+        assert (
+            f'aria-labelledby="spotlight-read-{announcement.pk} spotlight-text-{announcement.pk}" data-ticker-read>'
+            in _list(ticker)
+        )
+        assert "data-ticker-read" not in _copy(ticker)
+        assert "id=" not in _copy(ticker)
+        assert '<span class="pl-ticker__cue" aria-hidden="true" data-ticker-cue' in ticker
+        assert "data-ticker-full hidden>" in ticker
 
     def it_shows_to_an_account_with_no_membership(client: Client):
         user = User.objects.create_user(username="zorblax-unlinked")

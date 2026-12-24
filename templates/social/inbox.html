@@ -16,8 +16,8 @@ save comes back to the Inbox; Remove (after a confirm) sets it aside under Decli
 A post whose slides did not draw says why (render_error). ?show=declined lists the declined ones, each
 with Move to Inbox.
 
-Change Requests above the list are scheduled posts whose submitter asked for a change, each opening
-the post page to approve or decline it.
+Change Requests above the list are scheduled posts whose submitter asked for a change or a delete (#1841),
+each opening the post page to approve or decline it.
 
 Context: change_requests (PostCards), cards (each {card, caption_form, boost_form, suggested_day}: an automatic post arrives with its planned day and boost filled in, anything else blank), declined, declined_count, today, tab, tabs, instagram_handle.
 {% endcomment %}
@@ -37,13 +37,13 @@ Context: change_requests (PostCards), cards (each {card, caption_form, boost_for
     {% if change_requests %}
     <section class="pl-social-panel pl-social-requests" data-social-change-requests>
         <h2 class="pl-social-panel__title">Change Requests</h2>
-        <p class="hub-text-muted pl-social-panel__lead">Members asked to change these scheduled posts. The calendar keeps the current version until you decide.</p>
+        <p class="hub-text-muted pl-social-panel__lead">Members asked to change or delete these scheduled posts. The calendar keeps the current version until you decide.</p>
         <ul class="pl-social-list">
             {% for card in change_requests %}
             <li class="pl-social-list__row" data-social-change-request="{{ card.submission.pk }}">
                 <span class="pl-social-thumb pl-social-thumb--sm">{% if card.cover.url %}{% if card.cover.is_video %}<video src="{{ card.cover.url }}" muted playsinline preload="metadata"></video>{% else %}<img src="{{ card.cover.url }}" alt="" loading="lazy">{% endif %}{% endif %}</span>
                 <div class="pl-social-list__text">
-                    <span class="pl-social-list__day"><span class="pl-social-change-badge">Change requested</span> {{ card.submission.scheduled_for|date:"l, M j" }}</span>
+                    <span class="pl-social-list__day"><span class="pl-social-change-badge">{% if card.submission.has_pending_delete %}Delete{% else %}Change{% endif %} requested</span> {{ card.submission.scheduled_for|date:"l, M j" }}</span>
                     <span class="pl-social-list__caption">{{ card.submission.caption|truncatechars:110|default:"No caption" }}</span>
                 </div>
                 <a href="{% url 'social:post' card.submission.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm">Review</a>
@@ -61,7 +61,7 @@ Context: change_requests (PostCards), cards (each {card, caption_form, boost_for
         {% with submission=item.card.submission %}
         <article class="pl-social-item" data-social-item="{{ submission.pk }}">
             {% include "social/partials/_post_card.html" with card=item.card %}
-            {% if submission.has_pending_change %}<a href="{% url 'social:post' submission.pk %}" class="pl-social-change-badge" data-social-change-badge>Change requested</a>{% endif %}
+            {% if submission.has_pending_change %}<a href="{% url 'social:post' submission.pk %}" class="pl-social-change-badge" data-social-change-badge>{% if submission.has_pending_delete %}Delete{% else %}Change{% endif %} requested</a>{% endif %}
             <p class="pl-social-item__meta" data-social-meta>
                 From <strong>{% if submission.submitted_by %}{{ submission.submitted_by.display_name }}{% else %}a former member{% endif %}</strong>
                 · {{ submission.created_at|date:"M j, g:i A" }}

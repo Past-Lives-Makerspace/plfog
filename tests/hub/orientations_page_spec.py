@@ -570,7 +570,7 @@ def describe_coming_back_to_the_page():
         slot = OrientationSlotFactory(guild=_guild("Back Slot Guild"))
         with mock.patch("membership.orientations.request_orientation") as request_orientation:
             response = client.post(reverse("hub_orientation_book", args=[slot.pk]), {"next": PAGE})
-        request_orientation.assert_called_once_with(slot, user.member, note="")
+        request_orientation.assert_called_once_with(slot, user.member, note="", quote=slot.price.quote)
         assert response.status_code == 302
         assert response["Location"] == PAGE
 

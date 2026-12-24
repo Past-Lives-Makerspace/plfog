@@ -36,6 +36,7 @@ from core.models import SiteActivity
 from core.urls_util import member_absolute_url
 from core.tasks import enqueue_at_on_commit
 from hours.follow import lock_person
+from membership.orientation_pricing import PriceTerms
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -443,7 +444,13 @@ def _lock_slot(slot: OrientationSlot) -> OrientationSlot:
 
 
 def request_orientation(
-    slot: OrientationSlot, member: Member, *, note: str = "", by_staff: bool = False, actor: User | None = None
+    slot: OrientationSlot,
+    member: Member,
+    *,
+    note: str = "",
+    by_staff: bool = False,
+    actor: User | None = None,
+    quote: str = "",
 ) -> OrientationBooking:
     """Book a slot (REQUESTED) and fan out the request emails, activity, and orientor notification.
 
@@ -454,14 +461,19 @@ def request_orientation(
     ``by_staff=True`` is the dashboard's add-a-member path seating someone by hand; it
     licenses only the unpaid late fee guard (see :meth:`OrientationSlot.ensure_bookable_for`).
     ``actor`` is that staffer, whom the activity row names; by default the member asked.
+    ``quote`` is the price the caller decided this booking is free at
+    (:attr:`~membership.orientation_pricing.OrientationPrice.quote`), checked again on the
+    locked slot, so a time that stopped being free meanwhile never books for nothing.
 
     Raises:
-        OrientationError: Propagated from ``slot.book`` when the slot can't be booked.
+        OrientationError: Propagated from ``slot.book`` when the slot can't be booked, or its price changed.
     """
     with transaction.atomic():
         _lock_orientor(slot.orienter_id)
         _lock_used_equipment(slot.orientation_type)
-        booking = _lock_slot(slot).book(member, note=note, by_staff=by_staff)
+        locked = _lock_slot(slot)
+        locked.price.ensure_quoted(quote)
+        booking = locked.book(member, note=note, by_staff=by_staff)
     _fan_out_request(booking, actor=actor)
     return booking
 
@@ -493,7 +505,12 @@ def _ensure_custom_requestable(
 
 
 def _create_custom_slot(
-    orientation_type: OrientationType, starts_at: datetime, *, orienter: Member | None = None, location: str = ""
+    orientation_type: OrientationType,
+    starts_at: datetime,
+    *,
+    orienter: Member | None = None,
+    location: str = "",
+    terms: PriceTerms | None = None,
 ) -> OrientationSlot:
     """The one-off 1-seat CUSTOM slot a custom request books — sized by ITS type.
 
@@ -502,7 +519,9 @@ def _create_custom_slot(
     It carries the type's guild, which is empty for an equipment owned type, like every
     equipment slot. A custom request passes no ``orienter``, so it is a shared slot and the
     request reaches the owner's whole team; a guild move (#853) passes the booking's own
-    orientor and place, so the moved orientation runs with the same person. CUSTOM marks it
+    orientor and place, so the moved orientation runs with the same person, and its price terms,
+    so the member's own Change Time still offers the times that cost what they booked at (#1856).
+    A custom request passes no ``terms`` and pays the regular price. CUSTOM marks it
     as the booking's own (:attr:`OrientationSlot.OWN_SOURCES`), never part of the posted
     schedule.
     """
@@ -517,6 +536,7 @@ def _create_custom_slot(
         seats=1,
         location=location or orientation_type.default_location,
         source=OrientationSlot.Source.CUSTOM,
+        **(terms or PriceTerms()).fields(),
     )
 
 
@@ -574,7 +594,8 @@ def _carve_block_slot(
     Must run inside ``transaction.atomic`` — ``select_for_update`` serializes
     concurrent bookings into the same block, and the recheck under the lock is what
     guarantees two members can't take one interval (the slot occupies its segment
-    from the moment it exists, before its booking row lands).
+    from the moment it exists, before its booking row lands). The segment costs what the
+    window costs: it copies the locked window's price terms (#1856).
 
     Raises:
         OrientationError: Propagated from :meth:`OrientationAvailabilityBlock.ensure_start_valid`.
@@ -593,6 +614,7 @@ def _carve_block_slot(
         seats=1,
         location=locked.location or orientation_type.default_location,
         source=OrientationSlot.Source.FROM_BLOCK,
+        **locked.terms.fields(),
     )
 
 
@@ -603,6 +625,7 @@ def request_block_orientation(
     *,
     orientation_type: OrientationType,
     note: str = "",
+    quote: str = "",
 ) -> OrientationBooking:
     """Book ``starts_at`` inside an availability block (free types) — issue #283.
 
@@ -610,16 +633,17 @@ def request_block_orientation(
     under a ``select_for_update`` lock on the block row, so a concurrent attempt at
     an overlapping interval waits, rechecks, and fails cleanly. The request fan-out
     (emails, activity, notifications) fires after commit, exactly like
-    :func:`request_orientation`.
+    :func:`request_orientation`, whose ``quote`` check it shares.
 
     Raises:
         OrientationError: If the start is invalid (cancelled block, off-grid,
-            doesn't fit, taken) or the member fails the per-type booking guards.
+            doesn't fit, taken), the price changed, or the member fails the per-type booking guards.
             A guard failure rolls the carved slot back — no dangling slot.
     """
     with transaction.atomic():
         _lock_orientor(block.orienter_id)
         slot = _carve_block_slot(block, orientation_type, starts_at)
+        slot.price.ensure_quoted(quote)
         booking = slot.book(member, note=note)
     _fan_out_request(booking)
     return booking
@@ -633,11 +657,12 @@ def start_block_orientation_checkout(
     orientation_type: OrientationType,
     note: str = "",
     amount_cents: int | None = None,
+    quote: str = "",
 ) -> str:
     """Paid variant of :func:`request_block_orientation` — returns the Stripe Checkout URL.
 
-    ``amount_cents`` is a donation type's member amount, passed through to
-    :func:`start_orientation_checkout` (a fixed type ignores it).
+    ``amount_cents`` is the member's amount on a sliding scale, passed with ``quote`` through to
+    :func:`start_orientation_checkout` (a fixed price ignores it).
 
     The carve + the ``PENDING_PAYMENT`` hold + the Checkout Session all run inside
     the block-row lock: the hold is what occupies the segment, so it must exist
@@ -651,7 +676,7 @@ def start_block_orientation_checkout(
     with transaction.atomic():
         _lock_orientor(block.orienter_id)
         slot = _carve_block_slot(block, orientation_type, starts_at)
-        return start_orientation_checkout(slot, member, note=note, amount_cents=amount_cents)
+        return start_orientation_checkout(slot, member, note=note, amount_cents=amount_cents, quote=quote)
 
 
 def parse_proposed_time(date_str: str, time_str: str) -> datetime:
@@ -709,13 +734,15 @@ def read_checkout_token(token: str) -> OrientationBooking:
 
 
 def start_orientation_checkout(
-    slot: OrientationSlot, member: Member, *, note: str = "", amount_cents: int | None = None
+    slot: OrientationSlot, member: Member, *, note: str = "", amount_cents: int | None = None, quote: str = ""
 ) -> str:
     """Open a Stripe Checkout for a paid guild's slot and return the hosted Checkout URL.
 
-    The charge is :meth:`OrientationType.checkout_amount_cents`: the fixed price, or for a
-    donation type the member's ``amount_cents`` once it clears the type's floors (#636),
-    checked here as well as in the view so no road reaches Stripe with an amount it refuses.
+    The charge is the slot's own price (:meth:`OrientationType.price_at`), read on the locked
+    slot: the fixed price, less a percent off time's discount, or on a sliding scale the member's
+    ``amount_cents`` once it clears the floors (#636). It is checked here as well as in the view
+    so no road reaches Stripe with an amount it refuses, and refused when it is no longer the
+    ``quote`` the member was shown. The hold records the regular price and the discount (#1856).
 
     The Checkout holds the card rather than charging it (#1128): confirming the request
     charges it (:func:`confirm_orientation`), and declining, cancelling or six days with no
@@ -729,18 +756,21 @@ def start_orientation_checkout(
     Raises:
         OrientationError: Propagated from the ``slot.book()`` guards — including
             the friendly "checkout in progress" duplicate at ``seat_holding()`` scope —
-            and from the amount check, or when the amount comes to $0.
+            and from the amount check, or when the price changed or the amount comes to $0.
     """
     from billing import stripe_utils
     from membership.models import OrientationBooking, OrientationError
 
     orientation_type = slot.orientation_type
-    charge_cents = orientation_type.checkout_amount_cents(amount_cents)
-    if charge_cents <= 0:
-        raise OrientationError("This orientation doesn't charge to book.")
 
-    def create_hold() -> OrientationBooking:
-        _lock_slot(slot).ensure_bookable_for(member)
+    def create_hold() -> tuple[OrientationBooking, int]:
+        locked = _lock_slot(slot)
+        price = locked.price
+        price.ensure_quoted(quote)
+        charge = price.charge_cents(amount_cents)
+        if charge <= 0:
+            raise OrientationError("This orientation doesn't charge to book.")
+        locked.ensure_bookable_for(member)
         # amount_paid_cents stays 0 until money is actually in hand: the finalize step
         # records the card hold, and only confirming charges it. A provisional amount
         # here would make never-paid holds render as paid rows in staff surfaces.
@@ -749,10 +779,11 @@ def start_orientation_checkout(
             guild=slot.guild,
             member=member,
             status=OrientationBooking.Status.PENDING_PAYMENT,
+            **price.booking_fields(),
         )
         # The note is the thread's first message; the request email carries it once paid.
         hold.write_message(author=member.user, body=note)
-        return hold
+        return hold, charge
 
     # The Equipment row locks cover ONLY the guard and the hold: they are committed
     # before the Stripe round trip below, never held across it (a lock held over
@@ -760,7 +791,7 @@ def start_orientation_checkout(
     with transaction.atomic():
         _lock_orientor(slot.orienter_id)
         _lock_used_equipment(orientation_type)
-        booking = create_hold()
+        booking, charge_cents = create_hold()
     token = make_checkout_token(booking)
     metadata = {"kind": "orientation_booking", "booking_id": str(booking.pk)}
     try:
@@ -797,7 +828,7 @@ def start_custom_orientation_checkout(
 ) -> str:
     """Custom-time variant of :func:`start_orientation_checkout` — pay-to-book at the TYPE's price.
 
-    ``amount_cents`` is a donation type's member amount, passed through to the delegate.
+    ``amount_cents`` is a sliding scale type's member amount, passed through to the delegate.
 
     Creates the one-off 1-seat MANUAL slot (like :func:`request_custom_orientation`),
     then delegates. Any failure deletes the orphan slot (and the hold, handled by
@@ -1045,10 +1076,11 @@ _RETIRED_SLOT_REASON = "The hours this time came from are no longer posted."
 
 
 def recap_orphaned_slot(slot: OrientationSlot) -> None:
-    """Re-cap a kept GENERATED slot whose rule is gone or paused after a seat on it frees.
+    """Re-cap a kept GENERATED slot whose rule is gone, paused or away after a seat on it frees.
 
-    Retirement capped the slot to its taken seats so it could take no new booking
-    through the ``availability`` SET_NULL door or a paused rule; when a hold,
+    Away means the rule is kept while its orientor no longer runs the owner's orientations
+    (#1857). Retirement capped the slot to its taken seats so it could take no new booking
+    through the ``availability`` SET_NULL door, a paused rule or an away one; when a hold,
     booking, or request that counted toward that cap is released, cancelled, or
     declined, the freed seat must not reopen. With nothing seat-holding left the
     slot is cancelled outright (nothing remains to keep it for); otherwise it is
@@ -1066,12 +1098,12 @@ def recap_orphaned_slot(slot: OrientationSlot) -> None:
     if slot.is_cancelled:
         return
     rule = slot.availability
-    if rule is not None and rule.is_active:
+    if rule is not None and rule.is_active and _orientor_is_current(rule, {}):
         return
     remaining = slot.bookings.seat_holding().count()
     if remaining == 0:
-        # Detached as well as cancelled: a paused rule's kept slot must not own its
-        # (rule, start) key as a dead row, or the time never comes back on unpause.
+        # Detached as well as cancelled: a paused or away rule's kept slot must not own its
+        # (rule, start) key as a dead row, or the time never comes back when the rule does.
         slot.mark_retired(reason=_RETIRED_SLOT_REASON)
     elif slot.seats != remaining:
         slot.seats = remaining
@@ -2139,7 +2171,13 @@ def _move_locked(
         _lock_orientor(old_slot.orienter_id)
         _lock_used_equipment(orientation_type)
         _ensure_move_target(orientation_type, starts_at, leaving=old_slot)
-        slot = _create_custom_slot(orientation_type, starts_at, orienter=old_slot.orienter, location=old_slot.location)
+        slot = _create_custom_slot(
+            orientation_type,
+            starts_at,
+            orienter=old_slot.orienter,
+            location=old_slot.location,
+            terms=old_slot.terms,
+        )
         locked.move_to(slot, oriented_by=oriented_by)
         _tidy_left_slot(old_slot)
         if was_request and locked.hold_is_open:
@@ -2396,12 +2434,19 @@ class ChangeOption:
 
 
 def change_options(booking: OrientationBooking) -> list[ChangeOption]:
-    """The open times a member may change ``booking`` to, soonest first.
+    """The open times a member may change ``booking`` to, soonest first (:func:`open_change_times`)."""
+    return open_change_times(booking)[0]
+
+
+def open_change_times(booking: OrientationBooking) -> tuple[list[ChangeOption], bool]:
+    """The open times a member may change ``booking`` to, soonest first, and whether price left any out.
 
     The times the owner page offers a new booking of the same type: posted times with a free
     seat (``bookable()``, then the type's Booking notice, :meth:`OrientationType.offerable_slots`)
     and, for a guild's type, every start inside its open windows
-    (:meth:`OrientationAvailabilityBlock.valid_starts_for`). The booking's own time is left out.
+    (:meth:`OrientationAvailabilityBlock.valid_starts_for`). The booking's own time is left out,
+    and so is any time that costs differently (:meth:`OrientationBooking.costs_the_same_at`),
+    which the second answer reports so an empty picker can say why.
     A fixed number of queries: the slots, the windows and their free time.
     """
     from membership.models import ChangeTarget, OrientationAvailabilityBlock, OrientationSlot
@@ -2415,6 +2460,13 @@ def change_options(booking: OrientationBooking) -> list[ChangeOption]:
         .select_related("orientation_type", "orienter")
         .order_by("starts_at")
     )
+    open_slots = [
+        slot
+        for slot in orientation_type.offerable_slots([slot for slot in slots if not slot.is_full])
+        if slot.starts_at != current
+    ]
+    same_price = [slot for slot in open_slots if booking.costs_the_same_at(slot)]
+    others_cost_differently = len(same_price) < len(open_slots)
     options = [
         ChangeOption(
             value=f"slot:{slot.pk}",
@@ -2422,8 +2474,7 @@ def change_options(booking: OrientationBooking) -> list[ChangeOption]:
             ends_at=slot.ends_at,
             with_label=slot.with_label,
         )
-        for slot in orientation_type.offerable_slots([slot for slot in slots if not slot.is_full])
-        if slot.starts_at != current
+        for slot in same_price
     ]
     if orientation_type.guild_id is not None:
         blocks = list(
@@ -2435,11 +2486,12 @@ def change_options(booking: OrientationBooking) -> list[ChangeOption]:
         free_by_block = OrientationAvailabilityBlock.free_intervals_by_block(blocks)
         length = timedelta(minutes=orientation_type.duration_minutes)
         for block in blocks:
-            if not block.admits(orientation_type):
+            starts = block.valid_starts_for(orientation_type, free=free_by_block[block.pk])
+            starts = [start for start in starts if start != current]
+            if starts and not booking.costs_the_same_at(block):
+                others_cost_differently = True
                 continue
-            for start in block.valid_starts_for(orientation_type, free=free_by_block[block.pk]):
-                if start == current:
-                    continue
+            for start in starts:
                 options.append(
                     ChangeOption(
                         value=f"block:{block.pk}:{start.isoformat()}",
@@ -2448,14 +2500,18 @@ def change_options(booking: OrientationBooking) -> list[ChangeOption]:
                         with_label=f"with {block.orienter.display_name}",
                     )
                 )
-    return sorted(options, key=lambda option: (option.target.starts_at, option.value))
+    return sorted(options, key=lambda option: (option.target.starts_at, option.value)), others_cost_differently
+
+
+#: Refusing a member's move to a time that costs differently (#1856): no money moves with a change.
+DIFFERENT_PRICE_MESSAGE = "That time has a different price. Pick another one, or write to the Orientors."
 
 
 def _ensure_change_target(locked: OrientationBooking, target: ChangeTarget) -> None:
     """Raise :class:`OrientationError` unless ``target`` is a time ``locked`` may change to right now.
 
     The check a confirmed booking's change is recorded under: the time is this booking's type,
-    is not its own time, and has a seat (a posted slot, :meth:`OrientationSlot.ensure_seat_open`)
+    is not its own time, costs the same, and has a seat (a posted slot, :meth:`OrientationSlot.ensure_seat_open`)
     or a free start (a window, :meth:`OrientationAvailabilityBlock.ensure_start_valid`). Nothing
     is reserved; :func:`_take_change_target` checks again under the locks when it is taken.
     """
@@ -2465,10 +2521,14 @@ def _ensure_change_target(locked: OrientationBooking, target: ChangeTarget) -> N
         raise OrientationError("That's already your time. Pick another one.")
     if target.block is not None:
         target.block.ensure_start_valid(locked.orientation_type, target.starts_at)
+        if not locked.costs_the_same_at(target.block):
+            raise OrientationError(DIFFERENT_PRICE_MESSAGE)
         return
     slot = cast("OrientationSlot", target.slot)
     if slot.orientation_type_id != locked.orientation_type_id:
         raise OrientationError("That time is for a different orientation.")
+    if not locked.costs_the_same_at(slot):
+        raise OrientationError(DIFFERENT_PRICE_MESSAGE)
     slot.ensure_seat_open()
 
 
@@ -2486,7 +2546,7 @@ def _take_change_target(
     it is not checked again (the time may have come inside it since).
 
     Raises:
-        OrientationError: The time is gone, full, busy or no longer this booking's to take.
+        OrientationError: The time is gone, full, busy, priced differently or no longer this booking's to take.
     """
     from membership.models import OrientationError, OrientationSlot
 
@@ -2504,6 +2564,8 @@ def _take_change_target(
             raise OrientationError("That time is for a different orientation.")
     if slot.starts_at == locked.slot.starts_at:
         raise OrientationError("That's already your time. Pick another one.")
+    if not locked.costs_the_same_at(slot):
+        raise OrientationError(DIFFERENT_PRICE_MESSAGE)
     slot.ensure_seat_open(by_staff=confirming)
     return slot
 
@@ -3138,23 +3200,115 @@ def _orientor_ids_for(
     return cache[key]
 
 
+def _orientor_is_current(rule: OrientationAvailability, orientors: dict[tuple[str, int], set[int]]) -> bool:
+    """Whether the row is shared, or its orientor runs its owner's orientations now (:func:`_orientor_ids_for`)."""
+    return rule.orienter_id is None or rule.orienter_id in _orientor_ids_for(rule, orientors)
+
+
 def _rule_generates(rule: OrientationAvailability, *, orientors: dict[tuple[str, int], set[int]]) -> bool:
     """The per-rule gate: an accepting owner, and a personal rule's orientor still current.
 
-    A stale personal rule (its orientor left the guild's leadership, stopped running the
-    tool's orientations, or stopped being an Active member, without a retirement flow
-    running: a Django admin edit, a bulk status update) must never materialize new
-    slots. ``orientors`` is the run's :func:`_orientor_ids_for` cache.
+    A personal rule whose orientor left the guild's leadership, stopped running the tool's
+    orientations, or stopped being an Active member is kept (#1857) but must never materialize
+    slots until they are back. ``orientors`` is the run's :func:`_orientor_ids_for` cache.
     """
-    if not _owner_accepting(rule):
-        return False
-    if rule.orienter_id is None:
-        return True
-    return rule.orienter_id in _orientor_ids_for(rule, orientors)
+    return _owner_accepting(rule) and _orientor_is_current(rule, orientors)
 
 
-def _retire_off_grid(rule: OrientationAvailability, spans: list[tuple[datetime, datetime]]) -> None:
-    """Off-grid cleanup: retire the rule's future generated slots whose TIME fell off its current grid.
+def _follow_terms(
+    rule: OrientationAvailability,
+    kept: Sequence[OrientationSlot | OrientationAvailabilityBlock],
+    rows: QuerySet[Any],
+) -> None:
+    """Put the row's price terms on its future generated times, booked or not (#1856).
+
+    ``kept`` are the times of ``rows`` still for the row's orientation, already read, so a row whose
+    times agree writes nothing. Bookings and open checkouts keep what they were quoted: the
+    booking holds its own numbers.
+    """
+    if any(time.terms != rule.terms for time in kept):
+        rows.filter(orientation_type_id=rule.orientation_type_id).update(**rule.terms.fields())
+
+
+def _retire_other_orientations(rule: OrientationAvailability, slots: Sequence[OrientationSlot]) -> None:
+    """Retire ``slots``, generated while the row was for another orientation, so its times now can take their place.
+
+    :func:`_retire_slots` as for a time off the grid. One holding a seat is also detached from the
+    row, whose (row, start) key it would otherwise keep: it stays the member's, capped, and closes
+    when its last seat frees (:func:`recap_orphaned_slot`) instead of going back on sale, unless the
+    row turns back first (:func:`_take_back_detached`).
+    """
+    _retire_slots(slots)
+    held = [slot.pk for slot in slots if slot.seat_holding_count]
+    if held:
+        rule.slots.filter(pk__in=held).update(availability=None)
+
+
+def _detached_times(*, guild: Guild | None, equipment: Equipment | None) -> list[OrientationSlot]:
+    """Every future generated time no row owns any more and nobody cancelled, oldest first, read once per run.
+
+    Kept for the seats held on them when their row was deleted or turned to another orientation.
+    They carry the seat count :func:`_reseat` reads. ``guild`` or ``equipment`` narrows them as the run is.
+    """
+    from membership.models import OrientationSlot
+
+    detached = OrientationSlot.objects.filter(
+        availability=None,
+        source=OrientationSlot.Source.GENERATED,
+        is_cancelled=False,
+        starts_at__gte=timezone.now(),
+    )
+    if guild is not None:
+        detached = detached.filter(guild=guild)
+    if equipment is not None:
+        detached = detached.filter(orientation_type__equipment=equipment)
+    return list(detached.with_seat_holding_count().order_by("pk"))
+
+
+def _take_back_detached(
+    rule: OrientationAvailability, grid: set[tuple[datetime, datetime]], detached: list[OrientationSlot]
+) -> list[OrientationSlot]:
+    """Put the row's kept times back on it when it is for their orientation again, in place of a second time there.
+
+    A row turned from one orientation to another and back would otherwise leave its booked time
+    capped and alone, beside a new one its orientor is too busy to give. A detached time no longer
+    names its row, so the match is everything else: the same orientation, guild and orientor, on the
+    row's grid by start and end, and only at a start the row has no time of its own at, cancelled ones
+    included. A deleted row's kept time matches too when the same hours are set again: it is the
+    same person giving the same orientation then, so its seats are this row's. Of two at one start
+    the older is taken.
+
+    ``detached`` is the run's :func:`_detached_times`; the times taken leave it, so no other row takes them.
+    """
+    from membership.models import OrientationSlot
+
+    matching = [
+        slot
+        for slot in detached
+        if (slot.orientation_type_id, slot.guild_id, slot.orienter_id)
+        == (rule.orientation_type_id, rule.guild_id, rule.orienter_id)
+        and (slot.starts_at, slot.ends_at) in grid
+    ]
+    if not matching:
+        return []
+    starts = [slot.starts_at for slot in matching]
+    taken = set(rule.slots.filter(starts_at__in=starts).values_list("starts_at", flat=True))
+    back: dict[datetime, OrientationSlot] = {}
+    for slot in matching:
+        if slot.starts_at not in taken:
+            back.setdefault(slot.starts_at, slot)
+    # Asked again here: a last seat freed since the run read the list closes its time, which stays closed.
+    still_kept = OrientationSlot.objects.filter(availability=None, is_cancelled=False)
+    still_kept.filter(pk__in=[slot.pk for slot in back.values()]).update(availability=rule)
+    for slot in back.values():
+        detached.remove(slot)
+    return list(back.values())
+
+
+def _retire_off_grid(
+    rule: OrientationAvailability, spans: list[tuple[datetime, datetime]], *, detached: list[OrientationSlot]
+) -> None:
+    """Off-grid cleanup: retire the rule's future generated slots whose TIME or ORIENTATION is no longer its own.
 
     A kept old-grid slot whose booking was since cancelled must not linger and
     block the new grid. Booked off-grid slots survive (capped) exactly as in a
@@ -3164,7 +3318,11 @@ def _retire_off_grid(rule: OrientationAvailability, spans: list[tuple[datetime, 
     per-equipment occupied set is loaded clean.
     """
     grid = set(spans)
-    candidates = list(_retire_candidates(rule))
+    found = list(_retire_candidates(rule))
+    _retire_other_orientations(rule, [slot for slot in found if slot.orientation_type_id != rule.orientation_type_id])
+    candidates = [slot for slot in found if slot.orientation_type_id == rule.orientation_type_id]
+    candidates += _take_back_detached(rule, grid, detached)
+    _follow_terms(rule, candidates, _future_generated(rule))
     _retire_slots([slot for slot in candidates if (slot.starts_at, slot.ends_at) not in grid])
     _reseat([slot for slot in candidates if (slot.starts_at, slot.ends_at) in grid], seats=rule.seats)
 
@@ -3203,6 +3361,7 @@ def _materialize(
                 "seats": rule.seats,
                 "location": rule.location or cast("OrientationType", rule.orientation_type).default_location,
                 "source": OrientationSlot.Source.GENERATED,
+                **rule.terms.fields(),
             },
         )
         if was_created:
@@ -3219,7 +3378,7 @@ def _materialize_windows(
 
     One :class:`OrientationAvailabilityBlock` per occurrence, keyed by row and start
     like a slot (``uq_orientblock_rule_start``), so a rerun creates nothing. The window
-    carries the row's orientor, its type (or none, for any orientation) and its location.
+    carries the row's orientor, its type (or none, for any orientation), its location and its price terms.
     """
     from membership.models import OrientationAvailabilityBlock
 
@@ -3237,6 +3396,7 @@ def _materialize_windows(
                 "orientation_type": rule.orientation_type,
                 "ends_at": end_dt,
                 "location": rule.location,
+                **rule.terms.fields(),
             },
         )
         if was_created:
@@ -3271,10 +3431,18 @@ def _retire_windows(windows: Any) -> tuple[int, int]:
 
 
 def _retire_off_grid_windows(rule: OrientationAvailability, spans: list[tuple[datetime, datetime]]) -> None:
-    """The window twin of :func:`_retire_off_grid`: retire future windows whose span fell off the row's grid."""
+    """The window twin of :func:`_retire_off_grid`: retire future windows off the row's grid or for another orientation.
+
+    Any orientation is an orientation of its own here: a row changed to or from it starts afresh.
+    """
     grid = set(spans)
-    off_grid = [window for window in _future_generated_windows(rule) if (window.starts_at, window.ends_at) not in grid]
-    _retire_windows(off_grid)
+    kept: list[OrientationAvailabilityBlock] = []
+    gone: list[OrientationAvailabilityBlock] = []
+    for window in _future_generated_windows(rule):
+        ours = window.orientation_type_id == rule.orientation_type_id and (window.starts_at, window.ends_at) in grid
+        (kept if ours else gone).append(window)
+    _retire_windows(gone)
+    _follow_terms(rule, kept, _future_generated_windows(rule))
 
 
 def generate_slots(
@@ -3344,11 +3512,12 @@ def generate_slots(
         for rule in rules
         if _rule_generates(rule, orientors=orientors)
     ]
+    detached = _detached_times(guild=guild, equipment=equipment)
     for rule, spans in eligible:
         if rule.is_open:
             _retire_off_grid_windows(rule, spans)
         else:
-            _retire_off_grid(rule, spans)
+            _retire_off_grid(rule, spans, detached=detached)
     occupied_by_equipment: dict[int, list[tuple[int | None, datetime, datetime]]] = {}
     created = 0
     for rule, spans in eligible:
@@ -3445,7 +3614,9 @@ def retire_open_slots(rule: OrientationAvailability) -> tuple[int, int]:
     (deleted, or cancelled when they carry booking history); slots someone already
     booked survive, capped to their taken seats. Past, cancelled, and MANUAL slots
     are never touched. Used by delete (via :func:`retire_rule`), by a pause (Active
-    toggled off) and by a re-grid (slot length or break changed).
+    toggled off), by a re-grid (slot length or break changed) and when the orientor stops
+    running these orientations (:func:`retire_orienter`, :func:`retire_stale_orientor_hours`),
+    which leaves ``is_active`` alone so the row comes back as it was.
 
     The keep/remove guard runs at ``bookings.seat_holding()`` scope — an
     ``active()``-only test would cascade a live paid ``PENDING_PAYMENT`` hold away
@@ -3466,6 +3637,9 @@ def retire_open_slots(rule: OrientationAvailability) -> tuple[int, int]:
 def retire_rule(rule: OrientationAvailability) -> tuple[int, int]:
     """Delete a recurring rule AND its future open generated slots — the honest delete path.
 
+    Only for hours someone deletes (My Hours, the shared hours editors); an orientor who
+    leaves keeps their rows (#1857).
+
     :func:`retire_open_slots` then ``rule.delete()``: kept booked slots survive
     (keeping their ``orienter``; ``availability`` goes SET_NULL) to be handled
     individually via the Upcoming Slots card. Replaces the old silent slot-stranding.
@@ -3479,10 +3653,11 @@ def retire_rule(rule: OrientationAvailability) -> tuple[int, int]:
 
 
 def retire_orienter(guild: Guild, member: Member) -> tuple[int, int]:
-    """Retire all of ``member``'s personal rules in ``guild`` (they left its leadership).
+    """Remove the open times of ``member``'s personal rules in ``guild`` (they left its leadership).
 
-    Runs :func:`retire_rule` over each of their rules in this guild only — other guilds'
-    rules are untouched. Their booked future slots stay theirs (the ex-staffer may still
+    Runs :func:`retire_open_slots` over each of their rules in this guild only, so the hours
+    rows stay, offering nothing, for :func:`resume_orienter` to bring back (#1857). Other
+    guilds' rules are untouched. Their booked future slots stay theirs (the ex-staffer may still
     honor them, or a lead cancels each from the Upcoming Slots card).
 
     Returns:
@@ -3493,7 +3668,7 @@ def retire_orienter(guild: Guild, member: Member) -> tuple[int, int]:
 
     removed = 0
     for rule in OrientationAvailability.objects.filter(guild=guild, orienter=member):
-        rule_removed, _kept = retire_rule(rule)
+        rule_removed, _kept = retire_open_slots(rule)
         removed += rule_removed
     booked_remaining = (
         OrientationSlot.objects.filter(
@@ -3509,11 +3684,38 @@ def retire_orienter(guild: Guild, member: Member) -> tuple[int, int]:
     return removed, booked_remaining
 
 
-def retire_equipment_orienter(equipment: Equipment, member: Member) -> tuple[int, int]:
-    """Retire all of ``member``'s personal rules on ``equipment`` (they no longer manage it).
+def resume_orienter(guild: Guild, member: Member) -> None:
+    """Offer ``member``'s kept hours again now that they are back on ``guild``'s staff (#1857).
 
-    The equipment twin of :func:`retire_orienter`: runs :func:`retire_rule` over each
-    of their rules on this tool only. Their booked future slots stay theirs (the
+    The way back from :func:`retire_orienter`: generates the guild when they have active hours
+    in it, and each of the guild's tools they have active hours on (its staff run those too).
+    Paused rows stay paused. Someone who is not an Active member is still not an orientor, so
+    nothing is generated for them.
+    """
+    from membership.models import Equipment, OrientationAvailability
+
+    if OrientationAvailability.objects.filter(guild=guild, orienter=member, is_active=True).exists():
+        generate_slots(guild=guild)
+    tools = Equipment.objects.filter(
+        guild=guild, owned_orientation_types__rules__orienter=member, owned_orientation_types__rules__is_active=True
+    )
+    for equipment in tools.distinct():
+        generate_slots(equipment=equipment)
+
+
+def resume_equipment_orienter(equipment: Equipment, member: Member) -> None:
+    """Offer ``member``'s kept hours on ``equipment`` again (#1857), the equipment twin of :func:`resume_orienter`."""
+    from membership.models import OrientationAvailability
+
+    if OrientationAvailability.objects.for_equipment(equipment).filter(orienter=member, is_active=True).exists():
+        generate_slots(equipment=equipment)
+
+
+def retire_equipment_orienter(equipment: Equipment, member: Member) -> tuple[int, int]:
+    """Remove the open times of ``member``'s personal rules on ``equipment`` (they no longer manage it).
+
+    The equipment twin of :func:`retire_orienter`: runs :func:`retire_open_slots` over each
+    of their rules on this tool only, keeping the rows. Their booked future slots stay theirs (the
     former manager may still honor them, or a manager cancels each from the
     Upcoming Slots card).
 
@@ -3525,7 +3727,7 @@ def retire_equipment_orienter(equipment: Equipment, member: Member) -> tuple[int
 
     removed = 0
     for rule in OrientationAvailability.objects.for_equipment(equipment).filter(orienter=member):
-        rule_removed, _kept = retire_rule(rule)
+        rule_removed, _kept = retire_open_slots(rule)
         removed += rule_removed
     booked_remaining = (
         OrientationSlot.objects.filter(
@@ -3545,7 +3747,8 @@ def retire_equipment_orienter(equipment: Equipment, member: Member) -> tuple[int
 class StaleOrientorSweep:
     """What :func:`retire_stale_orientor_hours` retired (#1129)."""
 
-    #: Recurring hours rows deleted.
+    #: Recurring hours rows whose open times were removed on this run. The rows stay (#1857), so one
+    #: already emptied on an earlier run is not counted again.
     rules: int
     #: Open future times (generated or posted slots, open windows) removed.
     times: int
@@ -3554,15 +3757,16 @@ class StaleOrientorSweep:
 
 
 def retire_stale_orientor_hours(*, member: Member | None = None) -> StaleOrientorSweep:
-    """Retire every personal hours row and open future time whose orientor no longer runs its owner's orientations.
+    """Remove every open future time whose orientor no longer runs its owner's orientations, keeping their hours rows.
 
     Stale means outside the one predicate (:func:`_orientor_ids_for`): no longer an Active
     member, or no longer the guild's lead or staff (the tool's Orientors, for equipment). It
     catches every way someone stops: a lead replaced or cleared and not kept on as staff
     (the nightly job; ``bookable`` hides those times at once), a membership lapsing or
     suspended (after the status change commits), a staff row removed in Django admin. Each stale row goes through
-    :func:`retire_rule` (its open times removed, the row deleted). A stale posted time
-    (MANUAL), an orphaned generated time (its row retired while it held a booking that has
+    :func:`retire_open_slots`: its open times go and the row stays, so generation offers it again
+    once its orientor is back (#1857). A stale posted time
+    (MANUAL), an orphaned generated time (its row deleted while it held a booking that has
     since ended) or a one off window no row owns goes through the same retirement as a rule's
     own times: deleted when untouched, cancelled when it carries booking history, kept
     (capped to the seats taken) when it holds a live booking, so a lead can still move or
@@ -3584,7 +3788,7 @@ def retire_stale_orientor_hours(*, member: Member | None = None) -> StaleOriento
     )
     slots = (
         OrientationSlot.objects.filter(orienter__isnull=False, is_cancelled=False, starts_at__gte=now)
-        # A posted time, or a generated one left behind with no row (its rule retired while it
+        # A posted time, or a generated one left behind with no row (its rule deleted while it
         # held a booking that has since ended): neither has a rule whose retirement covers it.
         .filter(
             Q(source=OrientationSlot.Source.MANUAL)
@@ -3602,16 +3806,15 @@ def retire_stale_orientor_hours(*, member: Member | None = None) -> StaleOriento
         slots = slots.filter(orienter=member)
         windows = windows.filter(orienter=member)
     orientors: dict[tuple[str, int], set[int]] = {}
-    rules_retired = removed = kept = 0
+    rules_emptied = removed = kept = 0
     with transaction.atomic():
-        # Read the loose times before any row retires: a booked time its row keeps becomes an
-        # orphan below, and is already counted as kept there.
         stale_slots = [slot for slot in slots if slot.orienter_id not in _orientor_ids_for(slot, orientors)]
         for rule in rules:
-            if rule.orienter_id in _orientor_ids_for(rule, orientors):
+            if _orientor_is_current(rule, orientors):
                 continue
-            rule_removed, rule_kept = retire_rule(rule)
-            rules_retired += 1
+            rule_removed, rule_kept = retire_open_slots(rule)
+            if rule_removed:
+                rules_emptied += 1
             removed += rule_removed
             kept += rule_kept
         slots_removed, slots_kept = _retire_slots(stale_slots)
@@ -3619,7 +3822,7 @@ def retire_stale_orientor_hours(*, member: Member | None = None) -> StaleOriento
             [window for window in windows if window.orienter_id not in _orientor_ids_for(window, orientors)]
         )
     return StaleOrientorSweep(
-        rules=rules_retired, times=removed + slots_removed + windows_removed, kept=kept + slots_kept + windows_kept
+        rules=rules_emptied, times=removed + slots_removed + windows_removed, kept=kept + slots_kept + windows_kept
     )
 
 

@@ -624,6 +624,15 @@ class ClassRecord(models.Model):
             return self.State.BETWEEN_RUNS
         return self.State.RETIRED
 
+    def is_retired_now(self) -> bool:
+        """Whether visitors go to the Class Type page instead of this class's own (#1869).
+
+        A stored Retired is checked against :meth:`state_now` before anyone is sent away, so a class
+        with a date to book keeps its page even when a write skipped :meth:`refresh_state`. Any other
+        stored state costs no query.
+        """
+        return self.state == self.State.RETIRED and self.state_now() == self.State.RETIRED
+
     def refresh_state(self, *, actor: "User | None" = None) -> bool:
         """Store :meth:`state_now` and log a move as a CmsActivity row; whether the state moved.
 
@@ -2486,7 +2495,7 @@ class ClassOffering(HeroCropMixin, models.Model):
 
         record = self.class_record
         shown = self.status in (self.Status.PUBLISHED, self.Status.ARCHIVED) and not self.is_private
-        if record is not None and shown and record.state == ClassRecord.State.RETIRED:
+        if record is not None and shown and record.is_retired_now():
             return reverse("classes:public_category", kwargs={"slug": self.category.slug})
         slug = record.slug if record is not None else self.slug
         return reverse("classes:public_class_detail", kwargs={"slug": slug})

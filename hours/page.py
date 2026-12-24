@@ -165,7 +165,9 @@ class MyHours:
                 Prefetch("tour_hours", queryset=TourHours.objects.order_by("pk")),
                 Prefetch(
                     "orientation_rules",
+                    # Paused rows, and rows of a guild or tool they have left (#1857), offer nothing.
                     queryset=OrientationAvailability.objects.filter(is_active=True)
+                    .with_current_orientor()
                     .select_related("guild", "orientation_type__guild", "orientation_type__equipment")
                     .order_by("pk"),
                 ),
@@ -444,6 +446,8 @@ def _hours_set(hours: Hours, kinds: dict[str, Kind]) -> HoursSet:
         text = f"{rule.type_display} · {rule.style_display}"
         if not rule.is_open:
             text = f"{text} · {rule.seats} seat{'' if rule.seats == 1 else 's'}"
+        if rule.discount_label:
+            text = f"{text} · {rule.discount_label}"
         offers.append(Offer(kinds[_rule_key(rule)], text))
     return HoursSet(hours=hours, when=" · ".join(parts), offers=tuple(offers))
 

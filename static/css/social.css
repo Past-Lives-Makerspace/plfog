@@ -1098,6 +1098,11 @@
     color: var(--hub-text);
 }
 
+.pl-social-change__ask {
+    margin: 0;
+    color: var(--hub-text);
+}
+
 .pl-social-change__decide {
     display: flex;
     flex-wrap: wrap;
@@ -1112,6 +1117,33 @@
 
 .pl-social-mine {
     margin-top: 2rem;
+}
+
+/* A row's Edit and Delete: beside the words on a desktop, under them on a phone. */
+.pl-social-mine__actions {
+    display: flex;
+    flex: none;
+    gap: 0.5rem;
+}
+
+@media (max-width: 700px) {
+    .pl-social-mine .pl-social-list__row {
+        flex-wrap: wrap;
+    }
+
+    .pl-social-mine .pl-social-list__text {
+        flex-basis: 60%;
+    }
+
+    .pl-social-mine__actions {
+        flex: 1 0 100%;
+    }
+
+    .pl-social-mine__actions .pl-btn {
+        flex: 1;
+        min-height: 44px;
+        justify-content: center;
+    }
 }
 
 .pl-social-files-list__order {

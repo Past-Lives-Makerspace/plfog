@@ -212,6 +212,14 @@ def describe_post_your_hours_nudge():
         response = client.get(reverse("hub_orientations"), {"view": "bookings"})
         assert b"You have not posted any orientation hours yet." not in response.content
 
+    def it_still_nudges_when_their_only_rule_is_kept_in_a_guild_they_left(client: Client):
+        user = _member_user("ms_nudge_left", name="Lead Person")
+        GuildFactory(guild_lead=user.member)
+        OrientationAvailabilityFactory(guild=GuildFactory(), orienter=user.member)
+        client.login(username="ms_nudge_left", password="pass")
+        response = client.get(reverse("hub_orientations"), {"view": "bookings"})
+        assert b"You have not posted any orientation hours yet." in response.content
+
     def it_is_absent_for_an_admin_with_no_staffed_guild(client: Client):
         _member_user("ms_nudge_admin", fog_role=Member.FogRole.ADMIN)
         client.login(username="ms_nudge_admin", password="pass")

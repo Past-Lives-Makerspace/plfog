@@ -80,6 +80,19 @@ from core.validators import (
 )
 from membership.managers import MemberEmailManager
 from membership.names import member_label, user_display_name, user_name_or_email
+from membership.orientation_pricing import (
+    AMOUNT_CEILING_CENTS,
+    AMOUNT_CEILING_MESSAGE,
+    AMOUNT_FLOOR_CENTS,
+    DiscountKind,
+    HoldsPriceTerms,
+    OrientationPrice,
+    PriceKind,
+    any_orientation_regular_check,
+    dollars,
+    percent_off_cents,
+    price_terms_check,
+)
 from membership.space_open import space_note_field, space_open_field
 
 if TYPE_CHECKING:
@@ -2959,24 +2972,32 @@ class _ContactPlatform:
     match; "Installation art" does not). ``whole_words`` name it only standing alone, so "IG"
     and "X" match and "Signal" and "Exhibits" do not. ``exact_names`` name it only as the
     whole text, for a platform whose name is also an everyday word ("Threads", not "Threads
-    and yarn"). ``url_template`` turns a handle into the profile URL; None where a handle makes
-    no URL.
+    and yarn"). ``phrases`` name it as whole words in a row, whatever separates them ("Battle.net",
+    "battle net"). ``url_template`` turns a handle into the profile URL; None where a handle makes
+    no URL. ``digit_ids`` marks a platform whose IDs can be all digits (a Steam friend code), so a
+    value under its label is never read as a phone number. ``name`` is printed beside the icon, for a
+    platform whose small glyph does not say which one it is; blank shows the icon alone.
     """
 
     icon: str
     word_starts: tuple[str, ...] = ()
     whole_words: frozenset[str] = frozenset()
     exact_names: frozenset[str] = frozenset()
+    phrases: tuple[str, ...] = ()
     url_template: str | None = None
+    digit_ids: bool = False
+    name: str = ""
 
     def names(self, text: str) -> bool:
         """Whether ``text`` (a label or a value prefix) names this platform."""
         lowered = text.strip().lower()
         words = _WORD_RE.findall(lowered)
+        spaced = f" {' '.join(words)} "
         return (
             lowered in self.exact_names
             or any(word in self.whole_words for word in words)
             or any(word.startswith(self.word_starts) for word in words)
+            or any(f" {phrase} " in spaced for phrase in self.phrases)
         )
 
     def profile_url(self, handle: str) -> str | None:
@@ -2996,6 +3017,37 @@ _CONTACT_PLATFORMS: tuple[_ContactPlatform, ...] = (
     _ContactPlatform("linkedin", ("linkedin",)),
     _ContactPlatform("x", ("twitter",), frozenset({"x"}), url_template="https://x.com/{}"),
     _ContactPlatform("link", exact_names=frozenset({"threads"}), url_template="https://www.threads.net/@{}"),
+    # Gaming (#1840). Only a Twitch name is its profile's address. A Steam display name is not the
+    # name in a Steam profile URL, and the others have no public page to open, so those show as text.
+    _ContactPlatform(
+        "twitch", whole_words=frozenset({"twitch", "twitchtv"}), url_template="https://www.twitch.tv/{}", name="Twitch"
+    ),
+    _ContactPlatform(
+        "battlenet",
+        ("battlenet", "battletag"),
+        frozenset({"bnet", "blizzard"}),
+        phrases=("battle net", "battle tag"),
+        digit_ids=True,
+        name="Battle.net",
+    ),
+    _ContactPlatform("xbox", ("xbox",), digit_ids=True, name="Xbox"),
+    _ContactPlatform("playstation", ("playstation",), frozenset({"psn"}), digit_ids=True, name="PlayStation"),
+    # "Steam" and "Switch" are shop words too (steam bending, a light switch): only these whole labels.
+    _ContactPlatform(
+        "steam",
+        exact_names=frozenset(
+            {"steam", "steam id", "steam name", "steam username", "steam profile", "steam account", "steam friend code"}
+        ),
+        digit_ids=True,
+        name="Steam",
+    ),
+    _ContactPlatform(
+        "nintendo",
+        ("nintendo",),
+        exact_names=frozenset({"switch", "switch 2", "switch code", "switch friend code", "friend code"}),
+        digit_ids=True,
+        name="Nintendo",
+    ),
 )
 
 
@@ -3065,6 +3117,12 @@ class MemberContact(models.Model):
         platform = self._platform_for(self.label)
         return platform.icon if platform is not None else "link"
 
+    @property
+    def social_name(self) -> str:
+        """The platform's own name to print beside its icon, or "" where the icon stands alone."""
+        platform = self._platform_for(self.label)
+        return platform.name if platform is not None else ""
+
     def _profile_url(self, value: str) -> str | None:
         """The profile URL for a handle, from a "Platform:" prefix in ``value`` or the label."""
         prefixed = self._PREFIXED_HANDLE_RE.match(value)
@@ -3112,7 +3170,8 @@ class MemberContact(models.Model):
         becomes an external link (``www.`` is promoted to ``https://``). A handle under a
         platform's label ("Instagram", "IG", "TikTok"), or written as ``Instagram: @name``,
         links to that profile; a bare domain (``name.com/path``) links over ``https://``; a
-        phone number becomes a ``tel:`` link. Anything else (a handle under a label no
+        phone number becomes a ``tel:`` link, except under a gaming platform's label, where digits
+        are an ID. Anything else (a handle under a label no
         platform matches, free text) renders as escaped plain text. The text shown is always
         what the member typed.
         """
@@ -3132,7 +3191,8 @@ class MemberContact(models.Model):
             return format_html(
                 '<a href="https://{}" target="_blank" rel="noopener">{}</a>', bare_domain.group(1), value
             )
-        tel = phone_tel_number(value)
+        platform = self._platform_for(self.label)
+        tel = "" if platform is not None and platform.digit_ids else phone_tel_number(value)
         if tel:
             return format_html('<a href="tel:{}">{}</a>', tel, value)
         return format_html("{}", value)
@@ -4122,8 +4182,8 @@ class Guild(HeroCropMixin, models.Model):
         flow from it, no FOG role required. A replaced lead's orientation times stop being offered at
         once unless they are on this guild's staff (``orientor_ids``, #1129); nothing is deleted here,
         so keeping them on as staff the same day (the Staff tab refuses the sitting lead, so that
-        comes after) restores every time, and the nightly ``retire_stale_orientor_hours`` job retires
-        them if they are still off staff by then. The assignment always succeeds; advisory conditions
+        comes after) restores every time. The nightly ``retire_stale_orientor_hours`` job removes the
+        open times if they are still off staff by then, and keeps their hours rows (#1857). The assignment always succeeds; advisory conditions
         (the member can't log in yet, or isn't Active) are returned as warning strings for the
         caller to surface (CLI output, web messages). A new lead writes one permission row naming
         ``changed_by`` and the lead they replaced (#1361); assigning the sitting lead writes none.
@@ -4186,7 +4246,8 @@ class Guild(HeroCropMixin, models.Model):
         (``OrientationSlotQuerySet.bookable`` and ``OrientationAvailabilityBlockQuerySet.offered``):
         a personal recurring row, posted time or open window whose orientor is outside it
         generates nothing, is offered to nobody and books for nobody, and
-        ``orientations.retire_stale_orientor_hours`` retires its open times.
+        ``orientations.retire_stale_orientor_hours`` retires its open times. The recurring row
+        itself is kept and offers times again when its orientor is back (#1857).
         """
         return {member.pk for member in self.leadership_members() if member.status == Member.Status.ACTIVE}
 
@@ -4264,7 +4325,8 @@ class Guild(HeroCropMixin, models.Model):
         makes them a Class Reviewer in one step: a member already on the staff has the switch
         turned on, and anyone else gets a row titled "Class Reviewer". ``class_reviewer`` sets
         every row they hold here (:meth:`set_class_reviewer`), so the switch reads one state
-        per person. Their first role on this guild sends the Guild Staff Tools welcome (#1076).
+        per person. Their first role on this guild sends the Guild Staff Tools welcome (#1076), and
+        offers again any orientation hours they kept from an earlier turn on it (#1857).
         A row added writes one permission row naming ``granted_by``, the guild and its title, and
         Class Reviewer turned on writes its own (#1361).
 
@@ -4314,13 +4376,17 @@ class Guild(HeroCropMixin, models.Model):
             if first_role_here:
                 # Their first role on this guild welcomes them (#1076); a second title does not.
                 record_grant(member, self)
+                from membership import orientations
+
+                orientations.resume_orienter(self, member)
         return staff
 
     def remove_staff(self, staff: GuildStaffMembership, *, changed_by: User) -> int:
-        """Delete one staff row, retiring the member's orienter hours if it was their last role here.
+        """Delete one staff row, removing the member's open orientation times if it was their last role here.
 
         Shared by the Staff tab and the member edit page (#968). A member can hold several rows
-        (Treasurer and Orientor); dropping one keeps their hours. The row removed writes one
+        (Treasurer and Orientor); dropping one keeps their times. Their hours rows are kept either
+        way, for :meth:`add_staff` to offer again (#1857). The row removed writes one
         permission row naming ``changed_by``, the guild and its title, and when it took away their
         Class Reviewer here (:meth:`reviews_classes` before and after; a lead always reviews), that
         removal writes its own (#1361).
@@ -4360,7 +4426,7 @@ class Guild(HeroCropMixin, models.Model):
 
         The web counterpart of ``set_guild_lead --clear``: the FK goes and staff rows stay. As with
         :meth:`assign_lead`, the previous lead's orientation times stop being offered unless they are
-        on this guild's staff, and the nightly job retires them if they still are not (#1129).
+        on this guild's staff, and the nightly job removes them if they still are not (#1129).
         Clearing a lead writes one permission row naming ``changed_by`` (#1361); clearing a guild
         with no lead writes none.
         """
@@ -4383,8 +4449,9 @@ class Guild(HeroCropMixin, models.Model):
         """The line an admin reads after a lead change when the old lead's orientation times here are now hidden.
 
         ``assign_lead`` and ``clear_lead`` delete nothing (#1129): an old lead off this guild's
-        staff stops being offered at once and the nightly job retires their times, so adding
-        them as staff the same day keeps every time. Says so only when that is news: there was
+        staff stops being offered at once and the nightly job removes their open times, so adding
+        them as staff the same day keeps every time, posted one offs included; later than that,
+        only their recurring hours come back (#1857). Says so only when that is news: there was
         a previous lead, someone else (or nobody) now leads, they are not on staff, and they
         have a recurring row, or an upcoming uncancelled time or open window, in this guild.
         The Staff tab, the member Permissions tab and ``set_guild_lead`` all show it.
@@ -16418,7 +16485,7 @@ class OrientationType(models.Model):
     )
     is_donation = models.BooleanField(
         default=False,
-        verbose_name="Donation based",
+        verbose_name="Sliding scale",
         help_text=(
             "Members choose what they pay when they book, instead of the fixed price. "
             "$0 books as a free request; any other amount goes through checkout."
@@ -16426,13 +16493,13 @@ class OrientationType(models.Model):
     )
     donation_minimum_cents = models.PositiveIntegerField(
         default=0,
-        help_text="The least a member may pay on a donation based type, in cents. 0 (the default) or at least 100.",
+        help_text="The least a member may pay on a sliding scale type, in cents. 0 (the default) or at least 100.",
     )
     donation_suggested_cents = models.PositiveIntegerField(
         null=True,
         blank=True,
         help_text=(
-            "The donation the booking form starts with, in cents. Empty for none; "
+            "The amount the booking form starts with on a sliding scale type, in cents. Empty for none; "
             "when set, at least the minimum and at least 100."
         ),
     )
@@ -16516,53 +16583,79 @@ class OrientationType(models.Model):
         if self.equipment_id is not None:
             self.uses_equipment.add(self.equipment_id)
 
-    #: Any amount above $0 is at least this much (#636): a smaller charge is refused, on the
-    #: donation floor staff set and on what a member enters alike.
-    DONATION_FLOOR_CENTS: ClassVar[int] = 100
-    #: The most any donation amount may be, the same $500 ceiling a fixed price has
-    #: (``OrientationTypeForm.clean_price``), so a slip like 1500 for $15 never charges $1,500.
-    DONATION_CEILING_CENTS: ClassVar[int] = 50000
-    DONATION_CEILING_MESSAGE: ClassVar[str] = "Enter an amount up to $500."
+    #: The bounds of a member chosen amount (:mod:`membership.orientation_pricing`), which equipment
+    #: donations share.
+    DONATION_FLOOR_CENTS: ClassVar[int] = AMOUNT_FLOOR_CENTS
+    DONATION_CEILING_CENTS: ClassVar[int] = AMOUNT_CEILING_CENTS
+    DONATION_CEILING_MESSAGE: ClassVar[str] = AMOUNT_CEILING_MESSAGE
 
     @property
     def is_paid(self) -> bool:
-        """True when this type charges a fixed price above zero. A donation based type never is.
+        """True when this type charges a fixed price above zero. A sliding scale type never is.
 
-        A donation type's charge is the member's to choose (:meth:`checkout_amount_cents`), so
+        A sliding scale type's charge is the member's to choose (:meth:`price_at`), so
         the fixed price surfaces (price chip, "You pay $X") stay off for it even while a
         stored ``price_cents`` waits for the toggle to go back off.
         """
         return not self.is_donation and self.price_cents > 0
 
-    @staticmethod
-    def dollars(cents: int) -> str:
-        """``cents`` as member copy: "$0", "$15" or "$12.50"."""
-        whole, remainder = divmod(cents, 100)
-        return f"${whole}" if remainder == 0 else f"${whole}.{remainder:02d}"
+    dollars = staticmethod(dollars)
+
+    def price_at(self, time: HoldsPriceTerms | None) -> OrientationPrice:
+        """What a member pays for this orientation at ``time``: the one pricing rule (#1856).
+
+        Every page, both view roads and every Checkout ask it. A time's own terms count only
+        while this type has a fixed price above $0 (:attr:`is_paid`); once it turns free or
+        sliding scale its own rule wins and stored terms are ignored. A percent off that the $1
+        floor cancels out is the regular price, not a discount.
+
+        Args:
+            time: The slot or open window being booked (or an hours row, for its label), or
+                ``None`` for a custom time, which pays the regular price.
+        """
+        if time is None or not self.is_paid or time.price_kind == PriceKind.REGULAR:
+            return self._regular_price
+        if time.price_kind == PriceKind.SLIDING:
+            return OrientationPrice(
+                regular_cents=self.price_cents,
+                cents=None,
+                # The price may have come down since the minimum was set: never ask for more than it.
+                minimum_cents=min(time.sliding_minimum_cents, self.price_cents),
+                suggested_cents=time.sliding_suggested_cents,
+                discount_kind=DiscountKind.SLIDING.value,
+            )
+        percent = cast(int, time.percent_off)  # ck_orient*_price_terms: a percent off time has one
+        reduced = percent_off_cents(self.price_cents, percent)
+        if reduced == self.price_cents:
+            return self._regular_price  # the $1 floor left nothing to take off
+        return OrientationPrice(
+            regular_cents=self.price_cents,
+            cents=reduced,
+            discount_kind=DiscountKind.PERCENT.value,
+            discount_percent=percent,
+        )
+
+    @property
+    def _regular_price(self) -> OrientationPrice:
+        """The type's own price with no discount: fixed, free, or the member's choice on a sliding scale type."""
+        if self.is_donation:
+            return OrientationPrice(
+                regular_cents=0,
+                cents=None,
+                minimum_cents=self.donation_minimum_cents,
+                suggested_cents=self.donation_suggested_cents,
+            )
+        return OrientationPrice(regular_cents=self.price_cents, cents=self.price_cents)
 
     @property
     def donation_suggested_dollars(self) -> str:
-        """The suggestion as a plain number for an amount input ("15", "12.50"), or "" for none."""
-        if self.donation_suggested_cents is None:
-            return ""
-        return self.dollars(self.donation_suggested_cents).removeprefix("$")
+        """A sliding scale type's suggestion as a plain number for an amount input ("15"), or "" for none."""
+        return self._regular_price.suggested_dollars
 
     @property
     def donation_label(self) -> str:
-        """What a card shows in place of a price: the suggestion, or "Pay what you can" without one."""
-        if self.donation_suggested_cents is None:
-            return "Pay what you can"
-        return f"Donation, {self.dollars(self.donation_suggested_cents)} suggested"
-
-    @property
-    def donation_amount_hint(self) -> str:
-        """The line under a member's amount input: the floor this type takes, and what $0 does."""
-        if self.donation_minimum_cents:
-            return f"At least {self.dollars(self.donation_minimum_cents)}, paid by card when you book."
-        return (
-            f"$0 sends a free request. Any other amount is at least {self.dollars(self.DONATION_FLOOR_CENTS)}, "
-            "paid by card when you book."
-        )
+        """What a sliding scale type's heading shows in place of a price: the suggestion, or "Pay what you can"."""
+        return self._regular_price.label
 
     @property
     def bill_prefill_cents(self) -> int | None:
@@ -16573,40 +16666,6 @@ class OrientationType(models.Model):
         if self.is_donation:
             return self.donation_suggested_cents or self.donation_minimum_cents or None
         return self.price_cents or None
-
-    def checkout_amount_cents(self, entered_cents: int | None) -> int:
-        """What booking this type charges, in cents: 0 books a free request, anything above goes to checkout.
-
-        A fixed type charges its ``price_cents`` whatever the member sent. A donation type
-        charges what the member entered once it clears the floors (#636): it must be given,
-        at least the type's minimum, $0 or at least :attr:`DONATION_FLOOR_CENTS`, and no more
-        than :attr:`DONATION_CEILING_CENTS`.
-
-        Args:
-            entered_cents: The member's amount in cents, or ``None`` when the form sent none.
-
-        Raises:
-            OrientationError: With member copy, when a donation amount is missing, too low or too high.
-        """
-        if not self.is_donation:
-            return self.price_cents
-        minimum = self.donation_minimum_cents
-        if entered_cents is None:
-            if minimum:
-                raise OrientationError(f"Enter what you'd like to pay, {self.dollars(minimum)} or more.")
-            raise OrientationError("Enter what you'd like to pay. $0 is fine.")
-        if entered_cents < 0:
-            raise OrientationError("Enter $0 or more.")
-        if entered_cents > self.DONATION_CEILING_CENTS:
-            raise OrientationError(self.DONATION_CEILING_MESSAGE)
-        if entered_cents < minimum:
-            raise OrientationError(f"The minimum for this orientation is {self.dollars(minimum)}.")
-        if 0 < entered_cents < self.DONATION_FLOOR_CENTS:
-            raise OrientationError(
-                f"Any amount above $0 has to be at least {self.dollars(self.DONATION_FLOOR_CENTS)}. "
-                "Enter $0 to book for free."
-            )
-        return entered_cents
 
     # --- Owner resolution (equipment-owned orientations) — the one source of truth.
     # Every call site asks the type; nothing re-derives guild-vs-equipment inline.
@@ -16917,8 +16976,26 @@ class OrientationAvailabilityQuerySet(models.QuerySet):
         """The rules owned by one piece of equipment (through its owned orientation types)."""
         return self.filter(orientation_type__equipment=equipment)
 
+    def with_current_orientor(self) -> OrientationAvailabilityQuerySet:
+        """Shared rules, and personal ones whose orientor still runs the owner's orientations.
 
-class OrientationAvailability(FollowsHours, models.Model):
+        The row's SQL twin of ``Guild.orientor_ids`` / ``Equipment.orientor_ids``, as
+        :meth:`OrientationSlotQuerySet.with_current_orientor` is a slot's. Someone who leaves keeps
+        their rows (#1857), so anything that counts or shows hours as offered reads this.
+        """
+        still_on_staff = GuildStaffMembership.objects.filter(
+            guild_id=OuterRef("guild_id"), member_id=OuterRef("orienter_id")
+        )
+        guild_orientor = Q(guild__isnull=False) & (
+            Q(orienter_id=models.F("guild__guild_lead_id")) | Exists(still_on_staff)
+        )
+        tool_orientor = Q(orientation_type__equipment__isnull=False) & OrientationSlotQuerySet._run_by_gate()
+        return self.filter(
+            Q(orienter__isnull=True) | (Q(orienter__status=Member.Status.ACTIVE) & (guild_orientor | tool_orientor))
+        )
+
+
+class OrientationAvailability(FollowsHours, HoldsPriceTerms):
     """A recurring window (every week, every few weeks or months) in which a guild or a piece of equipment offers orientations.
 
     The slot-generation job materializes concrete ``OrientationSlot`` rows from
@@ -17122,6 +17199,8 @@ class OrientationAvailability(FollowsHours, models.Model):
                 condition=Q(date__isnull=True) | Q(cadence="weekly", anchor_date__isnull=True, last_of_month=False),
                 name="ck_orientavail_dated_no_cadence",
             ),
+            price_terms_check("ck_orientavail_price_terms"),
+            any_orientation_regular_check("ck_orientavail_any_regular"),
         ]
 
     def __str__(self) -> str:
@@ -17446,7 +17525,7 @@ class OrientationAvailabilityBlockQuerySet(models.QuerySet):
         )
 
 
-class OrientationAvailabilityBlock(models.Model):
+class OrientationAvailabilityBlock(HoldsPriceTerms):
     """An open window of an orientor's time that members book INTO (issues #283 and #532).
 
     Unlike a fixed whole-window slot, a window is a flexible span: a member picks an
@@ -17520,6 +17599,8 @@ class OrientationAvailabilityBlock(models.Model):
                 condition=Q(availability__isnull=False),
                 name="uq_orientblock_rule_start",
             ),
+            price_terms_check("ck_orientblock_price_terms"),
+            any_orientation_regular_check("ck_orientblock_any_regular"),
         ]
 
     def __str__(self) -> str:
@@ -17947,7 +18028,7 @@ class OrientationSlotQuerySet(models.QuerySet):
         )
 
 
-class OrientationSlot(models.Model):
+class OrientationSlot(HoldsPriceTerms):
     """A concrete, bookable orientation appointment with a seat cap."""
 
     # View-attached display label ("with Bob P.") — set where a slot list is built
@@ -18041,10 +18122,16 @@ class OrientationSlot(models.Model):
                 condition=Q(availability__isnull=False),
                 name="uq_orientationslot_rule_start",
             ),
+            price_terms_check("ck_orientslot_price_terms"),
         ]
 
     def __str__(self) -> str:
         return f"{self.orientation_type.owner_name} — {self.orientation_type.name} @ {self.starts_at:%Y-%m-%d %H:%M}"
+
+    @property
+    def price(self) -> OrientationPrice:
+        """What booking this slot costs now (:meth:`OrientationType.price_at`)."""
+        return self.orientation_type.price_at(self)
 
     @property
     def seats_taken(self) -> int:
@@ -18238,6 +18325,7 @@ class OrientationSlot(models.Model):
             guild=self.guild,
             orientation_type=self.orientation_type,
             member=member,
+            **self.price.booking_fields(),
         )
         booking.write_message(author=member.user, body=note)
         return booking
@@ -18569,6 +18657,27 @@ class OrientationBooking(models.Model):
         ),
     )
 
+    # --- What it cost beside the regular price (#1856), recorded when the booking is made -------
+    regular_price_cents = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text=(
+            "The orientation's fixed price when this was booked, in cents; 0 for one with no fixed price. "
+            "Empty on a booking from before discounts were recorded: unknown, never no discount."
+        ),
+    )
+    discount_kind = models.CharField(
+        max_length=8,
+        choices=DiscountKind.choices,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Why the booking cost less than the regular price. Blank for no discount.",
+    )
+    discount_percent = models.PositiveSmallIntegerField(
+        null=True, blank=True, help_text="The percent off, 1 to 99, on a booking of a percent off time."
+    )
+
     #: The columns an open proposal lives in; cleared together on accept, keep, decline and cancel.
     PROPOSAL_FIELDS: ClassVar[tuple[str, ...]] = ("proposed_starts_at", "proposed_at", "proposed_by")
     #: The columns a member's open change lives in (#1738); cleared together on every answer.
@@ -18593,6 +18702,27 @@ class OrientationBooking(models.Model):
                 # friendly ensure_bookable_for guard.
                 condition=Q(status__in=["pending_payment", "requested", "confirmed"]),
                 name="uq_orientationbooking_active_per_type",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(discount_kind="", discount_percent__isnull=True)
+                    | Q(
+                        # Asked for by name: a CHECK passes on NULL.
+                        discount_kind__in=[DiscountKind.SLIDING.value, DiscountKind.BILL.value],
+                        discount_percent__isnull=True,
+                        regular_price_cents__isnull=False,
+                        regular_price_cents__gt=0,
+                    )
+                    | Q(
+                        discount_kind=DiscountKind.PERCENT.value,
+                        discount_percent__isnull=False,
+                        regular_price_cents__isnull=False,
+                        discount_percent__gte=1,
+                        discount_percent__lte=99,
+                        regular_price_cents__gt=0,
+                    )
+                ),
+                name="ck_orientbooking_discount",
             ),
         ]
 
@@ -18799,6 +18929,23 @@ class OrientationBooking(models.Model):
         if not self.is_member_changeable:
             raise OrientationError("This orientation can't change time anymore.")
 
+    def costs_the_same_at(self, time: OrientationSlot | OrientationAvailabilityBlock) -> bool:
+        """Whether the member may move this booking to ``time`` themselves: the terms they booked at, unchanged (#1856).
+
+        Compared with the discount the booking recorded, not only with its slot, whose terms follow
+        the hours row: a member who booked at 50% off never reaches a regular time because the row
+        went back to the regular price. A sliding scale time must also carry the same minimum and
+        suggestion as the time they hold, and take what they chose to pay. A booking from before
+        discounts were recorded reads as regular, the only price there was.
+        """
+        price = self.orientation_type.price_at(time)
+        if (price.discount_kind, price.discount_percent) != (self.discount_kind, self.discount_percent):
+            return False
+        if self.discount_kind != DiscountKind.SLIDING:
+            return True
+        chosen = self.amount_paid_cents or self.authorized_cents
+        return time.terms == self.slot.terms and chosen >= price.minimum_cents
+
     @property
     def has_open_change(self) -> bool:
         """Whether a change the member asked for is waiting on an Orientor.
@@ -18982,6 +19129,10 @@ class OrientationBooking(models.Model):
         """
         cls.ensure_bill_amount(amount_cents)
         now = timezone.now()
+        orientation_type = slot.orientation_type
+        recorded = orientation_type.price_at(None).booking_fields()
+        if orientation_type.is_paid and amount_cents < orientation_type.price_cents:
+            recorded["discount_kind"] = DiscountKind.BILL.value
         return cls.objects.create(
             slot=slot,
             guild=slot.guild,
@@ -18993,6 +19144,7 @@ class OrientationBooking(models.Model):
             oriented_by=oriented_by,
             bill_amount_cents=amount_cents,
             billed_at=now,
+            **recorded,
         )
 
     @classmethod

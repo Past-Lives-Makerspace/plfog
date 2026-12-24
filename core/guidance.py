@@ -428,6 +428,7 @@ _GUIDANCE_LIST = (
         url_name="hub_home",
         steps=(
             "Spotlight messages crawl across one line at the top of Home. Hover to hold them still and click a link.",
+            "Tap a message, or Read at the end of the line, to open it in full. Show less closes it.",
             "Press the X to hide the line until a new message arrives.",
             "Admins write them in Admin Tools under Spotlight, with start and end dates and a crawl speed slider.",
         ),
@@ -1091,6 +1092,26 @@ _GUIDANCE_LIST = (
         ),
     ),
     Guidance(
+        key="classes.welcome-email",
+        audiences=("instructors",),
+        title="Welcome Email",
+        keywords=(
+            "welcome email",
+            "day of instructions",
+            "what to bring",
+            "registration email",
+            "students",
+        ),
+        summary="The email each student gets when they sign up for your class.",
+        url_name="classes:teach_dashboard",
+        target="classes.welcome-email",
+        steps=(
+            "Open Teaching, then My Classes. Under each class it says Welcome email on or Welcome email off.",
+            "Press it to open that class's Emails tab.",
+            "Write a subject and a message, turn on Active, and press Save.",
+        ),
+    ),
+    Guidance(
         key="classes.personal-code",
         audiences=("instructors",),
         title="Your Discount Code",
@@ -1535,6 +1556,7 @@ _GUIDANCE_LIST = (
             "Open My Hours from the Tours page, Edit Hours on a guild's or tool's Orientations, or Your Hours on Manage Bookings.",
             "Set your hours once under Every Week or Available On, and tick what they are open to: Tours and each orientation you give.",
             "A booking for one closes that time for the others. Classes you teach and busy times in your Google Calendar close it too.",
+            "To discount an orientation at some of your times, press Sliding scale or Percent off under Price for these times.",
             "Add Day Off once for everything. Bookings already made stay booked.",
         ),
     ),
@@ -1671,6 +1693,7 @@ _GUIDANCE_LIST = (
             "Press Social Media in the sidebar. It opens Submit Content.",
             "Write a caption, add any Instagram handles to tag, and choose your photos and videos. The counts under the caption show how close you are to Instagram's limits.",
             "Press Submit and keep the page open until every file is done. The social media team takes it from there.",
+            "Under My Submissions, press Edit or Delete on anything not posted yet. For a scheduled post, the social media team has to approve first.",
         ),
     ),
     Guidance(

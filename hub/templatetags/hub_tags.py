@@ -17,7 +17,8 @@ if TYPE_CHECKING:
     from classes.models import ClassOffering
     from hub.calendar_entries import CalendarChip
     from hub.forms import SlotSpaceForm
-    from membership.models import Guild, Member, OrientationSlot
+    from membership.models import Guild, Member, OrientationAvailabilityBlock, OrientationSlot, OrientationType
+    from membership.orientation_pricing import OrientationPrice
 
 register = template.Library()
 
@@ -93,6 +94,17 @@ def active_path(context: dict[str, Any], prefix: str) -> str:
 def get_item(dictionary: dict, key: str) -> Any:
     """Look up a key in a dict: {{ my_dict|get_item:key }}"""
     return dictionary.get(str(key))
+
+
+@register.filter
+def price_at(
+    orientation_type: OrientationType, time: OrientationSlot | OrientationAvailabilityBlock
+) -> OrientationPrice:
+    """What a member pays for ``orientation_type`` at a slot or open window (#1856), the model's one rule.
+
+    Usage: ``{% with price=sec.type|price_at:slot %}{{ price.label }}{% endwith %}``
+    """
+    return orientation_type.price_at(time)
 
 
 @register.filter

@@ -29,7 +29,7 @@ Stripe money: tabs, refunds, late fees, orientation bills, payouts (Connect Expr
 | `stripe_utils.py` | Every Stripe call. `Account` is one account plus its key: `platform_account()`, the previous account, or `guild_accounts()` |
 | `webhook_handlers.py` | Stripe event handlers, including the Checkout fan-in |
 | `late_fees.py` | Late fee charge, Checkout (`kind=late_cancel_fee`), mark paid, block until paid, `waive` |
-| `orientation_bills.py` | Bills for completed orientation bookings (no model; fields on `membership.OrientationBooking`). `mark_paid` is the one money in hand transition, under the booking row lock. `send_due_reminders`: 7, 14, 30 days after `billed_at`, latest step only |
+| `orientation_bills.py` | Bills for completed orientation bookings (no model; fields on `membership.OrientationBooking`). `mark_paid` is the one money in hand transition, under the booking row lock. `send_due_reminders`: 7, 14, 30 days after `billed_at`, latest step only. A bill below the type's fixed price is recorded as a discount of kind `bill` (#1856) |
 | `refunds.py` | `issue_refund` |
 | `payouts.py` | `run_payouts`, `goes_through_stripe`, `line_payouts`, `mark_paid_by_hand`, `settle_refund_share`, `record_together` |
 | `reconciliation.py` | Reconciliation lines and results (`TransactionLine`, `ReconciliationResult`, `LineState`, `ShareSource`, `class_payees`, `split_evenly`, `gift_credit_summary`) |

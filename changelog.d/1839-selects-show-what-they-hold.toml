@@ -1,0 +1,9 @@
+bump = "patch"
+audience = ["instructors", "guild-staff"]
+date = "2026-12-23"
+title = "Class dates add the time and length you see"
+changes = [
+  "When you add a date to a class, Start time and Duration now show what Add will save: 10:00 AM and 2 hours until you change them. They used to read 6:00 AM and 1 hour.",
+  "On a guild's products, every recipient in the revenue split now shows the right name.",
+]
+requests = [86]

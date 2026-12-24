@@ -148,7 +148,7 @@ def _equipment_state(equipment: Equipment) -> tuple[EquipmentState, str]:
 def _orientation_meta(orientation_type: OrientationType) -> str:
     """The collapsed orientation row's line (``OrientationTypeForm.summary_meta``): "60 min · $15", "45 min · Free"."""
     if orientation_type.is_donation:
-        price = "Donation based"
+        price = "Sliding scale"
     elif orientation_type.price_cents:
         price = OrientationType.dollars(orientation_type.price_cents)
     else:
@@ -174,7 +174,10 @@ def _guild_cards(request: HttpRequest) -> list[GuildCard]:
         .prefetch_related(Prefetch("orientation_types", queryset=active_types, to_attr="active_orientations"))
         .annotate(
             hours_people=Count(
-                "orientation_rules__orienter", distinct=True, filter=Q(orientation_rules__is_active=True)
+                "orientation_rules__orienter",
+                distinct=True,
+                filter=Q(orientation_rules__in=OrientationAvailability.objects.with_current_orientor())
+                & Q(orientation_rules__is_active=True),
             )
         )
     ):

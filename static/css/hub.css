@@ -1974,6 +1974,11 @@ a:hover { color: var(--hub-link-hover); }
     flex-shrink: 0;
 }
 
+/* A card with a named platform ("PlayStation") widens the whole column, so values stay in line. */
+.directory-card__contact:has(.pl-social-name) .directory-card__contact-label {
+    min-width: 6.25rem;
+}
+
 .directory-card__role-mgmt {
     margin-top: 0.75rem;
     padding-top: 0.75rem;
@@ -3826,6 +3831,42 @@ html:not(.dark) .admin-table-wrap thead {
     opacity: 0.55;
 }
 
+/* My Classes (#1838): whether the class's welcome email is on, a link to its Emails tab. The
+   link is a block under the title; on a phone it grows to a full touch target around the pill. */
+.pl-class-list__welcome {
+    display: block;
+    width: fit-content;
+    margin-top: 0.35rem;
+    text-decoration: none;
+}
+
+.pl-class-list__welcome .hub-pill {
+    white-space: nowrap;
+}
+
+.pl-class-list__welcome:hover .hub-pill,
+.pl-class-list__welcome:focus-visible .hub-pill {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+}
+
+[data-theme="light"] .pl-class-list__welcome .hub-pill--ok {
+    color: #1f7a52;
+}
+
+[data-theme="light"] .pl-class-list__welcome .hub-pill--neutral {
+    color: #5b6675;
+}
+
+@media (max-width: 640px) {
+    .pl-class-list__welcome {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        margin-top: 0;
+    }
+}
+
 .admin-table-wrap tbody tr {
     border-bottom: 1px solid var(--hub-border);
 }
@@ -4410,6 +4451,14 @@ mark { background: color-mix(in srgb, var(--color-tuscan-yellow) 30%, transparen
    Layout lives in classes so an x-show can toggle display (FRONTEND.md rule 12). Tokens only. */
 .pl-booking-style { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.75rem; }
 .pl-booking-style__label { font-size: 0.8125rem; font-weight: 600; color: var(--hub-text-muted); margin-right: 0.25rem; }
+/* Price for these times (#1856): the option chips, then only the picked option's fields. */
+.pl-price-terms { flex-basis: 100%; min-width: 0; margin: 0 0 1rem; padding: 0; border: 0; }
+[data-formset-row] > .pl-price-terms { margin-top: 1rem; }
+.pl-price-terms > legend { margin-bottom: 0.5rem; padding: 0; }
+.pl-price-terms .pl-booking-style { margin-bottom: 0; }
+.pl-price-terms__fields { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; min-width: 0; margin: 0.75rem 0 0; padding: 0; border: 0; }
+.pl-price-terms__fields .pl-form-group { margin: 0; }
+.pl-price-terms__field input[type="number"] { width: 7rem; }
 .pl-hours-row { padding: 1rem; background: var(--hub-surface); border: 1px solid var(--hub-border); border-radius: 10px; }
 .pl-hours-row__line { display: flex; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1rem; }
 .pl-hours-row__line > * { flex: 1; min-width: 120px; }
@@ -8381,6 +8430,12 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
 .pl-price-chip--danger {
     color: #e05d5d;
 }
+/* A discounted time's chip (#1856) sits under the time, and wraps rather than widen its row on a phone. */
+.pl-price-chip--time { display: block; width: fit-content; max-width: 100%; margin-top: 0.25rem; white-space: normal; color: var(--hub-text); }
+.pl-orient-card__slot:has(.pl-price-chip--time) { margin-bottom: 0.35rem; }
+/* The regular price and what the member pays, above a confirm step's amount or button. */
+.pl-orient-price-line { margin: 0 0 1rem; font-size: 0.95rem; font-weight: 600; color: var(--hub-text); }
+.hub-form .pl-orient-price-line { margin: 1rem 0; }
 /* The refund-consequence one-liner above Decline/Cancel controls. */
 .pl-refund-note {
     margin: 0 0 0.5rem;
