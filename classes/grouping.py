@@ -47,6 +47,15 @@ class CatalogGroup:
     def is_multi(self) -> bool:
         return len(self.members) > 1
 
+    @property
+    def spot_people_note(self) -> str:
+        """The class's :attr:`~classes.models.ClassOffering.spot_people_note`, blank when its dates differ.
+
+        The card says it once for every date it lists; dates that differ each say their own on the class page.
+        """
+        notes = {member.spot_people_note for member in self.members}
+        return notes.pop() if len(notes) == 1 else ""
+
 
 def catalog_key(offering: Any) -> str:
     """The card a run shows on: its class (#1260).

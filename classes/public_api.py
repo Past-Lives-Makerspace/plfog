@@ -185,6 +185,7 @@ def run_entry(run: ClassOffering, *, registration_enabled: bool) -> dict[str, An
         "sale_price_cents": run.sale_price_cents,
         "sale_label": run.sale_savings_display,
         "capacity": None if run.is_flexible else run.capacity,
+        "people_per_signup": run.people_per_signup,
         "spots_left": spots_left,
         "sold_out": sold_out,
         "waitlist_open": sold_out,

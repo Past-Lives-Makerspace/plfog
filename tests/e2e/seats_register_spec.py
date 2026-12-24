@@ -92,3 +92,16 @@ def describe_whos_coming():
         expect(page.locator(".pl-seat")).to_have_count(2)
         expect(page.locator(".pl-stepper__value")).to_have_text("2")
         expect(page.locator("#reg-price-summary")).to_contain_text("Class × 2")
+
+    def it_keeps_the_people_per_seat_line_true_as_seats_are_added(live_server: Any, page: Page):
+        seats_on()
+        offering = paid_class(people_per_signup=2)
+        page.goto(f"{live_server.url}{offering.register_path}")
+        note = page.locator(".pl-seats-count + .reg-people")
+        expect(note).to_have_text("1 seat covers 2 people")
+
+        page.get_by_role("button", name="Add Another Seat").click()
+
+        expect(page.locator(".pl-stepper__value")).to_have_text("2")
+        expect(page.locator("#reg-price-summary")).to_contain_text("$45.00 per seat")
+        expect(note).to_be_visible()

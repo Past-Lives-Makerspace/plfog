@@ -270,6 +270,7 @@ def describe_creating_a_class():
             "age_guardian_note": "Under 18 with a guardian.",
             "price_cents": 9550,
             "capacity": 8,
+            "people_per_signup": 2,
             "minimum_signups": 3,
             "scheduling_model": "fixed",
             "scheduling_type": "series_package",
@@ -311,6 +312,7 @@ def describe_creating_a_class():
         assert read["registration_cutoff_hours"] == 48
         assert read["minimum_signups"] == 1
         assert read["capacity"] == 6
+        assert read["people_per_signup"] == 1
         assert read["slug"].startswith("intro-to-woodturning")
 
     def it_never_puts_a_new_class_on_eventbrite(admin_client: APIClient, body: dict[str, Any], eventbrite_on: None):
@@ -359,6 +361,7 @@ def describe_creating_a_class():
             ({"price_cents": True}, "price_cents", WHOLE_CENTS),
             ({"category": "no-such-type"}, "category", "Select a valid choice."),
             ({"category": 1}, "category", "Select a valid choice."),
+            ({"people_per_signup": 0}, "people_per_signup", "Ensure this value is greater than or equal to 1."),
             ({"capacity": 2, "minimum_signups": 3}, "minimum_signups", MINIMUM_SIGNUPS_OVER_CAPACITY_MESSAGE[:20]),
             (
                 {

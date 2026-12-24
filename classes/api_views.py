@@ -118,6 +118,7 @@ _DETAIL = {
             "sale_price_cents": 7600,
             "sale_label": "20% off",
             "capacity": 6,
+            "people_per_signup": 1,
             "spots_left": 0,
             "sold_out": True,
             "waitlist_open": True,

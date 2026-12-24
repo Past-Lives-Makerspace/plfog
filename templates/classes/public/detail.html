@@ -364,6 +364,7 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
                         <span class="cp-detail__other-date-when">{{ session.starts_at|date:"l, F j, Y" }} · {{ session|session_time_range }}</span>
                       {% endwith %}
                     {% endif %}
+                    {% if sibling.spot_people_note %}<span class="cp-detail__other-date-people">{{ sibling.spot_people_note }}</span>{% endif %}
                     {# None is a flexible run: no seat cap, no pill (#545). #}
                     {% if sibling.spots_left is not None %}
                     <span class="cls-spots {{ sibling.spots_left|spots_class }}">
@@ -486,6 +487,7 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
             <div class="cp-detail__price">{{ next_run.price_cents|cents_as_price }}</div>
           {% endif %}
         </div>
+        {% if next_run.spot_people_note %}<div class="cp-detail__people" data-people-per-signup="{{ next_run.people_per_signup }}">{{ next_run.spot_people_note }}</div>{% endif %}
         {% if not is_bookable and class_state == "between_runs" and not offering.first_upcoming_session_at %}
           {# Between runs (#1260): the page stays up, with no date to book; a series under way still reads started. #}
           <div class="cp-detail__spots cp-detail__spots--full" data-not-scheduled>Not currently scheduled</div>
