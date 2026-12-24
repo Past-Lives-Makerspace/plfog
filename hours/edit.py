@@ -29,6 +29,7 @@ from django.utils import timezone
 
 from hours.models import Hours, TimeKey
 from membership.models import Equipment, Guild, OrientationAvailability, OrientationType
+from membership.orientation_pricing import PriceTerms
 from tours.models import TourHours, guide_filter
 
 if TYPE_CHECKING:
@@ -146,6 +147,8 @@ class OrientationOffer:
     seats: int = 4
     slot_minutes: int | None = None
     buffer_minutes: int = 0
+    #: Price for these times (#1856).
+    terms: PriceTerms = PriceTerms()
     #: The Open To block it was posted from, where its problems go; empty means the owner's key.
     name: str = ""
 
@@ -196,6 +199,7 @@ class HoursEdit:
         rule.seats = offer.seats
         rule.slot_minutes = None if is_open else offer.slot_minutes
         rule.buffer_minutes = 0 if is_open else offer.buffer_minutes
+        rule.terms = offer.terms
         rule.is_active = True
         return rule
 

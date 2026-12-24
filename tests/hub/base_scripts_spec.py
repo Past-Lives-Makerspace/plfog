@@ -38,6 +38,7 @@ HEAD_ORDER = (
     "js/spotlight.js",
     "js/compose_add_people.js",
     "js/orientation_row.js",
+    "js/price_terms.js",
     "js/orientation_hours_recurrence.js",
     "js/equipment_ways.js",
     "js/inquiry_member_picker.js",

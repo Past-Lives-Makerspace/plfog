@@ -72,6 +72,14 @@ _Avoid_: area, room or space in member-facing copy for this concept.
 One set of orientations that, all completed, lets a member reserve a piece of equipment (#747). An item lists zero or more ways and finishing any one is enough: the CNC Machine's are its one 6 hour orientation, or both of its 3 hour sessions. Stored as the `way` number on `EquipmentUnlockingOrientation`; a row with none is a way of its own.
 _Avoid_: path, route, requirement set, option.
 
+**Discounted time**:
+An orientation time that costs less than the orientation's regular price (#1856): a sliding scale, or a percent off. The discount belongs to the time, so completing one counts as the regular orientation. In code, the price terms (`HoldsPriceTerms`) on the hours, the open window and the slot; staff set them under Price for these times.
+_Avoid_: coupon, promo, discounted orientation as a separate orientation.
+
+**Sliding scale**:
+The member chooses what they pay, from a minimum (which may be $0) with an optional suggestion. An orientation can be sliding scale at every time (`OrientationType.is_donation`, "Donation based" until #1856), or one time of a priced orientation can. Equipment still says Donation based.
+_Avoid_: donation, for an orientation.
+
 **Private guild** (removed concept):
 There is no such thing — every active Guild is visible everywhere members look (hub, Discord); guild pages are members only (#1616). The `is_public` flag was stripped in v22 as unused (0 of 15 guilds ever set it); "hide a guild" is `is_active` off, which removes it everywhere.
 _Avoid_: private guild, hidden guild, gating anything on guild visibility.

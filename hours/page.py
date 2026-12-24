@@ -446,6 +446,8 @@ def _hours_set(hours: Hours, kinds: dict[str, Kind]) -> HoursSet:
         text = f"{rule.type_display} · {rule.style_display}"
         if not rule.is_open:
             text = f"{text} · {rule.seats} seat{'' if rule.seats == 1 else 's'}"
+        if rule.discount_label:
+            text = f"{text} · {rule.discount_label}"
         offers.append(Offer(kinds[_rule_key(rule)], text))
     return HoursSet(hours=hours, when=" · ".join(parts), offers=tuple(offers))
 
