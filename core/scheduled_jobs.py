@@ -722,6 +722,14 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         cadence=Cadence.DAILY,
     ),
     ScheduledJob(
+        key="clearsessions",
+        name="Expired login cleanup",
+        description="Deletes logins and visitor sessions that have already expired. Nobody is logged out by it.",
+        command="clearsessions",
+        schedule_label="Daily ~6 AM",
+        cadence=Cadence.DAILY,
+    ),
+    ScheduledJob(
         key="check_task_queue",
         name="Background task watch",
         description=(

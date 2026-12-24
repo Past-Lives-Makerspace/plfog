@@ -75,6 +75,10 @@ CSRF_TRUSTED_ORIGINS = (
 )
 CSRF_COOKIE_SECURE = not DEBUG
 SESSION_COOKIE_SECURE = not DEBUG
+# A login lasts 90 days from the last visit (#1845, core/login_sessions.py). SESSION_COOKIE_AGE stays Django's
+# two weeks for visitors who are not logged in. Changing this number leaves logins already made at the old
+# one, which then reads as chosen on purpose.
+LOGIN_SESSION_AGE = 60 * 60 * 24 * 90
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # Cross-subdomain cookies. COOKIE_DOMAIN=.pastlives.space would let a member logged in
@@ -390,6 +394,8 @@ MIDDLEWARE = [
     "core.middleware.SurfaceMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # A visit keeps a login alive for another 90 days, written at most once a day (#1845).
+    "core.login_sessions.LoginSessionMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     # Remembers where a visitor to the class pages came from, for their registration (core.visit_source).
     "core.visit_source.VisitSourceMiddleware",
