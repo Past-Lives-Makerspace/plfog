@@ -15,6 +15,18 @@ pytestmark = pytest.mark.django_db
 
 CLASS_PAGE = "/classes/picture-framing/"
 CLASS_TYPE = "/classes/category/woodworking/"
+CLASSES_HOST = "classes.pastlives.space"
+
+
+@pytest.fixture(autouse=True)
+def _hosts(settings) -> None:
+    settings.ALLOWED_HOSTS = [CLASSES_HOST, "testserver"]
+    settings.PUBLIC_HOSTS = [CLASSES_HOST]
+
+
+def _sitemap(client: Client) -> str:
+    """The classes host's sitemap; every other host leaves classes out."""
+    return client.get("/sitemap.xml", HTTP_HOST=CLASSES_HOST, secure=True).content.decode()
 
 
 @pytest.fixture
@@ -53,7 +65,7 @@ def describe_a_bookable_class_stored_as_retired():
 
     def it_stays_open_to_search(client: Client, stale_run: ClassOffering):
         assert client.get(CLASS_PAGE).context["class_indexable"] is True
-        assert CLASS_PAGE in client.get("/sitemap.xml").content.decode()
+        assert CLASS_PAGE in _sitemap(client)
 
     def it_answers_in_the_classes_api(client: Client, stale_run: ClassOffering):
         response = client.get("/api/v1/classes/picture-framing/")
@@ -69,7 +81,7 @@ def describe_a_bookable_class_marked_no_longer_offered():
 
         assert stale_run.public_path == CLASS_TYPE
         assert client.get(CLASS_PAGE)["Location"] == CLASS_TYPE
-        assert CLASS_PAGE not in client.get("/sitemap.xml").content.decode()
+        assert CLASS_PAGE not in _sitemap(client)
         assert client.get("/api/v1/classes/picture-framing/").status_code == 404
 
 
