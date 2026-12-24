@@ -1476,7 +1476,7 @@ class SocialSettings(models.Model):
 class Newsletter(models.Model):
     """A month's class newsletter: built from the month's classes as pictures, tested, then sent (Morlock, 2026-12-05).
 
-    ``social.newsletter.build`` redraws it whenever a class in the month changes, until it is sent. It
+    ``social.newsletter.build`` draws it when someone presses Build (:class:`MonthBuild`), until it is sent. It
     reaches Mailchimp only when someone on the team asks: a test first, to their own inbox, and Send to
     the list only once a test has gone out of exactly what would be sent (``html`` is compared by
     ``tested_hash``). The December 2026 send that went out unread in Gmail's dark mode is why.
@@ -1542,3 +1542,83 @@ class Newsletter(models.Model):
     def tested_as_built(self) -> bool:
         """A test went out of exactly this html: the one condition for Send to the list."""
         return bool(self.html) and self.tested_hash == self.html_hash
+
+
+class MonthBuild(models.Model):
+    """The last build of one month's newsletter or Instagram catalog: asked for, finished, and what it was drawn
+    from (#1865).
+
+    Someone on the team presses Build; :meth:`request` queues ``social.tasks.build_month``, and
+    ``social.month_builds.build`` draws the month and saves here how it went. ``fingerprint`` is what the month's
+    classes said when it was drawn, so the page can say they have changed since.
+    """
+
+    #: How long a build may stay unfinished before it counts as lost (the worker was stopped mid build), so Build
+    #: can be pressed again. A full month draws in about a minute, plus whatever waits ahead of it in the queue.
+    LOST_AFTER = datetime.timedelta(hours=1)
+
+    class Kind(models.TextChoices):
+        NEWSLETTER = "newsletter", "Newsletter"
+        CATALOG = "catalog", "Catalog"
+
+    kind = models.CharField(max_length=12, choices=Kind.choices, help_text="Which of the month's two builds this is.")
+    month = models.DateField(help_text="The first day of the month it covers.")
+    requested_at = models.DateTimeField(null=True, blank=True, help_text="When someone last pressed Build.")
+    finished_at = models.DateTimeField(null=True, blank=True, help_text="When a build last ended, drawn or not.")
+    built_at = models.DateTimeField(null=True, blank=True, help_text="When it was last drawn.")
+    fingerprint = models.CharField(
+        max_length=64, blank=True, default="", help_text="What the month's classes said when it was last drawn."
+    )
+    error = models.TextField(
+        blank=True, default="", help_text="Why the last build drew nothing, for the team; blank when it drew."
+    )
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["kind", "month"], name="social_month_build_once")]
+
+    def __str__(self) -> str:
+        return f"{self.month:%B %Y} {self.get_kind_display().lower()} build"
+
+    @property
+    def is_unfinished(self) -> bool:
+        """Asked for, and no build has ended since."""
+        return self.requested_at is not None and (self.finished_at is None or self.finished_at < self.requested_at)
+
+    @property
+    def is_building(self) -> bool:
+        """Waiting for the worker or being drawn now."""
+        return self.is_unfinished and not self.is_lost
+
+    @property
+    def is_lost(self) -> bool:
+        """Asked for over :attr:`LOST_AFTER` ago and never finished."""
+        return (
+            self.is_unfinished
+            and self.requested_at is not None
+            and self.requested_at < timezone.now() - self.LOST_AFTER
+        )
+
+    @classmethod
+    def request(cls, kind: str, month: datetime.date) -> bool:
+        """Queue a build of ``month``'s ``kind``; False, and nothing queued, while one is already building."""
+        from core.tasks import enqueue_in_transaction
+        from social.tasks import build_month
+
+        with transaction.atomic():
+            cls.objects.get_or_create(kind=kind, month=month)
+            build = cls.objects.select_for_update().get(kind=kind, month=month)
+            if build.is_building:
+                return False
+            build.requested_at = timezone.now()
+            build.save(update_fields=["requested_at"])
+            enqueue_in_transaction(build_month, kind, month.year, month.month)
+        return True
+
+    def finish(self, *, error: str = "", fingerprint: str = "") -> None:
+        """Save how a build ended: drawn from the classes ``fingerprint`` stands for, or not drawn and why."""
+        self.finished_at, self.error = timezone.now(), error
+        fields = ["finished_at", "error"]
+        if fingerprint:
+            self.built_at, self.fingerprint = self.finished_at, fingerprint
+            fields += ["built_at", "fingerprint"]
+        self.save(update_fields=fields)

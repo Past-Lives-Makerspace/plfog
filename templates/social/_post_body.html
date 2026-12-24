@@ -2,7 +2,8 @@
 One post's content, shared by the post page (social/post.html) and the Content Calendar's popup
 (social/post_popup.html). Every form carries next={{ return_to }}: the post page, or in the popup the
 calendar page it was opened from. Context as social/post.html, plus popup, return_to and time_form.
-Each fact shows once, as a plain labelled line (#1551): Status, Slides (a drawing that failed), When,
+Each fact shows once, as a plain labelled line (#1551): Status, Slides (a drawing that failed), Built (a
+monthly catalog's, for the team, #1865), When,
 Boost (the team's) and From. When and Boost each have a Change that opens their form in place.
 {% endcomment %}
 
@@ -56,6 +57,15 @@ Boost (the team's) and From. When and Boost each have a Change that opens their 
                 <div class="pl-social-facts__row">
                     <dt>Slides</dt>
                     <dd class="pl-social-late" data-social-render-error>{{ submission.render_error }}</dd>
+                </div>
+                {% endif %}
+                {% if build %}
+                <div class="pl-social-facts__row">
+                    <dt>Built</dt>
+                    <dd class="pl-social-build" data-social-build-row>
+                        {% include "social/partials/_build_status.html" %}
+                        {% include "social/partials/_build_button.html" %}
+                    </dd>
                 </div>
                 {% endif %}
                 {% if submission.status == "scheduled" or submission.status == "posted" %}

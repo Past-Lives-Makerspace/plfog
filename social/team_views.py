@@ -44,7 +44,7 @@ from hub.view_as import (
     social_manager_required,
     social_post_access_required,
 )
-from social import instagram_limits, meta, uploads
+from social import instagram_limits, meta, month_builds, uploads
 from social.cards import cards_for
 from social.class_calendar import tiles_between as class_calendar_tiles
 from social.content_calendar import WEEKDAY_HEADERS, Month
@@ -62,6 +62,7 @@ from social.schedule import post_times, rules
 from social.models import (
     Asset,
     ChangeRequestStatusError,
+    MonthBuild,
     SocialSettings,
     Submission,
     SubmissionChange,
@@ -129,6 +130,7 @@ def inbox(request: HttpRequest) -> HttpResponse:
                     "caption_form": CaptionForm.for_submission(card.submission, prefix=f"caption-{card.submission.pk}"),
                     "boost_form": BoostForm.for_submission(card.submission),
                     "suggested_day": card.submission.suggested_day,
+                    "build": None if declined else month_builds.status_of_post(card.submission),
                 }
                 for card in cards
             ],
@@ -328,6 +330,7 @@ def post(request: HttpRequest, pk: int) -> HttpResponse:
             "submission": submission,
             "can_zip": 1 < len(card.slides) and total_bytes <= uploads.MAX_ZIP_BYTES,
             "can_manage": manager,
+            "build": month_builds.status_of_post(submission) if manager else None,
             "boost_form": (
                 BoostForm.for_submission(submission)
                 if manager and submission.status != Submission.Status.DECLINED
@@ -755,7 +758,8 @@ def _newsletter_month(request: HttpRequest) -> datetime.date:
 @social_manager_required
 def newsletter(request: HttpRequest) -> HttpResponse:
     """The Newsletter tab (Morlock, 2026-12-05): the month's class newsletter as it will arrive, drawn from the
-    month's classes; Send Me a Test, then Send to the List once a test of this exact version went out."""
+    month's classes; Send Me a Test, then Send to the List once a test of this exact version went out. Build draws
+    it, or the month's Instagram catalog, in the background (#1865)."""
     from social.models import Newsletter
 
     month = _newsletter_month(request)
@@ -765,10 +769,22 @@ def newsletter(request: HttpRequest) -> HttpResponse:
         month,
         (month + datetime.timedelta(days=32)).replace(day=1),
     ]
+    classes = month_builds.MonthClasses(month)
+    catalog = month_builds.catalog_post(month)
+    build = month_builds.newsletter_status(letter, classes)
+    catalog_build = month_builds.catalog_status(catalog, classes)
     return render(
         request,
         "social/newsletter.html",
-        {**social_tabs(request, "newsletter"), "letter": letter, "months": months},
+        {
+            **social_tabs(request, "newsletter"),
+            "letter": letter,
+            "months": months,
+            "build": build,
+            "catalog": catalog,
+            "catalog_build": catalog_build,
+            "building": build.build.is_building or catalog_build.build.is_building,
+        },
     )
 
 
@@ -778,17 +794,46 @@ def _to_newsletter(letter: Any) -> HttpResponse:
 
 @require_POST
 @social_manager_required
-def newsletter_rebuild(request: HttpRequest, pk: int) -> HttpResponse:
-    """Redraw the month's newsletter from its classes now, rather than at the next class change."""
-    from social.models import Newsletter
-    from social.newsletter import build
+def build_month(request: HttpRequest, kind: str, year: int, month: int) -> HttpResponse:
+    """Queue a build of the month's newsletter or catalog (#1865). A full month takes longer to draw than a request
+    may last, so the page shows it building, then how it went."""
+    first = _month_or_404(year, month)
+    if kind not in MonthBuild.Kind.values:
+        raise Http404("Only a newsletter or a catalog is built.")
+    label = f"{first:%B} {MonthBuild.Kind(kind).label.lower()}"
+    if MonthBuild.request(kind, first):
+        messages.success(request, f"Building the {label}. It takes a minute or two.")
+    else:
+        messages.info(request, f"The {label} is already being built.")
+    return _back(request, f"{reverse('social:newsletter')}?month={first:%Y-%m}")
 
-    letter = get_object_or_404(Newsletter, pk=pk)
-    outcome = build(letter.month.year, letter.month.month)
-    messages.success(
-        request, "Rebuilt from this month's classes." if outcome == "built" else f"Nothing rebuilt: {outcome}."
-    )
-    return _to_newsletter(letter)
+
+def _month_or_404(year: int, month: int) -> datetime.date:
+    """The first of the month a URL names; 404 for one that is not a month."""
+    try:
+        return datetime.date(year, month, 1)
+    except ValueError as error:
+        raise Http404("No such month.") from error
+
+
+@social_manager_required
+def build_progress(request: HttpRequest, year: int, month: int) -> HttpResponse:
+    """What the Newsletter tab asks while the month is building: an empty answer until neither build is left,
+    then one that tells htmx to reload the page."""
+    builds = MonthBuild.objects.filter(month=_month_or_404(year, month))
+    response = HttpResponse(status=204)
+    if not any(build.is_building for build in builds):
+        response["HX-Refresh"] = "true"
+    return response
+
+
+def _wait_for_build(request: HttpRequest, letter: Any) -> bool:
+    """True, with a message, while ``letter`` is being rebuilt: what is on the page is about to be replaced."""
+    build = MonthBuild.objects.filter(kind=MonthBuild.Kind.NEWSLETTER, month=letter.month).first()
+    if build is None or not build.is_building:
+        return False
+    messages.error(request, "This newsletter is being rebuilt. Wait for it to finish, then look it over.")
+    return True
 
 
 @require_POST
@@ -799,6 +844,8 @@ def newsletter_test(request: HttpRequest, pk: int) -> HttpResponse:
     from social.newsletter import NewsletterError, send_test
 
     letter = get_object_or_404(Newsletter, pk=pk)
+    if _wait_for_build(request, letter):
+        return _to_newsletter(letter)
     member = _member(request)
     try:
         send_test(letter, member)
@@ -820,6 +867,8 @@ def newsletter_send(request: HttpRequest, pk: int) -> HttpResponse:
     from social.newsletter import NewsletterError, send
 
     letter = get_object_or_404(Newsletter, pk=pk)
+    if _wait_for_build(request, letter):
+        return _to_newsletter(letter)
     try:
         send(letter, _member(request))
     except NewsletterError as exc:
