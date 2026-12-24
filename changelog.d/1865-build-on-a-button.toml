@@ -1,0 +1,18 @@
+bump = "minor"
+audience = ["admins"]
+feature = "social.newsletter"
+target = "social.build-newsletter"
+guidance = "shots"
+date = "2026-12-23"
+title = "Build the class newsletter and catalog when you want them"
+changes = [
+  "On Social Media > Newsletter, press Build Newsletter or Build Catalog for the month you picked. It draws in the background and the page reloads when it is done.",
+  "The page says when each one was built, warns you when classes have changed since, and tells you why when a build fails.",
+  "A new month's catalog no longer files itself in the Inbox. Press Build Catalog to make it.",
+]
+
+[[shots]]
+caption = "Pick a month. Build Newsletter draws the email and Build Catalog draws the Instagram post."
+
+[[shots]]
+caption = "When classes have changed since it was built, the page says so. Press Build Again."

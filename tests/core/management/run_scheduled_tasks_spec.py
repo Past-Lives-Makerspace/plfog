@@ -277,6 +277,54 @@ def describe_window_deduplication():
         assert "auto_complete_orientations" in _tasks_called(hour=9, day=1)
 
 
+def describe_a_job_that_killed_the_last_tick():
+    """A job left RUNNING earlier in the hour took the process down with it, so it goes last this time (#1865)."""
+
+    THURSDAY_1300 = datetime(2026, 1, 1, 13, 0, tzinfo=UTC)
+
+    def _unfinished(key: str, minute: int = 1, **fields) -> None:
+        fields.setdefault("started_at", THURSDAY_1300 + timedelta(minutes=minute))
+        ScheduledTaskRunFactory(task_key=key, status=ScheduledTaskRun.Status.RUNNING, **fields)
+
+    def _usual_order() -> list[str]:
+        called = _tasks_called(hour=13)
+        ScheduledTaskRun.objects.all().delete()
+        return called
+
+    def it_runs_after_every_other_job():
+        usual = _usual_order()
+        _unfinished("refresh_class_posts")
+        called = _tasks_called(hour=13, minute=15)
+        assert called == [key for key in usual if key != "refresh_class_posts"] + ["refresh_class_posts"]
+
+    def it_gives_the_oldest_try_the_first_turn_when_two_never_finished():
+        for key, minute in (("refresh_class_posts", 1), ("check_eventbrite_listings", 16), ("refresh_class_posts", 31)):
+            _unfinished(key, minute)
+        assert _tasks_called(hour=13, minute=45)[-2:] == ["check_eventbrite_listings", "refresh_class_posts"]
+
+    @pytest.mark.parametrize(
+        ("killer", "follower"),
+        [
+            ("retire_stale_orientor_hours", "generate_orientation_slots"),
+            ("sync_all_sources", "check_needs_attention"),
+        ],
+    )
+    def it_keeps_a_job_that_must_follow_it_behind_it(killer, follower):
+        _unfinished(killer)
+        assert _tasks_called(hour=13, minute=15)[-2:] == [killer, follower]
+
+    def it_keeps_the_list_order_for_an_earlier_hour_a_run_now_or_a_run_that_ended():
+        usual = _usual_order()
+        _unfinished("refresh_class_posts", started_at=THURSDAY_1300 - timedelta(minutes=5))
+        _unfinished("check_eventbrite_listings", trigger="manual")
+        ScheduledTaskRunFactory(
+            task_key="sync_discord_roles",
+            status=ScheduledTaskRun.Status.FAILED,
+            started_at=THURSDAY_1300 + timedelta(minutes=1),
+        )
+        assert _tasks_called(hour=13, minute=15) == usual
+
+
 def describe_admin_chosen_frequency():
     def it_runs_the_removal_job_on_a_weekday_once_an_admin_picks_daily():
         ScheduledJobStateFactory(task_key="process_discord_removals", enabled=True, cadence="daily")

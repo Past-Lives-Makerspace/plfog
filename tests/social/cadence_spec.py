@@ -18,7 +18,7 @@ from classes.factories import ClassOfferingFactory, ClassSessionFactory
 from classes.models import ClassOffering
 from social import class_posts, schedule, uploads
 from social.models import Submission
-from social.tasks import redraw_post, refresh_class_posts, refresh_every_class
+from social.tasks import redraw_every_month, redraw_post, refresh_class_posts, refresh_every_class
 from tests.social.factories import make_post
 
 SINGLES = Submission.objects.filter(plan_kind=Submission.PlanKind.SINGLE)
@@ -352,26 +352,49 @@ def describe_the_daily_refresh():
         from social import tasks
 
         refreshed: list[int] = []
-        monkeypatch.setattr(tasks, "_refresh_class", lambda record_id: refreshed.append(record_id) or set())
-        lines = refresh_every_class()
-        assert [line for line in lines if line.startswith("class ")] == [f"class {ahead.class_record_id}: refreshed"]
+        monkeypatch.setattr(tasks, "_refresh_class", refreshed.append)
+        assert refresh_every_class() == [f"class {ahead.class_record_id}: refreshed"]
         assert refreshed == [ahead.class_record_id]
 
     def it_says_so_while_the_bucket_is_not_set(settings):
         settings.SOCIAL_R2_BUCKET_NAME = ""
         assert refresh_every_class() == ["the social bucket is not set up"]
 
-    def it_is_the_refresh_class_posts_command(bucket, monkeypatch):
+    def _run_the_job() -> str:
         from io import StringIO
 
         from django.core.management import call_command
 
-        from social import tasks
-
-        monkeypatch.setattr(tasks, "refresh_every_class", lambda: ["class 7: refreshed"])
         out = StringIO()
         call_command("refresh_class_posts", stdout=out)
-        assert out.getvalue() == "  class 7: refreshed\n"
+        return out.getvalue().strip()
+
+    def it_is_queued_by_the_job_which_draws_nothing_itself(bucket, settings, monkeypatch):
+        # Drawn inside the cron it ran the dispatcher out of memory, and the jobs after it never ran (#1865).
+        from django_tasks_db.models import DBTaskResult
+
+        from social import tasks
+
+        settings.TASKS = {"default": {"BACKEND": "django_tasks_db.DatabaseBackend"}}
+        monkeypatch.setattr(tasks, "refresh_every_class", lambda: pytest.fail("the job must not draw"))
+        assert _run_the_job() == "queued"
+        assert _run_the_job() == "a refresh is already waiting"
+        assert [row.task_path for row in DBTaskResult.objects.all()] == ["social.tasks.refresh_all_class_posts"]
+
+    def it_is_not_queued_while_the_bucket_is_not_set(settings):
+        settings.SOCIAL_R2_BUCKET_NAME = ""
+        assert _run_the_job() == "the social bucket is not set up"
+
+    def it_ends_failed_when_a_class_failed(bucket, monkeypatch):
+        from social import tasks
+
+        def broken(record_id: int) -> None:
+            raise OSError("the photo is gone")
+
+        _run([_ahead(20)])
+        monkeypatch.setattr(tasks, "_refresh_class", broken)
+        with pytest.raises(tasks.ClassPostsFailed, match="1 of 1 classes failed"):
+            tasks.refresh_all_class_posts.call()
 
 
 def describe_reading_a_filed_post_back():
@@ -428,6 +451,7 @@ def describe_before_the_refile_has_run():
         from social.models import SocialSettings
 
         monkeypatch.setattr(tasks, "refresh_every_class", lambda: [])
+        monkeypatch.setattr(tasks, "redraw_every_month", lambda: [])
         offering = _run([_ahead(40)])
         assert not class_posts.cadence_live()
         assert class_posts.file_post(offering.class_record_id, class_posts.keys_for(offering.class_record_id)[0]) == (
@@ -440,24 +464,33 @@ def describe_before_the_refile_has_run():
 
 
 def describe_a_run_of_every_class():
-    """One bad class never stops the daily refresh, and each open catalog is drawn once (#1570 review)."""
+    """One bad class never stops the daily refresh (#1570 review), which draws no newsletter or catalog (#1865)."""
 
-    def it_logs_a_class_that_breaks_and_goes_on(bucket, monkeypatch):
+    def it_goes_on_past_a_class_that_breaks_then_fails_with_a_summary(bucket, monkeypatch):
         from social import tasks
 
         broken, fine = _run([_ahead(20)]), _run([_ahead(21)], "Pebblecrest Glazing")
         done: list[int] = []
 
-        def refresh(record_id: int) -> set[tuple[int, int]]:
+        def refresh(record_id: int) -> None:
             if record_id == broken.class_record_id:
                 raise OSError("the photo is gone")
             done.append(record_id)
-            return set()
 
         monkeypatch.setattr(tasks, "_refresh_class", refresh)
-        lines = refresh_every_class()
-        assert f"class {broken.class_record_id}: failed (OSError: the photo is gone)" in lines
-        assert f"class {fine.class_record_id}: refreshed" in lines and done == [fine.class_record_id]
+        with pytest.raises(tasks.ClassPostsFailed) as failure:
+            refresh_every_class()
+        assert str(failure.value) == f"1 of 2 classes failed: class {broken.class_record_id} (OSError)"
+        assert done == [fine.class_record_id]
+
+
+def describe_redrawing_every_month_by_hand():
+    """``redraw_every_month``, the refile's last step: each month's newsletter and each open catalog once."""
+
+    def it_does_nothing_while_the_bucket_is_not_set(settings):
+        settings.SOCIAL_R2_BUCKET_NAME = ""
+        _run([_ahead(40)])
+        assert redraw_every_month() == []
 
     def it_draws_each_catalog_once_at_the_end(bucket, monkeypatch):
 
@@ -465,18 +498,17 @@ def describe_a_run_of_every_class():
         _run([month]), _run([month + datetime.timedelta(days=1)], "Pebblecrest Glazing")
         drawn: list[tuple[int, int]] = []
         monkeypatch.setattr(class_posts, "file_catalog", lambda year, m: drawn.append((year, m)) or "updated")
-        refresh_every_class()
+        redraw_every_month()
         assert drawn.count((month.year, month.month)) == 1
 
-    def it_builds_each_months_newsletter_once_after_every_class(bucket, monkeypatch):
-        # Per class, every newsletter of its months loaded every photo again and ran out of memory (2026-12-10).
+    def it_builds_each_months_newsletter_once(bucket, monkeypatch):
         from social import newsletter
 
         month = _ahead(40).replace(day=10)
         _run([month]), _run([month + datetime.timedelta(days=1)], "Pebblecrest Glazing")
         built: list[tuple[int, int]] = []
         monkeypatch.setattr(newsletter, "build", lambda year, m: built.append((year, m)) or "built")
-        lines = refresh_every_class()
+        lines = redraw_every_month()
         assert built.count((month.year, month.month)) == 1
         assert f"newsletter {month:%Y-%m}: built" in lines
 
@@ -490,7 +522,7 @@ def describe_a_run_of_every_class():
             raise OSError("the bucket said no")
 
         monkeypatch.setattr(newsletter, "build", broken)
-        lines = refresh_every_class()
+        lines = redraw_every_month()
         assert f"newsletter {month:%Y-%m}: failed (OSError: the bucket said no)" in lines
         assert any(line.startswith(f"catalog {month:%Y-%m}:") for line in lines)
 
@@ -502,7 +534,7 @@ def describe_a_run_of_every_class():
             raise OSError("the bucket said no")
 
         monkeypatch.setattr(class_posts, "file_catalog", broken)
-        assert f"catalog {month:%Y-%m}: failed (OSError: the bucket said no)" in refresh_every_class()
+        assert f"catalog {month:%Y-%m}: failed (OSError: the bucket said no)" in redraw_every_month()
 
 
 def describe_a_redraw_another_post_holds_the_key_of():
@@ -553,79 +585,27 @@ def describe_a_cancelled_class_before_the_refile():
 
 
 def describe_a_class_save():
-    """A class save redraws that class's posts only; the months' newsletters and catalogs are one queued task,
-    never queued twice while it waits (#1647: per save month redraws held the one worker for hours)."""
+    """A class save redraws that class's posts only, never a month's newsletter or catalog (#1865)."""
 
-    @pytest.fixture
-    def months_drawn(monkeypatch) -> list[tuple[int, int]]:
-        """Every month a newsletter or catalog was drawn for. A raise would not do: the immediate backend
-        records a task's exception as its result instead of raising it."""
+    def it_files_only_that_classs_posts_and_queues_no_month(bucket, monkeypatch):
         from social import newsletter
 
         drawn: list[tuple[int, int]] = []
         monkeypatch.setattr(newsletter, "build", lambda year, m: drawn.append((year, m)) or "built")
         monkeypatch.setattr(class_posts, "file_catalog", lambda year, m: drawn.append((year, m)) or "updated")
-        return drawn
-
-    def it_files_only_that_classs_posts_and_queues_the_month_redraw(bucket, monkeypatch, months_drawn):
-        from core import tasks as core_tasks
-        from social.tasks import redraw_class_months
-
         day = _ahead(40)
         saved, other = _run([day]), _run([day + datetime.timedelta(days=1)], "Pebblecrest Glazing")
-        queued: list[object] = []
-        monkeypatch.setattr(core_tasks, "enqueue_unless_waiting", queued.append)
 
         refresh_class_posts.call(saved.class_record_id)
 
         assert _posts(saved).exists() and not _posts(other).exists()
-        assert queued == [redraw_class_months]
-        assert months_drawn == []
-
-    def it_adds_no_month_redraw_while_one_waits(bucket, months_drawn):
-        from django_tasks_db.models import DBTaskResult
-
-        from social.tasks import redraw_class_months
-
-        DBTaskResult.objects.create(
-            task_path=redraw_class_months.module_path, args_kwargs={"args": [], "kwargs": {}}, backend_name="default"
-        )
-        day = _ahead(40)
-        first, second = _run([day]), _run([day], "Pebblecrest Glazing")
-
-        refresh_class_posts.call(first.class_record_id)
-        refresh_class_posts.call(second.class_record_id)
-
-        assert DBTaskResult.objects.filter(task_path=redraw_class_months.module_path).count() == 1
-        assert _posts(first).exists() and _posts(second).exists()
-        assert months_drawn == []  # the waiting run draws them; under test a queued one would run at once
+        assert drawn == []
 
 
-def describe_the_month_redraw():
-    """``redraw_class_months``: every month with a public class ahead and every open catalog, each once (#1647)."""
+def describe_the_retired_month_redraw():
+    """``redraw_class_months`` stays for a release so one queued before the deploy finishes (#1865)."""
 
-    def it_draws_each_month_with_a_public_class_ahead_and_every_open_catalog_once(bucket, monkeypatch):
-        from social import newsletter
-        from social.tasks import redraw_class_months
-
-        month = _ahead(40).replace(day=10)
-        _run([month]), _run([month + datetime.timedelta(days=1)], "Pebblecrest Glazing")
-        hidden = _run([_ahead(100)], "Lanternfold Wheel")
-        ClassOffering.objects.filter(pk=hidden.pk).update(is_private=True)
-        _run([_ahead(-40)], "Cindermoss Enamel")
-        emptied = _ahead(70).replace(day=1)
-        make_post(plan_kind=Submission.PlanKind.CATALOG, plan_month=emptied)
-        built: list[tuple[int, int]] = []
-        drawn: list[tuple[int, int]] = []
-        monkeypatch.setattr(newsletter, "build", lambda year, m: built.append((year, m)) or "built")
-        monkeypatch.setattr(class_posts, "file_catalog", lambda year, m: drawn.append((year, m)) or "updated")
-
-        redraw_class_months.call()
-
-        assert built == [(month.year, month.month)]
-        assert drawn == sorted({(month.year, month.month), (emptied.year, emptied.month)})
-
-    def it_does_nothing_while_the_social_bucket_is_not_set_up(settings, monkeypatch):
+    def it_draws_nothing(bucket, settings, monkeypatch):
         from social import newsletter
         from social.tasks import redraw_class_months
 

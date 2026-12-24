@@ -119,6 +119,11 @@ def describe_registry():
         keys = [job.key for job in SCHEDULED_JOBS]
         assert keys.index("check_needs_attention") > keys.index("sync_all_sources")
 
+    def it_lists_every_job_below_the_one_it_must_follow():
+        keys = [job.key for job in SCHEDULED_JOBS]
+        followers = [job for job in SCHEDULED_JOBS if job.after]
+        assert followers and all(keys.index(job.after) < keys.index(job.key) for job in followers)
+
     def it_indexes_every_job_by_key():
         assert set(JOBS_BY_KEY) == {job.key for job in SCHEDULED_JOBS}
 

@@ -96,6 +96,9 @@ class ScheduledJob:
     excluded_cadences: tuple[tuple[str, str], ...] = ()
     # How long one run may take before it counts as lost (``fail_overdue_runs``).
     timeout: timedelta = DEFAULT_RUN_TIMEOUT
+    # The key of a job above this one that it must follow within a tick, so when the dispatcher moves
+    # that job to the end (``retry_order``) this one moves behind it.
+    after: str = ""
 
     @property
     def cadence_choices(self) -> tuple[str, ...]:
@@ -415,9 +418,10 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         key="refresh_class_posts",
         name="Class posts refresh",
         description=(
-            "Redraws every class's Instagram posts and every open catalog, files the next 14-day post of a class "
-            "run on single days, and redraws a post whose publishing failed. Never touches a posted, publishing "
-            "or declined post."
+            "Queues a background task that redraws every class's Instagram posts and files the next 14-day post of "
+            "a class run on single days. Never touches a posted, publishing or declined post. Newsletters and "
+            "catalogs are built from the Newsletter tab instead. A class that can't be drawn shows as a failed "
+            "background task, not here."
         ),
         command="refresh_class_posts",
         schedule_label="Daily ~6 AM",
@@ -547,6 +551,7 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="generate_orientation_slots",
         schedule_label="Nightly ~6 AM",
         cadence=Cadence.DAILY,
+        after="retire_stale_orientor_hours",
     ),
     ScheduledJob(
         key="welcome_new_members",
@@ -758,6 +763,7 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         command="check_needs_attention",
         schedule_label="Daily ~6 AM",
         cadence=Cadence.DAILY,
+        after="sync_all_sources",
     ),
     ScheduledJob(
         key="announce_live_requests",
@@ -845,6 +851,29 @@ def has_succeeded_since(key: str, since: datetime) -> bool:
     return ScheduledTaskRun.objects.filter(
         task_key=key, status=ScheduledTaskRun.Status.OK, started_at__gte=since
     ).exists()
+
+
+def retry_order(since: datetime) -> list[ScheduledJob]:
+    """:data:`SCHEDULED_JOBS`, with each job a tick since ``since`` started and never finished moved to the end.
+
+    A run still RUNNING from an earlier tick means its process died in that job (an out of memory kill), and
+    every job listed after it never started. In list order each retry would die in the same place, which is how
+    the daily jobs after ``refresh_class_posts`` missed two mornings (#1865). Several such jobs go oldest try
+    first, so each gets a turn. A job that must follow one of them (``ScheduledJob.after``) stays behind it.
+    """
+    from core.models import ScheduledTaskRun
+
+    unfinished: dict[str, datetime] = dict(
+        ScheduledTaskRun.objects.filter(
+            status=ScheduledTaskRun.Status.RUNNING, trigger=Trigger.SCHEDULED, started_at__gte=since
+        )
+        .order_by("started_at")  # a job's latest try is the one kept
+        .values_list("task_key", "started_at")
+    )
+    in_turn = since - timedelta(seconds=1)  # sorts before every unfinished run; the sort keeps list order within a tie
+    return sorted(
+        SCHEDULED_JOBS, key=lambda job: max(unfinished.get(job.key, in_turn), unfinished.get(job.after, in_turn))
+    )
 
 
 @contextlib.contextmanager
