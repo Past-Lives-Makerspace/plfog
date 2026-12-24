@@ -83,10 +83,8 @@ class ClassSitemap(HostSitemap):
         from classes.models import ClassOffering, ClassRecord
 
         # A date to book now (#1615) is the rule the page's robots tag reads; it also follows the
-        # demo switch, which the stored state does not.
-        records = ClassRecord.with_date_to_book().filter(
-            state__in=[ClassRecord.State.SCHEDULED, ClassRecord.State.BETWEEN_RUNS], no_longer_offered=False
-        )
+        # demo switch, which the stored state does not. The stored state can be stale (#1869), so it is not read.
+        records = ClassRecord.with_date_to_book().filter(no_longer_offered=False)
         # Only a public run's edit dates the page; a draft or private run is not on it.
         shown = Q(
             runs__status__in=[ClassOffering.Status.PUBLISHED, ClassOffering.Status.ARCHIVED], runs__is_private=False

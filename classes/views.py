@@ -580,7 +580,7 @@ def public_class_detail(request: HttpRequest, slug: str) -> HttpResponse:
         offering = record.page_run()
         if offering is None:
             raise Http404("No public run of this class.")
-        if record.state == ClassRecord.State.RETIRED:
+        if record.is_retired_now():
             category_path = reverse("classes:public_category", kwargs={"slug": record.category.slug})
             return _state_redirect(category_path)
         return _render_class_page(request, offering, times_taught=record.times_taught())
@@ -662,7 +662,7 @@ def _render_class_page(request: HttpRequest, offering: ClassOffering, *, times_t
     context.update(
         {
             "class_state": record.state,
-            "class_indexable": record.is_indexable and record.has_date_to_book,
+            "class_indexable": not record.no_longer_offered and record.has_date_to_book,
             "canonical_path": reverse("classes:public_class_detail", kwargs={"slug": record.slug}),
             "class_json_ld": record.course_json_ld(
                 offering, open_runs, register_links=context["site_config"].class_registration_enabled
