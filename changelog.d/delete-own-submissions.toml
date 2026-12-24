@@ -1,0 +1,19 @@
+bump = "minor"
+audience = ["members", "instructors"]
+date = "2026-12-23"
+title = "Delete your own social media submissions"
+changes = [
+  "On Social Media, under My Submissions, press Delete on anything you sent that isn't posted yet.",
+  "That includes the Instagram posts the portal makes from your classes. One you delete isn't made again, even if the class changes.",
+  "If a post is already scheduled, the social media team has to approve deleting it.",
+]
+feature = "social.submit"
+guidance = "shots"
+target = "social.delete-mine"
+requests = [82]
+
+[[shots]]
+caption = "On Submit Content, scroll to My Submissions and press Delete beside the post."
+
+[[shots]]
+caption = "Press Delete again to confirm. A scheduled post asks the social media team first."

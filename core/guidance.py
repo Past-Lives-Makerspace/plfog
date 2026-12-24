@@ -1706,6 +1706,7 @@ _GUIDANCE_LIST = (
             "Press Social Media in the sidebar. It opens Submit Content.",
             "Write a caption, add any Instagram handles to tag, and choose your photos and videos. The counts under the caption show how close you are to Instagram's limits.",
             "Press Submit and keep the page open until every file is done. The social media team takes it from there.",
+            "Under My Submissions, press Edit or Delete on anything not posted yet. For a scheduled post, the social media team has to approve first.",
         ),
     ),
     Guidance(

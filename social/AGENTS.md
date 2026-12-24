@@ -8,7 +8,7 @@ PLM's content library for its social accounts, under `/social-media/`. Members s
 - `instagram_limits.py`: Instagram's limits. Change a limit here and nowhere else; messages tell members what to change.
 - `uploads.py`: the private bucket. Presigned POST (size and type in the policy), `confirm` HEADs the object, `view_urls` (15 minute signed GET), `publish_url` (one hour, for Meta), `write_zip` (Download All, up to `MAX_ZIP_BYTES`).
 - `autopost.py` + `meta.py`: auto posting. `class_posts.py`, `schedule.py`, `signals.py`, `tasks.py`: class posts. `render/`: slides, catalog and newsletter pictures. `newsletter.py`, `content_calendar.py`, `class_calendar.py`, `cards.py` (`PostCard`), `tabs.py`.
-- Views: `views.py` (submit, `start`, `confirm`, `edit_mine`) and `team_views.py` (every other URL in `social/urls.py`).
+- Views: `views.py` (submit, `start`, `confirm`, `edit_mine`, `delete_mine`) and `team_views.py` (every other URL in `social/urls.py`).
 - Commands: `publish_scheduled_posts` and `refresh_class_posts` (jobs in `core/scheduled_jobs.py`), `refile_class_posts` (dry run unless `--apply`), `import_planned_posts`.
 
 ## Who sees what
@@ -20,7 +20,7 @@ Tabs (`social_tabs`, `{% tab_picker %}` in `templates/social/partials/_top.html`
 
 ## Status and edits
 
-`Submission.Status`: Inbox, Scheduled (the approved state), Posted, Declined. Each move is a model method that locks the row and checks the saved status (`SubmissionStatusError`). `mark_posted` needs an instagram.com link (`InstagramUrlError`). `Submission.start` checks every limit before writing, so a refused submission leaves no rows. Members' own edits (`edit_by_submitter`): Inbox applies at once; Declined applies and returns to the Inbox; Scheduled saves a pending `SubmissionChange`; Posted cannot be edited. Adding files to an existing submission is not offered.
+`Submission.Status`: Inbox, Scheduled (the approved state), Posted, Declined. Each move is a model method that locks the row and checks the saved status (`SubmissionStatusError`). `mark_posted` needs an instagram.com link (`InstagramUrlError`). `Submission.start` checks every limit before writing, so a refused submission leaves no rows. Members' own edits (`edit_by_submitter`): Inbox applies at once; Declined applies and returns to the Inbox; Scheduled saves a pending `SubmissionChange`; Posted cannot be edited. Members' own deletes (`delete_by_submitter`, #1841) follow the same rule: at once in the Inbox or Declined, a pending `SubmissionChange` with `asks_delete` when Scheduled, never when Posted or for a catalog. Adding files to an existing submission is not offered.
 
 ## Auto posting
 
@@ -35,10 +35,11 @@ Tabs (`social_tabs`, `{% tab_picker %}` in `templates/social/partials/_top.html`
 
 - `class_posts.periods`: a series run is posted monthly (key `month:YYYY-MM`); single-day runs every 14 days while a date is ahead (`schedule.repeat_post_days`, from the class's first date ever), key `every14:<post day>`.
 - **Never a second copy.** `class_record` + `plan_key` are unique among live posts, declined included (`social_sub_class_key`). `file_post` leaves a posted, declined or imported post alone.
-- **A guild can opt out** (#1868): with `Guild.makes_class_posts` off (Guild Settings, Basic Information), `file_post` files no new post for a class under its own Class Types. Posts already filed, the catalog and the newsletter are unaffected.
+- **A deleted post stays deleted.** `deleted_by_submitter` marks a member's own delete; `_deleted_by_instructor` keeps `file_post` from filing it again even when the class's dates give it a new key (`deleted_run_ids`, the runs only that post stood for). The portal's own take downs leave the mark off, so those come back with the class.
 - **A full class never auto posts** (`class_posts.full_post_ids`; card says why via `PostCard.not_posting`).
 - A failed, missed or let-go post queues `tasks.redraw_post`; the daily `refresh_class_posts` rolls 14-day posts forward.
 - A class save redraws that class only: `tasks.refresh_class_posts` files its posts, then queues `tasks.redraw_class_months` through `core.tasks.enqueue_unless_waiting`, so a day of saves queues one month redraw, not one per save (per save redraws held the one worker for hours).
+- **A guild can opt out** (#1868): with `Guild.makes_class_posts` off (Guild Settings, Basic Information), `file_post` files no new post for a class under its own Class Types. Posts already filed, the catalog and the newsletter are unaffected.
 
 ## Traps
 

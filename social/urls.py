@@ -13,6 +13,7 @@ urlpatterns = [
     path("submissions/", views.start, name="start"),
     path("files/<int:pk>/confirm/", views.confirm, name="confirm"),
     path("mine/<int:pk>/edit/", views.edit_mine, name="edit_mine"),
+    path("mine/<int:pk>/delete/", views.delete_mine, name="delete_mine"),
     # The team's tabs (#1457, part 3).
     path("inbox/", team_views.inbox, name="inbox"),
     path("calendar/", team_views.content_calendar, name="calendar"),
