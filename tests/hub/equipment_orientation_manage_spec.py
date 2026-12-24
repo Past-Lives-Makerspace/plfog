@@ -1049,7 +1049,7 @@ def describe_one_time_slot_form():
 
 
 def describe_staff_remove_retirement():
-    def it_retires_a_removed_managers_rules_and_flags_booked_slots(client: Client):
+    def it_retires_a_removed_managers_open_times_and_flags_booked_slots(client: Client):
         equipment = EquipmentFactory()
         _login(client, "sr_admin", fog_role=Member.FogRole.ADMIN)
         orientation_type = _owned_type(equipment)
@@ -1065,9 +1065,16 @@ def describe_staff_remove_retirement():
         assert "Dana Reyes no longer manages the" in joined
         assert "They still have 1 upcoming booked orientation." in joined
         assert "Upcoming Slots card on the Orientation tab" in joined
-        assert not OrientationAvailability.objects.filter(pk=rule.pk).exists()
+        assert OrientationAvailability.objects.filter(pk=rule.pk).exists()  # kept (#1857)
         assert not OrientationSlot.objects.filter(pk=open_slot.pk).exists()
         assert OrientationSlot.objects.filter(pk=booked.pk).exists()
+
+    def it_says_before_the_removal_that_their_hours_come_back_with_them(client: Client):
+        _login(client, "sr_confirm", fog_role=Member.FogRole.ADMIN)
+        row = EquipmentStaffMembershipFactory()
+        page = client.get(reverse("hub_equipment_manage", args=[row.equipment.slug]), {"tab": "staff"}).content.decode()
+        assert "Their open orientation times are removed too." in page
+        assert "their orientation hours come back with them" in page
 
     def it_retires_a_removed_manager_who_also_holds_the_equipment_capability(client: Client):
         """The capability is authority over every tool, not a reason to keep their slots live.
@@ -1087,7 +1094,7 @@ def describe_staff_remove_retirement():
         open_slot = _generated_slot(rule, orienter=dana)
         response = client.post(reverse("hub_equipment_staff_remove", args=[equipment.slug, row.pk]), follow=True)
         assert response.status_code == 200
-        assert not OrientationAvailability.objects.filter(pk=rule.pk).exists()
+        assert OrientationAvailability.objects.filter(pk=rule.pk).exists()  # kept (#1857)
         assert not OrientationSlot.objects.filter(pk=open_slot.pk).exists()
 
     def it_stops_a_departed_orienters_surviving_slot_taking_new_bookings(client: Client):
@@ -1112,7 +1119,7 @@ def describe_staff_remove_retirement():
         assert booked.is_bookable is False
         assert booked.pk not in set(OrientationSlot.objects.bookable().values_list("pk", flat=True))
 
-    def it_keeps_the_rules_of_a_manager_who_is_still_owning_guild_staff(client: Client):
+    def it_keeps_the_open_times_of_a_manager_who_is_still_owning_guild_staff(client: Client):
         from tests.membership.factories import GuildStaffMembershipFactory
 
         equipment_guild = GuildFactory()
@@ -1123,7 +1130,8 @@ def describe_staff_remove_retirement():
         GuildStaffMembershipFactory(guild=equipment_guild, member=dana)
         row = EquipmentStaffMembershipFactory(equipment=equipment, member=dana)
         rule = _personal_rule(orientation_type, dana)
+        open_slot = _generated_slot(rule, orienter=dana)
         response = client.post(reverse("hub_equipment_staff_remove", args=[equipment.slug, row.pk]), follow=True)
         assert response.status_code == 200
-        assert OrientationAvailability.objects.filter(pk=rule.pk).exists()
+        assert OrientationSlot.objects.filter(pk=open_slot.pk).exists()
         assert "They still have" not in " ".join(str(m) for m in response.context["messages"])

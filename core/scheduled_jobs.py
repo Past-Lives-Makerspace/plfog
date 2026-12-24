@@ -513,7 +513,8 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         name="Retire hours of former Orientors",
         description=(
             "Removes open orientation times posted by people who no longer run that guild or tool, "
-            "or whose membership is no longer active. Times someone already booked stay."
+            "or whose membership is no longer active. Times someone already booked stay, and so do the "
+            "person's repeating hours, which offer times again if they come back."
         ),
         command="retire_stale_orientor_hours",
         schedule_label="Nightly ~6 AM",

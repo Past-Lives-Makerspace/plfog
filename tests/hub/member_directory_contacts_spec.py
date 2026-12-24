@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from django.contrib.auth.models import User
+from django.template.loader import render_to_string
 from django.test import Client
 from django.urls import reverse
 
@@ -100,6 +101,27 @@ def describe_member_directory_contacts():
         assert '<rect x="2" y="2" width="20" height="20" rx="5"/>' in content
         assert 'href="https://instagram.com/iggy"' in content
 
+    def it_shows_a_friend_code_as_text_beside_the_nintendo_icon_and_name(client: Client):
+        _login(client)
+        member = MemberFactory(show_in_directory=True, full_legal_name="Gail Gamer")
+        MemberContactFactory(member=member, label="switch", value="SW-1234-5678-9012", kind="social")
+
+        content = client.get(reverse("hub_member_directory")).content.decode()
+
+        assert (
+            render_to_string("components/social_icon.html", {"platform": "nintendo", "name": "Nintendo"}).strip()
+            in content
+        )
+        assert content.count('<span class="pl-social-name">Nintendo</span>') == 1
+        assert "<span>SW-1234-5678-9012</span>" in content
+
+    def it_prints_no_name_beside_an_instagram_icon(client: Client):
+        _login(client)
+        member = MemberFactory(show_in_directory=True, full_legal_name="Ina Gram")
+        MemberContactFactory(member=member, label="Instagram", value="@ina", kind="social")
+
+        assert "pl-social-name" not in client.get(reverse("hub_member_directory")).content.decode()
+
     def it_shows_the_platform_icon_on_a_website_contact_labelled_instagram(client: Client):
         _login(client)
         member = MemberFactory(show_in_directory=True, full_legal_name="Wendy Website")
@@ -175,3 +197,11 @@ def describe_the_phone_number():
 
         assert 'href="tel:' not in content
         assert "555 0199" not in content
+
+
+def describe_social_icon_component():
+    @pytest.mark.parametrize("platform", ["twitch", "battlenet", "xbox", "playstation", "steam", "nintendo"])
+    def it_draws_a_gaming_platform_with_its_own_glyph(platform: str):
+        icon = render_to_string("components/social_icon.html", {"platform": platform})
+        assert icon.count("<svg") == 1
+        assert icon != render_to_string("components/social_icon.html", {"platform": "link"})

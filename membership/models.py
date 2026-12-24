@@ -2959,24 +2959,32 @@ class _ContactPlatform:
     match; "Installation art" does not). ``whole_words`` name it only standing alone, so "IG"
     and "X" match and "Signal" and "Exhibits" do not. ``exact_names`` name it only as the
     whole text, for a platform whose name is also an everyday word ("Threads", not "Threads
-    and yarn"). ``url_template`` turns a handle into the profile URL; None where a handle makes
-    no URL.
+    and yarn"). ``phrases`` name it as whole words in a row, whatever separates them ("Battle.net",
+    "battle net"). ``url_template`` turns a handle into the profile URL; None where a handle makes
+    no URL. ``digit_ids`` marks a platform whose IDs can be all digits (a Steam friend code), so a
+    value under its label is never read as a phone number. ``name`` is printed beside the icon, for a
+    platform whose small glyph does not say which one it is; blank shows the icon alone.
     """
 
     icon: str
     word_starts: tuple[str, ...] = ()
     whole_words: frozenset[str] = frozenset()
     exact_names: frozenset[str] = frozenset()
+    phrases: tuple[str, ...] = ()
     url_template: str | None = None
+    digit_ids: bool = False
+    name: str = ""
 
     def names(self, text: str) -> bool:
         """Whether ``text`` (a label or a value prefix) names this platform."""
         lowered = text.strip().lower()
         words = _WORD_RE.findall(lowered)
+        spaced = f" {' '.join(words)} "
         return (
             lowered in self.exact_names
             or any(word in self.whole_words for word in words)
             or any(word.startswith(self.word_starts) for word in words)
+            or any(f" {phrase} " in spaced for phrase in self.phrases)
         )
 
     def profile_url(self, handle: str) -> str | None:
@@ -2996,6 +3004,37 @@ _CONTACT_PLATFORMS: tuple[_ContactPlatform, ...] = (
     _ContactPlatform("linkedin", ("linkedin",)),
     _ContactPlatform("x", ("twitter",), frozenset({"x"}), url_template="https://x.com/{}"),
     _ContactPlatform("link", exact_names=frozenset({"threads"}), url_template="https://www.threads.net/@{}"),
+    # Gaming (#1840). Only a Twitch name is its profile's address. A Steam display name is not the
+    # name in a Steam profile URL, and the others have no public page to open, so those show as text.
+    _ContactPlatform(
+        "twitch", whole_words=frozenset({"twitch", "twitchtv"}), url_template="https://www.twitch.tv/{}", name="Twitch"
+    ),
+    _ContactPlatform(
+        "battlenet",
+        ("battlenet", "battletag"),
+        frozenset({"bnet", "blizzard"}),
+        phrases=("battle net", "battle tag"),
+        digit_ids=True,
+        name="Battle.net",
+    ),
+    _ContactPlatform("xbox", ("xbox",), digit_ids=True, name="Xbox"),
+    _ContactPlatform("playstation", ("playstation",), frozenset({"psn"}), digit_ids=True, name="PlayStation"),
+    # "Steam" and "Switch" are shop words too (steam bending, a light switch): only these whole labels.
+    _ContactPlatform(
+        "steam",
+        exact_names=frozenset(
+            {"steam", "steam id", "steam name", "steam username", "steam profile", "steam account", "steam friend code"}
+        ),
+        digit_ids=True,
+        name="Steam",
+    ),
+    _ContactPlatform(
+        "nintendo",
+        ("nintendo",),
+        exact_names=frozenset({"switch", "switch 2", "switch code", "switch friend code", "friend code"}),
+        digit_ids=True,
+        name="Nintendo",
+    ),
 )
 
 
@@ -3065,6 +3104,12 @@ class MemberContact(models.Model):
         platform = self._platform_for(self.label)
         return platform.icon if platform is not None else "link"
 
+    @property
+    def social_name(self) -> str:
+        """The platform's own name to print beside its icon, or "" where the icon stands alone."""
+        platform = self._platform_for(self.label)
+        return platform.name if platform is not None else ""
+
     def _profile_url(self, value: str) -> str | None:
         """The profile URL for a handle, from a "Platform:" prefix in ``value`` or the label."""
         prefixed = self._PREFIXED_HANDLE_RE.match(value)
@@ -3112,7 +3157,8 @@ class MemberContact(models.Model):
         becomes an external link (``www.`` is promoted to ``https://``). A handle under a
         platform's label ("Instagram", "IG", "TikTok"), or written as ``Instagram: @name``,
         links to that profile; a bare domain (``name.com/path``) links over ``https://``; a
-        phone number becomes a ``tel:`` link. Anything else (a handle under a label no
+        phone number becomes a ``tel:`` link, except under a gaming platform's label, where digits
+        are an ID. Anything else (a handle under a label no
         platform matches, free text) renders as escaped plain text. The text shown is always
         what the member typed.
         """
@@ -3132,7 +3178,8 @@ class MemberContact(models.Model):
             return format_html(
                 '<a href="https://{}" target="_blank" rel="noopener">{}</a>', bare_domain.group(1), value
             )
-        tel = phone_tel_number(value)
+        platform = self._platform_for(self.label)
+        tel = "" if platform is not None and platform.digit_ids else phone_tel_number(value)
         if tel:
             return format_html('<a href="tel:{}">{}</a>', tel, value)
         return format_html("{}", value)
@@ -4122,8 +4169,8 @@ class Guild(HeroCropMixin, models.Model):
         flow from it, no FOG role required. A replaced lead's orientation times stop being offered at
         once unless they are on this guild's staff (``orientor_ids``, #1129); nothing is deleted here,
         so keeping them on as staff the same day (the Staff tab refuses the sitting lead, so that
-        comes after) restores every time, and the nightly ``retire_stale_orientor_hours`` job retires
-        them if they are still off staff by then. The assignment always succeeds; advisory conditions
+        comes after) restores every time. The nightly ``retire_stale_orientor_hours`` job removes the
+        open times if they are still off staff by then, and keeps their hours rows (#1857). The assignment always succeeds; advisory conditions
         (the member can't log in yet, or isn't Active) are returned as warning strings for the
         caller to surface (CLI output, web messages). A new lead writes one permission row naming
         ``changed_by`` and the lead they replaced (#1361); assigning the sitting lead writes none.
@@ -4186,7 +4233,8 @@ class Guild(HeroCropMixin, models.Model):
         (``OrientationSlotQuerySet.bookable`` and ``OrientationAvailabilityBlockQuerySet.offered``):
         a personal recurring row, posted time or open window whose orientor is outside it
         generates nothing, is offered to nobody and books for nobody, and
-        ``orientations.retire_stale_orientor_hours`` retires its open times.
+        ``orientations.retire_stale_orientor_hours`` retires its open times. The recurring row
+        itself is kept and offers times again when its orientor is back (#1857).
         """
         return {member.pk for member in self.leadership_members() if member.status == Member.Status.ACTIVE}
 
@@ -4264,7 +4312,8 @@ class Guild(HeroCropMixin, models.Model):
         makes them a Class Reviewer in one step: a member already on the staff has the switch
         turned on, and anyone else gets a row titled "Class Reviewer". ``class_reviewer`` sets
         every row they hold here (:meth:`set_class_reviewer`), so the switch reads one state
-        per person. Their first role on this guild sends the Guild Staff Tools welcome (#1076).
+        per person. Their first role on this guild sends the Guild Staff Tools welcome (#1076), and
+        offers again any orientation hours they kept from an earlier turn on it (#1857).
         A row added writes one permission row naming ``granted_by``, the guild and its title, and
         Class Reviewer turned on writes its own (#1361).
 
@@ -4314,13 +4363,17 @@ class Guild(HeroCropMixin, models.Model):
             if first_role_here:
                 # Their first role on this guild welcomes them (#1076); a second title does not.
                 record_grant(member, self)
+                from membership import orientations
+
+                orientations.resume_orienter(self, member)
         return staff
 
     def remove_staff(self, staff: GuildStaffMembership, *, changed_by: User) -> int:
-        """Delete one staff row, retiring the member's orienter hours if it was their last role here.
+        """Delete one staff row, removing the member's open orientation times if it was their last role here.
 
         Shared by the Staff tab and the member edit page (#968). A member can hold several rows
-        (Treasurer and Orientor); dropping one keeps their hours. The row removed writes one
+        (Treasurer and Orientor); dropping one keeps their times. Their hours rows are kept either
+        way, for :meth:`add_staff` to offer again (#1857). The row removed writes one
         permission row naming ``changed_by``, the guild and its title, and when it took away their
         Class Reviewer here (:meth:`reviews_classes` before and after; a lead always reviews), that
         removal writes its own (#1361).
@@ -4360,7 +4413,7 @@ class Guild(HeroCropMixin, models.Model):
 
         The web counterpart of ``set_guild_lead --clear``: the FK goes and staff rows stay. As with
         :meth:`assign_lead`, the previous lead's orientation times stop being offered unless they are
-        on this guild's staff, and the nightly job retires them if they still are not (#1129).
+        on this guild's staff, and the nightly job removes them if they still are not (#1129).
         Clearing a lead writes one permission row naming ``changed_by`` (#1361); clearing a guild
         with no lead writes none.
         """
@@ -4383,8 +4436,9 @@ class Guild(HeroCropMixin, models.Model):
         """The line an admin reads after a lead change when the old lead's orientation times here are now hidden.
 
         ``assign_lead`` and ``clear_lead`` delete nothing (#1129): an old lead off this guild's
-        staff stops being offered at once and the nightly job retires their times, so adding
-        them as staff the same day keeps every time. Says so only when that is news: there was
+        staff stops being offered at once and the nightly job removes their open times, so adding
+        them as staff the same day keeps every time, posted one offs included; later than that,
+        only their recurring hours come back (#1857). Says so only when that is news: there was
         a previous lead, someone else (or nobody) now leads, they are not on staff, and they
         have a recurring row, or an upcoming uncancelled time or open window, in this guild.
         The Staff tab, the member Permissions tab and ``set_guild_lead`` all show it.
@@ -16916,6 +16970,24 @@ class OrientationAvailabilityQuerySet(models.QuerySet):
     def for_equipment(self, equipment: Equipment) -> OrientationAvailabilityQuerySet:
         """The rules owned by one piece of equipment (through its owned orientation types)."""
         return self.filter(orientation_type__equipment=equipment)
+
+    def with_current_orientor(self) -> OrientationAvailabilityQuerySet:
+        """Shared rules, and personal ones whose orientor still runs the owner's orientations.
+
+        The row's SQL twin of ``Guild.orientor_ids`` / ``Equipment.orientor_ids``, as
+        :meth:`OrientationSlotQuerySet.with_current_orientor` is a slot's. Someone who leaves keeps
+        their rows (#1857), so anything that counts or shows hours as offered reads this.
+        """
+        still_on_staff = GuildStaffMembership.objects.filter(
+            guild_id=OuterRef("guild_id"), member_id=OuterRef("orienter_id")
+        )
+        guild_orientor = Q(guild__isnull=False) & (
+            Q(orienter_id=models.F("guild__guild_lead_id")) | Exists(still_on_staff)
+        )
+        tool_orientor = Q(orientation_type__equipment__isnull=False) & OrientationSlotQuerySet._run_by_gate()
+        return self.filter(
+            Q(orienter__isnull=True) | (Q(orienter__status=Member.Status.ACTIVE) & (guild_orientor | tool_orientor))
+        )
 
 
 class OrientationAvailability(FollowsHours, models.Model):

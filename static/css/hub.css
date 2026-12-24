@@ -1974,6 +1974,11 @@ a:hover { color: var(--hub-link-hover); }
     flex-shrink: 0;
 }
 
+/* A card with a named platform ("PlayStation") widens the whole column, so values stay in line. */
+.directory-card__contact:has(.pl-social-name) .directory-card__contact-label {
+    min-width: 6.25rem;
+}
+
 .directory-card__role-mgmt {
     margin-top: 0.75rem;
     padding-top: 0.75rem;

@@ -4085,7 +4085,7 @@ def teach_class_unpublish(request: HttpRequest, pk: int) -> HttpResponse:
     except ValueError as exc:
         messages.error(request, str(exc))
         return redirect("classes:teach_class_detail", pk=offering.pk)
-    messages.success(request, f"{offering.title} is out of the catalog and back to draft. Submit it again to go live.")
+    messages.success(request, f"{offering.title} is back to draft and out of the catalog. Submit it again to go live.")
     return redirect("classes:teach_class_detail", pk=offering.pk)
 
 
