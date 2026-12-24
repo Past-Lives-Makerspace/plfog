@@ -1408,7 +1408,9 @@ class SubmissionChange(models.Model):
                 submission.delete_softly(by_submitter=True)
             else:
                 submission._lock_in(waiting, "changed")
-                submission.refresh_from_db(fields=["caption"])  # a refresh may have rewritten it since the page was read
+                submission.refresh_from_db(
+                    fields=["caption"]
+                )  # a refresh may have rewritten it since the page was read
                 caption = self.caption if self.changes_caption else submission.caption
                 submission._save_copy(caption, self.instagram_handles)
                 submission._apply_order([asset.pk for asset in self.proposed_assets])
