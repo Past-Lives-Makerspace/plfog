@@ -160,7 +160,10 @@ class HoursSetForm(forms.Form):
             # owner; only a second row of one owner (two fixed orientations over the same hours) is rule-<pk>.
             key = owner.key if owner.key not in offered else f"rule-{rule.pk}"
             offered.add(owner.key)
-            hint = _orientation_hint(owner) if rule.is_active else PAUSED_HINT
+            if not rule.is_active:
+                hint = PAUSED_HINT
+            else:
+                hint = _orientation_hint(owner) if owner.key in held else AWAY_HINT
             blocks.append(Block(key, owner.label, hint, owner, rule))
         for owner in context.owners:
             if owner.key not in offered:
@@ -391,6 +394,8 @@ def with_kind_rows(sets: Any) -> Any:
 
 #: The hint on a paused orientation row's block: ticking it offers the row again with its settings.
 PAUSED_HINT = "Paused. Tick it to offer it again with these settings."
+#: The hint on a kept row whose owner's orientations the person no longer gives (#1857).
+AWAY_HINT = "Not offered now. These hours come back when you give these orientations again."
 
 
 def _orientation_hint(owner: Owner) -> str:
