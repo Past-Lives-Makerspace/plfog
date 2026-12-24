@@ -3296,7 +3296,9 @@ def _take_back_detached(
     for slot in matching:
         if slot.starts_at not in taken:
             back.setdefault(slot.starts_at, slot)
-    OrientationSlot.objects.filter(pk__in=[slot.pk for slot in back.values()]).update(availability=rule)
+    # Asked again here: a last seat freed since the run read the list closes its time, which stays closed.
+    still_kept = OrientationSlot.objects.filter(availability=None, is_cancelled=False)
+    still_kept.filter(pk__in=[slot.pk for slot in back.values()]).update(availability=rule)
     for slot in back.values():
         detached.remove(slot)
     return list(back.values())

@@ -348,6 +348,22 @@ def describe_terms_from_hours():
         assert (slot.availability, slot.seats) == (None, 1)
         return rule, slot, booking
 
+    def it_leaves_closed_a_time_whose_last_seat_freed_while_generation_ran():
+        rule, slot, booking = _booked_then_turned()
+        read = orientations._detached_times
+
+        def read_then_cancelled(**scope: Any) -> list[OrientationSlot]:
+            found = read(**scope)
+            orientations.cancel_orientation(booking, actor_label="the member")
+            return found
+
+        with patch("membership.orientations._detached_times", side_effect=read_then_cancelled):
+            _turn(rule, slot.orientation_type)
+        slot.refresh_from_db()
+        assert (slot.is_cancelled, slot.availability_id) == (True, None)
+        fresh = rule.slots.get(starts_at=slot.starts_at)
+        assert (fresh.is_cancelled, fresh.seats_remaining) == (False, 4)
+
     def it_takes_its_booked_time_back_when_the_row_turns_back():
         rule, slot, booking = _booked_then_turned()
         _turn(rule, slot.orientation_type, SLIDING)
