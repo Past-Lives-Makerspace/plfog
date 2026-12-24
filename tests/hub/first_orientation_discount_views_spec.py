@@ -325,6 +325,32 @@ def describe_a_new_member():
         _type(guild, "Mill", first_discount_percent=None)
         assert _page(client, reverse("hub_orientation_info", args=[guild.pk])).count(CHIP) == 1
 
+    def it_follows_the_guild_pages_rule_on_the_info_page(client: Client):
+        _login(client)
+        orientation_type = _type()
+        url = reverse("hub_orientation_info", args=[orientation_type.guild.pk])
+        _slot(orientation_type, FIFTH)
+        assert "data-first-price" not in _page(client, url)
+        window = OrientationAvailabilityBlockFactory(guild=orientation_type.guild, orientation_type=orientation_type)
+        assert CHIP in _page(client, url)
+        window.cancel()
+        _slot(orientation_type, days=5)
+        assert CHIP in _page(client, url)
+
+    @pytest.mark.parametrize("fields", [{"is_enabled": False}, {"is_closed": True}, None])
+    def it_is_shown_nothing_on_the_info_page_while_the_guild_takes_no_bookings(
+        client: Client, fields: dict[str, bool] | None
+    ):
+        _login(client)
+        guild = _guild(custom=True)
+        _slot(_type(guild))
+        if fields is None:
+            guild.orientation_settings.delete()
+        else:
+            type(guild.orientation_settings).objects.filter(guild=guild).update(**fields)
+        page = _page(client, reverse("hub_orientation_info", args=[guild.pk]))
+        assert "$50" in page and "data-first-price" not in page
+
     def it_reads_it_on_the_calendar(client: Client):
         _login(client)
         orientation_type = _type()

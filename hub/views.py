@@ -2745,6 +2745,41 @@ def orientation_block_book(request: HttpRequest, block_pk: int) -> HttpResponse:
     return _orientation_return(request, block.guild)
 
 
+def _info_first_prices(
+    guild: Guild, orientation_types: list[OrientationType], member: Member | None
+) -> dict[str, OrientationPrice]:
+    """The first orientation discounts the info page shows ``member``, by orientation pk (#1856).
+
+    The guild page's own rule (:func:`offer_first_discount`) over the times it would list, for a
+    guild taking bookings. The times are read only when the member is new to an orientation with one.
+    """
+    from membership.models import OrientationAvailabilityBlock
+
+    new_type_ids = member.first_discount_type_ids(orientation_types) if member is not None else set()
+    if not new_type_ids:
+        return {}
+    slots = list(
+        guild.orientation_slots.bookable().with_seat_holding_count().filter(orientation_type_id__in=new_type_ids)
+    )
+    blocks = list(guild.orientation_blocks.offered().select_related("orienter", "guild"))
+    free_by_block = OrientationAvailabilityBlock.free_intervals_by_block(blocks)
+    prices: dict[str, OrientationPrice] = {}
+    for orientation_type in orientation_types:
+        section: dict[str, Any] = {"type": orientation_type, "is_new": orientation_type.pk in new_type_ids}
+        open_slots = [slot for slot in slots if slot.orientation_type_id == orientation_type.pk and not slot.is_full]
+        offer_first_discount(
+            section,
+            [
+                *orientation_type.offerable_slots(open_slots),
+                *(b for b in blocks if b.valid_starts_for(orientation_type, free=free_by_block[b.pk])),
+            ],
+            takes_custom=orientation_type.allows_custom_requests,
+        )
+        if section["first_price"] is not None:
+            prices[str(orientation_type.pk)] = section["first_price"]
+    return prices
+
+
 @login_required
 def orientation_info(request: HttpRequest, pk: int) -> HttpResponse:
     """The guild's orientation info page (what to expect, how to prepare)."""
@@ -2752,23 +2787,21 @@ def orientation_info(request: HttpRequest, pk: int) -> HttpResponse:
 
     guild = get_object_or_404(Guild, pk=pk)
     ctx = _get_hub_context(request)
-    member = _get_member(request)
+    orientation = GuildOrientationSettings.objects.filter(guild=guild).first()
     orientation_types = list(guild.orientation_types.active())
-    new_type_ids = member.first_discount_type_ids(orientation_types) if member is not None else set()
     return render(
         request,
         "hub/orientation_info.html",
         {
             **ctx,
             "guild": guild,
-            "orientation": GuildOrientationSettings.objects.filter(guild=guild).first(),
+            "orientation": orientation,
             "orientation_types": orientation_types,
-            # The member's first orientation discounts here (#1856), by orientation.
-            "first_prices": {
-                str(orientation_type.pk): orientation_type.price_at(None, is_new=True)
-                for orientation_type in orientation_types
-                if orientation_type.pk in new_type_ids
-            },
+            "first_prices": (
+                _info_first_prices(guild, orientation_types, _get_member(request))
+                if orientation is not None and orientation.is_accepting
+                else {}
+            ),
         },
     )
 

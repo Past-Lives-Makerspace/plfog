@@ -415,8 +415,10 @@ def _lock_people(orienter_id: int | None, member: Member) -> None:
     """Take the orientor's person lock and the booking member's, the lower pk first (#1856).
 
     The member's makes their own bookings queue, so of two orientations booked at once the second
-    sees the first and only one is their first orientation. One order for both, because the member
-    may be an Orientor too: two people orienting each other never wait on each other crosswise.
+    sees the first and only one is their first orientation. Every road that holds two people's locks
+    takes the lower pk first (the tour side is ``tours.availability._person_locked``, an hours row
+    changing its person ``hours.follow.FollowsHours``), because the member may be an Orientor or a
+    Tour Guide too: two people orienting each other never wait on each other crosswise.
     Must run inside ``transaction.atomic()``, before the equipment and window locks.
     """
     for person_id in sorted({pk for pk in (orienter_id, member.pk) if pk is not None}):
