@@ -202,7 +202,7 @@ def class_detail(request: HttpRequest, record: ClassRecord) -> dict[str, Any] | 
     (``ClassRecord.page_run``) supplies the words and photos.
     """
     content = record.page_run()
-    if content is None or record.state == ClassRecord.State.RETIRED:
+    if content is None or record.is_retired_now():
         return None
     runs = list(open_runs().filter(class_record=record))
     attach_spots(runs)
