@@ -1,0 +1,9 @@
+bump = "minor"
+audience = ["admins"]
+feature = "social.team"
+date = "2026-12-23"
+title = "A class that runs into the next month shows in that month's catalog too"
+changes = [
+  "A class that starts at the end of one month and finishes in the next now appears in both months' newsletter and catalog, as long as people can still sign up for it.",
+  "A class that has already started stays out of the later month, since nobody can join it there.",
+]
