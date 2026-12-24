@@ -827,3 +827,20 @@ def newsletter_send(request: HttpRequest, pk: int) -> HttpResponse:
     else:
         messages.success(request, f"The {letter.month:%B} newsletter is on its way to the list.")
     return _to_newsletter(letter)
+
+
+@require_POST
+@social_manager_required
+def newsletter_check(request: HttpRequest, pk: int) -> HttpResponse:
+    """Ask Mailchimp whether a newsletter left Sending went out (#1867)."""
+    from social.models import Newsletter
+    from social.newsletter import NewsletterError, check
+
+    letter = get_object_or_404(Newsletter, pk=pk)
+    try:
+        check(letter)
+    except NewsletterError as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(request, f"Mailchimp has it. The {letter.month:%B} newsletter is marked sent.")
+    return _to_newsletter(letter)

@@ -10,7 +10,8 @@
 The Newsletter tab (social.team_views.newsletter, Morlock 2026-12-05), for Social Media Managers and admins:
 the month's class newsletter, drawn as pictures from the month's classes (social.newsletter.build) and
 redrawn whenever one of them changes. Send Me a Test mails this version to the person pressing it; Send to
-the List stays off until a test of exactly this version went out (Newsletter.tested_as_built).
+the List stays off until a test of exactly this version went out (Newsletter.tested_as_built). While Mailchimp
+has not confirmed a send (#1867) the one button is Check with Mailchimp.
 
 Context: letter (social.Newsletter), months ([date] previous, this, next), tab, tabs, instagram_handle.
 {% endcomment %}
@@ -27,13 +28,21 @@ Context: letter (social.Newsletter), months ([date] previous, this, next), tab, 
         <h2 class="pl-social-panel__title">{{ letter.month|date:"F" }} Class Catalog</h2>
         {% if letter.status == "sent" %}
         <p class="hub-text-muted" data-social-newsletter-sent>Sent to the list {{ letter.sent_at|date:"M j, g:i A" }}{% if letter.sent_by %} by {{ letter.sent_by.display_name }}{% endif %}.</p>
+        {% elif letter.status == "sending" %}
+        <p class="hub-text-muted" data-social-newsletter-sending>Sending since {{ letter.sent_at|date:"M j, g:i A" }}. Mailchimp hasn't confirmed it yet.</p>
         {% elif letter.html %}
         <p class="hub-text-muted" data-social-newsletter-built>{{ letter.class_count }} class{{ letter.class_count|pluralize:"es" }}, last built {{ letter.built_at|date:"M j, g:i A" }}. It rebuilds itself when a class changes.</p>
         {% else %}
         <p class="hub-text-muted" data-social-newsletter-empty>No classes in {{ letter.month|date:"F" }} yet. It builds itself when one is published.</p>
         {% endif %}
 
-        {% if letter.status != "sent" %}
+        {% if letter.status == "sending" %}
+        <div class="pl-social-newsletter__actions">
+            <form method="post" action="{% url 'social:newsletter_check' letter.pk %}">{% csrf_token %}
+                <button type="submit" class="pl-btn pl-btn--primary pl-btn--sm" data-social-newsletter-check data-guidance-target="social.newsletter-check">Check with Mailchimp</button>
+            </form>
+        </div>
+        {% elif letter.status != "sent" %}
         <div class="pl-social-newsletter__actions">
             <form method="post" action="{% url 'social:newsletter_rebuild' letter.pk %}">{% csrf_token %}
                 <button type="submit" class="pl-btn pl-btn--ghost pl-btn--sm" data-social-newsletter-rebuild>Rebuild Now</button>

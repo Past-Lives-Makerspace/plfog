@@ -1735,6 +1735,7 @@ _GUIDANCE_LIST = (
             "Press Social Media in the sidebar, then Newsletter. The month's newsletter shows as it will arrive, rebuilt whenever a class changes.",
             "Press Send Me a Test and read it on your phone, in dark mode too.",
             "Press Send to the List. It opens only once a test of that exact version has gone out.",
+            "If Mailchimp hasn't confirmed the send, the page says Sending. Wait a few minutes, then press Check with Mailchimp.",
         ),
     ),
     Guidance(

@@ -23,6 +23,7 @@ urlpatterns = [
     path("newsletter/<int:pk>/rebuild/", team_views.newsletter_rebuild, name="newsletter_rebuild"),
     path("newsletter/<int:pk>/test/", team_views.newsletter_test, name="newsletter_test"),
     path("newsletter/<int:pk>/send/", team_views.newsletter_send, name="newsletter_send"),
+    path("newsletter/<int:pk>/check/", team_views.newsletter_check, name="newsletter_check"),
     path("posts/<int:pk>/", team_views.post, name="post"),
     path("posts/<int:pk>/download/", team_views.download_all, name="download_all"),
     path("posts/<int:pk>/schedule/", team_views.schedule, name="schedule"),

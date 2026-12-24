@@ -1484,6 +1484,7 @@ class Newsletter(models.Model):
 
     class Status(models.TextChoices):
         DRAFT = "draft", "Draft"
+        SENDING = "sending", "Sending"
         SENT = "sent", "Sent"
 
     month = models.DateField(unique=True, help_text="The first day of the month the newsletter is for.")
@@ -1492,7 +1493,10 @@ class Newsletter(models.Model):
         choices=Status.choices,
         default=Status.DRAFT,
         db_default=Status.DRAFT,
-        help_text="Draft until it goes to the Mailchimp list; Sent after, and it is no longer redrawn.",
+        help_text=(
+            "Draft until someone presses Send to the List; Sending until Mailchimp confirms it (#1867); Sent after. "
+            "Only a draft is redrawn, tested or sent."
+        ),
     )
     html = models.TextField(blank=True, default="", db_default="", help_text="The email as built, its pictures by URL.")
     built_at = models.DateTimeField(null=True, blank=True, help_text="When it was last drawn from the month's classes.")
@@ -1516,14 +1520,14 @@ class Newsletter(models.Model):
         related_name="+",
         help_text="Who sent the last test, to their own inbox.",
     )
-    sent_at = models.DateTimeField(null=True, blank=True, help_text="When it was sent to the Mailchimp list.")
+    sent_at = models.DateTimeField(null=True, blank=True, help_text="When Send to the List was pressed.")
     sent_by = models.ForeignKey(
         "membership.Member",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
         related_name="+",
-        help_text="Who sent it to the Mailchimp list.",
+        help_text="Who pressed Send to the List.",
     )
 
     class Meta:
