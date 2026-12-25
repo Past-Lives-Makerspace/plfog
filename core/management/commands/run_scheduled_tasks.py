@@ -16,6 +16,9 @@ Each due job is:
 - otherwise run inside ``record_run`` (which writes a ScheduledTaskRun row) and its own
   try/except, so one failure cannot block the rest.
 
+A job that kills the process (an out of memory kill raises nothing to catch) leaves its run RUNNING. The
+later ticks of that hour run it last (``retry_order``, #1865), so it cannot block the rest either.
+
 A failed ALWAYS or HOURLY run alerts the Webmasters at once. A failed DAILY/WEEKLY/MONTHLY run does not, because
 a later tick in the window retries it (#933): on each tick of the hour after the window
 (``ALERT_UTC_HOUR``), the jobs whose window it was alert if they failed and never recovered.
@@ -51,6 +54,7 @@ from core.scheduled_jobs import (
     has_succeeded_since,
     is_enabled,
     record_run,
+    retry_order,
 )
 
 DAILY_UTC_HOUR = 13  # ~6 AM Portland
@@ -91,13 +95,14 @@ class Command(BaseCommand):
     def _dispatch(self, healthcheck: HealthcheckRun) -> None:
         """Run every due job, recording each, and tell ``healthcheck`` which ran and which failed."""
         now = timezone.now()
+        window_start = now.replace(minute=0, second=0, microsecond=0)
         failed: list[str] = []
 
         # ``bill_tabs`` self-gates: it acquires a Postgres advisory lock and exits unless
         # ``BillingSettings.charge_frequency`` says it's billing time, so running it every
         # tick (no ``--force``) is safe — it no-ops outside the configured schedule.
         chosen = ScheduledJobState.objects.cadences()
-        for job in SCHEDULED_JOBS:
+        for job in retry_order(window_start):
             cadence = job.cadence_from(chosen)
             if cadence == Cadence.EXTERNAL:
                 # Runs from its own Render cron, which records around its own work.
@@ -110,9 +115,7 @@ class Command(BaseCommand):
             # at most once per window: skip if it already succeeded since the top of this hour —
             # which, given the gates above, is the start of this hour's / today's / this Monday's /
             # this month's window. ALWAYS jobs are exempt (they run every tick); a FAILED run still retries.
-            if cadence in WINDOWED_CADENCES and has_succeeded_since(
-                job.key, now.replace(minute=0, second=0, microsecond=0)
-            ):
+            if cadence in WINDOWED_CADENCES and has_succeeded_since(job.key, window_start):
                 self.stdout.write(f"  – {job.key} skipped (already ran this window)")
                 continue
             if not is_enabled(job.key):

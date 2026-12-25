@@ -3,8 +3,10 @@ from django.conf import settings
 from django.contrib import admin
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect
-from django.urls import include, path
+from django.urls import include, path, re_path
+from django.views.generic import RedirectView
 
+from hub.own_password import ConfirmByCodeView, ConfirmByPasswordView, ConfirmBySendingCodeView
 from plfog.admin_login import install_admin_login_redirect
 from plfog.admin_views import (
     invite_member,
@@ -94,6 +96,25 @@ urlpatterns = admin_custom_urls + [
     path("accounts/login/code/", SeededRequestLoginCodeView.as_view(), name="account_request_login_code"),
     # Set your password (#1659): under /accounts/ so every host serves it and no gate blocks it.
     path("accounts/password/choose/", choose_password, name="account_choose_password"),
+    # Confirm It's You, before a member changes their password (#1844): allauth's steps in the portal's look.
+    path("accounts/reauthenticate/", ConfirmByPasswordView.as_view(), name="account_reauthenticate"),
+    path(
+        "accounts/reauthenticate/code/",
+        ConfirmBySendingCodeView.as_view(),
+        name="account_request_reauthentication_code",
+    ),
+    path(
+        "accounts/reauthenticate/code/confirm/",
+        ConfirmByCodeView.as_view(),
+        name="account_confirm_reauthentication_code",
+    ),
+    # One way to change a password, Settings (#1844), and one way back in without it, a login code: allauth's
+    # own pages would change it with no proof and no email.
+    re_path(
+        r"^accounts/password/(?:set|change)/$",
+        RedirectView.as_view(pattern_name="hub_own_password"),
+    ),
+    re_path(r"^accounts/password/reset/", RedirectView.as_view(url="/accounts/login/")),
     path("accounts/", include("allauth.urls")),
     path("billing/", include("billing.urls")),
     path("classes/", include("classes.urls")),

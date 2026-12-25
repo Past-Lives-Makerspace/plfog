@@ -5,17 +5,25 @@ from __future__ import annotations
 from typing import Any
 
 from allauth.account.signals import user_logged_in, user_logged_out, user_signed_up
+from django.contrib.auth.signals import user_logged_in as django_user_logged_in
 from django.db import models
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
 from core.files import delete_replaced_after_save
+from core.login_sessions import renew
 from core.models import SiteActivity, StaffRequestMixin
 
 
 @receiver(user_logged_in)
 def _on_login(sender: Any, request: Any, user: Any, **kwargs: Any) -> None:
     SiteActivity.log(SiteActivity.Kind.LOGIN, actor=user)
+
+
+@receiver(django_user_logged_in)
+def _start_login_session(sender: Any, request: Any, user: Any, **kwargs: Any) -> None:
+    """Django's signal, not allauth's: biometric unlock and the host relay call ``login()`` directly."""
+    renew(request.session)
 
 
 @receiver(user_logged_out)

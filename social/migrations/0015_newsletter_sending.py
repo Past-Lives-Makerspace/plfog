@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("membership", "0335_member_photo_crop"),
-        ("social", "0013_delete_by_submitter"),
+        ("social", "0014_monthbuild"),
     ]
 
     operations = [

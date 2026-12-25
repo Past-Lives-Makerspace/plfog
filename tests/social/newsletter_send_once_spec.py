@@ -14,11 +14,12 @@ from django.utils import timezone
 
 from core.integrations import mailchimp
 from membership.models import Member
-from social import newsletter
-from social.models import Newsletter
+from social import month_builds, newsletter
+from social.models import MonthBuild, Newsletter
 from social.render import newsletter as render
 from tests.membership.factories import MemberFactory
 from tests.social.conftest import signed_in
+from tests.social.month_builds_spec import Kind, _build_url
 from tests.social.newsletter_spec import _Mailchimp, _manager, _month, _publish
 
 pytestmark = pytest.mark.django_db
@@ -172,7 +173,43 @@ def describe_two_presses_at_once():
         assert any("FOR UPDATE" in q["sql"] and "social_newsletter" in q["sql"] for q in queries)
 
 
-def describe_a_class_change_meanwhile():
+def describe_a_build_meanwhile():
+    def it_is_not_asked_for_while_the_newsletter_is_being_sent(monkeypatch):
+        month = _month()
+        asked: list[Any] = []
+        monkeypatch.setattr("core.tasks.enqueue_in_transaction", lambda *args: asked.append(args))
+        letter = Newsletter.objects.create(month=month, status=Status.SENDING, sent_at=timezone.now())
+
+        assert MonthBuild.request(Kind.NEWSLETTER, month) is False
+        assert MonthBuild.request(Kind.CATALOG, month) is True  # the catalog goes to Instagram, not the list
+        Newsletter.objects.filter(pk=letter.pk).update(status=Status.DRAFT)
+        assert MonthBuild.request(Kind.NEWSLETTER, month) is True
+        assert [args[1] for args in asked] == [Kind.CATALOG, Kind.NEWSLETTER]
+
+    def it_does_not_count_as_built_when_one_already_queued_finds_it_being_sent():
+        month = _month()
+        _publish(month.replace(day=5), "Make a Cup!")
+        Newsletter.objects.create(month=month, html="<html>v1</html>", status=Status.SENDING, sent_at=timezone.now())
+
+        assert month_builds.build(Kind.NEWSLETTER, month.year, month.month) == "being sent now"
+
+        record = MonthBuild.objects.get()
+        assert (record.built_at, record.fingerprint) == (None, "") and "being sent" in record.error
+        assert Newsletter.objects.get().html == "<html>v1</html>"
+
+    def it_does_not_blank_an_email_sent_while_its_month_was_found_empty(monkeypatch):
+        month = _month()
+        Newsletter.objects.create(month=month, html="<html>v1</html>")
+
+        def sent_meanwhile(*args: Any) -> list[Any]:
+            Newsletter.objects.update(status=Status.SENDING, sent_at=timezone.now())
+            return []
+
+        monkeypatch.setattr(newsletter, "chapters_for", sent_meanwhile)
+
+        assert newsletter.build(month.year, month.month) == "sent meanwhile"
+        assert Newsletter.objects.get().html == "<html>v1</html>"
+
     def it_leaves_a_newsletter_being_sent_alone():
         month = _month()
         Newsletter.objects.create(month=month, html="<html>v1</html>", status=Status.SENDING, sent_at=timezone.now())
@@ -209,7 +246,11 @@ def describe_the_tab_while_it_is_sending():
         letter, client = _sending(), signed_in(_manager())
         page = client.get(f"{reverse('social:newsletter')}?month={letter.month:%Y-%m}").content.decode()
         assert "data-social-newsletter-sending" in page and "data-social-newsletter-check" in page
-        for gone in ("data-social-newsletter-send ", "data-social-newsletter-test", "data-social-newsletter-rebuild"):
+        for gone in (
+            "data-social-newsletter-send ",
+            "data-social-newsletter-test",
+            _build_url(Kind.NEWSLETTER, letter.month),
+        ):
             assert gone not in page
 
         def press() -> str:
@@ -221,6 +262,14 @@ def describe_the_tab_while_it_is_sending():
         chimp.state = State.OUT
         assert "is marked sent" in press()
         assert Newsletter.objects.get().status == Status.SENT
+
+    def it_refuses_a_build_and_says_why(r2):
+        letter = _sending()
+
+        response = signed_in(_manager()).post(_build_url(Kind.NEWSLETTER, letter.month))
+
+        assert "is being sent, so it can't be rebuilt" in " ".join(str(m) for m in get_messages(response.wsgi_request))
+        assert not MonthBuild.objects.exists()
 
     def it_lets_only_the_team_check(chimp):
         letter = _sending()

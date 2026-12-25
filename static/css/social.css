@@ -1678,3 +1678,10 @@ a.pl-social-list__open:hover .pl-social-list__caption { text-decoration: underli
 .pl-social-newsletter__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
 .pl-social-newsletter__preview { display: block; width: 100%; max-width: 480px; height: 80vh; margin: 1rem auto 0; border: 0; border-radius: 6px; background: var(--pl-surface, #16223a); }
 .pl-social-newsletter__actions .pl-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+[data-social-catalog] + [data-social-newsletter] { margin-top: 1rem; }
+
+/* When a newsletter or catalog was built (#1865), and on a catalog's Inbox card and post page, Build Again under it. */
+.pl-social-build__status { display: grid; gap: 0.5rem; }
+.pl-social-build__status p { margin: 0; }
+.pl-social-build { display: grid; gap: 0.75rem; justify-items: start; font-size: 0.875rem; }
+.pl-social-build .pl-btn:disabled { opacity: 0.4; cursor: not-allowed; }

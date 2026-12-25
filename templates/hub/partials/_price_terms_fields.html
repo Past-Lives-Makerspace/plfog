@@ -1,0 +1,23 @@
+{% comment %}
+Price for these times (#1856): Regular price, Sliding scale or Percent off, on My Hours, both
+shared hours editors and both one off forms. Only the picked option's fields show, and the whole
+control shows only while the picked orientation has a fixed price above $0
+(static/js/price_terms.js, which finds the picker inside the nearest [data-price-terms-scope]).
+Hidden fields are disabled, so they neither post nor stop the browser's own check. Context:
+  f — the form, or a dict of its bound fields: price_kind, percent_off, sliding_minimum,
+      sliding_suggested (hub.forms.add_price_terms_fields)
+{% endcomment %}
+<fieldset class="pl-price-terms" x-data="plPriceTerms('{{ f.price_kind.value|default:'regular'|escapejs }}')" x-show="offered" :disabled="!offered" data-price-terms>
+  <legend class="pl-booking-style__label">{{ f.price_kind.label }}</legend>
+  <div class="pl-booking-style" data-guidance-target="hours.price-terms">
+    {% for radio in f.price_kind %}<label class="pl-chip" for="{{ radio.id_for_label }}">{{ radio.tag }} {{ radio.choice_label }}</label>{% endfor %}
+  </div>
+  {% for error in f.price_kind.errors %}<p class="pl-field-error">{{ error }}</p>{% endfor %}
+  <fieldset class="pl-price-terms__fields" x-show="kind === 'percent'" :disabled="kind !== 'percent'">
+    <div class="pl-price-terms__field">{% include "components/form_field.html" with field=f.percent_off field_hint_off=True %}</div>
+  </fieldset>
+  <fieldset class="pl-price-terms__fields" x-show="kind === 'sliding'" :disabled="kind !== 'sliding'">
+    <div class="pl-price-terms__field">{% include "components/form_field.html" with field=f.sliding_minimum field_hint_off=True %}</div>
+    <div class="pl-price-terms__field">{% include "components/form_field.html" with field=f.sliding_suggested field_hint_off=True %}</div>
+  </fieldset>
+</fieldset>

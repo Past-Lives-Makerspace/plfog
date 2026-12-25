@@ -1,10 +1,10 @@
-"""A month's class newsletter, built from the month's classes and kept in step with them (Morlock, 2026-12-05).
+"""A month's class newsletter, built from the month's classes (Morlock, 2026-12-05).
 
 "When someone posts a class, I want it to automatically end up ... ready for the monthly newsletter."
 ``build`` draws the month as pictures (``social.render.newsletter``) from the same classes the catalog lists
 (``class_posts.catalog_entries``), saves the pictures to the public media storage and keeps the email's
-HTML on the month's :class:`~social.models.Newsletter`. It runs after every change to a class in the
-month (``social.tasks.refresh_class_posts``) and stops once the newsletter is sent.
+HTML on the month's :class:`~social.models.Newsletter`. It runs in the background when someone presses Build
+on the Newsletter tab (``social.month_builds``, #1865) and stops once the newsletter is sent.
 
 Mailchimp is reached only from the team's Newsletter tab: ``send_test`` puts the current email in a
 Mailchimp draft and sends it to the person asking; ``send`` sends that draft to the whole list, and
@@ -196,9 +196,7 @@ def build(year: int, month: int) -> str:
     chapters = chapters_for(year, month)
     if not chapters:
         if letter.html:
-            letter.html, letter.class_count, letter.built_at = "", 0, timezone.now()
-            letter.save(update_fields=["html", "class_count", "built_at"])
-            return "emptied"
+            return "emptied" if _keep(letter, "", 0) else "sent meanwhile"
         return "nothing to do"
     from classes.emails import _absolute_url
 
@@ -211,14 +209,14 @@ def build(year: int, month: int) -> str:
             n += 1
             saved_row.append((_save_piece(piece, month_start, n), piece))
         saved.append(saved_row)
-    letter.html = email_html(month_start.strftime("%B"), saved, _backdrop_url())
-    letter.class_count = sum(len(cs) for _g, cs in chapters)
-    letter.built_at = timezone.now()
-    # Drawing takes a while: one sent meanwhile keeps the email that went out.
-    kept = Newsletter.objects.filter(pk=letter.pk, status=Newsletter.Status.DRAFT).update(
-        html=letter.html, class_count=letter.class_count, built_at=letter.built_at
-    )
-    return "built" if kept else "sent meanwhile"
+    html_drawn = email_html(month_start.strftime("%B"), saved, _backdrop_url())
+    return "built" if _keep(letter, html_drawn, sum(len(cs) for _g, cs in chapters)) else "sent meanwhile"
+
+
+def _keep(letter: Newsletter, html_drawn: str, class_count: int) -> bool:
+    """Save what a build drew, unless Send was pressed while it drew: the email that went out stays."""
+    drafts = type(letter).objects.filter(pk=letter.pk, status=letter.Status.DRAFT)
+    return bool(drafts.update(html=html_drawn, class_count=class_count, built_at=timezone.now()))
 
 
 def _draft(letter: Newsletter) -> str:

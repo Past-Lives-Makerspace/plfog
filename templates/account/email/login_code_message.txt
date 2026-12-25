@@ -4,8 +4,8 @@ Your login code for Past Lives Makerspace is:
 
 {{ code }}
 
-Enter this code in your browser to sign in. It expires in 5 minutes.
+{% if reauthentication %}Enter this code to confirm it's you before your password changes.{% else %}Enter this code in your browser to sign in.{% endif %} It expires in 5 minutes.
 
-If you didn't request this, you can safely ignore this email.
+{% if reauthentication %}If this wasn't you, someone is using your account. Don't share this code, and tell an admin.{% else %}If you didn't request this, you can safely ignore this email.{% endif %}
 {% include "membership/emails/_footer.txt" %}
 {% endautoescape %}

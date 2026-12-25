@@ -10,7 +10,7 @@ the approved mockup (mockups/532-orientation-open-windows.html, 03); their layou
 toggle display (FRONTEND.md rule 12). Hidden fields still POST, and the form's clean drops
 them for an open row.
 {% endcomment %}
-<div class="pl-hours-row" x-data="plHoursRow('{{ rule.booking_style.value|default:'fixed' }}')" @change="refresh()" @input="refresh()">
+<div class="pl-hours-row" x-data="plHoursRow('{{ rule.booking_style.value|default:'fixed' }}')" @change="refresh()" @input="refresh()" data-price-terms-scope>
   {{ rule.id }}
   <div class="pl-hours-row__line">
     <div>{% include "components/form_field.html" with field=rule.orientation_type field_hint_off=True %}</div>
@@ -30,6 +30,7 @@ them for an open row.
     <div>{% include "components/form_field.html" with field=rule.buffer_minutes field_hint_off=True %}</div>
   </div>
   <p class="pl-hours-row__hint" x-show="style === 'fixed'">Leave slot length blank to offer the whole window as one slot.</p>
+  {% include "hub/partials/_price_terms_fields.html" with f=rule %}
   {% include "components/form_field.html" with field=rule.is_active field_label="Active" field_hint_off=True %}
   {% if rule.instance.pk %}
     {# Delete confirms first (it retires future open slots or windows), then flips DELETE and submits the modal form. #}

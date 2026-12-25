@@ -31,8 +31,8 @@ from tests.e2e.class_composer_cropper_spec import (
     FRAME,
     _drag_frame_down,
     _open_photos_step,
+    _pick_wide,
     _seed_instructor,
-    _wait_ready,
 )
 
 CAP = 700
@@ -91,9 +91,9 @@ def describe_the_class_page_banner():
         _open_photos_step(page, live_server, "classes:teach_class_edit", pk=offering.pk)
         page.locator("#hero-file-input").set_input_files(str(_subject_photo(tmp_path / "subject.png")))
         expect(page.locator(FRAME)).to_be_visible()
-        _wait_ready(page)
 
-        # Cropper draws a full width 16:9 box in the middle; a drag down takes the lower slice.
+        # Wide is a full width 16:9 box in the middle; a drag down takes the lower slice.
+        _pick_wide(page)
         _drag_frame_down(page, 60)
         crop = json.loads(page.locator(CROP_INPUT).input_value())
         assert crop["w"] == 1200 and crop["h"] == pytest.approx(675, abs=1) and crop["y"] > 112
@@ -139,7 +139,9 @@ def describe_the_class_page_banner():
             else:
                 assert painted["height"] == pytest.approx(CAP, abs=1), width
             # The copy's top left corner is painted at the painted rect's top left: the field,
-            # not the subject and not the blurred backdrop, with the overlay clear at the top.
+            # not the subject and not the blurred backdrop. The shade behind the text reaches the top
+            # of a short phone banner (#1851), so it is hidden for the reading.
+            page.add_style_tag(content=".cp-detail__hero-content::before { display: none !important; }")
             field = _pixel(page, painted["left"] + 4, painted["top"] + 4)
             assert field == pytest.approx(copy.getpixel((4, 4)), abs=24), (width, field)
             assert field == pytest.approx(FIELD, abs=24), (width, field)

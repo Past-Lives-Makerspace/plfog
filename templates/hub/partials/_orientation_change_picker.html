@@ -10,7 +10,7 @@ the guild page's slot rows. Context:
 {% if form is None %}
 <p class="pl-form-note" data-change-closed>This orientation can't change time anymore.</p>
 {% elif not form.options %}
-<p class="pl-form-note" data-change-none>No other open times right now. Write to the Orientors below.</p>
+<p class="pl-form-note" data-change-none>{% if form.others_cost_differently %}No other open times have the same price as yours right now.{% else %}No other open times right now.{% endif %} Write to the Orientors below.</p>
 {% else %}
 <form method="post" action="{% url 'hub_orientation_change_mine' booking.pk %}" class="pl-orient-change" data-change-picker="{{ booking.pk }}">
   {% csrf_token %}

@@ -11,7 +11,8 @@ This is a series package — your one sign-up enrolls you in all {{ offering.ser
 {% endfor %}{% else %}Schedule: TBA — {{ offering.public_instructor_names }} will be in touch with dates.
 {% endif %}
 Location: Past Lives Makerspace, 2808 SE 9th Ave, Portland, OR 97202
-
+{% if offering.spot_people_note %}{{ offering.spot_people_note }}.
+{% endif %}
 {% if amount_paid_cents %}You paid: ${{ amount_paid_dollars }}
 {% endif %}{% if balance_due_cents %}Balance due: ${{ balance_due_dollars }}. You can pay it online from your registration page below.
 {% endif %}Click to see full class details:

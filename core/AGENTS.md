@@ -45,6 +45,10 @@ One conversation model for feedback requests, orientation bookings and equipment
 - `biometric_unlock` always refuses and revokes the credentials.
 - `MemberLockoutMiddleware` never logs out (the cookie is shared with book). Members surface: everything redirects to `account_locked` except it, logout, `/static/` and `/health/`; a guest also gets `/kiln/` while `kiln_tickets_open`, `/hq/`, and `GUEST_EVENT_URL_NAMES`. Book: only `settings.LOCKED_OUT_BOOK_PATH_PREFIXES`, because `MEMBER_ONLY_PATH_PREFIXES` is a blocklist.
 
+## Login length (`core/login_sessions.py`)
+
+A login lasts `settings.LOGIN_SESSION_AGE` (90 days) from the last visit (#1845). Django's `user_logged_in` signal starts it and `LoginSessionMiddleware` renews it at most once a day. Signed out visitors keep `SESSION_COOKIE_AGE` (two weeks). A login given any other length with `set_expiry` keeps it. The daily `clearsessions` job deletes expired rows.
+
 ## Background work
 
 - **Task queue (`core/tasks.py`)**: new after save work is a `@task` enqueued with `enqueue_on_commit(task, *ids)` (STANDARDS.md §2, `docs/adr/0003-durable-task-queue.md`). Arguments must be JSON; a failed enqueue alerts Webmasters and never fails the save. The worker is `run_worker` (`db_worker` plus the Discord reaction listener in `core/discord_gateway.py`). A failed task alerts through `alert_task_failed`. There are no retries: a task must be safe to run twice. Jobs `check_task_queue` (abandons tasks running over `ABANDONED_AFTER`, alerts failures, fails a `ScheduledTaskRun` still RUNNING past its job's `ScheduledJob.timeout` (`fail_overdue_runs`), and alerts when a ready task has waited over `LATE_AFTER`, 10 minutes) and `prune_task_results`. `enqueue_unless_waiting(task)` queues a no argument task only when no READY row of it waits, for work that covers everything at once. Under pytest it is `ImmediateBackend`.

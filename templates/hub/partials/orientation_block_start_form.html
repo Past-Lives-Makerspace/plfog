@@ -7,9 +7,9 @@ hub_orientation_block_starts. Context:
   form             — OrientationBlockBookingForm (starts_at select carries the choices)
   has_starts       — bool, False when every interval was taken since the page rendered
   next_url         — a local path to land back on after booking (the Orientations page), or ""
-  amount_form      — an OrientationAmountForm for a donation based type (#636), else None
+  price            — what a start in this window costs (OrientationType.price_at, #1856)
+  amount_form      — an OrientationAmountForm on a sliding scale (#636), else None
 {% endcomment %}
-{% load classes_tags %}
 {% if block is None %}
 <p class="hub-text-muted" data-window-gone style="margin:0; font-size:0.9rem;">This time is no longer offered.</p>
 {% else %}
@@ -23,17 +23,19 @@ hub_orientation_block_starts. Context:
 <form method="post" action="{% url 'hub_orientation_block_book' block.pk %}" class="hub-form" hx-boost="false">
   {% csrf_token %}
   {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+  <input type="hidden" name="quote" value="{{ price.quote }}">
   {{ form.orientation_type }}
   {% include "components/form_field.html" with field=form.starts_at %}
   {% include "components/form_field.html" with field=form.note %}
+  {% include "hub/partials/_orientation_price_line.html" %}
   {% if amount_form %}{% include "components/form_field.html" with field=amount_form.amount %}{% endif %}
-  {% if orientation_type.is_paid %}
-  <p class="hub-text-muted" style="margin:0.75rem 0 0; font-size:0.85rem;">Your card is held for {{ orientation_type.price_cents|cents_as_price }} when you book and charged only when an Orientor confirms. If the guild can't make it work, the hold is released.</p>
+  {% if price.cents %}
+  <p class="hub-text-muted" style="margin:0.75rem 0 0; font-size:0.85rem;">Your card is held for {{ price.pays }} when you book and charged only when an Orientor confirms. If the guild can't make it work, the hold is released.</p>
   {% endif %}
   <div style="margin-top:0.75rem;">
     {% if amount_form %}
     <button type="submit" class="hub-btn hub-btn--sm hub-btn--primary">Book this time</button>
-    {% elif orientation_type.is_paid %}
+    {% elif price.cents %}
     <button type="submit" class="hub-btn hub-btn--sm hub-btn--primary">Continue to payment</button>
     {% else %}
     <button type="submit" class="hub-btn hub-btn--sm hub-btn--primary">Request this time</button>

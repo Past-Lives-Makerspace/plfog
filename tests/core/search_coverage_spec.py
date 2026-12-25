@@ -54,6 +54,7 @@ SETTINGS_SECTIONS = {
     "Get paid automatically": "account.payouts",
     "Your earnings": "account.payouts",
     "Manage Email Addresses": "settings.email-addresses",
+    "Password": "account.password",
     "Signed In Devices": "account.devices",
     "Tutorials": "account.tutorials",
     "Danger Zone": "account.delete",

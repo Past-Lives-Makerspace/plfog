@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-12-23"
+audience = ["members"]
+title = "Tap a Spotlight message to read it all"
+changes = [
+  "Tap a message in the line at the top of Home and it opens in full, so you no longer wait for it to crawl by.",
+  "Read at the end of the line opens the one passing in the middle.",
+  "Show less brings the line back where it was.",
+]
+feature = "home.spotlight"
+guidance = "shots"
+target = "home.spotlight-line"
+
+[[shots]]
+caption = "Tap a message in the line at the top of Home, or Read at the end of it."
+
+[[shots]]
+caption = "The whole message opens. Press Show less to go back to the line."

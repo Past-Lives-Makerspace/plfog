@@ -125,7 +125,7 @@ Do not merge them.
        liveTitle: '',
        previewLoaded: false,
        init() {
-         this.$watch('phase', (step) => this.$nextTick(() => this.$dispatch('composer-step-shown', { step })));
+         this.$watch('phase', (step) => this.$nextTick(() => requestAnimationFrame(() => this.$dispatch('composer-step-shown', { step }))));
          this.$nextTick(() => this.$dispatch('composer-step-shown', { step: this.phase }));
        },
        goTo(n) {
@@ -265,7 +265,7 @@ Do not merge them.
       <h2 class="pl-composer__heading">Photos And Video</h2>
       <div class="pl-compose-section">
         <h3 class="pl-compose-section__title">Your Photo, Two Shapes</h3>
-        <p class="pl-compose-section__note">The class page shows a wide banner. The catalog card shows a short strip. They crop your photo differently, so you choose the important part of the photo twice.</p>
+        <p class="pl-compose-section__note">The class page shows everything inside your crop box. The catalog card shows a short strip. They crop your photo differently, so you choose the important part of the photo twice.</p>
         <div class="pl-crop-pair">
           <div class="pl-crop-pane">
             <p class="pl-crop-pane__label">Class Page Banner</p>
@@ -273,7 +273,7 @@ Do not merge them.
             {# Withheld by _render_unsaved_composer_post (classes/views.py): this render saves nothing, and the uploader below writes the instant a file is picked. #}
             <p class="pl-crop-pane__hint">The photo cannot be changed from this page. Use the shorter form for a live class.</p>
             {% else %}
-            <p class="pl-crop-pane__hint" id="hero-crop-hint">Drag the box. Everything outside it is cut off.</p>
+            <p class="pl-crop-pane__hint" id="hero-crop-hint">Drag the box or its corners. Everything outside it is cut off.</p>
             {# hero_source_url, not hero_image_url: the box is drawn on the original, never on the cropped copy. #}
             {% include "classes/_components/hero_image_field.html" with field=form.image current_image_url=offering.hero_source_url crop_field=form.hero_crop offering=offering %}
             {% endif %}
@@ -342,6 +342,8 @@ Do not merge them.
           {% include "classes/_components/registration_close.html" with form=form live=False %}
         </div>
         <p class="pl-compose-section__note" data-seats-block="flexible" x-show="schedulingModel === 'flexible'" x-cloak>Flexible classes have no seat cap. Students book one at a time with you.</p>
+        {# Outside the swap: a flexible class's one booking can cover two people as well (#1842). #}
+        <div class="pl-seats-people" data-guidance-target="classes.people-per-signup">{% include "components/form_field.html" with field=form.people_per_signup %}</div>
         {% if is_admin %}
           {% include "components/form_field.html" with field=form.is_private %}
           {% include "components/form_field.html" with field=form.private_for_name %}

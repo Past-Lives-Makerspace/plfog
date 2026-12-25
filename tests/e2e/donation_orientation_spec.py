@@ -1,4 +1,4 @@
-"""Donation based orientations in a real browser (#636): the type editor's toggle and the member's amount input.
+"""Sliding scale orientations in a real browser (#636): the type editor's toggle and the member's amount input.
 
 Drives the Alpine behaviour a Django client cannot see: the toggle swaps Price for the donation
 fields, and the book modal starts from the suggestion. ``CAPTURE_636_SCREENSHOTS=1`` also saves
@@ -92,7 +92,7 @@ def describe_donation_orientations():
         page.goto(f"{live_server.url}{reverse('hub_guild_detail', args=[guild.slug])}?tab=orientations")
 
         chip = page.locator("#guild-orientation .pl-price-chip").first
-        assert chip.inner_text() == "Donation, $15 suggested"
+        assert chip.inner_text() == "Sliding scale, $15 suggested"
         page.locator(f'button[\\@click*="book-slot-{slot.pk}"]').first.click()
         amount = page.locator(f"#book-slot-{slot.pk}-amount")
         amount.wait_for(state="visible")

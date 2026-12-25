@@ -45,7 +45,12 @@ if SENTRY_DSN:
         # local on Home, and the default denylist does not know the name.
         # "api_token_key" (#1792): a fresh API key on Settings > API, held only under that name in
         # hub.api_token, user_settings and the template context (hub.api_token.KEY_NAME).
-        event_scrubber=EventScrubber(denylist=[*DEFAULT_DENYLIST, "door_code", "api_token_key"], recursive=True),
+        # "new_password1" and "new_password2" (#1844): the POST fields of a new password, which
+        # the default denylist's "password" does not match.
+        event_scrubber=EventScrubber(
+            denylist=[*DEFAULT_DENYLIST, "door_code", "api_token_key", "new_password1", "new_password2"],
+            recursive=True,
+        ),
     )
 
 # Healthchecks ping URL for a cron run (core/healthchecks.py). Set on each Render cron service
@@ -75,6 +80,10 @@ CSRF_TRUSTED_ORIGINS = (
 )
 CSRF_COOKIE_SECURE = not DEBUG
 SESSION_COOKIE_SECURE = not DEBUG
+# A login lasts 90 days from the last visit (#1845, core/login_sessions.py). SESSION_COOKIE_AGE stays Django's
+# two weeks for visitors who are not logged in. Changing this number leaves logins already made at the old
+# one, which then reads as chosen on purpose.
+LOGIN_SESSION_AGE = 60 * 60 * 24 * 90
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # Cross-subdomain cookies. COOKIE_DOMAIN=.pastlives.space would let a member logged in
@@ -390,6 +399,8 @@ MIDDLEWARE = [
     "core.middleware.SurfaceMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # A visit keeps a login alive for another 90 days, written at most once a day (#1845).
+    "core.login_sessions.LoginSessionMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     # Remembers where a visitor to the class pages came from, for their registration (core.visit_source).
     "core.visit_source.VisitSourceMiddleware",
@@ -694,8 +705,8 @@ ANDROID_APP_LINK_SHA256 = os.environ.get("ANDROID_APP_LINK_SHA256", "")
 SITE_ID = 1
 
 # Authentication
-# allauth's email backend, refusing a password unless an admin turned password sign in on for
-# that account (#1659, plfog/password_sign_in.py). ModelBackend serves username sign in, which no
+# allauth's email backend, refusing a password unless password sign in is on for that account,
+# by the member (#1844) or an admin (#1659, plfog/password_sign_in.py). ModelBackend serves username sign in, which no
 # page offers (/admin/login/ is replaced); the test suite's client.login uses it.
 AUTHENTICATION_BACKENDS = [
     "django.contrib.auth.backends.ModelBackend",

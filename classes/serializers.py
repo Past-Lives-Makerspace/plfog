@@ -89,6 +89,7 @@ class ClassRunSerializer(serializers.Serializer):
     sale_price_cents = serializers.IntegerField(help_text="Price after any sale; equals `price_cents` with no sale.")
     sale_label = serializers.CharField(help_text='What the sale saves, as "20% off" or "$15 off"; blank with no sale.')
     capacity = serializers.IntegerField(allow_null=True, help_text="Largest class size; null if flexible.")
+    people_per_signup = serializers.IntegerField(help_text="How many people one sign-up (one spot) covers; usually 1.")
     spots_left = serializers.IntegerField(allow_null=True, help_text="Seats left; null if flexible (no seat cap).")
     sold_out = serializers.BooleanField()
     waitlist_open = serializers.BooleanField(help_text="A full run takes a waitlist through its register link.")
@@ -316,6 +317,7 @@ class ManagedClassSerializer(serializers.ModelSerializer):
             "age_guardian_note",
             "price_cents",
             "capacity",
+            "people_per_signup",
             "minimum_signups",
             "scheduling_model",
             "scheduling_type",
@@ -420,6 +422,9 @@ class ManagedClassWriteSerializer(serializers.Serializer):
     age_guardian_note = serializers.CharField(required=False, allow_blank=True)
     price_cents = serializers.IntegerField(required=False, help_text="Whole cents; at least 100.")
     capacity = serializers.IntegerField(required=False)
+    people_per_signup = serializers.IntegerField(
+        required=False, help_text="How many people one sign-up covers, 1 or more. Price and capacity count sign-ups."
+    )
     minimum_signups = serializers.IntegerField(required=False, allow_null=True)
     scheduling_model = serializers.ChoiceField(ClassOffering.SchedulingModel.choices, required=False)
     scheduling_type = serializers.ChoiceField(ClassOffering.SchedulingType.choices, required=False)

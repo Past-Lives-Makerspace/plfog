@@ -261,7 +261,7 @@ def orientation_page_entries(types: Iterable[OrientationType], fetch_from: date,
     """Every bookable slot with a seat left, of ``types``, starting in ``[fetch_from, fetch_to]``.
 
     The Orientations calendar (#502): the chip says the type, the list says the type, its
-    owner and the seats left, and each entry links the type's card on the List view. A
+    owner, the seats left and any discount (#1856), and each entry links the type's card on the List view. A
     full slot and a cancelled one are absent: ``bookable()`` drops the cancelled, closed
     and departed, and the seat annotation drops the full, all in one query.
     """
@@ -285,6 +285,8 @@ def orientation_page_entries(types: Iterable[OrientationType], fetch_from: date,
             continue
         orientation_type = slot.orientation_type
         seats = slot.seats_remaining
+        price = slot.price
+        discount = f" · {price.label}" if price.discount_kind else ""
         owner_label = (
             _equipment_owner_label(orientation_type.equipment)
             if orientation_type.equipment is not None
@@ -293,7 +295,10 @@ def orientation_page_entries(types: Iterable[OrientationType], fetch_from: date,
         entries.append(
             CalendarEntry(
                 pk=ORIENTATION_PK_OFFSET + slot.pk,
-                title=f"{orientation_type.name} · {orientation_type.owner_name} · {seats} seat{'' if seats == 1 else 's'} left",
+                title=(
+                    f"{orientation_type.name} · {orientation_type.owner_name} · "
+                    f"{seats} seat{'' if seats == 1 else 's'} left{discount}"
+                ),
                 chip_title=orientation_type.name,
                 start_dt=slot.starts_at,
                 end_dt=slot.ends_at,

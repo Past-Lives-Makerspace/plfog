@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Self, cast
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django.core.validators import MaxValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import IntegrityError, models, transaction
 from django.db.models import (
     Case,
@@ -626,6 +626,15 @@ class ClassRecord(models.Model):
         if recent.exists():
             return self.State.BETWEEN_RUNS
         return self.State.RETIRED
+
+    def is_retired_now(self) -> bool:
+        """Whether visitors go to the Class Type page instead of this class's own (#1869).
+
+        A stored Retired is checked against :meth:`state_now` before anyone is sent away, so a class
+        with a date to book keeps its page even when a write skipped :meth:`refresh_state`. Any other
+        stored state costs no query.
+        """
+        return self.state == self.State.RETIRED and self.state_now() == self.State.RETIRED
 
     def refresh_state(self, *, actor: "User | None" = None) -> bool:
         """Store :meth:`state_now` and log a move as a CmsActivity row; whether the state moved.
@@ -1693,6 +1702,16 @@ class ReviewPipeline:
         return "  ".join(f"[{step.marker}] {step.label}" for step in self.steps)
 
 
+def spot_people_note(people: int) -> str:
+    """The one sentence buyers read when a spot covers several people (#1842); blank for the usual one."""
+    return f"Each spot is for {people} people" if people > 1 else ""
+
+
+def seat_people_note(people: int) -> str:
+    """:func:`spot_people_note` in Register's word, a seat, for the line at its Seats counter; blank for the usual one."""
+    return f"1 seat covers {people} people" if people > 1 else ""
+
+
 def _and_list(names: list[str]) -> str:
     """ "A", "A and B", "A, B and C": one line of names in the order given; "" for none."""
     if len(names) <= 1:
@@ -1839,6 +1858,17 @@ class ClassOffering(HeroCropMixin, models.Model):
         "Turn on to let registrants add a discount code on top of the sale.",
     )
     capacity = models.PositiveIntegerField(default=6, help_text="Maximum confirmed registrants.")
+    # default and db_default: the column lands while the previous release still serves, and its
+    # INSERTs omit it (STANDARDS.md section 10), so the database must fill it in.
+    people_per_signup = models.PositiveIntegerField(
+        default=1,
+        db_default=1,
+        validators=[MinValueValidator(1)],
+        help_text=(
+            "How many people one sign-up covers (#1842). Said to buyers at 2 or more; price, capacity, "
+            "the minimum and payouts all count sign-ups."
+        ),
+    )
     # Nullable on purpose: the column lands while the previous release still serves, and its
     # INSERTs omit it (STANDARDS.md section 10). Null is no minimum (#1182).
     minimum_signups = models.PositiveIntegerField(
@@ -2471,7 +2501,7 @@ class ClassOffering(HeroCropMixin, models.Model):
 
         record = self.class_record
         shown = self.status in (self.Status.PUBLISHED, self.Status.ARCHIVED) and not self.is_private
-        if record is not None and shown and record.state == ClassRecord.State.RETIRED:
+        if record is not None and shown and record.is_retired_now():
             return reverse("classes:public_category", kwargs={"slug": self.category.slug})
         slug = record.slug if record is not None else self.slug
         return reverse("classes:public_class_detail", kwargs={"slug": slug})
@@ -4048,7 +4078,7 @@ class ClassOffering(HeroCropMixin, models.Model):
     # view over the field or property the push read directly before: listing_title = title,
     # listing_summary = subtitle, listing_html = description, listing_faqs() = LOCKED_CLASS_FAQS
     # then own_faqs(), listing_schedule() = the sessions by start, ticket_name = "Series ticket"
-    # for a series else "Ticket", ticket_price_cents = sale_price_cents, ticket_quantity(sold) =
+    # for a series else "Ticket" (plus "for 2 people" when one covers several), ticket_price_cents = sale_price_cents, ticket_quantity(sold) =
     # spots_remaining + sold, quantity_tracks_sales = True, eventbrite_format_id =
     # EventbriteFormat.CLASS ("9"), listing_image = image, listing_gallery() = gallery_images.
 
@@ -4092,7 +4122,8 @@ class ClassOffering(HeroCropMixin, models.Model):
 
     @property
     def ticket_name(self) -> str:
-        return "Series ticket" if self.is_series else "Ticket"
+        name = "Series ticket" if self.is_series else "Ticket"
+        return f"{name} for {self.people_per_signup} people" if self.people_per_signup > 1 else name
 
     @property
     def ticket_price_cents(self) -> int:
@@ -4779,6 +4810,16 @@ class ClassOffering(HeroCropMixin, models.Model):
             else:
                 chips.append((f"Minimum of {self.minimum_signups} not met yet", ""))
         return chips
+
+    @property
+    def spot_people_note(self) -> str:
+        """What buyers read when one spot of this class covers several people (:func:`spot_people_note`)."""
+        return spot_people_note(self.people_per_signup)
+
+    @property
+    def seat_people_note(self) -> str:
+        """What Register says at its Seats counter when one seat covers several people (:func:`seat_people_note`)."""
+        return seat_people_note(self.people_per_signup)
 
     @property
     def shows_minimum_signups(self) -> bool:

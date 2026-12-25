@@ -183,3 +183,10 @@ def describe_dirty_guard_markup():
         assert "crossFormSave" in content
         assert "issueRequest(true)" in content
         assert "beforeunload" in content
+
+
+def describe_social_section():
+    def it_names_the_gaming_platforms_beside_the_others(client: Client):
+        _login(client)
+        text = " ".join(client.get("/settings/?tab=profile").content.decode().split())
+        assert "Gaming names too: Battle.net, Nintendo, Steam, Xbox, PlayStation, Twitch." in text

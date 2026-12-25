@@ -400,10 +400,11 @@
             </div>
 
             {# ── Social contacts ── #}
-            <div class="pl-profile-section">
+            <div class="pl-profile-section" data-guidance-target="account.social">
                 <h2 class="pl-profile-section__title">Social</h2>
                 <p class="hub-text-muted" style="margin-bottom:1rem;">
-                    Instagram, YouTube, Facebook, TikTok, LinkedIn, whatever you use.
+                    Instagram, YouTube, Facebook, TikTok, LinkedIn, whatever you use. Gaming names too: Battle.net, Nintendo,
+                    Steam, Xbox, PlayStation, Twitch.
                 </p>
                 <div id="contact-rows-social" style="display:flex; flex-direction:column; gap:1rem;">
                     {% for f in contact_formset %}
@@ -742,6 +743,9 @@
                 tab.
             </p>
         </div>
+
+        {# --- Password (#1844): a dummy account on a shared iPad keeps the admin's --- #}
+        {% if member and not member.shared_device %}{% include "hub/partials/_password_card.html" %}{% endif %}
 
         {# --- Signed In Devices (biometric sign in) --- #}
         {% include "hub/partials/_biometric_devices.html" %}

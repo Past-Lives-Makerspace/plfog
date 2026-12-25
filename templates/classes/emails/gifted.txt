@@ -2,7 +2,7 @@
 
 Hi {{ registration.greeting_name }},
 
-{% if giver %}{{ giver.display_name }} gave you{% else %}You have{% endif %} a seat in "{{ offering.title }}"{% if giver_teaches %}, a class they teach{% else %} with {{ offering.public_instructor_names }}{% endif %}. It's yours; nothing to pay.
+{% if giver %}{{ giver.display_name }} gave you{% else %}You have{% endif %} a seat in "{{ offering.title }}"{% if giver_teaches %}, a class they teach{% else %} with {{ offering.public_instructor_names }}{% endif %}. It's yours; nothing to pay.{% if offering.spot_people_note %} {{ offering.spot_people_note }}.{% endif %}
 
 One step before class: add your name and sign the Past Lives waiver{% if offering.requires_model_release %} and photo release{% endif %}. It takes a minute.
 
