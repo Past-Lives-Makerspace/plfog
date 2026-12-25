@@ -136,11 +136,11 @@ def describe_read_tabs():
         with pytest.raises(ValueError, match="wraps no .pl-tabs or .pl-phase-tabs row"):
             read_tabs('<nav class="pl-wp-chiprow"><a href="/" class="vote-tab">A</a></nav>')
 
-    def it_refuses_a_row_that_mixes_links_and_buttons():
-        with pytest.raises(ValueError, match="mixes links and buttons"):
-            read_tabs(
-                '<nav class="pl-tabs"><a href="/" class="vote-tab">A</a><button class="vote-tab">B</button></nav>'
-            )
+    def it_reads_a_link_beside_buttons_as_one_row_of_buttons():
+        tabs, buttons = read_tabs(
+            '<nav class="pl-tabs"><button class="vote-tab">A</button><a href="/b/" class="vote-tab">B</a></nav>'
+        )
+        assert ([(tab.label, tab.href) for tab in tabs], buttons) == ([("A", ""), ("B", "/b/")], True)
 
 
 def describe_the_tab_picker_tag():

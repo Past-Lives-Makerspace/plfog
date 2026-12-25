@@ -1,0 +1,6 @@
+{# One ranked list card (report standard): title with its slot swatch, one line under it, then the list or what an empty one says. Expects report_key and rank; after is a template under the list. #}
+<section class="hub-card pl-report-card pl-report-card--{{ rank.slot }}" data-{{ report_key }}-report-card="{{ rank.key }}">
+    <h2 class="pl-report-card__title">{{ rank.title }}</h2>
+    <p class="pl-report-card__sub">{{ rank.sub }}</p>
+    {% if rank.rows %}{% include "components/report/rank.html" %}{% if after %}{% include after %}{% endif %}{% else %}<p class="pl-report-card__sub">{{ rank.empty }}</p>{% endif %}
+</section>

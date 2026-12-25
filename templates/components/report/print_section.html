@@ -1,0 +1,6 @@
+{# One ranked list on a report's print sheet (report standard). Expects report_key and rank; after is a template under the list. #}
+<section class="pl-report-sheet__section pl-report--{{ rank.slot }}">
+  <h2 class="pl-report-sheet__h">{{ rank.title }}</h2>
+  <p class="pl-report-sheet__sub">{{ rank.sub }}</p>
+  {% if rank.rows %}{% include "components/report/rank.html" with print=True %}{% if after %}{% include after %}{% endif %}{% endif %}
+</section>

@@ -1,0 +1,39 @@
+/* The Discounts tab on the Orientations page (#1856). The report's look is reports.css and its
+   tables are the house .pl-members-table; this adds the money columns, the orientation's two lines
+   and the gap under a card's line. */
+.pl-discounts-table { margin-top: 1.1rem; }
+.pl-discounts-table td { vertical-align: top; }
+/* Only a name gives way when room is short; a date or an amount never breaks across lines. */
+.pl-discounts-table td.pl-discounts-table__member { overflow-wrap: anywhere; }
+.pl-discounts-table td.pl-discounts-table__money { white-space: nowrap; }
+.pl-discounts-table td.pl-discounts-table__date { white-space: nowrap; }
+.pl-discounts-table__name, .pl-discounts-table__owner { display: block; }
+.pl-discounts-table__name { color: var(--hub-text); }
+.pl-discounts-table__owner { font-size: 0.8125rem; }
+.pl-discounts-table td.pl-discounts-table__discount { color: var(--hub-text); font-weight: 600; }
+.pl-discounts-clear { margin-top: 0.75rem; }
+
+/* .hub-content clips what is wider than it, so a table that ever outgrows its card scrolls inside it. */
+.pl-discounts-scroll { overflow-x: auto; }
+
+/* Stacked on a phone, as every house table is: each value on its own line, but the three short
+   amounts share the last one. */
+@media (max-width: 768px) {
+    .pl-discounts-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 0.75rem; }
+    .pl-discounts-table td { grid-column: 1 / -1; }
+    .pl-discounts-table td:nth-last-child(-n + 3) { grid-column: auto; }
+    .pl-discounts-table td.pl-discounts-table__date { display: block; padding: 0.4rem 0; font-weight: 700; }
+}
+/* The bookings' seven columns need about 720px with long names. Beside the open sidebar a tablet's card has less, so
+   there they stack by the card's width, not the viewport's (as announcements.css does), two rows of three. */
+.pl-discounts-stack { container-type: inline-size; }
+@container (max-width: 719px) {
+    .pl-discounts-table thead { display: none; }
+    .pl-discounts-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 0.75rem; margin-bottom: 0.75rem; padding: 0.25rem 0.75rem; border: 1px solid var(--hub-border); border-radius: 8px; }
+    .pl-discounts-table td { display: block; padding: 0.4rem 0; }
+    .pl-discounts-table td.pl-discounts-table__date { grid-column: 1 / -1; font-weight: 700; }
+    .pl-discounts-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 0.15rem; color: var(--hub-text-muted); font-weight: 500; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; }
+}
+@container (min-width: 420px) and (max-width: 719px) {
+    .pl-discounts-table td[data-label] { grid-column: auto; }
+}

@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, cast
+from datetime import date, datetime, timedelta
+from typing import Any, ClassVar, cast
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.sites.models import Site
 from django import forms
+from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 from core.features import FeatureState
 from core.models import FeedbackRequest
+from core.reports import local_midnight, next_month, previous_month
 from membership.models import Member
 
 
@@ -155,3 +159,83 @@ class FeatureApiPersonForm(forms.Form):
         queryset=Member.objects.active().without_hidden(),
         error_messages={"invalid_choice": "No active member has that id."},
     )
+
+
+def _month_value(month: date) -> str:
+    return f"{month:%Y-%m}"
+
+
+class ReportPeriodForm(forms.Form):
+    """A report page's period (FRONTEND.md, Report Pages), read from the query string: a month from
+    the picker, or a From and To pair (To includes that whole day). With neither it is this month in
+    Portland time, or last month when ``opens_on_last_month``. :attr:`window` is the ``[start, end)``
+    the report sums. A page with filters subclasses it and adds them as fields.
+    """
+
+    opens_on_last_month: ClassVar[bool] = False
+    #: The years a From or To may fall in: a typo like 0205 is a message, never dates no database can compare.
+    YEARS: ClassVar[tuple[int, int]] = (2000, 2099)
+
+    month = forms.ChoiceField(required=False, label="Month", help_text="A whole calendar month, newest first.")
+    start = forms.DateField(required=False, label="From", help_text="The first day of a custom range.")
+    end = forms.DateField(
+        required=False, label="To", help_text="The last day of a custom range; that whole day counts."
+    )
+
+    def __init__(self, data: Any, *, months: list[date], today: date | None = None) -> None:
+        super().__init__(data)
+        self.today = today if today is not None else timezone.localdate()
+        month_field = cast("forms.ChoiceField", self.fields["month"])
+        month_field.choices = [(_month_value(m), f"{m:%B %Y}") for m in months]
+        self.month_values = {_month_value(m) for m in months}
+
+    @property
+    def opening_month(self) -> date:
+        """The first of the month the page opens on."""
+        first = self.today.replace(day=1)
+        return previous_month(first) if self.opens_on_last_month else first
+
+    @property
+    def is_range(self) -> bool:
+        """Whether the viewer asked for From and To rather than a month."""
+        return bool(self.data.get("start") or self.data.get("end"))
+
+    @property
+    def month_value(self) -> str:
+        """The month the picker shows as chosen."""
+        if self.is_bound and self.is_valid() and self.cleaned_data["month"]:
+            return str(self.cleaned_data["month"])
+        return _month_value(self.opening_month)
+
+    def step(self, months: int) -> str:
+        """The picker's month ``months`` away (-1 for ‹, 1 for ›), or "" when it is not on the list."""
+        month = date.fromisoformat(f"{self.month_value}-01")
+        index = month.year * 12 + month.month - 1 + months
+        value = _month_value(date(index // 12, index % 12 + 1, 1))
+        return value if value in self.month_values else ""
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = super().clean() or {}
+        if not self.is_range:
+            return cleaned
+        start, end = cleaned.get("start"), cleaned.get("end")
+        if "start" in self.errors or "end" in self.errors:
+            return cleaned
+        if start is None or end is None:
+            raise ValidationError("Pick both a From and a To date.")
+        if start > end:
+            raise ValidationError("From must be on or before To.")
+        first, last = self.YEARS
+        if start.year < first or end.year > last:
+            raise ValidationError(f"Pick dates from {first} to {last}.")
+        return cleaned
+
+    @property
+    def window(self) -> tuple[datetime, datetime]:
+        """``[start, end)`` in Portland time, once the form is valid."""
+        if self.is_range:
+            first, last = self.cleaned_data["start"], self.cleaned_data["end"]
+            return local_midnight(first), local_midnight(last + timedelta(days=1))
+        month = self.cleaned_data["month"]
+        first = date.fromisoformat(f"{month}-01") if month else self.opening_month
+        return local_midnight(first), local_midnight(next_month(first))

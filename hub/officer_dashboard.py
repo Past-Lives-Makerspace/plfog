@@ -2,7 +2,7 @@
 
 The council band stays ``hub.officer_home``'s; this module builds everything under it, on the report standard the Admin
 tab uses (FRONTEND.md, Report Pages) and on that tab's own pieces (``hub.admin_home``): ``AdminHomeForm`` and
-``Selection`` for the period, ``Tile`` and ``kiln.reports.delta`` for the figures, ``dates_label`` and
+``Selection`` for the period, ``Tile`` and ``core.reports.delta`` for the figures, ``dates_label`` and
 ``versus_label`` for the heading.
 
 - **The switcher** lists the guilds the viewer leads, then the ones they staff (each in name order, with a Lead or

@@ -23,15 +23,18 @@ from django.contrib.auth.decorators import login_required
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from billing import orientation_bills
+from classes.table import prepare_table
 from hub.calendar_pages import calendar_nav_params, orientations_calendar_context
 from hub.forms import (
     NewOrientationTypeForm,
     OrientationRecordForm,
 )
 from hub.orientation_bookings import bookings_pane_context
+from hub.orientation_discounts import SORTABLE, discount_report, link_context, managed_discounts, report_form
 from hub.views import (
     _custom_request_forms,
     _get_hub_context,
@@ -44,6 +47,7 @@ from hub.views import (
     _safe_next,
     offer_first_discount,
 )
+from membership.orientation_exports import discounts_csv
 from membership.models import (
     Guild,
     Member,
@@ -246,6 +250,8 @@ def hub_orientations(request: HttpRequest) -> HttpResponse:
             "pane": pane,
             "calendar": orientations_calendar_context(member) if pane == "calendar" else None,
             "calendar_key": CALENDAR_KEY,
+            # The Discounts tab (#1856) shows to whoever runs some orientation, as the page it opens admits.
+            "shows_discounts": manages_orientations(request, honour_preview=True),
             # The header's "+ Add an Orientation" targets (#637): one query, preview aware.
             "add_orientation_guilds": guilds_for_new_orientation(request),
             # The Bookings pane's own keys, merged in only when it opens (#626).
@@ -265,6 +271,74 @@ def hub_orientations_bookings(request: HttpRequest) -> HttpResponse:
     """
     context = bookings_pane_context(request, body_only=request.GET.get("part") == "body")
     return render(request, "hub/partials/orientation_bookings_pane.html", context)
+
+
+def _back_to_discounts(request: HttpRequest) -> HttpResponse:
+    """A CSV or print link with a bad period or filter goes to the tab, which says what is wrong."""
+    return redirect(f"{reverse('hub_orientation_discounts')}?{request.GET.urlencode()}")
+
+
+@login_required
+def hub_orientation_discounts(request: HttpRequest) -> HttpResponse:
+    """The Discounts tab (#1856): the discounts given on the orientations the viewer runs, by period, guild and type.
+
+    Open to whoever runs some orientation, a View As preview honoured, as the Bookings tab's staff
+    view is; anyone else gets a 403.
+    """
+    if not manages_orientations(request, honour_preview=True):
+        return HttpResponse("Forbidden", status=403)
+    discounts = managed_discounts(request)
+    form = report_form(request, discounts)
+    report = discount_report(discounts, form) if form.is_valid() else None
+    context = {**_get_hub_context(request), **link_context(form), "form": form, "page": report}
+    if report is not None:
+        table = prepare_table(
+            request,
+            report.bookings,
+            search_fields=[],
+            default_sort="discounted_at",
+            default_dir="desc",
+            sortable=SORTABLE,
+            then_by="pk",
+        )
+        context.update(bookings=table["page"], sort=table["sort"], sort_dir=table["sort_dir"])
+        context.update(base_params=table["base_params"], viewer=_get_member(request))
+    return render(request, "hub/orientation_discounts.html", context)
+
+
+@login_required
+def hub_orientation_discounts_csv(request: HttpRequest) -> HttpResponse:
+    """The Discounts tab's bookings as a CSV: the same scope, period and filters, newest first."""
+    if not manages_orientations(request, honour_preview=True):
+        return HttpResponse("Forbidden", status=403)
+    discounts = managed_discounts(request)
+    form = report_form(request, discounts)
+    if not form.is_valid():
+        return _back_to_discounts(request)
+    report = discount_report(discounts, form)
+    return discounts_csv(report.bookings.order_by("-discounted_at", "pk"), report.period.file_stamp)
+
+
+@login_required
+def hub_orientation_discounts_print(request: HttpRequest) -> HttpResponse:
+    """The Discounts tab as a Letter page with no site navigation: the totals and lists, then every booking."""
+    if not manages_orientations(request, honour_preview=True):
+        return HttpResponse("Forbidden", status=403)
+    discounts = managed_discounts(request)
+    form = report_form(request, discounts)
+    if not form.is_valid():
+        return _back_to_discounts(request)
+    report = discount_report(discounts, form)
+    return render(
+        request,
+        "hub/orientation_discounts_print.html",
+        {
+            "form": form,
+            "page": report,
+            "bookings": report.bookings.order_by("-discounted_at", "pk"),
+            "printed_on": timezone.localdate(),
+        },
+    )
 
 
 @login_required

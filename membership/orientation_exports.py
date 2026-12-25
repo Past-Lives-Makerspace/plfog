@@ -1,13 +1,15 @@
-"""CSV export for the orientations dashboard (mirrors ``classes/exports.py``)."""
+"""CSV exports for the orientations dashboard (mirrors ``classes/exports.py``) and the discounts report (#1856)."""
 
 from __future__ import annotations
 
 import csv
-from collections.abc import Iterator
-from typing import TYPE_CHECKING
+from collections.abc import Iterable, Iterator
+from typing import TYPE_CHECKING, cast
 
-from django.http import StreamingHttpResponse
+from django.http import HttpResponse, StreamingHttpResponse
 from django.utils import timezone
+
+from classes.exports import _neutralise_formula
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
@@ -26,6 +28,19 @@ ORIENTATIONS_CSV_HEADERS = [
     "Requested at",
     "Paid",
     "Refund status",
+]
+
+
+DISCOUNTS_CSV_HEADERS = [
+    "Date",
+    "Member",
+    "Orientation",
+    "Guild",
+    "Discount type",
+    "Regular price",
+    "Paid",
+    "Discount",
+    "Status",
 ]
 
 
@@ -76,4 +91,36 @@ def stream_orientations_csv(bookings: QuerySet[OrientationBooking]) -> Streaming
     response = StreamingHttpResponse(iter_rows(), content_type="text/csv")
     stamp = timezone.now().strftime("%Y%m%d")
     response["Content-Disposition"] = f'attachment; filename="orientations-{stamp}.csv"'
+    return response
+
+
+def _dollars(cents: int) -> str:
+    """Cents as a plain number a spreadsheet can sum: "1240.00"."""
+    return f"{cents / 100:.2f}"
+
+
+def discounts_csv(bookings: Iterable[OrientationBooking], file_stamp: str) -> HttpResponse:
+    """The discounts report's bookings as a CSV named for its period: ``orientation-discounts-2026-12.csv``.
+
+    ``bookings`` carry what :meth:`~membership.models.OrientationBookingQuerySet.discounted` adds. Member,
+    orientation and guild names are typed by people, so each goes through ``_neutralise_formula``.
+    """
+    response = HttpResponse(content_type="text/csv")
+    response["Content-Disposition"] = f'attachment; filename="orientation-discounts-{file_stamp}.csv"'
+    writer = csv.writer(response)
+    writer.writerow(DISCOUNTS_CSV_HEADERS)
+    for booking in bookings:
+        writer.writerow(
+            [
+                timezone.localtime(booking.discounted_at).strftime("%Y-%m-%d"),  # type: ignore[attr-defined]
+                _neutralise_formula(booking.member.staff_label),
+                _neutralise_formula(booking.report_name),
+                _neutralise_formula(booking.owner_name),  # type: ignore[attr-defined]
+                booking.discount_label,
+                _dollars(cast(int, booking.regular_price_cents)),
+                _dollars(booking.amount_paid_cents),
+                _dollars(booking.discount_cents),  # type: ignore[attr-defined]
+                booking.get_status_display(),
+            ]
+        )
     return response

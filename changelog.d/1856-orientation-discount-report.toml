@@ -1,0 +1,19 @@
+bump = "minor"
+date = "2026-12-25"
+audience = ["guild-staff", "equipment-managers", "admins"]
+feature = "orientations.discounts"
+guidance = "shots"
+target = "orientations.discounts"
+title = "A report of every orientation discount"
+changes = [
+  "Orientations has a Discounts tab. It shows the discounts given on the orientations you run, how many bookings had one and what members paid.",
+  "See the totals by discount type, by guild, by orientation and by month, and every booking with its regular price beside what was paid.",
+  "Pick a month or a range of dates, one guild or one type of discount. Download the same report as a CSV, or print it.",
+  "It counts discounts from December 23, 2026, when bookings began to record them.",
+]
+
+[[shots]]
+caption = "On Orientations, press Discounts. The top shows the discounts given, the bookings and what members paid."
+
+[[shots]]
+caption = "Pick a month or dates, a guild and a discount type. The CSV and the printed page follow your choices."

@@ -16,6 +16,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from core.htmx import wants_fragment
+from core.reports import report_months
 from kiln.exports import kiln_use_csv
 from kiln.reports import kiln_report_page
 from kiln.access import (
@@ -33,12 +34,12 @@ from kiln.forms import (
     ACTION_DRAFT,
     ACTION_REMOVE,
     DeleteTicketForm,
+    KilnReportForm,
     KilnTicketForm,
     ListOptionForm,
     LoadKilnForm,
     ManualFlagForm,
     ReplyForm,
-    ReportPeriodForm,
     StationMakerForm,
     TicketPhotoForm,
     UnloadForm,
@@ -62,6 +63,7 @@ from kiln.services import (
     clear_flag,
     delete_ticket,
     firing_sheet,
+    first_unload_at,
     in_kiln_firings,
     kiln_home,
     kiln_log,
@@ -70,7 +72,6 @@ from kiln.services import (
     load_queue,
     post_reply,
     primary_emails,
-    report_months,
     save_ticket,
     tickets_for,
     unload_kiln,
@@ -684,8 +685,8 @@ def firing(request: HttpRequest, pk: int) -> HttpResponse:
 # ---- the crew's Reports tab (#1234) ----------------------------------------------------
 
 
-def _report_form(request: HttpRequest) -> ReportPeriodForm:
-    return ReportPeriodForm(request.GET, months=report_months())
+def _report_form(request: HttpRequest) -> KilnReportForm:
+    return KilnReportForm(request.GET, months=report_months(first_unload_at()))
 
 
 def _back_to_reports(request: HttpRequest) -> HttpResponse:

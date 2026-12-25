@@ -376,6 +376,18 @@ urlpatterns = [
     # The Orientations page (#502) and its Bookings tab (#626); manage/ is the old dashboard, now a redirect to the tab.
     path("orientations/", orientations_views.hub_orientations, name="hub_orientations"),
     path("orientations/bookings/", orientations_views.hub_orientations_bookings, name="hub_orientations_bookings"),
+    # The Discounts tab (#1856): the report, its CSV and its print page.
+    path("orientations/discounts/", orientations_views.hub_orientation_discounts, name="hub_orientation_discounts"),
+    path(
+        "orientations/discounts/csv/",
+        orientations_views.hub_orientation_discounts_csv,
+        name="hub_orientation_discounts_csv",
+    ),
+    path(
+        "orientations/discounts/print/",
+        orientations_views.hub_orientation_discounts_print,
+        name="hub_orientation_discounts_print",
+    ),
     path("orientations/add/", orientations_views.hub_orientation_add, name="hub_orientation_add"),
     path(
         "orientations/calendar/events/",

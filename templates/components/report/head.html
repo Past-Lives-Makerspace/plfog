@@ -1,0 +1,5 @@
+{# A report's heading (report standard): the period, its days, and the period it is compared with. Expects report_key, period (core.reports.ReportPeriod) and page. #}
+<div class="pl-report-head">
+    <h2 class="pl-report-head__title" data-{{ report_key }}-report-period>{{ period.period_label }}</h2>
+    <span class="pl-report-head__dates" data-{{ report_key }}-report-compared>{% if period.is_whole_month %}{{ period.dates_label }} · {% endif %}compared with {{ page.compared_with }}</span>
+</div>

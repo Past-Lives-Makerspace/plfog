@@ -1,0 +1,60 @@
+{% load hub_tags static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Orientation Discounts, {{ page.period.period_label }} · Past Lives</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{% static 'css/reports.css' %}">
+<link rel="stylesheet" href="{% static 'css/orientation-discounts-print.css' %}">
+</head>
+<body class="pl-report-print-body">
+{% comment %}
+The Discounts tab's Print / Save as PDF (#1856, report standard): forced light, no site navigation, no buttons or
+tooltips. The tab's tiles, split and lists, then every booking, which may run past one Letter page. It opens the print
+dialog on load.
+{% endcomment %}
+{% include "components/report/icons.html" with page_icons="hub/partials/_discount_report_symbols.html" %}
+{% with report_key="discounts" %}
+<main class="pl-report-sheet pl-report" data-discounts-report-print-page>
+  <header class="pl-report-sheet__top">
+    <div><div class="pl-report-sheet__org">Past Lives Makerspace · {{ form.guild_label|default:"Orientations" }}</div><h1 class="pl-report-sheet__title">Orientation Discounts</h1></div>
+    <div class="pl-report-sheet__period" data-discounts-report-period><strong>{{ page.period.period_label }}</strong>{% if page.period.is_whole_month %}{{ page.period.dates_label }} · {% endif %}compared with {{ page.compared_with }}{% if form.kind_label %}<br>Only discounts of the type {{ form.kind_label }}{% endif %}</div>
+  </header>
+  {% if page.totals.bookings %}
+  {% include "components/report/tiles.html" %}
+  <section class="pl-report-sheet__section">
+    <h2 class="pl-report-sheet__h pl-report-sheet__h--plain">Discount Types</h2>
+    {% include "components/report/split.html" with parts=page.split print=True %}
+  </section>
+  <div class="pl-report-sheet__cols">
+    {% include "components/report/print_section.html" with rank=page.owners %}
+    {% include "components/report/print_section.html" with rank=page.types %}
+  </div>
+  {% if page.months %}
+  <section class="pl-report-sheet__section">
+    <h2 class="pl-report-sheet__h pl-report-sheet__h--plain">By Month</h2>
+    <p class="pl-report-sheet__sub">Months with no discounts are left out.</p>
+    {% include "hub/partials/_discount_report_months.html" with table_class="pl-discounts-sheet" %}
+  </section>
+  {% endif %}
+  <section class="pl-report-sheet__section pl-discounts-sheet__bookings">
+    <h2 class="pl-report-sheet__h pl-report-sheet__h--plain">Bookings</h2>
+    <table class="pl-discounts-sheet">
+      <thead><tr><th scope="col">Date</th><th scope="col">Member</th><th scope="col">Orientation</th><th scope="col">Discount Type</th><th scope="col">Regular Price</th><th scope="col">Paid</th><th scope="col">Discount</th></tr></thead>
+      <tbody>
+        {% for b in bookings %}
+        <tr data-discount-row="{{ b.pk }}"><td>{{ b.discounted_at|date:"M j, Y" }}</td><td>{{ b.member.staff_label }}</td><td>{{ b.report_name }} · {{ b.owner_name }}</td><td>{{ b.discount_label }}</td><td>{{ b.regular_price_cents|report_money }}</td><td>{{ b.amount_paid_cents|report_money }}</td><td>{{ b.discount_cents|report_money }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% else %}
+  {% include "hub/partials/_discount_report_empty.html" with print=True %}
+  {% endif %}
+  <footer class="pl-report-sheet__foot"><span>Discount is the regular price less what was paid, before any refund. Bookings refunded in full are left out.</span><span>Printed {{ printed_on|date:"F j, Y" }}</span></footer>
+</main>
+{% endwith %}
+<script>window.addEventListener("load", function () { window.print(); });</script>
+</body>
+</html>

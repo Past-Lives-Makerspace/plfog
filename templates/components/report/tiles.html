@@ -1,5 +1,5 @@
-{# The report's hero tiles (#1234, report standard): icon, label, value, the change vs the previous period, and a note. Expects page (kiln.reports.KilnReportPage). #}
-<div class="pl-report-tiles" data-kiln-report-totals>
+{# A report's hero tiles (report standard): icon, label, value, the change vs the previous period, and a note. Expects report_key and page.tiles (core.reports.Tile). #}
+<div class="pl-report-tiles" data-{{ report_key }}-report-totals>
     {% for tile in page.tiles %}
     <div class="hub-card pl-report-tile pl-report-tile--{{ tile.slot }}" data-tile="{{ tile.key }}">
         <span class="pl-report-tile__icon"><svg class="pl-report-ico" aria-hidden="true"><use href="#rep-i-{{ tile.icon }}"/></svg></span>

@@ -57,6 +57,7 @@ from core.validators import (
     validate_wiki_upload,
 )
 from core.features import DEFAULT_SOON_MESSAGE
+from core.forms import ReportPeriodForm
 from core.monthly_update import (
     BIG_THREE,
     MAX_LINE_CHARS,
@@ -90,7 +91,7 @@ from membership.forms import (
 )
 from membership.markdown import sanitize_page_submission, sanitize_wiki_submission
 from membership.names import member_label, user_display_name, user_label, user_name_or_email
-from membership.orientation_pricing import FirstDiscountScope, OrientationPrice, PriceKind, PriceTerms
+from membership.orientation_pricing import DiscountKind, FirstDiscountScope, OrientationPrice, PriceKind, PriceTerms
 from membership.permission_setup import spec_for
 from membership.space_open import SpaceUse
 from membership.repeats import (
@@ -10348,3 +10349,85 @@ class PasswordSignInForm(forms.Form):
         if not self.member.may_sign_in_with_password and not cleaned["password"]:
             self.add_error("password", "Type a temporary password to turn on password sign in.")
         return cleaned
+
+
+class DiscountReportForm(ReportPeriodForm):
+    """The orientation discounts report's period, guild and discount type (#1856), read from the query string.
+
+    ``owners`` are the Guild filter's options, the viewer's own
+    (:func:`hub.orientation_discounts.owner_choices`), so a guild they do not run is not a choice.
+    """
+
+    guild = forms.ChoiceField(
+        required=False,
+        label="Guild",
+        help_text="A guild with its equipment, or equipment with no guild.",
+        error_messages={"invalid_choice": "Pick a guild from the list."},
+    )
+    kind = forms.ChoiceField(
+        required=False,
+        label="Discount Type",
+        choices=[("", "All types"), *DiscountKind.choices],
+        help_text="Why the booking cost less than the regular price.",
+        error_messages={"invalid_choice": "Pick a discount type from the list."},
+    )
+
+    #: How an owner that is equipment with no guild is written in the Guild filter: "equipment-7".
+    EQUIPMENT_PREFIX: ClassVar[str] = "equipment-"
+
+    def __init__(
+        self, data: Any, *, months: list[date], owners: list[tuple[str, str]], today: date | None = None
+    ) -> None:
+        super().__init__(data, months=months, today=today)
+        cast(forms.ChoiceField, self.fields["guild"]).choices = [("", "All guilds"), *owners]
+        self.offers_guild = len(owners) > 1
+
+    def _chosen(self, name: str) -> tuple[str, str]:
+        """The value and label a filter is set to, or two blanks for none or one that is not a choice."""
+        value = self.data.get(name, "")
+        choices: dict[str, Any] = dict(cast(Any, self.fields[name]).choices)
+        return (value, str(choices[value])) if value and value in choices else ("", "")
+
+    @property
+    def guild_id(self) -> int | None:
+        """The guild the report is narrowed to, once the form is valid."""
+        value = self.cleaned_data["guild"]
+        return int(value) if value and not value.startswith(self.EQUIPMENT_PREFIX) else None
+
+    @property
+    def equipment_id(self) -> int | None:
+        """The equipment with no guild the report is narrowed to, once the form is valid."""
+        value = self.cleaned_data["guild"]
+        return int(value.removeprefix(self.EQUIPMENT_PREFIX)) if value.startswith(self.EQUIPMENT_PREFIX) else None
+
+    @property
+    def guild_value(self) -> str:
+        """The Guild filter's selected option, or "" for all of them."""
+        return self._chosen("guild")[0]
+
+    @property
+    def kind_value(self) -> str:
+        """The Discount Type filter's selected option, or "" for all of them."""
+        return self._chosen("kind")[0]
+
+    @property
+    def guild_label(self) -> str:
+        """The chosen guild's name, or "" for all of them."""
+        return self._chosen("guild")[1]
+
+    @property
+    def kind_label(self) -> str:
+        """The chosen discount type's name, or "" for all of them."""
+        return self._chosen("kind")[1]
+
+    @property
+    def carried_filters(self) -> list[tuple[str, str]]:
+        """The filters in use, as the pairs every period link and form carries."""
+        return [(name, value) for name in ("guild", "kind") if (value := self._chosen(name)[0])]
+
+    @property
+    def carried_period(self) -> list[tuple[str, str]]:
+        """The period in use, as the pairs every filter form and download link carries."""
+        if self.is_range:
+            return [(name, self.data.get(name, "")) for name in ("start", "end")]
+        return [("month", self.month_value)]

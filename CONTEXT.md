@@ -87,6 +87,10 @@ _Avoid_: coupon, promo, discounted orientation as a separate orientation.
 A percent off an orientation's fixed price for a member who is new (#1856), set on the orientation: new to this guild (nothing completed and nothing booked with the guild or its equipment) or new to Past Lives. It applies by itself at regular and custom times and never adds to a discounted time.
 _Avoid_: new member discount, welcome discount, coupon.
 
+**Discount given**:
+One orientation booking that cost its member less than the regular price recorded with it (#1856): a discounted time, a first orientation discount, or a bill sent below the regular price. It counts once the money is in hand and not refunded in full, or once $0 on a sliding scale is confirmed. A seat staff give by hand is not one. The Discounts tab on Orientations reports them.
+_Avoid_: savings, comp, write-off.
+
 **Sliding scale**:
 The member chooses what they pay, from a minimum (which may be $0) with an optional suggestion. An orientation can be sliding scale at every time (`OrientationType.is_donation`, "Donation based" until #1856), or one time of a priced orientation can. Equipment still says Donation based.
 _Avoid_: donation, for an orientation.

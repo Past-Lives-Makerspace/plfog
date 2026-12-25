@@ -1,0 +1,4 @@
+{# Under the Per Member list on Kiln Reports (#1234), on screen and in print: tickets whose kiln use could not be counted. Expects report. #}
+{% if report.unmeasured_tickets %}
+<p class="pl-report-callout" data-kiln-report-unmeasured><svg class="pl-report-ico" aria-hidden="true"><use href="#rep-i-info"/></svg><span><strong>{{ report.unmeasured_tickets }} ticket{{ report.unmeasured_tickets|pluralize }} had a size missing.</strong> {% if report.unmeasured_tickets == 1 %}Its pieces are counted, its kiln use is not.{% else %}Their pieces are counted, their kiln use is not.{% endif %}</span></p>
+{% endif %}

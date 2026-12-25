@@ -34,7 +34,7 @@ from django.utils.formats import date_format
 
 from core.models import SiteActivity
 from hub.growth import LAUNCH, METRICS, DateRange, preset_range, totals
-from kiln.reports import Delta, delta
+from core.reports import Delta, delta
 
 if TYPE_CHECKING:
     from django.http import QueryDict

@@ -1,0 +1,11 @@
+{% comment %}
+A split bar (report standard): the parts of one whole, a segment each sized by its value (the one inline value,
+--pl-grow), then the legend. A part with nothing has no segment but stays in the legend. Expects report_key and parts
+(core.reports.SplitPart); print leaves out the tooltip data and the tab stops.
+{% endcomment %}
+<div class="pl-report-split__bar" role="img" aria-label="{% for part in parts %}{{ part.name }} {{ part.value_label }}{% if not forloop.last %}, {% endif %}{% endfor %}" data-{{ report_key }}-report-split>
+    {% for part in parts %}{% if part.value %}<span class="pl-report-split__seg pl-report--{{ part.slot }}" style="--pl-grow: {{ part.value }}"{% if not print %} tabindex="0" data-tip-value="{{ part.value_label }}" data-tip-name="{{ part.name }}" data-tip-more="{{ part.tip_more }}"{% endif %}></span>{% endif %}{% endfor %}
+</div>
+<ul class="pl-report-split__legend">
+    {% for part in parts %}<li class="pl-report-split__key pl-report--{{ part.slot }}"><strong>{{ part.name }}</strong> {{ part.value_label }} <span>{{ part.share }}%</span></li>{% endfor %}
+</ul>

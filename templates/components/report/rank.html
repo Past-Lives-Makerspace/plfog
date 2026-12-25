@@ -1,0 +1,21 @@
+{% comment %}
+A ranked list (report standard): a real table, largest first, each name with a thin bar sized against the top row (the
+one inline value, --pl-w), the value in text beside it, and Share when the rows partition the total. Expects
+report_key, rank (core.reports.RankList) and, on the print sheet, print. On screen each row is a tab stop with
+tooltip data.
+{% endcomment %}
+<table class="pl-report-rank" data-{{ report_key }}-report-table="{{ rank.key }}">
+    <thead><tr><th scope="col">{{ rank.head }}</th><th scope="col" class="pl-report-rank__num">{{ rank.value_head }}</th>{% if rank.shows_share %}<th scope="col" class="pl-report-rank__num pl-report-rank__share">Share</th>{% endif %}</tr></thead>
+    <tbody>
+        {% for row in rank.rows %}
+        <tr{% if not print %} tabindex="0" data-tip-value="{{ row.tip_value }}" data-tip-name="{{ row.name }}" data-tip-more="{{ row.tip_more }}"{% endif %}>
+            <td class="pl-report-rank__name"><div class="pl-report-rank__who"><span class="pl-report-rank__rank">{{ row.rank }}</span><span>{{ row.name }}{% if row.meta %}<span class="pl-report-rank__meta">{{ row.meta }}</span>{% endif %}<span class="pl-report-rank__track"><span class="pl-report-rank__fill" style="--pl-w: {{ row.fill }}%"></span></span></span></div></td>
+            <td class="pl-report-rank__num">{{ row.value_label }}</td>
+            {% if rank.shows_share %}<td class="pl-report-rank__num pl-report-rank__share">{{ row.share }}%</td>{% endif %}
+        </tr>
+        {% endfor %}
+    </tbody>
+    {% if rank.foot %}
+    <tfoot><tr><td>{{ rank.foot.0 }}</td><td class="pl-report-rank__num">{{ rank.foot.1 }}</td>{% if rank.shows_share %}<td class="pl-report-rank__num pl-report-rank__share">100%</td>{% endif %}</tr></tfoot>
+    {% endif %}
+</table>

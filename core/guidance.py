@@ -136,6 +136,7 @@ PAGE_NAMES = {
     "hub_council_reminders": "Home › Council Reminders",
     "hub_manage_bookings": "Manage Bookings",
     "hub_member_directory": "Member Directory",
+    "hub_orientation_discounts": "Orientations › Discounts",
     "hub_orientations": "Orientations",
     "hub_spaces": "Spaces",
     "hub_user_settings": "Settings",
@@ -739,6 +740,22 @@ _GUIDANCE_LIST = (
             "A billed orientation shows under Past with Unpaid or Paid beside it.",
         ),
         target="orientations.record",
+    ),
+    # The discounts report (#1856): a page of its own, on the Discounts tab.
+    Guidance(
+        key="orientations.discounts",
+        audiences=("guild-staff", "equipment-managers", "admins"),
+        keywords=("report", "sliding scale", "percent off", "first orientation", "bill", "csv"),
+        summary="Every discount given on the orientations you run, with totals by guild and month.",
+        title="Orientation Discounts",
+        url_name="hub_orientation_discounts",
+        steps=(
+            "Open Orientations and press the Discounts tab.",
+            "Pick a month, or press Dates for a range. Then narrow it to one discount type, or one guild if you run several.",
+            "Every booking is listed with the regular price, what was paid and the discount.",
+            "Press Download CSV or Print / Save as PDF to take the same report with you.",
+        ),
+        target="orientations.discounts",
     ),
     # Orientation hours (#430): every week, every few weeks, or by the month. Set on My Hours since #1300.
     Guidance(

@@ -7,6 +7,7 @@ from django.utils.html import conditional_escape
 from django.utils.safestring import SafeString, mark_safe
 
 from core.phone import tel_number
+from core.reports import money
 from hub.back_nav import BackNav
 from hub.back_nav import back_nav as decide_back_nav
 from membership.logos import logo_prefix_for
@@ -254,6 +255,12 @@ def changelog_date(value: str) -> str:
 
     day = date.fromisoformat(value)
     return f"{day:%b} {day.day}, {day.year}"
+
+
+@register.filter
+def report_money(cents: int) -> str:
+    """Cents as a report page writes dollars (#1856): "$1,240", "$12.50", and "$0" for nothing."""
+    return money(cents)
 
 
 @register.simple_tag

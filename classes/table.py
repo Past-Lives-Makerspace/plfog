@@ -29,6 +29,7 @@ def prepare_table(
     per_page: int = PER_PAGE,
     sortable: frozenset[str] | None = None,
     search_param: str = "q",
+    then_by: str | None = None,
 ) -> dict:
     """Parse query params, apply search/sort, paginate.
 
@@ -37,6 +38,8 @@ def prepare_table(
     sort key is NULL land last in both directions, so an undated class never leads a
     descending Date(s) sort (#544). ``search_param`` names the search box's parameter, for a
     table that shares its page with another search (the Orientations page's Bookings tab, #626).
+    ``then_by`` settles rows that tie on the sort (a unique field such as ``pk``), so a page of a
+    column with few values never repeats or drops a row (#1856).
 
     Returns dict with: page, q, sort, sort_dir, base_params (for building URLs).
     """
@@ -52,7 +55,7 @@ def prepare_table(
     queryset = table_search(queryset, q, search_fields)
 
     ordering = F(sort).desc(nulls_last=True) if sort_dir == "desc" else F(sort).asc(nulls_last=True)
-    queryset = queryset.order_by(ordering)
+    queryset = queryset.order_by(ordering, then_by) if then_by else queryset.order_by(ordering)
 
     paginator = Paginator(queryset, per_page)
     page = paginator.get_page(page_num)

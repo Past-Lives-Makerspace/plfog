@@ -3,6 +3,7 @@ travel, what a booking records, and the moves a member may not make between pric
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
@@ -617,8 +618,10 @@ class _Held:
 
     def __init__(self, name: str, terms: PriceTerms, *, confirmed: bool, paid: int = 2500) -> None:
         self.type = _type()
-        self.booking = orientations.request_orientation(_slot(self.type, terms), _member(name), by_staff=True)
-        self.booking.amount_paid_cents = paid
+        slot = _slot(self.type, terms)
+        self.booking = OrientationBookingFactory(
+            slot=slot, member=_member(name), amount_paid_cents=paid, **slot.price.booking_fields()
+        )
         if confirmed:
             self.booking.status = OrientationBooking.Status.CONFIRMED
         self.booking.save()
@@ -751,7 +754,58 @@ def describe_equipment_orientations():
         booking.confirm()
         booking.mark_completed()
         assert orientation_type.pk in member.completed_orientation_type_ids()
-        assert _recorded(booking) == (5000, "percent", 50)
+        # Staff seated them, so nobody was given a discount.
+        assert _recorded(booking) == (5000, "", None)
+
+
+def describe_a_seat_staff_give_by_hand():
+    @pytest.mark.parametrize("terms", [REGULAR, HALF, SLIDING, SLIDING_FREE])
+    def it_records_the_regular_price_and_no_discount(terms: PriceTerms):
+        booking = orientations.request_orientation(_slot(_type(), terms), _member("seated"), by_staff=True)
+        assert _recorded(booking) == (5000, "", None)
+        assert booking.is_staff_seat
+
+    @pytest.mark.parametrize("terms", [REGULAR, HALF, SLIDING, SLIDING_FREE])
+    @pytest.mark.parametrize("confirmed", [True, False])
+    def it_still_moves_among_times_like_the_one_it_holds(terms: PriceTerms, confirmed: bool):
+        orientation_type = _type()
+        booking = orientations.request_orientation(_slot(orientation_type, terms), _member("seated"), by_staff=True)
+        if confirmed:
+            booking.confirm()
+        times = {
+            _slot(orientation_type, other, days=6 + index).pk: other
+            for index, other in enumerate((REGULAR, HALF, FIFTH, SLIDING, replace(SLIDING, sliding_minimum_cents=1000)))
+        }
+        times[_slot(orientation_type, SLIDING_FREE, days=11).pk] = SLIDING_FREE
+        booking = OrientationBooking.objects.get(pk=booking.pk)
+        offered = {option.target.slot.pk for option in orientations.change_options(booking)}  # type: ignore[union-attr]
+        assert offered == {pk for pk, other in times.items() if other == terms}
+        moved = OrientationSlot.objects.get(pk=offered.pop())
+        changed = orientations.change_orientation_time(booking, ChangeTarget(starts_at=moved.starts_at, slot=moved))
+        assert (changed.change_slot if confirmed else changed.slot) == moved
+        assert _recorded(OrientationBooking.objects.get(pk=booking.pk)) == (5000, "", None)
+
+    def it_is_refused_a_time_that_costs_differently():
+        orientation_type = _type()
+        booking = orientations.request_orientation(_slot(orientation_type, HALF), _member("seated"), by_staff=True)
+        regular = _slot(orientation_type, REGULAR, days=6)
+        with pytest.raises(OrientationError, match="different price"):
+            orientations.change_orientation_time(booking, ChangeTarget(starts_at=regular.starts_at, slot=regular))
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"amount_paid_cents": 5000},
+            {"authorized_cents": 5000},
+            {"billed_at": timezone.now()},
+            {"discount_kind": "sliding"},
+            {"regular_price_cents": 0},
+            {"regular_price_cents": None},
+        ],
+    )
+    def it_is_none_of_the_bookings_a_member_made_or_was_billed_for(fields: dict[str, Any]):
+        booking = OrientationBookingFactory.build(slot=None, member=None, **{"regular_price_cents": 5000, **fields})
+        assert not booking.is_staff_seat
 
 
 def describe_a_dated_row():
