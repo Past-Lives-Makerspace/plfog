@@ -852,13 +852,9 @@ html.dark .cp-page {
   object-fit: contain;
   opacity: .9;
 }
-/* A neutral shade, not a navy tint, so the photo keeps its own colours. It starts a third of the
-   way down because on a phone a wrapped title climbs above the middle of a short photo, and cream
-   text has to read there on a bright one. */
 .cp-detail__hero-overlay {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(0,0,0,0) 30%, rgba(0,0,0,.4) 60%, rgba(0,0,0,.7) 100%);
 }
 /* The logo fallback has no photo to tint, and in light theme its panel is near white, so it keeps
    the navy wash that cream text needs. */
@@ -873,6 +869,20 @@ html.dark .cp-page {
   margin: 0 auto;
   padding: 28px var(--cp-detail-pad) 32px;
   color: var(--color-cream);
+}
+/* The shade behind the text over a photo (#1851). It hangs on the text block, not on the frame, so
+   it is as tall as the text whatever the photo's height and leaves the photo above it clear. It
+   fades in over the 72px above the block and the block's top padding, so it is at full strength
+   where the category row starts. Over a white photo .62 black gives cream text 4.5:1 and the last
+   line's yellow links need .72. Neutral, not a navy tint, so the photo keeps its own colours. */
+.cp-detail__hero-img ~ .cp-detail__hero-content::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -72px 0 0;
+  background: linear-gradient(180deg,
+    rgba(0,0,0,0) 0, rgba(0,0,0,.14) 28px, rgba(0,0,0,.44) 68px, rgba(0,0,0,.62) 100px, rgba(0,0,0,.76) calc(100% - 56px));
+  pointer-events: none;
 }
 .cp-detail__back {
   display: inline-block;
@@ -908,14 +918,14 @@ a.cp-detail__cat-chip:hover { background: #f5ca6e; color: var(--color-navy); tex
   display: inline-block;
   padding: 5px 12px;
   border-radius: 999px;
-  background: rgba(255,255,255,0.14);
+  background: rgba(0,0,0,0.55);
   color: var(--color-cream);
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
   border: 1px solid rgba(255,255,255,0.20);
 }
-.cp-detail__next-pill--flex { background: rgba(167,139,250,.18); border-color: rgba(167,139,250,.40); }
+.cp-detail__next-pill--flex { border-color: rgba(167,139,250,.60); }
 .cp-detail__title {
   font-family: var(--heading);
   font-size: clamp(28px, 4.5vw, 52px);

@@ -1,10 +1,10 @@
-"""A month's class newsletter, built from the month's classes and kept in step with them (Morlock, 2026-12-05).
+"""A month's class newsletter, built from the month's classes (Morlock, 2026-12-05).
 
 "When someone posts a class, I want it to automatically end up ... ready for the monthly newsletter."
 ``build`` draws the month as pictures (``social.render.newsletter``) from the same classes the catalog lists
 (``class_posts.catalog_entries``), saves the pictures to the public media storage and keeps the email's
-HTML on the month's :class:`~social.models.Newsletter`. It runs after every change to a class in the
-month (``social.tasks.refresh_class_posts``) and stops once the newsletter is sent.
+HTML on the month's :class:`~social.models.Newsletter`. It runs in the background when someone presses Build
+on the Newsletter tab (``social.month_builds``, #1865) and stops once the newsletter is sent.
 
 Mailchimp is reached only from the team's Newsletter tab: ``send_test`` puts the current email in a
 Mailchimp draft and sends it to the person asking; ``send`` sends that draft to the whole list, and

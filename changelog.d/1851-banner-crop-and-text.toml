@@ -1,0 +1,11 @@
+bump = "patch"
+audience = ["instructors", "members"]
+feature = "classes.teach"
+guidance = "none"
+date = "2026-12-23"
+title = "Class banner photos keep their shape, and the text over them is easier to read"
+changes = [
+  "When you add a banner photo to your class, the crop box starts around your whole photo. A photo that is already wide starts on Wide, as before. Crops you saved stay as they are.",
+  "The title, date and instructor on a class page have a darker shade behind them, so they are easy to read over a light photo.",
+]
+requests = [87]

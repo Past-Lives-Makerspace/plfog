@@ -88,6 +88,8 @@ EXPECTED_PAIRS = {
     "login_code",
     "unknown_account",
     "account_already_exists",
+    # The password notice (#1844)
+    "password_changed",
     # facility tours (#948)
     "visitor_confirmed",
     "visitor_moved",
@@ -127,7 +129,7 @@ def describe_email_gallery_completeness():
     def it_discovers_the_expected_pairs():
         """Pins the discovery rule so it never silently sweeps in (or drops) templates."""
         assert discover_template_pairs() == EXPECTED_PAIRS
-        assert len(EXPECTED_PAIRS) == 75
+        assert len(EXPECTED_PAIRS) == 76
 
     def it_excludes_shells_and_partials():
         discovered = discover_template_pairs()
@@ -161,6 +163,7 @@ def describe_email_gallery_completeness():
             "wiki.page_archived",
             "wiki.proposal_declined",
             "billing.money_report",
+            "auth.password_changed",
         }
         assert set(dynamic_sites) == {"plfog/adapters.py"}
 

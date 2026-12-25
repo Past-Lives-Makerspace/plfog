@@ -908,16 +908,6 @@ def keys_for(record_id: int) -> list[str]:
     return sorted(_key_months(record, timezone.localdate())) if record is not None else []
 
 
-def months_for(record_id: int) -> set[tuple[int, int]]:
-    """Every month a refresh of ``record`` touches: the months its keys are filed under."""
-    from classes.models import ClassRecord
-
-    record = ClassRecord.objects.filter(pk=record_id).first()
-    if record is None:
-        return set()
-    return {(month.year, month.month) for month in _key_months(record, timezone.localdate()).values()}
-
-
 def file_class_post(record_id: int, year: int, month: int) -> str:
     """File, redraw or take down every post of ``record`` filed under ``year``/``month`` (:func:`file_post`);
     one outcome, or each key's outcome joined, or "nothing to do"."""
@@ -995,9 +985,9 @@ def no_public_run_ids(submissions: Iterable[Submission]) -> set[int]:
 def open_catalog_months() -> set[tuple[int, int]]:
     """Every month from this one on whose catalog is filed and not yet posted or declined.
 
-    A refresh redraws them all (#1551), because which classes a month holds can change without any post of
-    the class naming that month: a run deleted, or moved to another month. Redrawing is also what clears a
-    catalog's ``render_error`` once the name that caused it is gone. There are only a few of them.
+    ``social.tasks.redraw_every_month`` redraws them all (#1551), because which classes a month holds can change
+    without any post of the class naming that month: a run deleted, or moved to another month. Redrawing is also
+    what clears a catalog's ``render_error`` once the name that caused it is gone. There are only a few of them.
     """
     from social.models import Submission
 
@@ -1232,8 +1222,8 @@ def _redraw_catalog(
 
 
 def redraw_for_square(record_id: int, key: str) -> str:
-    """Redraw the class's post ``key`` now, so the team sees it, and queue the rest: its other posts and
-    every catalog it appears in (``social.tasks.refresh_class_posts``, safe to run twice)."""
+    """Redraw the class's post ``key`` now, so the team sees it, and queue its other posts
+    (``social.tasks.refresh_class_posts``, safe to run twice). Its catalogs take the new square when next built."""
     from core.tasks import enqueue_on_commit
     from social.tasks import refresh_class_posts
 

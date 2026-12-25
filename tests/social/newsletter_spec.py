@@ -279,21 +279,6 @@ def describe_building():
         Newsletter.objects.filter(month=month).update(status=Newsletter.Status.SENT)
         assert newsletter.build(month.year, month.month) == "sent already"
 
-    def it_rebuilds_when_a_class_run_is_saved(media, r2, monkeypatch, django_capture_on_commit_callbacks):
-        from social import class_posts
-
-        monkeypatch.setattr(class_posts, "file_post", lambda *a: "skipped")
-        monkeypatch.setattr(class_posts, "file_catalog", lambda *a: "skipped")
-        month = _month()
-        # Committed, as in production, so its own refresh has run before the save under test (#1553).
-        with django_capture_on_commit_callbacks(execute=True):
-            offering = _publish(month.replace(day=5), "Make a Cup!")
-        Newsletter.objects.all().delete()
-        with django_capture_on_commit_callbacks(execute=True):
-            offering.save()
-
-        assert Newsletter.objects.get(month=month).class_count == 1
-
 
 @pytest.mark.django_db
 def describe_testing_then_sending():
@@ -527,8 +512,10 @@ def describe_refusals():
         assert any("test of this version first" in str(m) for m in get_messages(response.wsgi_request))
         assert chimp.sent == []
 
-    def it_rebuilds_from_the_tab(media):
-        letter = Newsletter.objects.create(month=_month())
-        response = signed_in(_manager()).post(reverse("social:newsletter_rebuild", args=[letter.pk]))
+    def it_builds_from_the_tab(media):
+        month = _month()
+        _publish(month.replace(day=5), "Make a Cup!")
 
-        assert any("Nothing rebuilt" in str(m) for m in get_messages(response.wsgi_request))
+        signed_in(_manager()).post(reverse("social:build_month", args=["newsletter", month.year, month.month]))
+
+        assert Newsletter.objects.get(month=month).class_count == 1

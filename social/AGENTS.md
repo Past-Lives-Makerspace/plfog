@@ -4,10 +4,10 @@ PLM's content library for its social accounts, under `/social-media/`. Members s
 
 ## What it owns
 
-- `models.py`: `Submission` (a post; soft deleted via `deleted_at`, `objects` hides deleted, `all_objects` does not), `Asset` (one file at its carousel `position`), `SubmissionChange` (a member's edit awaiting approval), `SocialSettings` (monthly boost budget), `Newsletter` (a month's class newsletter).
+- `models.py`: `Submission` (a post; soft deleted via `deleted_at`, `objects` hides deleted, `all_objects` does not), `Asset` (one file at its carousel `position`), `SubmissionChange` (a member's edit awaiting approval), `SocialSettings` (monthly boost budget), `Newsletter` (a month's class newsletter), `MonthBuild` (the last build of a month's newsletter or catalog).
 - `instagram_limits.py`: Instagram's limits. Change a limit here and nowhere else; messages tell members what to change.
 - `uploads.py`: the private bucket. Presigned POST (size and type in the policy), `confirm` HEADs the object, `view_urls` (15 minute signed GET), `publish_url` (one hour, for Meta), `write_zip` (Download All, up to `MAX_ZIP_BYTES`).
-- `autopost.py` + `meta.py`: auto posting. `class_posts.py`, `schedule.py`, `signals.py`, `tasks.py`: class posts. `render/`: slides, catalog and newsletter pictures. `newsletter.py`, `content_calendar.py`, `class_calendar.py`, `cards.py` (`PostCard`), `tabs.py`.
+- `autopost.py` + `meta.py`: auto posting. `class_posts.py`, `schedule.py`, `signals.py`, `tasks.py`: class posts. `render/`: slides, catalog and newsletter pictures. `newsletter.py`, `month_builds.py`, `content_calendar.py`, `class_calendar.py`, `cards.py` (`PostCard`), `tabs.py`.
 - Views: `views.py` (submit, `start`, `confirm`, `edit_mine`, `delete_mine`) and `team_views.py` (every other URL in `social/urls.py`).
 - Commands: `publish_scheduled_posts` and `refresh_class_posts` (jobs in `core/scheduled_jobs.py`), `refile_class_posts` (dry run unless `--apply`), `import_planned_posts`.
 
@@ -37,8 +37,15 @@ Tabs (`social_tabs`, `{% tab_picker %}` in `templates/social/partials/_top.html`
 - **Never a second copy.** `class_record` + `plan_key` are unique among live posts, declined included (`social_sub_class_key`). `file_post` leaves a posted, declined or imported post alone.
 - **A deleted post stays deleted.** `deleted_by_submitter` marks a member's own delete; `_deleted_by_instructor` keeps `file_post` from filing it again even when the class's dates give it a new key (`deleted_run_ids`, the runs only that post stood for). The portal's own take downs leave the mark off, so those come back with the class.
 - **A full class never auto posts** (`class_posts.full_post_ids`; card says why via `PostCard.not_posting`).
-- A failed, missed or let-go post queues `tasks.redraw_post`; the daily `refresh_class_posts` rolls 14-day posts forward.
-- A class save redraws that class only: `tasks.refresh_class_posts` files its posts, then queues `tasks.redraw_class_months` through `core.tasks.enqueue_unless_waiting`, so a day of saves queues one month redraw, not one per save (per save redraws held the one worker for hours).
+- A failed, missed or let-go post queues `tasks.redraw_post`. The daily `refresh_class_posts` job queues `tasks.refresh_all_class_posts`, which rolls 14-day posts forward; it draws on the task worker, never in the cron, and fails with a summary when a class broke (#1865).
+- A class save redraws that class's posts only (`tasks.refresh_class_posts`), never a newsletter or catalog.
+
+## Newsletter and catalog builds (#1865)
+
+- Built only when someone presses Build on the Newsletter tab, a catalog's Inbox card or its post page: `MonthBuild.request` queues `tasks.build_month`, one month and one kind each. Never draw a month in a web request (a full one outlasts gunicorn's 30 seconds), on a save or in the cron.
+- `month_builds.build` saves how it went (`built_at`, `error`) and still raises, so the Webmasters are alerted. A build unfinished after `MonthBuild.LOST_AFTER` counts as lost and can be asked for again.
+- `MonthClasses.fingerprint` hashes what the pictures print about the month's classes; pages compare it to say classes changed. Something new printed on a newsletter or catalog goes in the fingerprint too.
+- The page warns about a stale one and never blocks posting or sending it. A test or a send is refused only while the newsletter is being rebuilt.
 
 ## Traps
 

@@ -1,0 +1,8 @@
+bump = "patch"
+audience = "members"
+date = "2026-12-23"
+title = "You stay logged in longer"
+changes = [
+  "You now stay logged in for 90 days after your last visit, instead of about two weeks after you logged in. If you are logged in now, your next visit starts the 90 days.",
+  "Using a shared computer? Log out when you finish, because it stays logged in longer too.",
+]

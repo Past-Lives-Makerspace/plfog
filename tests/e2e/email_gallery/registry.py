@@ -1526,6 +1526,21 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="login_code_context",
     ),
     GalleryEmail(
+        key="password_changed",
+        name="Password set, changed or removed",
+        section="System/Auth",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent each time a member's password is set, changed or removed, by them in Settings or by an "
+            "admin (#1844). A security notice nobody can turn off. A shared iPad's account gets none."
+        ),
+        edit_pointer=_tpl("membership/emails", "password_changed"),
+        audience="Every verified address on the member's account.",
+        text_template="membership/emails/password_changed.txt",
+        html_template="membership/emails/password_changed.html",
+        context_builder="password_changed_context",
+    ),
+    GalleryEmail(
         key="unknown_account",
         name="No account found",
         section="System/Auth",
@@ -1843,6 +1858,7 @@ _REGISTERED_INLINE_KINDS: dict[str, str] = {
     "classes.eventbrite_rules_failed": "the eventbrite_rules_failed INLINE_STRING card",
     "wiki.page_archived": "the wiki_page_archived card",
     "wiki.proposal_declined": "the wiki_proposal_declined card",
+    "auth.password_changed": "the password_changed card",
     "billing.money_report": "the monthly_money_report card (this is the real send, #1830)",
 }
 
