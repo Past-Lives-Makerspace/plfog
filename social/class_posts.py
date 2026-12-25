@@ -860,11 +860,15 @@ def _redraw_in_place(
     """Under the row lock, save the fields a redraw owns, then write the redrawn files; a refusal or ``""``.
 
     The row goes first, so a key another post holds (IntegrityError) stops the redraw before any file changes.
+    A caption someone edited by hand is kept (#1866).
     """
     refusal = submission.redraw_refusal(submission.status, submission.publish_status)
     if refusal:
         return refusal
-    submission.caption = post.caption()
+    # The copy as it stands now, not as it was read before the slides drew: someone may have edited it since.
+    submission.refresh_from_db(fields=["caption", "caption_edited", "instagram_handles"])
+    if not submission.caption_edited:
+        submission.caption = post.caption()
     # The instructors' handles join whatever the team tagged by hand; a redraw never takes a tag away.
     tagged = {h.lower() for h in submission.instagram_handles}
     submission.instagram_handles = [
@@ -892,6 +896,11 @@ def _redraw_in_place(
         ]
     )
     _write_assets(submission, names, images)
+    if submission.caption_edited and submission.status == submission.Status.SCHEDULED:
+        if submission.instructor_handle_problems():
+            # Its class has a new instructor since someone wrote the caption: a refresh keeps their words, so the
+            # post waits in the Inbox for the @handle, as every class post does (#1866).
+            submission.unschedule()
     return ""
 
 
@@ -1220,7 +1229,9 @@ def _redraw_catalog(
             existing.save(update_fields=["render_error"])
             return "cover does not fit"
         _write_assets(existing, names, images)
-        existing.caption = caption_text
+        existing.refresh_from_db(fields=["caption", "caption_edited"])
+        if not existing.caption_edited:
+            existing.caption = caption_text
         existing.plan_registration_closes_at = last_close
         existing.render_error = ""
         existing.save(update_fields=["caption", "plan_registration_closes_at", "render_error"])
