@@ -161,6 +161,7 @@ TAB_NAMES = {
     "admin": "Admin",
     "announcements": "Email Members",
     "api": "API",
+    "basic": "Basic Information",
     "bookings": "Bookings",
     "brand": "Brand",
     "calendar": "Calendar",
@@ -920,6 +921,21 @@ _GUIDANCE_LIST = (
         ),
     ),
     # Only approved teachers (#1677): a guild decides who may file classes under it.
+    Guidance(
+        key="guild.class-posts",
+        audiences=("guild-staff",),
+        title="Instagram Posts for Your Classes",
+        keywords=("instagram", "social media", "class posts", "automatic posts", "turn off posts"),
+        summary="Choose whether the portal makes Instagram posts for your guild's classes.",
+        url_name="hub_guild_edit",
+        url_kwargs=_staffed_guild_pk,
+        query={"tab": "basic"},
+        target="guild.class-posts",
+        steps=(
+            "Open your guild's settings and stay on the Basic Information tab.",
+            "Turn off Make Instagram posts for this guild's classes to stop new ones. Posts already made stay.",
+        ),
+    ),
     Guidance(
         key="guild.teachers",
         audiences=("guild-staff",),

@@ -689,11 +689,20 @@ def file_post(record_id: int, key: str) -> str:
         return "cadence not live yet, not filed"
     if existing is None and _deleted_by_instructor(record, period):
         return "deleted by its instructor, left alone"
+    if existing is None and not _guild_wants_posts(period):
+        return "its guild has class posts switched off, not filed"
     if existing is None and period.post_on is not None:
         cover = _covering(live, period)
         if cover is not None:
             return f"covered by post {cover.pk}"
     return _draw(record, period, existing)
+
+
+def _guild_wants_posts(period: Period) -> bool:
+    """Whether the guild of the class's own Class Type has its class posts on (#1868), read from the run that leads
+    the post. A class under no guild has them; a guild it is only also listed under has no say."""
+    guild = period.rows[0][1].category.guild
+    return guild is None or guild.makes_class_posts
 
 
 def _month_has_no_public_run(record: ClassRecord, post: Submission) -> bool:

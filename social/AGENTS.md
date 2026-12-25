@@ -39,6 +39,7 @@ Tabs (`social_tabs`, `{% tab_picker %}` in `templates/social/partials/_top.html`
 - **A full class never auto posts** (`class_posts.full_post_ids`; card says why via `PostCard.not_posting`).
 - A failed, missed or let-go post queues `tasks.redraw_post`. The daily `refresh_class_posts` job queues `tasks.refresh_all_class_posts`, which rolls 14-day posts forward; it draws on the task worker, never in the cron, and fails with a summary when a class broke (#1865).
 - A class save redraws that class's posts only (`tasks.refresh_class_posts`), never a newsletter or catalog.
+- **A guild can opt out** (#1868): with `Guild.makes_class_posts` off (Guild Settings, Basic Information), `file_post` files no new post for a class under its own Class Types. Posts already filed, the catalog and the newsletter are unaffected.
 
 ## Newsletter and catalog builds (#1865)
 

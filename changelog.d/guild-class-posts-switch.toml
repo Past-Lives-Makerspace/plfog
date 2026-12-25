@@ -1,0 +1,14 @@
+bump = "minor"
+audience = ["guild-staff", "admins"]
+feature = "guild.class-posts"
+target = "guild.class-posts"
+guidance = "shots"
+date = "2026-12-23"
+title = "A guild can turn off Instagram posts for its classes"
+changes = [
+  "Guild Settings has a new switch, Make Instagram posts for this guild's classes. It is on unless you turn it off.",
+  "Turned off, the portal makes no new posts for your classes. Posts already made stay.",
+]
+
+[[shots]]
+caption = "In your guild's settings, the switch is on the Basic Information tab. Turn it off to stop new posts."
