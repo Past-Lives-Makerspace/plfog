@@ -105,4 +105,45 @@ One method answers it, read for many orientations at once in a fixed number of q
 
 ## Part 3: discount report
 
-A report page per `FRONTEND.md` "Report Pages", reading the numbers recorded on bookings in part 1.
+Parts 1 (#1861) and 2 (#1875) are live. Every booking since then holds `regular_price_cents`, `discount_kind`
+and `discount_percent`. This part reads them, closes the issue and deletes this file.
+
+### What counts as a discount given
+
+One queryset answers it, and the page, CSV and print all read it.
+
+- The booking has a discount kind (sliding scale time, percent off time, first orientation, bill), and the
+  regular price it was recorded with. Bookings from before discounts were recorded never appear.
+- Paid: money in hand and not refunded in full. A checkout, a card hold not yet charged, and a bill still
+  unpaid or cancelled do not count. One refunded in part counts, with what was paid before the refund.
+- Or $0 on a sliding scale: confirmed or completed, not cancelled, declined or a no-show.
+- Discount = regular price less amount paid, never below $0 (a member may choose to pay more on a sliding scale).
+- Its day is `money_at` for a paid one, the day finance files it under, and the day it was confirmed at $0.
+
+### A recording gap to close first
+
+A member staff seat by hand pays nothing, yet at a discounted time the booking records that time's discount, so
+at a sliding scale time it looks the same as a member who chose $0. A seat added by staff records the regular
+price and no discount. The member can still change their own time as they can today. No production booking has
+recorded a discount yet, so nothing needs a backfill; check again before relying on that.
+
+### Page
+
+FRONTEND.md "Report Pages", from the shared pieces. Kiln Reports is the reference; what both pages need (period
+form and bar, delta, tiles, split, ranked list, icons) moves to a shared home instead of being copied, and Kiln
+Reports renders as before.
+
+- A **Discounts** tab on Orientations, after Bookings, at its own URL. Shown to, and open to, whoever has bookings
+  to run there: admins see every guild, guild leads and staff their guilds with their equipment, equipment
+  managers their equipment. The scope is `manageable_orientation_bookings`, preview honoured. Anyone else gets a 403.
+- Period bar: Month or From and To, opening on this month. Beside it, filters for guild (equipment with no guild
+  by its own name; hidden when the viewer has one) and discount type. Filters and period travel together through
+  every link, the CSV and print.
+- Tiles, each against the period before: Discounts Given (dollars), Discounted Bookings, Paid.
+- A split bar by discount type. Ranked lists: by guild, and by orientation. When the period covers more than one
+  month, a table by month.
+- Every booking in a house table: date, member, orientation and guild, discount type (with its percent), regular
+  price, paid, discount. Paginated, sortable, and a member's name links where the Bookings tab links it.
+- Empty state that says there were none, for the filters chosen.
+- CSV: one row a booking with the same columns plus Guild and Status. Print: totals and lists, then the bookings.
+- Money sums are done in the database, in a fixed number of queries.
