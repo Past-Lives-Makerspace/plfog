@@ -1,5 +1,6 @@
 {% comment %}
-A discounted time's price line on both confirm steps (#1856): the regular price, then what the member
-pays. Nothing at the regular price. Context: price (OrientationType.price_at).
+The price line of a discounted time or a first orientation (#1856), on both confirm steps and both custom
+time forms: the regular price, then what the member pays. Nothing at the regular price. Context: price
+(OrientationType.price_at).
 {% endcomment %}
 {% if price.discount_kind %}<p class="pl-orient-price-line" data-price-line>{{ price.explainer }}</p>{% endif %}

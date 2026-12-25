@@ -97,14 +97,17 @@ def get_item(dictionary: dict, key: str) -> Any:
 
 
 @register.filter
-def price_at(
-    orientation_type: OrientationType, time: OrientationSlot | OrientationAvailabilityBlock
-) -> OrientationPrice:
-    """What a member pays for ``orientation_type`` at a slot or open window (#1856), the model's one rule.
+def price_at(section: dict[str, Any], time: OrientationSlot | OrientationAvailabilityBlock | None) -> OrientationPrice:
+    """What the section's member pays for its orientation at a slot, an open window or a custom time (#1856).
 
-    Usage: ``{% with price=sec.type|price_at:slot %}{{ price.label }}{% endwith %}``
+    The model's one rule. ``section`` is one of ``hub.views._orientation_sections``, which already
+    knows whether the orientation is the member's first (``is_new``), so a page of times costs no query.
+
+    Usage: ``{% with price=sec|price_at:slot %}{{ price.label }}{% endwith %}``; ``sec|price_at:None``
+    is a custom time.
     """
-    return orientation_type.price_at(time)
+    orientation_type: OrientationType = section["type"]
+    return orientation_type.price_at(time, is_new=section["is_new"])
 
 
 @register.filter

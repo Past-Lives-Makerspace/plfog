@@ -1,0 +1,19 @@
+bump = "minor"
+date = "2026-12-24"
+audience = ["guild-staff", "equipment-managers", "members"]
+feature = "guild.orientation-settings"
+guidance = "shots"
+target = "orientations.first-discount"
+title = "A discount on a member's first orientation"
+changes = [
+  "Guild staff can take a percent off a member's first orientation. Edit the orientation and fill in First orientation discount, beside the price.",
+  "Pick who gets it: members new to this guild, or new to Past Lives.",
+  "Members who qualify see their price on the orientation, and it comes off by itself when they book. No code needed.",
+  "Times with their own discount keep that price. The two never add up.",
+]
+
+[[shots]]
+caption = "On your guild's Orientations, press Edit. Put a percent in First orientation discount, then pick who gets it."
+
+[[shots]]
+caption = "A member who qualifies sees their price beside the regular one, and pays it when they book."

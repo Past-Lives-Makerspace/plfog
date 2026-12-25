@@ -411,6 +411,20 @@ def _lock_orientor(member_id: int | None) -> None:
         lock_person(member_id)
 
 
+def _lock_people(orienter_id: int | None, member: Member) -> None:
+    """Take the orientor's person lock and the booking member's, the lower pk first (#1856).
+
+    The member's makes their own bookings queue, so of two orientations booked at once the second
+    sees the first and only one is their first orientation. Every road that holds two people's locks
+    takes the lower pk first (the tour side is ``tours.availability._person_locked``, an hours row
+    changing its person ``hours.follow.FollowsHours``), because the member may be an Orientor or a
+    Tour Guide too: two people orienting each other never wait on each other crosswise.
+    Must run inside ``transaction.atomic()``, before the equipment and window locks.
+    """
+    for person_id in sorted({pk for pk in (orienter_id, member.pk) if pk is not None}):
+        lock_person(person_id)
+
+
 def _lock_used_equipment(orientation_type: OrientationType) -> None:
     """Take the Equipment row lock on every item ``orientation_type`` uses, in pk order (#665).
 
@@ -463,17 +477,16 @@ def request_orientation(
     ``actor`` is that staffer, whom the activity row names; by default the member asked.
     ``quote`` is the price the caller decided this booking is free at
     (:attr:`~membership.orientation_pricing.OrientationPrice.quote`), checked again on the
-    locked slot, so a time that stopped being free meanwhile never books for nothing.
+    locked slot (:meth:`OrientationSlot.book`), so a time that stopped being free meanwhile never
+    books for nothing.
 
     Raises:
         OrientationError: Propagated from ``slot.book`` when the slot can't be booked, or its price changed.
     """
     with transaction.atomic():
-        _lock_orientor(slot.orienter_id)
+        _lock_people(slot.orienter_id, member)
         _lock_used_equipment(slot.orientation_type)
-        locked = _lock_slot(slot)
-        locked.price.ensure_quoted(quote)
-        booking = locked.book(member, note=note, by_staff=by_staff)
+        booking = _lock_slot(slot).book(member, note=note, by_staff=by_staff, quote=quote)
     _fan_out_request(booking, actor=actor)
     return booking
 
@@ -521,7 +534,7 @@ def _create_custom_slot(
     request reaches the owner's whole team; a guild move (#853) passes the booking's own
     orientor and place, so the moved orientation runs with the same person, and its price terms,
     so the member's own Change Time still offers the times that cost what they booked at (#1856).
-    A custom request passes no ``terms`` and pays the regular price. CUSTOM marks it
+    A custom request passes no ``terms``: the regular price, or a first orientation's. CUSTOM marks it
     as the booking's own (:attr:`OrientationSlot.OWN_SOURCES`), never part of the posted
     schedule.
     """
@@ -547,6 +560,7 @@ def request_custom_orientation(
     *,
     orientation_type: OrientationType,
     note: str = "",
+    quote: str = "",
 ) -> OrientationBooking:
     """Create a one-off MANUAL slot at ``starts_at`` and request it, reusing :func:`request_orientation`.
 
@@ -565,6 +579,7 @@ def request_custom_orientation(
             notice (#766) is refused before any slot is written.
         orientation_type: Which of the owner's orientations the member wants.
         note: Optional free-text note passed to the orientor.
+        quote: The price the member was shown, checked as :func:`request_orientation` does.
 
     Returns:
         The created (REQUESTED) :class:`~membership.models.OrientationBooking`.
@@ -580,7 +595,7 @@ def request_custom_orientation(
     _ensure_custom_requestable(owner, orientation_type, starts_at)
     slot = _create_custom_slot(orientation_type, starts_at)
     try:
-        return request_orientation(slot, member, note=note)
+        return request_orientation(slot, member, note=note, quote=quote)
     except OrientationError:
         slot.delete()
         raise
@@ -641,10 +656,8 @@ def request_block_orientation(
             A guard failure rolls the carved slot back — no dangling slot.
     """
     with transaction.atomic():
-        _lock_orientor(block.orienter_id)
-        slot = _carve_block_slot(block, orientation_type, starts_at)
-        slot.price.ensure_quoted(quote)
-        booking = slot.book(member, note=note)
+        _lock_people(block.orienter_id, member)
+        booking = _carve_block_slot(block, orientation_type, starts_at).book(member, note=note, quote=quote)
     _fan_out_request(booking)
     return booking
 
@@ -674,7 +687,7 @@ def start_block_orientation_checkout(
         OrientationError: Propagated from the interval recheck or the booking guards.
     """
     with transaction.atomic():
-        _lock_orientor(block.orienter_id)
+        _lock_people(block.orienter_id, member)
         slot = _carve_block_slot(block, orientation_type, starts_at)
         return start_orientation_checkout(slot, member, note=note, amount_cents=amount_cents, quote=quote)
 
@@ -739,8 +752,9 @@ def start_orientation_checkout(
     """Open a Stripe Checkout for a paid guild's slot and return the hosted Checkout URL.
 
     The charge is the slot's own price (:meth:`OrientationType.price_at`), read on the locked
-    slot: the fixed price, less a percent off time's discount, or on a sliding scale the member's
-    ``amount_cents`` once it clears the floors (#636). It is checked here as well as in the view
+    slot and under the member's own lock: the fixed price, less a percent off time's discount or
+    their first orientation discount, or on a sliding scale the member's ``amount_cents`` once it
+    clears the floors (#636). It is checked here as well as in the view
     so no road reaches Stripe with an amount it refuses, and refused when it is no longer the
     ``quote`` the member was shown. The hold records the regular price and the discount (#1856).
 
@@ -765,12 +779,12 @@ def start_orientation_checkout(
 
     def create_hold() -> tuple[OrientationBooking, int]:
         locked = _lock_slot(slot)
-        price = locked.price
+        locked.ensure_bookable_for(member)
+        price = locked.price_for(member)
         price.ensure_quoted(quote)
         charge = price.charge_cents(amount_cents)
         if charge <= 0:
             raise OrientationError("This orientation doesn't charge to book.")
-        locked.ensure_bookable_for(member)
         # amount_paid_cents stays 0 until money is actually in hand: the finalize step
         # records the card hold, and only confirming charges it. A provisional amount
         # here would make never-paid holds render as paid rows in staff surfaces.
@@ -789,7 +803,7 @@ def start_orientation_checkout(
     # before the Stripe round trip below, never held across it (a lock held over
     # a network call would stall every reservation on the tool).
     with transaction.atomic():
-        _lock_orientor(slot.orienter_id)
+        _lock_people(slot.orienter_id, member)
         _lock_used_equipment(orientation_type)
         booking, charge_cents = create_hold()
     token = make_checkout_token(booking)
@@ -825,10 +839,12 @@ def start_custom_orientation_checkout(
     orientation_type: OrientationType,
     note: str = "",
     amount_cents: int | None = None,
+    quote: str = "",
 ) -> str:
     """Custom-time variant of :func:`start_orientation_checkout` — pay-to-book at the TYPE's price.
 
-    ``amount_cents`` is a sliding scale type's member amount, passed through to the delegate.
+    ``amount_cents`` is a sliding scale type's member amount, passed with ``quote``, the price the
+    member was shown, through to the delegate. Their first orientation discount applies here too.
 
     Creates the one-off 1-seat MANUAL slot (like :func:`request_custom_orientation`),
     then delegates. Any failure deletes the orphan slot (and the hold, handled by
@@ -843,7 +859,7 @@ def start_custom_orientation_checkout(
     _ensure_custom_requestable(owner, orientation_type, starts_at)
     slot = _create_custom_slot(orientation_type, starts_at)
     try:
-        return start_orientation_checkout(slot, member, note=note, amount_cents=amount_cents)
+        return start_orientation_checkout(slot, member, note=note, amount_cents=amount_cents, quote=quote)
     except Exception:
         # The delegate already deleted its hold; remove the orphan slot if it survived.
         if OrientationSlot.objects.filter(pk=slot.pk).exists() and not slot.bookings.exists():

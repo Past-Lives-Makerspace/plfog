@@ -28,7 +28,7 @@ from hub.calendar_window import calendar_window, calendar_window_context
 if TYPE_CHECKING:
     from django.http import HttpRequest
 
-    from membership.models import Guild
+    from membership.models import Guild, Member
 
 #: Makerspace's chip on the Orientations calendar: a theme token, so it reads as "no guild".
 MAKERSPACE_LEGEND_COLOR = "var(--hub-text-muted)"
@@ -99,15 +99,17 @@ def entries_calendar_context(
 
 
 def orientations_calendar_context(
-    *, week_offset: int = 0, month_offset: int = 0, event_page: int = 1
+    member: Member | None = None, *, week_offset: int = 0, month_offset: int = 0, event_page: int = 1
 ) -> dict[str, Any]:
     """The Orientations calendar: every bookable time with a seat left, across every listed type.
 
     "Listed" is the Orientations page's own rule (``OrientationTypeQuerySet.listed_condition``),
     without the retired types a member's booking pins to their List view. The legend has one
     chip per guild that owns a listed type, its own or through its equipment, in name order,
-    then Makerspace when an item no guild owns lists one. Three queries however many types:
-    the site configuration (the demo guild switch), the types, and their slots.
+    then Makerspace when an item no guild owns lists one. ``member`` is who looks, for the first
+    orientation discounts that are theirs. Three queries however many types: the site
+    configuration (the demo guild switch), the types, and their slots; one more for a member
+    when a type has a first orientation discount.
     """
     from membership.models import OrientationType
 
@@ -135,7 +137,7 @@ def orientations_calendar_context(
             {"key": MAKERSPACE_LEGEND_KEY, "label": "Makerspace", "color": MAKERSPACE_LEGEND_COLOR, "logo_prefix": None}
         )
     return entries_calendar_context(
-        lambda fetch_from, fetch_to: orientation_page_entries(types, fetch_from, fetch_to),
+        lambda fetch_from, fetch_to: orientation_page_entries(types, fetch_from, fetch_to, member),
         week_offset=week_offset,
         month_offset=month_offset,
         event_page=event_page,
