@@ -1264,6 +1264,17 @@ def login_code_context(data: SampleData) -> dict[str, Any]:
     return {"email": MEMBER_EMAIL, "context": {"code": "824113"}}
 
 
+def password_changed_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``membership.password_notices.send_password_notice``: the member changed their own password."""
+    from membership import password_notices
+
+    change = password_notices.CHANGED
+    return {
+        "subject": password_notices.subject(change),
+        "template_context": password_notices.email_context(change, by_admin=False),
+    }
+
+
 def unknown_account_context(data: SampleData) -> dict[str, Any]:
     urls = _auth_urls()
     return {

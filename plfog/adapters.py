@@ -310,6 +310,19 @@ class AdminRedirectAccountAdapter(DefaultAccountAdapter):
             best_effort=True,
         )
 
+    def get_reauthentication_methods(self, user: Any) -> list[dict]:
+        """How this account may prove it is them before a password change (#1844), best first.
+
+        A password counts only while password sign in is on: an account can hold a leftover one
+        that no longer signs anyone in, and that must not open this door either.
+        """
+        from plfog.password_sign_in import password_sign_in_on
+
+        methods: list[dict] = super().get_reauthentication_methods(user)
+        if password_sign_in_on(user):
+            return methods
+        return [method for method in methods if method["id"] != "reauthenticate"]
+
     def _sync_permissions(self, user: object) -> None:
         """Sync is_staff/is_superuser from the user's Member fog_role.
 

@@ -73,10 +73,10 @@ def describe_google_analytics_coverage():
         assert MEASUREMENT_ID in body
 
     def it_tags_allauth_pages_we_do_not_override(client: Client, configured_ga: None):
-        # Password reset renders through allauth's own layout, which we fork at
+        # The inactive page renders through allauth's own layout, which we fork at
         # templates/allauth/layouts/base.html purely to add the include. If an allauth
         # upgrade drops that fork, this is what notices.
-        response = client.get(reverse("account_reset_password"))
+        response = client.get(reverse("account_inactive"))
 
         assert response.status_code == 200
         body = response.content.decode()

@@ -2053,6 +2053,48 @@ select[multiple] option:checked {
 
 /* "Tutorials" card on the settings Account tab: Reset Tutorials, the one way back for a hidden
    Get Set Up card or Home's Get Started. Shaped like Signed In Devices above it. */
+.pl-password-card {
+    margin-bottom: 1.5rem;
+}
+
+.pl-password-card__title {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0 0 0.25rem;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+[data-theme="light"] .pl-password-card .hub-pill--ok { color: #1f7a52; }
+
+.pl-password-card__text {
+    margin: 0 0 1rem;
+    font-size: 0.85rem;
+}
+
+.pl-password-card .pl-btn-pair {
+    margin-top: 0;
+}
+
+/* Set, Change and Remove Password and Confirm It's You (#1844): one short form each. */
+.pl-password-page {
+    max-width: 520px;
+    padding: 1.5rem;
+}
+
+.pl-password-page .pl-btn-pair {
+    margin-top: 0;
+}
+
+.pl-password-page .pl-password-page__actions {
+    margin-top: 1.5rem;
+}
+
+.pl-password-page__other {
+    margin-top: 1rem;
+}
+
 .pl-settings-tutorials {
     margin-bottom: 1.5rem;
 }

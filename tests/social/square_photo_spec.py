@@ -185,14 +185,18 @@ def describe_the_post_photo():
         record.refresh_from_db()
         assert class_posts._square_source(record, lead) == (lead.image, None)
 
-    def it_redraws_the_post_now_and_queues_the_rest(bucket, django_capture_on_commit_callbacks):
+    def it_redraws_the_post_now_and_queues_the_rest(bucket, monkeypatch, django_capture_on_commit_callbacks):
+        from social import tasks
+
         offering = _published(_day())
-        month = _day().replace(day=1)
+        refreshed: list[int] = []
+        monkeypatch.setattr(tasks, "_refresh_class", refreshed.append)
         [key] = class_posts.keys_for(offering.class_record_id)
         with django_capture_on_commit_callbacks(execute=True):
             outcome = class_posts.redraw_for_square(offering.class_record_id, key)
         assert outcome == "filed"
-        assert Submission.objects.filter(plan_kind=Submission.PlanKind.CATALOG, plan_month=month).exists()
+        assert refreshed == [offering.class_record_id]
+        assert not Submission.objects.filter(plan_kind=Submission.PlanKind.CATALOG).exists()  # built on a button
 
 
 def describe_edit_layout():

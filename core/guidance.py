@@ -1746,12 +1746,12 @@ _GUIDANCE_LIST = (
         key="social.newsletter",
         audiences=("members", "admins"),
         requires="social-manager",
-        keywords=("newsletter", "mailchimp", "class catalog email", "monthly email", "send test"),
-        summary="The month's class newsletter, built from its classes: test it on your phone, then send it to the list.",
+        keywords=("newsletter", "mailchimp", "class catalog email", "monthly email", "send test", "build catalog"),
+        summary="Build the month's class newsletter or Instagram catalog, test the newsletter on your phone, then send it to the list.",
         title="Monthly Class Newsletter",
         url_name="social:newsletter",
         steps=(
-            "Press Social Media in the sidebar, then Newsletter. The month's newsletter shows as it will arrive, rebuilt whenever a class changes.",
+            "Press Social Media in the sidebar, then Newsletter. Pick a month and press Build Newsletter, or Build Again when it says classes have changed. The month's Instagram catalog has its own button.",
             "Press Send Me a Test and read it on your phone, in dark mode too.",
             "Press Send to the List. It opens only once a test of that exact version has gone out.",
         ),
@@ -2008,6 +2008,22 @@ _GUIDANCE_LIST = (
         steps=(
             "Open Settings from your profile menu and press Account.",
             "Signed In Devices lists each phone that can sign you in with your face or a fingerprint. Press Revoke to stop one.",
+        ),
+    ),
+    Guidance(
+        key="account.password",
+        audiences=("members",),
+        title="Password",
+        keywords=("password manager", "sign in", "log in", "forgot", "change password", "security"),
+        summary="Sign in with a password instead of an emailed code.",
+        url_name="hub_user_settings",
+        query={"tab": "account"},
+        target="account.password",
+        steps=(
+            "Open Settings from your profile menu and press Account.",
+            "Under Password, press Set Password and confirm it's you with the code we email you.",
+            "Type your new password twice and press Save. Next time, press Log in with password on the login page.",
+            "Forgot it? Sign in with an emailed code, then change it here.",
         ),
     ),
     Guidance(

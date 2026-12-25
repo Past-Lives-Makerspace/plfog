@@ -30,6 +30,7 @@ def no_rendering(monkeypatch) -> list[str]:
     """The refresh at the end is the daily job's own (specced in cadence_spec); here it only says it ran."""
     ran: list[str] = []
     monkeypatch.setattr(tasks, "refresh_every_class", lambda: ran.append("refreshed") or ["refreshed"])
+    monkeypatch.setattr(tasks, "redraw_every_month", lambda: [])
     return ran
 
 

@@ -218,13 +218,14 @@ def plan(forced: dict[int, int] | None = None) -> RefilePlan:
 
 
 def apply(result: RefilePlan, *, allow_unlinked: bool = False) -> list[str]:
-    """Write ``result``: keys and links, the take-downs, then a refresh of every class; returns the log.
+    """Write ``result``: keys and links, the take-downs, then a refresh of every class and month; returns the log.
 
     Raises:
         RefileRefused: An import with dates ahead is unlinked and ``allow_unlinked`` was not given.
+        ClassPostsFailed: The refile is applied, but some classes' posts could not be drawn.
     """
     from social.models import SocialSettings, Submission
-    from social.tasks import refresh_every_class
+    from social.tasks import redraw_every_month, refresh_every_class
 
     if result.unlinked_ahead and not allow_unlinked:
         raise RefileRefused(
@@ -240,4 +241,4 @@ def apply(result: RefilePlan, *, allow_unlinked: bool = False) -> list[str]:
             Submission.objects.get(pk=post_id).delete_softly()
     # Every post filed before the cadence is keyed and every import linked: refreshes may file by it from now on.
     SocialSettings.turn_cadence_on()
-    return refresh_every_class()
+    return [*refresh_every_class(), *redraw_every_month()]

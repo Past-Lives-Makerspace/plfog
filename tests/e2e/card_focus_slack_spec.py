@@ -107,7 +107,10 @@ def _expect_frames_at(page, position: str) -> None:
 
 
 def _frame_width(page, selector: str) -> float:
-    box = page.locator(selector).bounding_box()
+    # The step shows on the animation frame after its tab is clicked, and bounding_box() does not wait.
+    frame = page.locator(selector)
+    expect(frame).to_be_visible()
+    box = frame.bounding_box()
     assert box is not None, f"{selector} has no box"
     return box["width"]
 
