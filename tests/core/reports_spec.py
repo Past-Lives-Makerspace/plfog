@@ -77,7 +77,10 @@ def describe_a_period():
 
     def it_reads_in_a_sentence():
         day = _range(date(2026, 11, 3), date(2026, 11, 3))
-        assert (day.when_label, _month(2026, 11).when_label) == ("on November 3, 2026", "in November 2026")
+        days = _range(date(2026, 11, 3), date(2026, 11, 5))
+        assert day.when_label == "on November 3, 2026"
+        assert days.when_label == "from November 3 to November 5, 2026"
+        assert _month(2026, 11).when_label == "in November 2026"
 
     def it_names_the_period_it_is_compared_with():
         month, days = _month(2026, 1), _range(date(2026, 2, 10), date(2026, 2, 16))

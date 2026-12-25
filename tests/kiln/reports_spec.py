@@ -312,4 +312,4 @@ def describe_the_print_page():
     def it_prints_a_range(crew_client):
         html = crew_client.get(PRINT, {"start": "2026-02-01", "end": "2026-02-14"}).content.decode()
         assert "February 1 to February 14, 2026" in html
-        assert "No firings were unloaded in February 1 to February 14, 2026." in html
+        assert "No firings were unloaded from February 1 to February 14, 2026." in html

@@ -103,9 +103,12 @@ class ReportPeriod:
 
     @property
     def when_label(self) -> str:
-        """The period in a sentence: "in October 2026", or "on November 3, 2026" for a single day."""
+        """The period in a sentence: "in October 2026", "on November 3, 2026" for a single day, or
+        "from November 3 to November 5, 2026"."""
+        if self.is_whole_month:
+            return f"in {self.period_label}"
         is_one_day = timezone.localdate(self.month_start) == self.last_day
-        return f"{'on' if is_one_day else 'in'} {self.period_label}"
+        return f"{'on' if is_one_day else 'from'} {self.period_label}"
 
     @property
     def file_stamp(self) -> str:
