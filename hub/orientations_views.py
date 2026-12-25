@@ -42,6 +42,7 @@ from hub.views import (
     _require_can_manage_orientations,
     _require_can_run_orientation_type,
     _safe_next,
+    offer_first_discount,
 )
 from membership.models import (
     Guild,
@@ -146,6 +147,10 @@ def _dress_card(
     section["custom_form"], section["custom_amount_form"] = (
         _custom_request_forms(orientation_type) if nothing_to_book else (None, None)
     )
+    # A paused card takes no booking, so it names no discount; None otherwise only when no time could use it.
+    section["first_price"] = None
+    if bookable:
+        offer_first_discount(section, [*type_slots, *type_blocks], takes_custom=section["custom_form"] is not None)
     section["image"] = orientation_type.card_image
     owner = orientation_type.card_image_owner
     if owner is None:
@@ -239,7 +244,7 @@ def hub_orientations(request: HttpRequest) -> HttpResponse:
             # Settings, Payouts nudge (#662): members with the Orientor role (#1097), until they finish Stripe signup.
             "payouts_nudge": member is not None and holds_orientor_role(request) and payouts.needs_nudge(member),
             "pane": pane,
-            "calendar": orientations_calendar_context() if pane == "calendar" else None,
+            "calendar": orientations_calendar_context(member) if pane == "calendar" else None,
             "calendar_key": CALENDAR_KEY,
             # The header's "+ Add an Orientation" targets (#637): one query, preview aware.
             "add_orientation_guilds": guilds_for_new_orientation(request),
@@ -270,7 +275,9 @@ def hub_orientations_calendar_events(request: HttpRequest) -> HttpResponse:
     Calendar pane loads the first time a member opens it.
     """
     week_offset, month_offset, event_page = calendar_nav_params(request)
-    cal = orientations_calendar_context(week_offset=week_offset, month_offset=month_offset, event_page=event_page)
+    cal = orientations_calendar_context(
+        _get_member(request), week_offset=week_offset, month_offset=month_offset, event_page=event_page
+    )
     if request.GET.get("shell"):
         return render(request, "hub/partials/guild_calendar_app.html", {"cal": cal, "cal_key": CALENDAR_KEY})
     return render(request, "hub/partials/calendar_content.html", cal)

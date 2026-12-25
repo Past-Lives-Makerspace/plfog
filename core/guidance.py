@@ -890,6 +890,7 @@ _GUIDANCE_LIST = (
             "Guild leads and staff: open your guild's settings and press the Orientations tab.",
             "Press Edit on an orientation to change its name, description, length, price and Booking note.",
             "The Booking note goes in the email a member gets when their orientation is confirmed. Links work there.",
+            "To make a member's first orientation cheaper, put a percent in First orientation discount, beside the price.",
         ),
     ),
     Guidance(
@@ -1738,6 +1739,7 @@ _GUIDANCE_LIST = (
             "Press Social Media in the sidebar, then Newsletter. Pick a month and press Build Newsletter, or Build Again when it says classes have changed. The month's Instagram catalog has its own button.",
             "Press Send Me a Test and read it on your phone, in dark mode too.",
             "Press Send to the List. It opens only once a test of that exact version has gone out.",
+            "If Mailchimp hasn't confirmed the send, the page says Sending. Wait a few minutes, then press Check with Mailchimp.",
         ),
     ),
     Guidance(

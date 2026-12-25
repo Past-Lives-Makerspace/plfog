@@ -8419,6 +8419,8 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
 }
 /* A discounted time's chip (#1856) sits under the time, and wraps rather than widen its row on a phone. */
 .pl-price-chip--time { display: block; width: fit-content; max-width: 100%; margin-top: 0.25rem; white-space: normal; color: var(--hub-text); }
+/* A member's first orientation discount (#1856) sits beside the regular price, and wraps on a phone. */
+.pl-price-chip--first { max-width: 100%; white-space: normal; color: var(--hub-text); }
 .pl-orient-card__slot:has(.pl-price-chip--time) { margin-bottom: 0.35rem; }
 /* The regular price and what the member pays, above a confirm step's amount or button. */
 .pl-orient-price-line { margin: 0 0 1rem; font-size: 0.95rem; font-weight: 600; color: var(--hub-text); }

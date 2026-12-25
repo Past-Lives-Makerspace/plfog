@@ -78,13 +78,17 @@ def _klass(title: str, link: str = "https://example.com/c", photo: bool = True) 
 
 
 class _Mailchimp:
-    """Stands in for the three campaign calls; records what was asked."""
+    """Stands in for the campaign calls; records what was asked. ``answer`` is what a send gets, ``state`` where
+    Mailchimp says the campaign stands, and ``after_send`` where it stands once a send was asked for."""
 
     def __init__(self) -> None:
         self.drafts: list[str] = []
         self.tests: list[list[str]] = []
         self.sent: list[str] = []
         self.ok = True
+        self.answer: bool | None = True
+        self.state = mailchimp.CampaignState.DRAFT
+        self.after_send: mailchimp.CampaignState | None = None
 
     def install(self, monkeypatch: Any) -> _Mailchimp:
         monkeypatch.setattr(
@@ -96,8 +100,14 @@ class _Mailchimp:
         monkeypatch.setattr(
             mailchimp, "send_campaign_test", lambda c, cid, emails: self.tests.append(emails) or self.ok
         )
-        monkeypatch.setattr(mailchimp, "send_campaign", lambda c, cid: self.sent.append(cid) or self.ok)
+        monkeypatch.setattr(mailchimp, "send_campaign", self.send)
+        monkeypatch.setattr(mailchimp, "campaign_state", lambda c, cid: self.state)
         return self
+
+    def send(self, client: Any, campaign_id: str) -> bool | None:
+        self.sent.append(campaign_id)
+        self.state = self.after_send or self.state
+        return self.answer
 
     def save(self, client: Any, draft: Any, campaign_id: str = "") -> str:
         self.drafts.append(draft.html)
@@ -304,7 +314,7 @@ def describe_testing_then_sending():
         with pytest.raises(newsletter.NewsletterError):
             newsletter.send(letter, member)
         newsletter.send_test(letter, member)
-        letter.html = "<html>v2: a class changed</html>"
+        Newsletter.objects.update(html="<html>v2: a class changed</html>")
         with pytest.raises(newsletter.NewsletterError):
             newsletter.send(letter, member)
         assert chimp.sent == []
@@ -321,15 +331,15 @@ def describe_testing_then_sending():
         with pytest.raises(newsletter.NewsletterError):
             newsletter.send(letter, member)
 
-    def it_says_so_when_mailchimp_fails_and_marks_nothing_sent(chimp):
+    def it_says_so_when_mailchimp_refuses_and_marks_nothing_sent(chimp):
         letter, member = _built(), _manager()
         newsletter.send_test(letter, member)
-        chimp.ok = False
+        chimp.answer = False
 
-        with pytest.raises(newsletter.NewsletterError):
+        with pytest.raises(newsletter.NewsletterError, match="Nothing went out"):
             newsletter.send(letter, member)
         letter.refresh_from_db()
-        assert letter.status == Newsletter.Status.DRAFT
+        assert (letter.status, letter.sent_at, letter.sent_by) == (Newsletter.Status.DRAFT, None, None)
 
 
 @pytest.mark.django_db
@@ -397,35 +407,48 @@ def describe_mailchimp_campaigns():
         assert mailchimp.save_campaign_draft(_client(), _draft()) == "new1"
         assert calls == [("POST", "/campaigns"), ("PUT", "/campaigns/new1/content")]
 
-    def it_updates_a_draft_it_still_holds_and_replaces_one_it_does_not(monkeypatch):
-        calls = _wire(monkeypatch, {("GET", "/campaigns/c1"): _Response(200, {"status": "save"})})
+    def it_only_ever_updates_the_campaign_it_is_given(monkeypatch):
+        calls = _wire(monkeypatch, {})
         assert mailchimp.save_campaign_draft(_client(), _draft(), "c1") == "c1"
-        assert ("PATCH", "/campaigns/c1") in calls
+        assert calls == [("PATCH", "/campaigns/c1"), ("PUT", "/campaigns/c1/content")]
 
-        _wire(
-            monkeypatch,
-            {
-                ("GET", "/campaigns/c2"): _Response(200, {"status": "sent"}),
-                ("POST", "/campaigns"): _Response(200, {"id": "fresh"}),
-            },
-        )
-        assert mailchimp.save_campaign_draft(_client(), _draft(), "c2") == "fresh"
+    @pytest.mark.parametrize(
+        ("reply", "state"),
+        [
+            (_Response(200, {"status": "save"}), "draft"),
+            (_Response(200, {"status": "sending"}), "out"),
+            (_Response(200, {"status": "schedule"}), "out"),
+            (_Response(200, {"status": "sent"}), "out"),
+            (_Response(200, {"status": "canceled"}), "unknown"),
+            (_Response(404, {"detail": "gone"}), "gone"),
+            (_Response(503, {"detail": "down"}), "unknown"),
+        ],
+    )
+    def it_reads_where_a_campaign_stands(monkeypatch, reply, state):
+        _wire(monkeypatch, {("GET", "/campaigns/c1"): reply})
+        assert mailchimp.campaign_state(_client(), "c1") == state
+
+    def it_reads_no_answer_and_a_page_that_is_not_json_as_unknown(monkeypatch):
+        class Page(_Response):
+            def json(self) -> dict[str, Any]:
+                raise ValueError("not JSON")
+
+        _wire(monkeypatch, {("GET", "/campaigns/c1"): Page(200, {})})
+        assert mailchimp.campaign_state(_client(), "c1") == "unknown"
+        assert mailchimp.campaign_state(mailchimp.MailchimpClient(None), "c1") == "unknown"
 
     def it_answers_blank_or_false_when_mailchimp_refuses_or_is_not_set_up(monkeypatch):
         _wire(monkeypatch, {("POST", "/campaigns"): _Response(400, {"detail": "no"})})
         assert mailchimp.save_campaign_draft(_client(), _draft()) == ""
         assert mailchimp.save_campaign_draft(mailchimp.MailchimpClient(None), _draft()) == ""
-        _wire(monkeypatch, {("POST", "/campaigns/c1/actions/send"): _Response(500, {"detail": "down"})})
+        _wire(monkeypatch, {("POST", "/campaigns/c1/actions/send"): _Response(400, {"detail": "no"})})
         assert mailchimp.send_campaign(_client(), "c1") is False
         assert mailchimp.send_campaign_test(_client(), "c1", ["a@x"]) is True
 
     def it_answers_blank_when_the_update_or_the_html_is_refused(monkeypatch):
         _wire(
             monkeypatch,
-            {
-                ("GET", "/campaigns/c1"): _Response(200, {"status": "save"}),
-                ("PATCH", "/campaigns/c1"): _Response(400, {}),
-            },
+            {("PATCH", "/campaigns/c1"): _Response(400, {})},
         )
         assert mailchimp.save_campaign_draft(_client(), _draft(), "c1") == ""
         _wire(
@@ -433,14 +456,16 @@ def describe_mailchimp_campaigns():
             {("POST", "/campaigns"): _Response(200, {"id": "n"}), ("PUT", "/campaigns/n/content"): _Response(400, {})},
         )
         assert mailchimp.save_campaign_draft(_client(), _draft()) == ""
-        assert mailchimp.send_campaign(mailchimp.MailchimpClient(None), "c1") is False
 
-    def it_reports_a_network_failure_as_a_refusal(monkeypatch):
-        def broken(*args: Any, **kwargs: Any) -> _Response:
-            raise mailchimp.requests.ConnectionError("offline")
+    def it_never_reports_a_send_with_no_clear_answer_as_a_refusal(monkeypatch):
+        def silent(*args: Any, **kwargs: Any) -> _Response:
+            raise mailchimp.requests.Timeout("no answer")
 
-        monkeypatch.setattr(mailchimp.requests, "request", broken)
-        assert mailchimp.send_campaign(_client(), "c1") is False
+        _wire(monkeypatch, {("POST", "/campaigns/c1/actions/send"): _Response(504, {"detail": "gateway"})})
+        assert mailchimp.send_campaign(_client(), "c1") is None
+        monkeypatch.setattr(mailchimp.requests, "request", silent)
+        assert mailchimp.send_campaign(_client(), "c1") is None
+        assert mailchimp.campaign_state(_client(), "c1") == "unknown"
 
 
 def describe_the_details():

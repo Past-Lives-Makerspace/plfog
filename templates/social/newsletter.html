@@ -11,7 +11,8 @@ The Newsletter tab (social.team_views.newsletter, Morlock 2026-12-05), for Socia
 the month's class newsletter, drawn as pictures from the month's classes (social.newsletter.build), and the
 month's Instagram catalog. Each is built in the background when someone presses its Build button (#1865); the
 page asks build_progress every 10 seconds while one is building and reloads when it is done. Send Me a Test mails this version to the person pressing it; Send to
-the List stays off until a test of exactly this version went out (Newsletter.tested_as_built).
+the List stays off until a test of exactly this version went out (Newsletter.tested_as_built). While Mailchimp
+has not confirmed a send (#1867) the newsletter's one button is Check with Mailchimp.
 
 Context: letter (social.Newsletter), months ([date] previous, this, next), build and catalog_build
 (social.month_builds.BuildStatus), catalog (its Submission or None), building, tab, tabs, instagram_handle.
@@ -45,11 +46,19 @@ Context: letter (social.Newsletter), months ([date] previous, this, next), build
         <h2 class="pl-social-panel__title">{{ letter.month|date:"F" }} Newsletter</h2>
         {% if letter.status == "sent" %}
         <p class="hub-text-muted" data-social-newsletter-sent>Sent to the list {{ letter.sent_at|date:"M j, g:i A" }}{% if letter.sent_by %} by {{ letter.sent_by.display_name }}{% endif %}.</p>
+        {% elif letter.status == "sending" %}
+        <p class="hub-text-muted" data-social-newsletter-sending>Sending since {{ letter.sent_at|date:"M j, g:i A" }}. Mailchimp hasn't confirmed it yet.</p>
         {% else %}
         {% include "social/partials/_build_status.html" %}
         {% endif %}
 
-        {% if letter.status != "sent" %}
+        {% if letter.status == "sending" %}
+        <div class="pl-social-newsletter__actions">
+            <form method="post" action="{% url 'social:newsletter_check' letter.pk %}">{% csrf_token %}
+                <button type="submit" class="pl-btn pl-btn--primary pl-btn--sm" data-social-newsletter-check data-guidance-target="social.newsletter-check">Check with Mailchimp</button>
+            </form>
+        </div>
+        {% elif letter.status != "sent" %}
         <div class="pl-social-newsletter__actions">
             {% if build.can_build %}<div data-guidance-target="social.build-newsletter">{% include "social/partials/_build_button.html" %}</div>{% endif %}
             {% if letter.html and not build.build.is_building %}

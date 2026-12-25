@@ -29,6 +29,7 @@ from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
+from hours.follow import lock_person
 from membership.space_open import CLOSED, SpaceUse
 
 if TYPE_CHECKING:
@@ -270,6 +271,18 @@ def _locked_quote(
     return quote
 
 
+def _lock_member_first(member: Member, *, use_dollars: bool) -> None:
+    """Take the member's person lock before the Equipment row, for a booking that will read their dollar credit.
+
+    :func:`_locked_quote` locks the member's row under the Equipment's. An orientation booking takes
+    the member, then the equipment it uses (``membership.orientations._lock_people``, #1856), so one
+    member doing both at once would otherwise wait on themselves crosswise. Without dollar credit
+    the member's row is never locked here.
+    """
+    if use_dollars:
+        lock_person(member.pk)
+
+
 def _ends_at(locked: Equipment, starts_at: datetime, duration_minutes: int) -> datetime:
     """Where a booking that passed ``ensure_reservable`` ends: the season's own end on a season item (#1095).
 
@@ -319,7 +332,8 @@ def reserve(
 
     Dollar credit (#1490 part 7) covers what the hours leave when ``use_dollars``: a booking it
     covers in full is free here too, stores ``credit_cents`` and ``amount_paid_cents``, and its
-    SPENT lines are written under the member's row lock, taken after the equipment's.
+    SPENT lines are written under the member's row lock, first taken before the equipment's
+    (:func:`_lock_member_first`).
     ``dollars_expected`` is the dollar credit the page showed coming off.
 
     Raises:
@@ -333,6 +347,7 @@ def reserve(
     from membership.models import Equipment, EquipmentError, EquipmentReservation
 
     with transaction.atomic():
+        _lock_member_first(member, use_dollars=use_dollars)
         locked = Equipment.objects.select_for_update().get(pk=equipment.pk)
         # A donation item read as free sent no amount: the member never saw the amount box.
         if locked.is_donation and donation_cents is None:
@@ -827,6 +842,7 @@ def start_reservation_checkout(
     from membership.models import Equipment, EquipmentError, EquipmentReservation
 
     with transaction.atomic():
+        _lock_member_first(member, use_dollars=use_dollars)
         locked = Equipment.objects.select_for_update().get(pk=equipment.pk)
         locked.ensure_reservable(member, starts_at, duration_minutes)
         quote = _locked_quote(

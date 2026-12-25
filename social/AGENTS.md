@@ -48,6 +48,10 @@ Tabs (`social_tabs`, `{% tab_picker %}` in `templates/social/partials/_top.html`
 - `MonthClasses.fingerprint` hashes what the pictures print about the month's classes; pages compare it to say classes changed. Something new printed on a newsletter or catalog goes in the fingerprint too.
 - The page warns about a stale one and never blocks posting or sending it. A test or a send is refused only while the newsletter is being rebuilt.
 
+## The newsletter
+
+- **The list gets one copy** (#1867). `newsletter.send` marks it Sending under a row lock before Mailchimp is asked for anything. Without a clear yes it reads the campaign's status there: out means Sent, a refusal still in draft means Draft, anything else stays Sending until Check with Mailchimp (`newsletter.check`) settles it. A new campaign is made only when Mailchimp says the old one was deleted; no answer is never read as "not sent".
+
 ## Traps
 
 - **The social bucket is private and separate.** Never point social files at the public media bucket (`R2_BUCKET_NAME`) or its URL; read them through signed URLs only.

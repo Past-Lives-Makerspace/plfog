@@ -9,6 +9,11 @@ on the Newsletter tab (``social.month_builds``, #1865) and stops once the newsle
 Mailchimp is reached only from the team's Newsletter tab: ``send_test`` puts the current email in a
 Mailchimp draft and sends it to the person asking; ``send`` sends that draft to the whole list, and
 refuses unless a test went out of exactly what would be sent.
+
+The list gets one copy (#1867). ``send`` marks the newsletter Sending under a row lock before it asks Mailchimp
+for anything, so a second press finds it taken. Without a clear yes it reads the campaign's status there before
+it says a word, and ``check`` reads it again later. One campaign carries a newsletter from its first test on: a
+new one is made only when Mailchimp says the old one was deleted, never when it might have gone out.
 """
 
 from __future__ import annotations
@@ -17,10 +22,11 @@ import datetime
 import hashlib
 import html
 import io
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.db import transaction
 from django.utils import timezone
 from PIL import Image
 
@@ -35,6 +41,10 @@ CREAM = "#F4EEE2"
 MUTED = "#6b5d44"
 FROM_NAME = "Past Lives"
 REPLY_TO = "classes@pastlives.space"
+
+#: How long after Send was pressed a campaign Mailchimp still calls a draft may yet be going out: the press may be
+#: under way, or Mailchimp still working through one it was slow to answer.
+SEND_SETTLES_AFTER = datetime.timedelta(minutes=5)
 
 
 class NewsletterError(ValueError):
@@ -171,7 +181,8 @@ def _backdrop_url() -> str:
 
 
 def build(year: int, month: int) -> str:
-    """Draw or redraw the month's newsletter from its classes; a sent one is left alone. Returns what happened."""
+    """Draw or redraw the month's newsletter from its classes; one sent or being sent is left alone. Returns what
+    happened."""
     from django.urls import reverse
 
     from social.models import Newsletter
@@ -180,12 +191,13 @@ def build(year: int, month: int) -> str:
     letter, _ = Newsletter.objects.get_or_create(month=month_start)
     if letter.status == Newsletter.Status.SENT:
         return "sent already"
+    if letter.status == Newsletter.Status.SENDING:
+        return "being sent now"
     chapters = chapters_for(year, month)
     if not chapters:
         if letter.html:
             letter.html, letter.class_count, letter.built_at = "", 0, timezone.now()
-            letter.save(update_fields=["html", "class_count", "built_at"])
-            return "emptied"
+            return "emptied" if _keep(letter) else "sent meanwhile"
         return "nothing to do"
     from classes.emails import _absolute_url
 
@@ -201,17 +213,43 @@ def build(year: int, month: int) -> str:
     letter.html = email_html(month_start.strftime("%B"), saved, _backdrop_url())
     letter.class_count = sum(len(cs) for _g, cs in chapters)
     letter.built_at = timezone.now()
-    letter.save(update_fields=["html", "class_count", "built_at"])
-    return "built"
+    return "built" if _keep(letter) else "sent meanwhile"
+
+
+def _keep(letter: Newsletter) -> bool:
+    """Save what a build drew, unless Send was pressed while it drew: the email that went out stays."""
+    drafts = type(letter).objects.filter(pk=letter.pk, status=letter.Status.DRAFT)
+    return bool(drafts.update(html=letter.html, class_count=letter.class_count, built_at=letter.built_at))
 
 
 def _draft(letter: Newsletter) -> str:
-    """Write the current email into the month's Mailchimp draft; its campaign id."""
-    from core.integrations.mailchimp import CampaignDraft, MailchimpClient, save_campaign_draft
+    """Write the current email into the month's Mailchimp draft; its campaign id.
+
+    Raises:
+        NewsletterError: Mailchimp is not set up, did not take it, or can't say whether the campaign it has is
+            still a draft. One that already went out marks the newsletter sent.
+    """
+    from core.integrations.mailchimp import (
+        CampaignDraft,
+        CampaignState,
+        MailchimpClient,
+        campaign_state,
+        save_campaign_draft,
+    )
 
     client = MailchimpClient.from_site_config()
     if not client.enabled:
         raise NewsletterError("Mailchimp isn't set up in Site Settings yet.")
+    existing = letter.mailchimp_campaign_id
+    if existing:
+        state = campaign_state(client, existing)
+        if state == CampaignState.OUT:
+            _mark_sent(letter)
+            raise NewsletterError("Mailchimp says this newsletter already went out, so it's marked sent.")
+        if state == CampaignState.UNKNOWN:
+            raise NewsletterError("Mailchimp isn't answering right now, so nothing was sent. Try again in a minute.")
+        if state == CampaignState.GONE:
+            existing = ""
     month_name = f"{letter.month:%B}"
     draft = CampaignDraft(
         subject=f"{month_name} Class Catalog",
@@ -221,7 +259,7 @@ def _draft(letter: Newsletter) -> str:
         reply_to=REPLY_TO,
         html=letter.html,
     )
-    campaign_id = save_campaign_draft(client, draft, letter.mailchimp_campaign_id)
+    campaign_id = save_campaign_draft(client, draft, existing)
     if not campaign_id:
         raise NewsletterError("Mailchimp didn't take the draft. Try again in a minute.")
     return campaign_id
@@ -231,8 +269,7 @@ def send_test(letter: Newsletter, member: Member) -> None:
     """Send the current email as a test to ``member`` only, and remember what was tested."""
     from core.integrations.mailchimp import MailchimpClient, send_campaign_test
 
-    if letter.status == letter.Status.SENT:
-        raise NewsletterError("This newsletter has already gone out.")
+    _refuse_unless_draft(letter)
     if not letter.html:
         raise NewsletterError("There are no classes in this month yet.")
     email = member.user.email if member.user is not None else ""
@@ -245,16 +282,88 @@ def send_test(letter: Newsletter, member: Member) -> None:
     letter.save(update_fields=["mailchimp_campaign_id", "tested_hash", "tested_at", "tested_by"])
 
 
-def send(letter: Newsletter, member: Member) -> None:
-    """Send the tested email to the whole list. Refused unless a test went out of exactly this email."""
-    from core.integrations.mailchimp import MailchimpClient, send_campaign
-
+def _refuse_unless_draft(letter: Newsletter) -> None:
+    """Raise :class:`NewsletterError` when it went out already or is being sent."""
     if letter.status == letter.Status.SENT:
         raise NewsletterError("This newsletter has already gone out.")
-    if not letter.tested_as_built:
-        raise NewsletterError("Send yourself a test of this version first, and read it on your phone.")
-    letter.mailchimp_campaign_id = _draft(letter)  # the draft holds exactly what was tested
-    if not send_campaign(MailchimpClient.from_site_config(), letter.mailchimp_campaign_id):
+    if letter.status == letter.Status.SENDING:
+        raise NewsletterError("This newsletter is already being sent.")
+
+
+def _mark_sent(letter: Newsletter) -> None:
+    """Record that it went out: at the time Send was pressed when it was from here, else now."""
+    letter.status, letter.sent_at = letter.Status.SENT, letter.sent_at or timezone.now()
+    letter.save(update_fields=["status", "sent_at"])
+
+
+def _back_to_draft(letter: Newsletter) -> None:
+    """Undo the claim :func:`send` made: nothing went out."""
+    letter.status, letter.sent_at, letter.sent_by = letter.Status.DRAFT, None, None
+    letter.save(update_fields=["status", "sent_at", "sent_by"])
+
+
+def send(letter: Newsletter, member: Member) -> None:
+    """Send the tested email to the whole list. Refused unless a test went out of exactly this email.
+
+    Raises:
+        NewsletterError: It was not sent, or Mailchimp has not confirmed it yet; the message says which.
+    """
+    from core.integrations.mailchimp import MailchimpClient, send_campaign
+
+    # Claimed and committed before Mailchimp is asked, so no lock waits on the network and a second press is refused.
+    with transaction.atomic():
+        letter.refresh_from_db(from_queryset=type(letter).objects.select_for_update())
+        _refuse_unless_draft(letter)
+        if not letter.tested_as_built:
+            raise NewsletterError("Send yourself a test of this version first, and read it on your phone.")
+        letter.status, letter.sent_at, letter.sent_by = letter.Status.SENDING, timezone.now(), member
+        letter.save(update_fields=["status", "sent_at", "sent_by"])
+    try:
+        letter.mailchimp_campaign_id = _draft(letter)  # the draft holds exactly what was tested
+        letter.save(update_fields=["mailchimp_campaign_id"])
+    except NewsletterError:
+        if letter.status == letter.Status.SENDING:  # not found sent already: Mailchimp was never asked to send
+            _back_to_draft(letter)
+        raise
+    answer = send_campaign(MailchimpClient.from_site_config(), letter.mailchimp_campaign_id)
+    if answer:
+        _mark_sent(letter)
+    else:
+        _settle(letter, refused=answer is False)
+
+
+def check(letter: Newsletter) -> None:
+    """Ask Mailchimp again about a newsletter left Sending, and record what it says.
+
+    Raises:
+        NewsletterError: Nothing is being sent, nothing went out, or Mailchimp still can't say.
+    """
+    if letter.status != letter.Status.SENDING:
+        raise NewsletterError("This newsletter isn't being sent right now.")
+    _settle(letter, refused=False)
+
+
+def _settle(letter: Newsletter, *, refused: bool) -> None:
+    """Read the campaign's real status and record it: sent, back to Draft, or still Sending.
+
+    Args:
+        letter: The newsletter, Sending.
+        refused: Mailchimp said no to this send, so a campaign still in draft is settled at once. Otherwise it is
+            settled only :data:`SEND_SETTLES_AFTER` the press.
+
+    Raises:
+        NewsletterError: Nothing went out, or there is no knowing yet.
+    """
+    from core.integrations.mailchimp import CampaignState, MailchimpClient, campaign_state
+
+    state = campaign_state(MailchimpClient.from_site_config(), letter.mailchimp_campaign_id)
+    if state == CampaignState.OUT:
+        _mark_sent(letter)
+        return
+    pressed_at = cast("datetime.datetime", letter.sent_at)  # set by the claim that made it Sending
+    if state == CampaignState.DRAFT and (refused or timezone.now() - pressed_at > SEND_SETTLES_AFTER):
+        _back_to_draft(letter)
         raise NewsletterError("Mailchimp didn't send it. Nothing went out; try again in a minute.")
-    letter.status, letter.sent_at, letter.sent_by = letter.Status.SENT, timezone.now(), member
-    letter.save(update_fields=["mailchimp_campaign_id", "status", "sent_at", "sent_by"])
+    raise NewsletterError(
+        "Mailchimp hasn't confirmed it yet, so it may be on its way. Wait a few minutes, then press Check with Mailchimp."
+    )
