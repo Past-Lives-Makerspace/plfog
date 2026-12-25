@@ -1,0 +1,9 @@
+bump = "patch"
+audience = ["instructors", "admins"]
+feature = "social.team"
+date = "2026-12-23"
+title = "A class post keeps the caption you wrote"
+changes = [
+  "When you edit the caption of an automatic class post or the monthly catalog, your words stay when the post refreshes. Its pictures and dates still follow the class.",
+  "Every class post still names its instructors' Instagram. A scheduled post won't save a caption that leaves one out, and one you edited goes back to the Inbox if its class gets a new instructor.",
+]
