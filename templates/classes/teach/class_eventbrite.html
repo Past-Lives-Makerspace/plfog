@@ -30,6 +30,9 @@
     <p class="pl-eb-callout {% if offering.eventbrite_sync_state == 'failed' %}pl-eb-callout--danger{% else %}pl-eb-callout--info{% endif %}" data-eventbrite-sync>{{ offering.eventbrite_sync_label }}</p>
     {% endif %}
     {% endif %}
+    {% if options_refusal %}
+    <p class="pl-eb-callout pl-eb-callout--warn" data-eventbrite-options>{{ options_refusal }}</p>
+    {% endif %}
     {% if not eventbrite_on %}
     <p class="pl-eb-callout pl-eb-callout--info" data-eventbrite-site-off>Eventbrite is turned off site-wide.</p>
     {% endif %}
@@ -54,7 +57,7 @@
   {% include "classes/_components/eventbrite_insight.html" %}
   {% endif %}
 
-  {% if can_act and stage != 'taken_down' %}
+  {% if can_act and stage != 'taken_down' and not options_refusal %}
   {% if stage != 'listed' %}
   <hr class="pl-eb-divider">
   <div class="pl-eb-section">

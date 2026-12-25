@@ -55,13 +55,13 @@ class ClassSection:
 def class_sections(context: template.Context) -> dict[str, Any]:
     """The per-class tabs (#852): the desktop strip and, beside it, the phone's list or back row.
 
-    Reads ``access``, ``offering``, ``active_subtab``, ``seat_taken_count`` and
+    Reads ``access``, ``offering``, ``active_subtab``, ``seat_holder_count`` and
     ``waitlist_count`` off the class screen's context (``_class_screen_context``), so a screen
     that forgets one fails loudly. Only the tabs ``access.tabs`` offers are drawn, and a viewer
     with fewer than two gets nothing (decision D2). Registrations and Waitlist carry their counts.
     """
     access: ClassAccess = context["access"]
-    counts = {TAB_REGISTRATIONS: context["seat_taken_count"], TAB_WAITLIST: context["waitlist_count"]}
+    counts = {TAB_REGISTRATIONS: context["seat_holder_count"], TAB_WAITLIST: context["waitlist_count"]}
     pk = context["offering"].pk
     active = context["active_subtab"]
     sections = [

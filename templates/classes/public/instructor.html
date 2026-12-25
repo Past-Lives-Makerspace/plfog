@@ -44,7 +44,7 @@
               <a class="ip-cls" href="{{ offering.public_path }}">
                 <div class="ip-cls-t">{{ offering.title }}</div>
                 <div class="ip-cls-m">
-                  {{ offering.category.name }} · {{ offering.price_cents|cents_as_price }}
+                  {{ offering.category.name }} · {{ offering.price_label }}
                   {% if offering.scheduling_model == 'flexible' %}
                     · Flexible scheduling
                   {% else %}

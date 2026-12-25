@@ -281,6 +281,7 @@ class GuildEditForm(forms.ModelForm):
             "website_url",
             "show_members",
             "show_location_status",
+            "makes_class_posts",
             "featured_class",
             "faq_label",
         ]
@@ -336,6 +337,7 @@ class GuildEditForm(forms.ModelForm):
             "website_url": "Website URL",
             "show_members": "Show members roster",
             "show_location_status": "Show location lights on the guild page",
+            "makes_class_posts": "Make Instagram posts for this guild's classes",
             "featured_class": "Featured class",
             "faq_label": "FAQ / info section heading",
         }
@@ -377,6 +379,15 @@ class GuildEditForm(forms.ModelForm):
         if self.LIGHTS_MARKER not in self.data:
             return bool(self.instance.show_location_status)
         return bool(self.cleaned_data["show_location_status"])
+
+    #: The same for the class posts switch (#1868).
+    CLASS_POSTS_MARKER = "class_posts_shown"
+
+    def clean_makes_class_posts(self) -> bool:
+        """The posted switch when it was on the page, else the guild's current value."""
+        if self.CLASS_POSTS_MARKER not in self.data:
+            return bool(self.instance.makes_class_posts)
+        return bool(self.cleaned_data["makes_class_posts"])
 
     def clean_meeting_cadence(self) -> str:
         # An omitted/blank cadence means "no regular meeting", not an empty string.

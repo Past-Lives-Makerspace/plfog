@@ -478,9 +478,9 @@ def describe_catalog_queries():
         with CaptureQueriesContext(connection) as six:
             assert len(class_posts.catalog_entries(month.year, month.month)) == 6
         per_class = (len(six) - len(two)) / 4
-        # Its runs, their sessions, instructors, other listings and those listings' guilds, the seat count and
-        # the registration cutoff: seven, however many guilds a class is listed under. It was twelve.
-        assert per_class <= 7, f"{per_class} queries per class"
+        # Its runs, their sessions, instructors, other listings and those listings' guilds, price options, the
+        # seat count and the registration cutoff: eight, however many guilds a class is listed under. It was twelve.
+        assert per_class <= 8, f"{per_class} queries per class"
 
 
 @pytest.mark.django_db

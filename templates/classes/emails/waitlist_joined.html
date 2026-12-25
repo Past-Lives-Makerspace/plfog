@@ -17,6 +17,7 @@
         You're <strong>number {{ position }}</strong> in line for this class. If a spot opens,
         we'll email you a link to register. There's no charge to hold your spot on the waitlist.
       </p>
+      {% if registration.option_name %}<p style="margin:14px 0;color:#33424f;font-size:15px;line-height:1.55;">Your option: <strong>{{ registration.option_summary }}</strong></p>{% endif %}
       <p style="margin:14px 0;color:#55697a;font-size:14px;line-height:1.55;">
         To manage your spot on the waitlist, click below.
       </p>

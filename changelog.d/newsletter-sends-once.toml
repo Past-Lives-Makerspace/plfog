@@ -1,0 +1,17 @@
+bump = "patch"
+audience = ["admins"]
+feature = "social.newsletter"
+target = "social.newsletter-check"
+guidance = "shots"
+date = "2026-12-23"
+title = "The class newsletter checks with Mailchimp before it says it was sent"
+changes = [
+  "If Mailchimp is slow to answer after you press Send to the List, the Newsletter tab says Sending until Mailchimp confirms it, so the list gets one copy.",
+  "Press Check with Mailchimp to ask again.",
+]
+
+[[shots]]
+caption = "Press Send to the List once you've read your test."
+
+[[shots]]
+caption = "If Mailchimp hasn't confirmed it, wait a few minutes, then press Check with Mailchimp."

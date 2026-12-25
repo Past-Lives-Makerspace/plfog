@@ -43,7 +43,7 @@ def open_runs() -> ClassOfferingQuerySet:
         ClassOffering.objects.registration_open()
         .listed()
         .select_related("category__guild", "class_record")
-        .prefetch_related("sessions", "instructor_rows", "also_listed_under")
+        .prefetch_related("sessions", "instructor_rows", "also_listed_under", "price_options")
     )
 
 
@@ -146,8 +146,9 @@ def class_card(request: HttpRequest, runs: list[ClassOffering]) -> dict[str, Any
         "image": _photo(request, run),
         "category": _category_ref(run.category),
         "instructors": [member.public_name for member in run.instructor_list],
-        "price_cents": run.price_cents,
-        "sale_price_cents": run.sale_price_cents,
+        "price_cents": run.lowest_price_cents,
+        "sale_price_cents": run.lowest_sale_price_cents,
+        "has_price_options": run.has_price_options,
         "flexible": run.is_flexible,
         "flexible_window": run.flexible_window_label,
         "starts_at": _when(sessions[0].starts_at) if sessions else None,
@@ -181,8 +182,18 @@ def run_entry(run: ClassOffering, *, registration_enabled: bool) -> dict[str, An
         "series": run.is_series,
         "flexible": run.is_flexible,
         "flexible_window": run.flexible_window_label,
-        "price_cents": run.price_cents,
-        "sale_price_cents": run.sale_price_cents,
+        "price_cents": run.lowest_price_cents,
+        "sale_price_cents": run.lowest_sale_price_cents,
+        "price_options": [
+            {
+                "name": choice.name,
+                "price_cents": choice.price_cents,
+                "sale_price_cents": choice.sale_price_cents,
+                "people": choice.people,
+                "included": choice.included,
+            }
+            for choice in run.price_choices
+        ],
         "sale_label": run.sale_savings_display,
         "capacity": None if run.is_flexible else run.capacity,
         "people_per_signup": run.people_per_signup,

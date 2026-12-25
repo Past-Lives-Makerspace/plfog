@@ -802,12 +802,16 @@ def _to_newsletter(letter: Any) -> HttpResponse:
 def build_month(request: HttpRequest, kind: str, year: int, month: int) -> HttpResponse:
     """Queue a build of the month's newsletter or catalog (#1865). A full month takes longer to draw than a request
     may last, so the page shows it building, then how it went."""
+    from social.models import Newsletter
+
     first = _month_or_404(year, month)
     if kind not in MonthBuild.Kind.values:
         raise Http404("Only a newsletter or a catalog is built.")
     label = f"{first:%B} {MonthBuild.Kind(kind).label.lower()}"
     if MonthBuild.request(kind, first):
         messages.success(request, f"Building the {label}. It takes a minute or two.")
+    elif kind == MonthBuild.Kind.NEWSLETTER and Newsletter.is_being_sent(first):
+        messages.error(request, f"The {label} is being sent, so it can't be rebuilt.")
     else:
         messages.info(request, f"The {label} is already being built.")
     return _back(request, f"{reverse('social:newsletter')}?month={first:%Y-%m}")
@@ -880,4 +884,21 @@ def newsletter_send(request: HttpRequest, pk: int) -> HttpResponse:
         messages.error(request, str(exc))
     else:
         messages.success(request, f"The {letter.month:%B} newsletter is on its way to the list.")
+    return _to_newsletter(letter)
+
+
+@require_POST
+@social_manager_required
+def newsletter_check(request: HttpRequest, pk: int) -> HttpResponse:
+    """Ask Mailchimp whether a newsletter left Sending went out (#1867)."""
+    from social.models import Newsletter
+    from social.newsletter import NewsletterError, check
+
+    letter = get_object_or_404(Newsletter, pk=pk)
+    try:
+        check(letter)
+    except NewsletterError as exc:
+        messages.error(request, str(exc))
+    else:
+        messages.success(request, f"Mailchimp has it. The {letter.month:%B} newsletter is marked sent.")
     return _to_newsletter(letter)

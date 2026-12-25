@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from django.db.models import Count, Q
+from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
@@ -132,15 +132,13 @@ def _event_items(guild: Guild, today: date, horizon: date, now: datetime) -> lis
 
 def _class_seats(rows: list[CalendarEvent]) -> dict[int | None, str]:
     """Each row's "6 of 8 signed up" by the session behind it: one aggregate over the classes, never a count per row."""
-    from classes.models import CAPACITY_CONSUMING_REGISTRATION_STATUSES, ClassSession
+    from classes.models import CAPACITY_CONSUMING_REGISTRATION_STATUSES, ClassSession, Registration
 
     pks = [pk for pk in (_local_class_session_pk(row.uid) for row in rows) if pk is not None]
     if not pks:
         return {}
-    taken = Count(
-        "class_offering__registrations",
-        filter=Q(class_offering__registrations__status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES),
-    )
+    holding = Registration.objects.filter(status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES)
+    taken = holding.places_per_class("class_offering")
     sessions = ClassSession.objects.filter(pk__in=pks).annotate(taken=taken)
     return {
         pk: _seat_line(count, capacity, "signed up")

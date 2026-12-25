@@ -49,6 +49,7 @@ CARD_KEYS = {
     "instructors",
     "price_cents",
     "sale_price_cents",
+    "has_price_options",
     "flexible",
     "flexible_window",
     "starts_at",
@@ -90,6 +91,7 @@ RUN_KEYS = {
     "flexible_window",
     "price_cents",
     "sale_price_cents",
+    "price_options",
     "sale_label",
     "capacity",
     "people_per_signup",
@@ -399,6 +401,7 @@ def describe_one_class():
             "spots_left": 0,
             "sold_out": True,
             "people_per_signup": 1,
+            "price_options": [],
             "waitlist_open": True,
             "register_url": f"{settings.BOOK_BASE_URL}{first.register_path}?waitlist=1",
         }

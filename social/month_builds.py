@@ -29,6 +29,8 @@ Kind = MonthBuild.Kind
 _NOT_DRAWN = {
     "cover does not fit": "",
     "sent already": "",
+    "being sent now": "The newsletter is being sent, so it wasn't rebuilt.",
+    "sent meanwhile": "The newsletter was sent while it was being rebuilt, so the new version wasn't kept.",
     "posted already": "",
     "publishing, left alone": "The catalog is being posted, so it wasn't rebuilt.",
     "changed since, left for the next refresh": "Someone moved the catalog while it was being drawn. Build it again.",
@@ -83,7 +85,7 @@ def _posts_in(month: datetime.date) -> list[ClassPost]:
             pk__in=in_month.values("class_offering_id"),
         )
         .select_related("category__guild", "class_record__square_photo")
-        .prefetch_related("sessions", "instructor_rows", "also_listed_under__guild")
+        .prefetch_related("sessions", "instructor_rows", "also_listed_under__guild", "price_options")
         .annotate(first_session_at=Min("sessions__starts_at"))  # answers registration_closes_at without a query
         .order_by("pk")
     )

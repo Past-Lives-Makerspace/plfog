@@ -1,0 +1,68 @@
+{% comment %}
+Price Options (#1842): the prices a class sells beside its own, on both composers and the live edit form.
+
+The rows live in the component and post as one hidden JSON field, form.price_options, which
+_PriceOptionsMixin (classes/forms.py) reads. A refused save redraws every row as typed with its errors, from
+form.price_options_state. Deleting a saved option submits the page, like the FAQ's Delete, so nothing typed is
+lost; the server takes it off sale and keeps it for the people who bought it.
+
+Context: form (any of the three class forms).
+{% endcomment %}
+{{ form.price_options_state|json_script:"pl-price-options-state" }}
+<div class="pl-price-options" data-price-options data-guidance-target="classes.price-options"
+     x-data="{
+       rows: JSON.parse(document.getElementById('pl-price-options-state').textContent).rows.map((row, i) => ({ errors: {}, ...row, key: i })),
+       nextKey: 1000,
+       get live() { return this.rows.filter((row) => !row.removed); },
+       get payload() { return JSON.stringify(this.rows.map(({ key, errors, ...row }) => row)); },
+       add() { this.rows.push({ id: null, name: '', price: '', people: 1, included: '', removed: false, errors: {}, key: this.nextKey++ }); },
+       drop(row) {
+         if (!row.id) { this.rows.splice(this.rows.indexOf(row), 1); return; }
+         const form = this.$root.closest('form');
+         row.removed = true;
+         this.$nextTick(() => form.requestSubmit());
+       },
+     }">
+  <h4 class="pl-compose-section__subtitle">Price Options</h4>
+  <p class="pl-compose-section__note">Sell the class at more than one price, such as one person or two, or a different frame. Students pick one when they register. Leave this empty for a class with one price.</p>
+  {{ form.price_options }}
+  {% if form.price_options.errors %}<ul class="pl-field-errors" data-price-options-errors>{% for error in form.price_options.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>{% endif %}
+  <div class="pl-price-options__rows" x-show="live.length" x-cloak>
+    <p class="pl-price-options__rule" data-price-options-rule>With price options, capacity, spots left and the minimum count people, so an option for 2 people takes 2 spots. The class sells only on our site for now, not on Eventbrite.</p>
+    <fieldset class="pl-price-option pl-price-option--own" data-price-option="standard">
+      <legend class="pl-price-option__title">Option 1: Your Class Price</legend>
+      <p class="pl-price-option__note">It uses the Price and People per sign-up you already set.</p>
+      {% include "components/form_field.html" with field=form.standard_option_name %}
+      {% include "components/form_field.html" with field=form.standard_option_included %}
+    </fieldset>
+    <template x-for="(row, i) in live" :key="row.key">
+      <fieldset class="pl-price-option" :data-price-option="row.id || 'new'">
+        <legend class="pl-price-option__title" x-text="'Option ' + (i + 2)"></legend>
+        <div class="pl-form-group">
+          <label class="pl-form-label" :for="'price-option-name-' + row.key">Name</label>
+          <input type="text" maxlength="80" :id="'price-option-name-' + row.key" x-model="row.name" placeholder="Two people, walnut frame">
+          <ul class="pl-field-errors" x-show="(row.errors.name || []).length"><template x-for="error in (row.errors.name || [])"><li class="pl-field-error" x-text="error"></li></template></ul>
+        </div>
+        <div class="pl-price-option__numbers">
+          <div class="pl-form-group">
+            <label class="pl-form-label" :for="'price-option-price-' + row.key">Price ($)</label>
+            <input type="text" inputmode="decimal" :id="'price-option-price-' + row.key" x-model="row.price">
+            <ul class="pl-field-errors" x-show="(row.errors.price || []).length"><template x-for="error in (row.errors.price || [])"><li class="pl-field-error" x-text="error"></li></template></ul>
+          </div>
+          <div class="pl-form-group">
+            <label class="pl-form-label" :for="'price-option-people-' + row.key">People</label>
+            <input type="number" min="1" max="100" step="1" :id="'price-option-people-' + row.key" x-model="row.people">
+            <ul class="pl-field-errors" x-show="(row.errors.people || []).length"><template x-for="error in (row.errors.people || [])"><li class="pl-field-error" x-text="error"></li></template></ul>
+          </div>
+        </div>
+        <div class="pl-form-group">
+          <label class="pl-form-label" :for="'price-option-included-' + row.key">What it includes</label>
+          <textarea rows="2" maxlength="1000" :id="'price-option-included-' + row.key" x-model="row.included"></textarea>
+          <ul class="pl-field-errors" x-show="(row.errors.included || []).length"><template x-for="error in (row.errors.included || [])"><li class="pl-field-error" x-text="error"></li></template></ul>
+        </div>
+        <button type="button" class="pl-btn pl-btn--danger pl-btn--sm pl-btn--spaced" @click="drop(row)" x-text="row.id ? 'Delete this option' : 'Remove'"></button>
+      </fieldset>
+    </template>
+  </div>
+  <button type="button" class="hub-btn hub-btn--sm pl-price-options__add" @click="add()">+ Add a price option</button>
+</div>

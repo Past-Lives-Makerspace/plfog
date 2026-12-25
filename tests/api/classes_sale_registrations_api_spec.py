@@ -317,6 +317,8 @@ def describe_the_registrations():
             "last_name": "Example",
             "email": "robin@example.com",
             "member": None,
+            "option_name": "",
+            "places": 1,
             "paid_cents": 7500,
             "answers": [{"question": question.pk, "prompt": "How did you hear about us?", "answer": "A friend"}],
             "registered_at": results[0]["registered_at"],

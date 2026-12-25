@@ -480,14 +480,15 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
         <div class="cp-detail__price-row">
           {# The soonest open date's price when there are several (#1260); otherwise this run's. #}
           {% if next_run.sale_is_active %}
-            <div class="cp-detail__price--was">{{ next_run.price_cents|cents_as_price }}</div>
-            <div class="cp-detail__price">{{ next_run.sale_price_cents|cents_as_price }}</div>
+            <div class="cp-detail__price--was">{{ next_run.lowest_price_cents|cents_as_price }}</div>
+            <div class="cp-detail__price">{{ next_run.sale_price_label }}</div>
             <div class="cp-detail__sale-note">{{ next_run.sale_savings_display }}</div>
           {% else %}
-            <div class="cp-detail__price">{{ next_run.price_cents|cents_as_price }}</div>
+            <div class="cp-detail__price">{{ next_run.price_label }}</div>
           {% endif %}
         </div>
         {% if next_run.spot_people_note %}<div class="cp-detail__people" data-people-per-signup="{{ next_run.people_per_signup }}">{{ next_run.spot_people_note }}</div>{% endif %}
+        {% if next_run.has_price_options %}{% if several_dates or not registration_open or not class_registration_enabled %}{% include "classes/public/_price_options.html" with run=next_run spots=None %}{% else %}{% include "classes/public/_price_options.html" with run=next_run spots=spots_remaining %}{% endif %}{% endif %}
         {% if not is_bookable and class_state == "between_runs" and not offering.first_upcoming_session_at %}
           {# Between runs (#1260): the page stays up, with no date to book; a series under way still reads started. #}
           <div class="cp-detail__spots cp-detail__spots--full" data-not-scheduled>Not currently scheduled</div>
@@ -522,13 +523,15 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
           <div class="cp-detail__spots cp-detail__spots--{{ spots_remaining|spots_class }}">
             {% if spots_remaining == 0 %}
               Sold out
+            {% elif spots_remaining < fewest_places %}
+              {{ spots_remaining }} spot{{ spots_remaining|pluralize }} left. The smallest option needs&nbsp;{{ fewest_places }}.
             {% elif spots_remaining <= 2 %}
               Only {{ spots_remaining }} spot{{ spots_remaining|pluralize }} left
             {% else %}
               {{ spots_remaining }} spots available
             {% endif %}
           </div>
-          {% if spots_remaining > 0 %}
+          {% if spots_remaining >= fewest_places %}
             <a class="cp-detail__cta" data-help-key="class.register" href="{{ offering.register_path }}{% if register_query %}?{{ register_query }}{% endif %}">
               Register now
             </a>
@@ -542,7 +545,7 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
             <div class="cp-detail__waitlist-hint" data-registration-closes-at="{{ registration_closes_at|date:"c" }}">Registration closes {{ registration_cutoff_hours }} hours before class starts ({{ registration_closes_at|date:"D, M j, g:i A" }}).</div>
           {% endif %}
           {% if offering.shows_minimum_signups %}
-            <div class="cp-detail__waitlist-hint" data-minimum-signups="{{ offering.minimum_signups }}">This class needs {{ offering.minimum_signups }} signup{{ offering.minimum_signups|pluralize }} to run. If it has fewer when registration closes ({{ registration_closes_at|date:"D, M j, g:i A" }}), it is cancelled and everyone is refunded.</div>
+            <div class="cp-detail__waitlist-hint" data-minimum-signups="{{ offering.minimum_signups }}">This class needs {{ offering.minimum_signups }} {% if offering.has_price_options %}{{ offering.minimum_signups|pluralize:"person,people" }}{% else %}signup{{ offering.minimum_signups|pluralize }}{% endif %} to run. If it has fewer when registration closes ({{ registration_closes_at|date:"D, M j, g:i A" }}), it is cancelled and everyone is refunded.</div>
           {% endif %}
         {% endif %}
         <ul class="cp-detail__rail-meta">
@@ -583,7 +586,7 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
               <div class="cls-title">{{ related.title }}</div>
               {% with instructors=related.instructor_list %}{% if instructors %}<div class="cls-inst">with {% include "classes/public/_instructor_names.html" with members=instructors link=False %}</div>{% endif %}{% endwith %}
               <div class="cls-footer">
-                <span class="cls-price">{{ related.price_cents|cents_as_price }}</span>
+                <span class="cls-price">{{ related.price_label }}</span>
               </div>
             </div>
           </a>

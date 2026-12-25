@@ -1,0 +1,26 @@
+{% load classes_tags %}
+{% comment %}
+Pick a price option on Register (#1842): one radio card each. The radios belong to #reg-form (this sits in the
+price summary above it) and refresh the price like the code box does. An option with too few spots left cannot
+be picked and offers its waitlist. With Who's Coming? on, picking one also resets how many seats fit.
+Context: form (RegistrationForm), offering, is_waitlist.
+{% endcomment %}
+<fieldset class="pl-option-pick" data-price-options>
+  <legend class="pl-option-pick__title">Pick an Option</legend>
+  {% if is_waitlist %}<p class="pl-option-pick__note" data-option-waitlist>You are joining the waitlist. We email you when a spot opens for the option you pick, and you pay then.</p>{% endif %}
+  {% for row in form.option_rows %}
+  <div class="pl-option-card{% if not row.open %} pl-option-card--full{% endif %}" data-price-option="{{ row.choice.key }}">
+    <label class="pl-option-card__label">
+      <input type="radio" name="price_option" value="{{ row.choice.key }}" form="reg-form" required{% if row.picked and row.open %} checked{% endif %}{% if not row.open %} disabled{% endif %}
+             hx-get="{{ form.refresh_url }}" hx-trigger="change" hx-include="{{ form.refresh_include }}" hx-target="#reg-price-summary" hx-select="#reg-price-summary" hx-swap="outerHTML" hx-select-oob="{{ form.refresh_oob }}" hx-sync="{{ form.refresh_sync }}"{% if form.seats %} @change="people = {{ row.choice.people }}"{% endif %}>
+      <span class="pl-option-card__body">
+        <span class="pl-option-card__top"><span class="pl-option-card__name">{{ row.choice.name }}</span><span class="pl-option-card__price">{% if offering.sale_is_active %}<s>{{ row.choice.price_cents|cents_as_price }}</s> {% endif %}{{ row.choice.sale_price_cents|cents_as_price }}</span></span>
+        <span class="pl-option-card__people">{{ row.choice.people_label }}</span>
+        {% if row.choice.included %}<span class="pl-option-card__included">{{ row.choice.included|linebreaksbr }}</span>{% endif %}
+      </span>
+    </label>
+    {% if not row.open %}<p class="pl-option-card__full">Needs {{ row.choice.people }} spots and fewer are left. <a href="{{ offering.register_path }}?waitlist=1&amp;price_option={{ row.choice.key }}">Join the waitlist for it</a></p>{% endif %}
+  </div>
+  {% endfor %}
+  {% if form.price_option.errors %}<ul class="reg-errors">{% for error in form.price_option.errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}
+</fieldset>

@@ -9,7 +9,7 @@ sale_enabled is not a field: the buttons carry it. "Turn the Sale On" and "Save 
 Changes" post action=on; "Turn the Sale Off" posts action=off and skips validation of the
 amount fields entirely, so a sale can always be ended even when its stored amounts have
 gone stale. Every field goes through form_field.html (Rule 13). The live price line is a
-preview only: salePrice() mirrors ClassOffering.sale_price_cents, and the server remains
+preview only: salePrice() mirrors ClassOffering.sale_price_cents (on the cheapest price option), and the server remains
 the authority (the Stripe floor and the no price check live in _SaleMixin).
 
 The amount fields live in wrappers with a class, never an inline display (Rule 12).
@@ -19,7 +19,7 @@ The amount fields live in wrappers with a class, never an inline display (Rule 1
         kind: '{{ sale_form.sale_kind.value|default:'percent'|escapejs }}',
         pct: '{{ sale_form.sale_percent.value|default:''|escapejs }}',
         off: '{{ sale_form.sale_amount_cents.value|default:''|escapejs }}',
-        full: {{ offering.price_cents }},
+        full: {{ offering.lowest_price_cents }},
         salePrice() {
           if (this.kind === 'percent') {
             const pct = Number(this.pct);
@@ -37,7 +37,7 @@ The amount fields live in wrappers with a class, never an inline display (Rule 1
         priceLine() {
           const price = this.salePrice();
           if (price === null) { return 'Enter how much off and we will show the new price.'; }
-          return 'Students will pay ' + this.money(price) + ' instead of ' + this.money(this.full) + '.';
+          return 'Students will pay {% if offering.has_several_prices %}from {% endif %}' + this.money(price) + ' instead of ' + this.money(this.full) + '.';
         }
       }">
   {% csrf_token %}

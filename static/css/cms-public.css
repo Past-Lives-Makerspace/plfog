@@ -1364,6 +1364,18 @@ a.cp-detail__cat-chip:hover { background: #f5ca6e; color: var(--color-navy); tex
 .cp-detail__people { padding-top: 12px; font-size: 15px; font-weight: 700; color: var(--text); }
 /* With several dates, or a flexible class, the button follows it with no spots line between. */
 .cp-detail__people + .cp-detail__cta { margin-top: 16px; }
+/* Price options (#1842): one row each under the price, before the spots and the button. */
+.cp-detail__options { list-style: none; margin: 0; padding: 0; }
+.cp-detail__option { padding: 14px 0; border-bottom: 1px solid var(--border); }
+.cp-detail__option-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.cp-detail__option-name { min-width: 0; font-size: 15px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.cp-detail__option-price { flex-shrink: 0; font-size: 16px; font-weight: 800; color: var(--gold-text); }
+.cp-detail__option-price s { font-size: 13px; font-weight: 600; color: var(--text3); }
+.cp-detail__option-people { margin-top: 4px; font-size: 13px; font-weight: 600; color: var(--text2); }
+.cp-detail__option-included { margin-top: 6px; font-size: 14px; line-height: 1.5; color: var(--text2); overflow-wrap: anywhere; }
+.cp-detail__option-full { margin-top: 8px; font-size: 13px; color: var(--text2); }
+.cp-detail__option-full a { color: var(--gold-text); text-decoration: underline; }
+.cp-detail__options + .cp-detail__cta { margin-top: 16px; }
 .cp-detail__spots {
   padding: 12px 0 16px;
   font-size: 15px;

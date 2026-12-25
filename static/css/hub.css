@@ -5592,6 +5592,19 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
 /* Its number is as narrow as Capacity's; its hint keeps the full line (#1842). */
 .pl-seats-people { margin: 1.25rem 0; }
 .pl-seats-people input { max-width: 14rem; }
+/* Price Options (#1842): one bordered card per option under the seats, on the composer and the live edit page. */
+.pl-price-options { margin: 1.75rem 0 1.25rem; }
+.pl-price-options__rows { display: flex; flex-direction: column; gap: 1rem; }
+.pl-price-options__rule { margin: 0; padding: 0.75rem 1rem; border-left: 3px solid var(--color-tuscan-yellow); background: var(--hub-surface); font-size: 0.9rem; color: var(--hub-text); }
+.pl-price-option { min-width: 0; margin: 0; padding: 1rem 1.25rem 1.25rem; border: 1px solid var(--hub-border); border-radius: 8px; }
+.pl-price-option__title { padding: 0 0.5rem; font-weight: 700; color: var(--hub-text); }
+.pl-price-option__note { margin: 0 0 1rem; font-size: 0.85rem; color: var(--hub-text-muted); }
+.pl-price-option__numbers { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
+.pl-price-option__numbers .pl-form-group { margin-bottom: 1rem; }
+.pl-price-option__numbers .pl-form-group input { width: 7rem; }
+.pl-price-options__add { margin-top: 1rem; }
+.pl-price-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
+.pl-roster-option { min-width: 11rem; margin-top: 0.25rem; font-size: 0.8rem; color: var(--hub-text-muted); }
 .pl-date-window__hint { margin: 0 0 1rem; }
 /* "When registration closes" (#1827): one choice tying the cutoff and the minimum together, on the
    composer's step 3 and the live edit page. Each option is a .pl-radio-option card whose radio sits in

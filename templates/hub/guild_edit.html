@@ -132,6 +132,10 @@ an empty list, and "all clear" would be a lie about a guild that does have work 
       {# The marker tells GuildEditForm the switch was on the page, so an unchecked box means off. #}
       <input type="hidden" name="location_lights_shown" value="1">
       {% include "components/toggle.html" with field=form.show_location_status toggle_label=form.show_location_status.label toggle_description="Free now, starting soon or in use, for each of this guild's locations." %}
+      <div data-guidance-target="guild.class-posts">
+        <input type="hidden" name="class_posts_shown" value="1">
+        {% include "components/toggle.html" with field=form.makes_class_posts toggle_label=form.makes_class_posts.label toggle_description="The portal makes a post for each class and the social media team checks it before it goes out. Turn this off to stop new ones. Posts already made stay." %}
+      </div>
     </div>
 
     <div class="hub-card" style="padding:1.5rem; margin-bottom:1.5rem;" data-help-key="guild.wishlist">

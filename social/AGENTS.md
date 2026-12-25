@@ -39,6 +39,7 @@ Tabs (`social_tabs`, `{% tab_picker %}` in `templates/social/partials/_top.html`
 - **A full class never auto posts** (`class_posts.full_post_ids`; card says why via `PostCard.not_posting`).
 - A failed, missed or let-go post queues `tasks.redraw_post`. The daily `refresh_class_posts` job queues `tasks.refresh_all_class_posts`, which rolls 14-day posts forward; it draws on the task worker, never in the cron, and fails with a summary when a class broke (#1865).
 - A class save redraws that class's posts only (`tasks.refresh_class_posts`), never a newsletter or catalog.
+- **A guild can opt out** (#1868): with `Guild.makes_class_posts` off (Guild Settings, Basic Information), `file_post` files no new post for a class under its own Class Types. Posts already filed, the catalog and the newsletter are unaffected.
 
 ## Newsletter and catalog builds (#1865)
 
@@ -46,6 +47,10 @@ Tabs (`social_tabs`, `{% tab_picker %}` in `templates/social/partials/_top.html`
 - `month_builds.build` saves how it went (`built_at`, `error`) and still raises, so the Webmasters are alerted. A build unfinished after `MonthBuild.LOST_AFTER` counts as lost and can be asked for again.
 - `MonthClasses.fingerprint` hashes what the pictures print about the month's classes; pages compare it to say classes changed. Something new printed on a newsletter or catalog goes in the fingerprint too.
 - The page warns about a stale one and never blocks posting or sending it. A test or a send is refused only while the newsletter is being rebuilt.
+
+## The newsletter
+
+- **The list gets one copy** (#1867). `newsletter.send` marks it Sending under a row lock before Mailchimp is asked for anything. Without a clear yes it reads the campaign's status there: out means Sent, a refusal still in draft means Draft, anything else stays Sending until Check with Mailchimp (`newsletter.check`) settles it. A new campaign is made only when Mailchimp says the old one was deleted; no answer is never read as "not sent".
 
 ## Traps
 
