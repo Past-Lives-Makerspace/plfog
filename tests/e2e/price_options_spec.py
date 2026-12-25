@@ -14,7 +14,7 @@ from django.urls import reverse
 from playwright.sync_api import Page, expect
 
 from classes.factories import InstructorFactory, UserFactory
-from tests.classes.price_options import options_class
+from tests.classes.price_options import options_class, signup
 from tests.classes.seat_orders import CHECKOUT, paid_class, seats_on
 
 
@@ -48,6 +48,17 @@ def describe_picking_an_option():
             expect(page).to_have_url(re.compile(re.escape(landing)))
         assert mock_checkout.call_args.kwargs["amount_cents"] == 15000
         assert offering.registrations.get().option_name == "Walnut frame"
+
+    def it_says_what_the_option_needs_as_the_pick_changes_on_the_waitlist(live_server: Any, page: Page):
+        offering, walnut = options_class(capacity=2)
+        signup(offering)
+        page.goto(f"{live_server.url}{offering.register_path}?waitlist=1&price_option={walnut.pk}")
+        summary = page.locator("#reg-price-summary")
+        expect(summary).to_contain_text("1 spot left. This option needs 2.")
+        page.locator('[data-price-option="standard"] label').click()
+        expect(summary).to_contain_text("Only 1 spot left")
+        page.locator(f'[data-price-option="{walnut.pk}"] label').click()
+        expect(summary).to_contain_text("1 spot left. This option needs 2.")
 
 
 def describe_setting_options_up():

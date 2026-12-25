@@ -14,10 +14,11 @@ from django.utils import timezone
 from classes.emails import send_registration_confirmation
 from classes.factories import DiscountCodeFactory
 from classes.forms import RegistrationForm
-from classes.models import ClassOffering, Registration
+from classes.models import ClassOffering, ClassPriceOption, Registration
 from classes.webhook_handlers import handle_checkout_session_completed
 from tests.classes.price_options import add_option, me, options_class, signup
 from tests.classes.seat_orders import (
+    BUYER,
     CHECKOUT,
     EXPIRE,
     JORDAN,
@@ -38,6 +39,11 @@ def checkout() -> Any:
     with patch(CHECKOUT) as mock:
         mock.return_value = checkout_session("cs_one")
         yield mock
+
+
+def _price_summary(page: str) -> str:
+    """The part of Register that is swapped when a buyer picks another option."""
+    return page.split('id="reg-price-summary"')[1].split('id="reg-form"')[0]
 
 
 def _errors(response: Any) -> list[str]:
@@ -306,6 +312,45 @@ def describe_the_waitlist():
         row = Registration.objects.get(status=Registration.Status.WAITLISTED)
         assert (row.option_name, row.option_price_cents) == ("Walnut frame", 15000)
         assert "Your option: Walnut frame (2 people)" in mail.outbox[-1].body
+
+    @pytest.mark.parametrize(
+        ("taken", "people", "line"),
+        [
+            (3, 2, "1 spot left. This option needs 2."),
+            (2, 3, "2 spots left. This option needs 3."),
+            (0, 5, "4 spots left. This option needs 5."),
+        ],
+    )
+    def it_says_how_many_spots_an_option_that_does_not_fit_needs(client: Client, taken: int, people: int, line: str):
+        offering, walnut = options_class(capacity=4)
+        ClassPriceOption.objects.filter(pk=walnut.pk).update(people=people)
+        for _ in range(taken):
+            signup(offering)
+        page = client.get(offering.register_path, {"waitlist": "1", "price_option": walnut.pk}).content.decode()
+        assert line in page
+        assert "Only " not in _price_summary(page)
+
+    def it_keeps_the_usual_line_when_the_option_picked_fits(client: Client):
+        offering, _walnut = options_class(capacity=2)
+        signup(offering)
+        for query in ({}, {"waitlist": "1", "price_option": "standard"}):
+            page = client.get(offering.register_path, query).content.decode()
+            assert "Only 1 spot left" in _price_summary(page)
+            assert "data-option-too-big" not in page
+
+    def it_never_says_so_to_someone_already_holding_the_option(checkout, client: Client):
+        offering, walnut = options_class(capacity=3)
+        client.post(offering.register_path, me(walnut))
+        response = client.get(offering.register_path, {"price_option": walnut.pk, "email": BUYER["email"]})
+        assert response.context["form"].holds_seat
+        assert "data-option-too-big" not in response.content.decode()
+
+    def it_says_on_the_class_page_when_no_option_fits_what_is_left(client: Client):
+        offering, _walnut = options_class(capacity=3, people_per_signup=2)
+        signup(offering)
+        page = " ".join(client.get(offering.public_path).content.decode().split())
+        assert "1 spot left. The smallest option needs&nbsp;2." in page
+        assert "Only 1 spot left" not in page
 
     def it_charges_a_claim_the_price_agreed_when_joining(checkout, client: Client):
         offering, walnut = options_class(capacity=2)

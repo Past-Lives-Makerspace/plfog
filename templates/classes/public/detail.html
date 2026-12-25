@@ -523,6 +523,8 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
           <div class="cp-detail__spots cp-detail__spots--{{ spots_remaining|spots_class }}">
             {% if spots_remaining == 0 %}
               Sold out
+            {% elif spots_remaining < fewest_places %}
+              {{ spots_remaining }} spot{{ spots_remaining|pluralize }} left. The smallest option needs&nbsp;{{ fewest_places }}.
             {% elif spots_remaining <= 2 %}
               Only {{ spots_remaining }} spot{{ spots_remaining|pluralize }} left
             {% else %}

@@ -80,9 +80,10 @@
             {% else %}
               <div class="total">{{ quoted_price_cents|cents_as_price }}</div>
             {% endif %}
+            {# None is a flexible class: no seat cap, no seat line (#545). Swapped with the quote, so it follows the option picked (#1842). #}
+            {% if spots_remaining is None %}{% elif form.choice and not form.holds_seat and form.choice.people > spots_remaining %}<div style="font-size:11px;color:var(--red);margin-top:6px" data-option-too-big>{{ spots_remaining }} spot{{ spots_remaining|pluralize }} left. This option needs {{ form.choice.people }}.</div>
+            {% elif spots_remaining <= 3 %}<div style="font-size:11px;color:var(--red);margin-top:6px">Only {{ spots_remaining }} {% if offering.seat_people_note %}seat{% else %}spot{% endif %}{{ spots_remaining|pluralize }} left</div>{% endif %}
           </div>
-          {# None is a flexible class: no seat cap, no seat line (#545). #}
-          {% if spots_remaining is not None and spots_remaining <= 3 %}<div style="font-size:11px;color:var(--red);margin-top:6px">Only {{ spots_remaining }} {% if offering.seat_people_note %}seat{% else %}spot{% endif %}{{ spots_remaining|pluralize }} left</div>{% endif %}
         </div>
 
         {% if run_options|length > 1 %}
