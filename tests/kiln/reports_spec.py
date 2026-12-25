@@ -13,9 +13,10 @@ import pytest
 from django.test import Client
 from django.urls import reverse
 
-from kiln.forms import ReportPeriodForm
+from core.reports import report_months
+from kiln.forms import KilnReportForm
 from kiln.models import KilnFiring, KilnTicket
-from kiln.services import KilnUseReport, kiln_use_period, kiln_use_report, report_months
+from kiln.services import KilnUseReport, first_unload_at, kiln_use_period, kiln_use_report
 from membership.models import Member
 from membership.wiki_guild import previous_month_window
 from tests.kiln.conftest import signed_in
@@ -174,26 +175,20 @@ def describe_the_period():
         assert response["Location"] == f"{REPORTS}?start=2026-02-10&end=2026-02-01"
 
 
-def describe_report_months():
-    def it_offers_twelve_months_newest_first_when_nothing_was_fired_earlier():
-        months = report_months(date(2026, 3, 2))
-        assert (months[0], months[1], months[-1], len(months)) == (
-            date(2026, 3, 1),
-            date(2026, 2, 1),
-            date(2025, 4, 1),
-            12,
-        )
+def describe_first_unload_at():
+    def it_is_none_until_a_firing_is_unloaded():
+        assert first_unload_at() is None
 
-    def it_goes_back_to_the_first_unloaded_firing():
+    def it_takes_the_month_picker_back_to_the_first_unloaded_firing(crew_client):
         _firing(unloaded_at=_at(date(2024, 11, 3)))
-        months = report_months(date(2026, 3, 2))
-        assert months[-1] == date(2024, 11, 1)
-        assert len(months) == 17
+        assert first_unload_at() == _at(date(2024, 11, 3))
+        form = crew_client.get(REPORTS).context["form"]
+        assert form.fields["month"].choices[-1] == ("2024-11", "November 2024")
 
 
 def describe_the_form():
     def it_reads_no_query_as_last_month_across_new_year():
-        form = ReportPeriodForm({}, months=report_months(date(2026, 1, 9)), today=date(2026, 1, 9))
+        form = KilnReportForm({}, months=report_months(None, date(2026, 1, 9)), today=date(2026, 1, 9))
         assert form.is_valid()
         assert form.window == (_at(date(2025, 12, 1), hour=0), _at(date(2026, 1, 1), hour=0))
         assert form.month_value == "2025-12"

@@ -221,6 +221,7 @@ def _sidebar_main_nav(
             "orientations",
             "hub_orientations",
             "orientations",
+            also_active_on=("hub_orientation_discounts",),
             help_key="nav.orientations",
             new_key="guild.orientations",
         ),

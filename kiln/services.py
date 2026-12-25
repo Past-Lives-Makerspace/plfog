@@ -12,7 +12,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -25,6 +25,7 @@ from django.utils.html import format_html, format_html_join
 from django.utils.safestring import SafeString
 
 from core.files import delete_files_after_commit, delete_files_now
+from core.reports import ReportPeriod
 from kiln.access import can_file_tickets, can_run_kiln, is_crew, kiln_home_url, kiln_is_open, maker_type_for
 from kiln.forms import ACTION_COVER, ACTION_REMOVE, ExceptionNote, KilnTicketForm
 from kiln.models import (
@@ -1025,15 +1026,13 @@ class KilnUseRow:
 
 
 @dataclass(frozen=True)
-class KilnUseReport:
-    """A month of firings for the Ceramics Guild's Kiln Use Overview email.
+class KilnUseReport(ReportPeriod):
+    """A month of firings for the Ceramics Guild's Kiln Use Overview email, or the Reports tab's period (#1234).
 
     A firing counts in the month it was unloaded and a ticket in the month it was fired;
     unloading stamps both with the same moment, so a firing and its pieces land together.
     """
 
-    month_start: datetime
-    month_end: datetime
     bisque_runs: int
     glaze_runs: int
     pieces_fired: int
@@ -1041,44 +1040,6 @@ class KilnUseReport:
     makers: tuple[KilnUseRow, ...]
     clays: tuple[KilnUseRow, ...]
     glazes: tuple[KilnUseRow, ...]
-
-    @property
-    def month_label(self) -> str:
-        """ "October 2026"."""
-        return f"{timezone.localdate(self.month_start):%B %Y}"
-
-    @property
-    def dates_label(self) -> str:
-        """The days it covers in Portland time: "October 1 to October 31, 2026", with the
-        first year too when the days span two ("December 15, 2025 to January 10, 2026")."""
-        first = timezone.localdate(self.month_start)
-        last = self.last_day
-        first_year = f", {first.year}" if first.year != last.year else ""
-        return f"{first:%B} {first.day}{first_year} to {last:%B} {last.day}, {last.year}"
-
-    @property
-    def last_day(self) -> date:
-        """The last day it covers in Portland time (``month_end`` is exclusive)."""
-        return timezone.localdate(self.month_end) - timedelta(days=1)
-
-    @property
-    def is_whole_month(self) -> bool:
-        """Whether it covers exactly one calendar month, as the monthly email always does."""
-        first = timezone.localdate(self.month_start)
-        return first.day == 1 and timezone.localdate(self.month_end) == _next_month(first)
-
-    @property
-    def period_label(self) -> str:
-        """The Reports tab's heading (#1234): "October 2026" for a whole month, else :attr:`dates_label`."""
-        return self.month_label if self.is_whole_month else self.dates_label
-
-    @property
-    def file_stamp(self) -> str:
-        """The period in a filename: "2026-10", or "2026-09-01-to-2026-11-15" for any other range."""
-        first = timezone.localdate(self.month_start)
-        if self.is_whole_month:
-            return f"{first:%Y-%m}"
-        return f"{first.isoformat()}-to-{self.last_day.isoformat()}"
 
     @property
     def cubic_inches(self) -> Decimal:
@@ -1089,11 +1050,6 @@ class KilnUseReport:
     def has_firings(self) -> bool:
         """Whether any firing was unloaded in it (a report from :func:`kiln_use_period` may be all zeros)."""
         return bool(self.bisque_runs or self.glaze_runs)
-
-
-def _next_month(day: date) -> date:
-    """The first of the month after ``day``'s."""
-    return date(day.year + day.month // 12, day.month % 12 + 1, 1)
 
 
 def _ticket_clay(ticket: KilnTicket) -> str:
@@ -1207,20 +1163,12 @@ def kiln_use_period(start: datetime, end: datetime) -> KilnUseReport:
     )
 
 
-def report_months(today: date | None = None, *, at_least: int = 12) -> list[date]:
-    """The months the Reports tab's picker offers, newest first: this month back to the month
-    of the first unloaded firing, and never fewer than ``at_least`` months.
-
-    Each is the first of its month in Portland time.
-    """
-    this_month = (today if today is not None else timezone.localdate()).replace(day=1)
-    first_unload = KilnFiring.objects.filter(unloaded_at__isnull=False).aggregate(first=Min("unloaded_at"))["first"]
-    months = [this_month]
-    oldest = timezone.localdate(first_unload).replace(day=1) if first_unload is not None else this_month
-    while len(months) < at_least or months[-1] > oldest:
-        last = months[-1]
-        months.append(date(last.year - (last.month == 1), (last.month - 2) % 12 + 1, 1))
-    return months
+def first_unload_at() -> datetime | None:
+    """When the first firing was unloaded: how far back the Reports tab's month picker goes."""
+    first: datetime | None = KilnFiring.objects.filter(unloaded_at__isnull=False).aggregate(first=Min("unloaded_at"))[
+        "first"
+    ]
+    return first
 
 
 def _count(number: int, singular: str, plural: str) -> str:

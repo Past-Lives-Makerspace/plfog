@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 from django.http import HttpResponse
 
 from classes.exports import _neutralise_formula
-from kiln.reports import percent
+from core.reports import percent
 
 if TYPE_CHECKING:
     from kiln.services import KilnUseReport, KilnUseRow

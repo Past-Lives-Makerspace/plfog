@@ -47,7 +47,7 @@ from django.db.models import (
     When,
     prefetch_related_objects,
 )
-from django.db.models.functions import Coalesce, Lower
+from django.db.models.functions import Coalesce, Greatest, Lower
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.functional import cached_property
@@ -18474,7 +18474,8 @@ class OrientationSlot(HoldsPriceTerms):
                 notice carries it).
             by_staff: A staffer is seating this member by hand — see
                 :meth:`ensure_bookable_for` for the one guard that relaxes. Nobody pays, so it
-                never uses or records their first orientation discount.
+                records the regular price and no discount, whatever the time's terms are: a
+                discount is one a member was given (#1856).
             quote: The price the member was shown (:attr:`OrientationPrice.quote`), "" for none.
 
         Returns:
@@ -18486,7 +18487,7 @@ class OrientationSlot(HoldsPriceTerms):
                 the price is no longer the ``quote``.
         """
         self.ensure_bookable_for(member, by_staff=by_staff)
-        price = self.price if by_staff else self.price_for(member)
+        price = self.orientation_type.price_at(None) if by_staff else self.price_for(member)
         price.ensure_quoted(quote)
         booking = OrientationBooking.objects.create(
             slot=self,
@@ -18576,6 +18577,55 @@ class OrientationBookingQuerySet(models.QuerySet):
 
     def completed(self) -> OrientationBookingQuerySet:
         return self.filter(is_completed=True)
+
+    def discounted(self) -> OrientationBookingQuerySet:
+        """The discounts given (#1856): the one answer the discount report's page, CSV and print read.
+
+        A booking that recorded a discount counts once its money is in hand and not refunded in
+        full, whatever became of the booking since (one cancelled or a no-show with the money kept
+        was still discounted). A member who chose $0 on a sliding scale counts while the booking is
+        confirmed. A checkout, a card hold not yet charged, and a bill unpaid or cancelled do not.
+
+        Each row carries ``discount_cents`` (the regular price less what was paid, before any
+        refund, and never under 0: a member may choose to pay more on a sliding scale),
+        ``discounted_at`` (the day finance files the money under, or when $0 was confirmed), and
+        whose orientation it was: ``owner_guild_id`` with equipment under its guild,
+        ``owner_equipment_id`` only for equipment with no guild, and ``owner_name``.
+        """
+        from billing.models import PaymentRefund
+
+        refunds = PaymentRefund.objects.filter(
+            orientation_booking=OuterRef("pk"), status=PaymentRefund.Status.SUCCEEDED
+        ).order_by()
+        refunded = refunds.values("orientation_booking").annotate(total=Sum("amount_cents")).values("total")
+        money_kept = Q(amount_paid_cents__gt=F("refunded_total_cents"))
+        chose_nothing = Q(
+            discount_kind=DiscountKind.SLIDING,
+            amount_paid_cents=0,
+            authorized_cents=0,
+            status=OrientationBooking.Status.CONFIRMED,
+        )
+        return (
+            self.exclude(discount_kind="")
+            .annotate(refunded_total_cents=Coalesce(Subquery(refunded), 0))
+            .filter(money_kept | chose_nothing)
+            .annotate(
+                discount_cents=Greatest(
+                    F("regular_price_cents") - F("amount_paid_cents"), 0, output_field=models.IntegerField()
+                ),
+                discounted_at=Case(
+                    When(amount_paid_cents__gt=0, then=OrientationBooking.money_at_expression()),
+                    default=Coalesce("confirmed_at", "requested_at"),
+                ),
+                owner_guild_id=Coalesce("guild_id", "orientation_type__equipment__guild_id"),
+                owner_equipment_id=Case(
+                    When(guild=None, orientation_type__equipment__guild=None, then=F("orientation_type__equipment_id"))
+                ),
+                owner_name=Coalesce(
+                    "guild__name", "orientation_type__equipment__guild__name", "orientation_type__equipment__name"
+                ),
+            )
+        )
 
     def bills_awaiting_reminder(self, today: date_type) -> OrientationBookingQuerySet:
         """Unpaid bills sent at least the first reminder's days before ``today`` with a reminder left (#1120).
@@ -19099,6 +19149,34 @@ class OrientationBooking(models.Model):
         if not self.is_member_changeable:
             raise OrientationError("This orientation can't change time anymore.")
 
+    @property
+    def discount_label(self) -> str:
+        """Why it cost less, with the percent when there is one: "Percent off time (50%)". "" for no discount."""
+        if not self.discount_kind:
+            return ""
+        percent = f" ({self.discount_percent}%)" if self.discount_percent is not None else ""
+        return f"{self.get_discount_kind_display()}{percent}"
+
+    @property
+    def report_name(self) -> str:
+        """The orientation beside its guild on the discounts report: "Lathe", or "Safety, Laser Cutter" for a
+        guild's equipment. Equipment with no guild stands in for the guild, so it is not named twice."""
+        equipment = self.orientation_type.equipment
+        if equipment is None or equipment.guild_id is None:
+            return self.orientation_type.name
+        return f"{self.orientation_type.name}, {equipment.name}"
+
+    @property
+    def is_staff_seat(self) -> bool:
+        """Whether staff seated the member by hand: a priced orientation with no discount, nothing paid and nothing held."""
+        return (
+            bool(self.regular_price_cents)
+            and not self.discount_kind
+            and not self.amount_paid_cents
+            and not self.authorized_cents
+            and self.billed_at is None
+        )
+
     def costs_the_same_at(self, time: OrientationSlot | OrientationAvailabilityBlock) -> bool:
         """Whether the member may move this booking to ``time`` themselves: the terms they booked at, unchanged (#1856).
 
@@ -19108,14 +19186,19 @@ class OrientationBooking(models.Model):
         suggestion as the time they hold, and take what they chose to pay. A booking from before
         discounts were recorded reads as regular, the only price there was. A first orientation
         discount was given at the regular price, so it moves among regular times and keeps what
-        was paid; a booking at the regular price never gains one by moving.
+        was paid; a booking at the regular price never gains one by moving. A seat staff gave by
+        hand paid nothing and records no discount, so it goes by the terms of the time it holds.
         """
         price = self.orientation_type.price_at(time)
         if self.discount_kind == DiscountKind.FIRST:
             return not price.discount_kind
-        if (price.discount_kind, price.discount_percent) != (self.discount_kind, self.discount_percent):
+        kind, percent = self.discount_kind, self.discount_percent
+        if self.is_staff_seat:
+            held = self.orientation_type.price_at(self.slot)
+            kind, percent = held.discount_kind, held.discount_percent
+        if (price.discount_kind, price.discount_percent) != (kind, percent):
             return False
-        if self.discount_kind != DiscountKind.SLIDING:
+        if kind != DiscountKind.SLIDING:
             return True
         chosen = self.amount_paid_cents or self.authorized_cents
         return time.terms == self.slot.terms and chosen >= price.minimum_cents

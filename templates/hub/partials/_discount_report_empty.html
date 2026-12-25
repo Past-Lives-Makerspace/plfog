@@ -1,0 +1,7 @@
+{# The discounts report with nothing in it (#1856), on screen and in print: it says so for the period and the filters in use. Expects page and form; clear_query on screen. #}
+<div class="{% if not print %}hub-card {% endif %}pl-report-empty" data-discounts-report-empty>
+    <span class="pl-report-empty__icon"><svg class="pl-report-ico" aria-hidden="true"><use href="#rep-i-tag"/></svg></span>
+    <h2 class="pl-report-empty__title">{% if form.carried_filters %}No Discounts Match These Filters{% else %}No Discounts in {{ page.period.period_label }}{% endif %}</h2>
+    <p>No {% if form.kind_label %}discounts of the type {{ form.kind_label }}{% else %}orientation discounts{% endif %} were recorded{% if form.guild_label %} for {{ form.guild_label }}{% endif %} in {{ page.period.period_label }}.{% if not print %} Try another month or a wider range of dates.{% endif %}</p>
+    {% if form.carried_filters and not print %}<a href="?{{ clear_query }}" class="hub-btn hub-btn--sm pl-discounts-clear" data-discounts-clear>Clear Filters</a>{% endif %}
+</div>

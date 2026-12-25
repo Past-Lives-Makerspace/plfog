@@ -1,0 +1,49 @@
+{% comment %}
+A report page's period bar (report standard): Month or From and To on the left, the page's own filters beside it, the
+CSV and print links on the right. Every form and link carries the filters, so they travel with the period. Expects
+report_key (it names the ids and data attributes), form (core.forms.ReportPeriodForm), previous_month, next_month,
+page, query, csv_url and print_url. A page with filters adds filters_template (a form of its own), carried_filters
+(name and value pairs) and filter_query (the same as a query string).
+{% endcomment %}
+<div class="hub-card pl-report-period" data-{{ report_key }}-period x-data="{ mode: '{% if form.is_range %}dates{% else %}month{% endif %}' }">
+    <div class="pl-report-period__pick">
+        <div class="pl-report-period__modes" role="group" aria-label="Period">
+            <button type="button" class="pl-equip-chip{% if not form.is_range %} pl-equip-chip--active{% endif %}" :class="{ 'pl-equip-chip--active': mode === 'month' }" :aria-pressed="(mode === 'month').toString()" aria-pressed="{% if form.is_range %}false{% else %}true{% endif %}" @click="mode = 'month'" data-{{ report_key }}-period-mode="month">Month</button>
+            <button type="button" class="pl-equip-chip{% if form.is_range %} pl-equip-chip--active{% endif %}" :class="{ 'pl-equip-chip--active': mode === 'dates' }" :aria-pressed="(mode === 'dates').toString()" aria-pressed="{% if form.is_range %}true{% else %}false{% endif %}" @click="mode = 'dates'" data-{{ report_key }}-period-mode="dates">Dates</button>
+        </div>
+        <form method="get" class="pl-report-period__month" data-{{ report_key }}-period-form="month"{% if form.is_range %} hidden{% endif %} :hidden="mode !== 'month'">{% include "components/report/_carried.html" with carried=carried_filters %}
+            {% if previous_month %}<a class="pl-report-period__step" href="?month={{ previous_month }}{% if filter_query %}&amp;{{ filter_query }}{% endif %}" aria-label="Previous month" data-{{ report_key }}-month-step="previous"><svg class="pl-report-ico" aria-hidden="true"><use href="#rep-i-left"/></svg></a>{% else %}<span class="pl-report-period__step" role="link" aria-disabled="true" aria-label="Previous month"><svg class="pl-report-ico" aria-hidden="true"><use href="#rep-i-left"/></svg></span>{% endif %}
+            <div class="hub-form-group">
+                <select id="{{ report_key }}-report-month" name="month" aria-label="Month" @change="$el.form.requestSubmit()">
+                    {% for value, label in form.fields.month.choices %}
+                    <option value="{{ value }}"{% if value == form.month_value %} selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% if next_month %}<a class="pl-report-period__step" href="?month={{ next_month }}{% if filter_query %}&amp;{{ filter_query }}{% endif %}" aria-label="Next month" data-{{ report_key }}-month-step="next"><svg class="pl-report-ico" aria-hidden="true"><use href="#rep-i-right"/></svg></a>{% else %}<span class="pl-report-period__step" role="link" aria-disabled="true" aria-label="Next month"><svg class="pl-report-ico" aria-hidden="true"><use href="#rep-i-right"/></svg></span>{% endif %}
+        </form>
+        <form method="get" class="pl-report-period__dates" data-{{ report_key }}-period-form="range"{% if not form.is_range %} hidden{% endif %} :hidden="mode !== 'dates'">{% include "components/report/_carried.html" with carried=carried_filters %}
+            <div class="hub-form-group">
+                <label for="{{ report_key }}-report-start">From</label>
+                <input type="date" id="{{ report_key }}-report-start" name="start" value="{{ form.data.start|default:'' }}" class="pl-report-period__date"
+                       @click="(() => { try { $el.showPicker() } catch (e) {} })()">
+            </div>
+            <div class="hub-form-group">
+                <label for="{{ report_key }}-report-end">To</label>
+                <input type="date" id="{{ report_key }}-report-end" name="end" value="{{ form.data.end|default:'' }}" class="pl-report-period__date"
+                       @click="(() => { try { $el.showPicker() } catch (e) {} })()">
+            </div>
+            <button type="submit" class="pl-btn pl-btn--primary">Show</button>
+        </form>
+    </div>
+    {% if filters_template %}{% include filters_template %}{% endif %}
+    {% if page %}
+    <div class="pl-report-period__actions pl-btn-pair">
+        <a href="{{ csv_url }}{% if query %}?{{ query }}{% endif %}" class="pl-btn pl-btn--secondary" hx-boost="false" data-pl-download data-{{ report_key }}-report-csv><svg class="pl-report-ico" aria-hidden="true"><use href="#rep-i-down"/></svg>Download CSV</a>
+        <a href="{{ print_url }}{% if query %}?{{ query }}{% endif %}" class="pl-btn pl-btn--secondary" target="_blank" rel="noopener" data-pl-new-window data-{{ report_key }}-report-print><svg class="pl-report-ico" aria-hidden="true"><use href="#rep-i-print"/></svg>Print / Save as PDF</a>
+    </div>
+    {% endif %}
+    {% if form.errors %}
+    <p class="pl-report-period__error" role="alert" data-{{ report_key }}-period-error>{% for field, errors in form.errors.items %}{{ errors|join:" " }}{% if not forloop.last %} {% endif %}{% endfor %}</p>
+    {% endif %}
+</div>

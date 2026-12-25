@@ -1,0 +1,15 @@
+/* The Discounts tab's print page (#1856), over reports.css: every booking is listed, so the sheet may
+   run past one Letter page. The margin moves from the sheet to the page, so each page has one. */
+.pl-report-sheet .pl-report-tiles { grid-template-columns: repeat(3, 1fr); }
+.pl-discounts-sheet { width: 100%; margin-top: 0.08in; border-collapse: collapse; font-size: 8.5pt; }
+.pl-discounts-sheet th { padding: 0 0.1in 0.03in 0; text-align: left; vertical-align: bottom; font-size: 7.5pt; font-weight: 500; color: var(--hub-text-muted); border-bottom: 1px solid var(--hub-border-strong); }
+.pl-discounts-sheet td { padding: 0.04in 0.1in 0.04in 0; vertical-align: top; border-bottom: 1px solid var(--hub-border); overflow-wrap: anywhere; }
+.pl-discounts-sheet th:nth-last-child(-n + 3), .pl-discounts-sheet td:nth-last-child(-n + 3) { padding-right: 0; padding-left: 0.1in; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: normal; }
+.pl-discounts-sheet td:first-child { white-space: nowrap; }
+.pl-discounts-sheet tr { break-inside: avoid; }
+.pl-discounts-sheet thead { display: table-header-group; }
+.pl-discounts-sheet__bookings { break-inside: auto; }
+@page { size: letter; margin: 0.5in; }
+@media print {
+    .pl-report-sheet { width: auto; min-height: 0; padding: 0; }
+}

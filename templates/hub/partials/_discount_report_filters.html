@@ -1,0 +1,18 @@
+{# The discounts report's filters (#1856), beside the period: a change submits, and the period in use goes with it. Expects form (hub.forms.DiscountReportForm). #}
+<form method="get" class="pl-report-period__filters" data-discounts-filters data-guidance-target="orientations.discount-filters">
+    {% include "components/report/_carried.html" with carried=form.carried_period %}
+    {% if form.offers_guild %}
+    <div class="hub-form-group">
+        <label for="discounts-report-guild">Guild</label>
+        <select id="discounts-report-guild" name="guild" @change="$el.form.requestSubmit()">
+            {% for value, label in form.fields.guild.choices %}<option value="{{ value }}"{% if value == form.guild_value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+    </div>
+    {% endif %}
+    <div class="hub-form-group">
+        <label for="discounts-report-kind">Discount Type</label>
+        <select id="discounts-report-kind" name="kind" @change="$el.form.requestSubmit()">
+            {% for value, label in form.fields.kind.choices %}<option value="{{ value }}"{% if value == form.kind_value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+    </div>
+</form>

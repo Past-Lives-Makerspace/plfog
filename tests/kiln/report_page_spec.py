@@ -11,7 +11,7 @@ import pytest
 from django.urls import reverse
 
 from kiln.models import KilnFiring, KilnTicket
-from kiln.reports import Delta, delta, kiln_report_page, percent, previous_window
+from kiln.reports import kiln_report_page
 from kiln.services import kiln_use_period, kiln_use_report
 from membership.models import Member
 from tests.kiln.factories import ClayOptionFactory, GlazeOptionFactory, KilnTicketFactory
@@ -67,42 +67,6 @@ def _range(first: date, last: date):
     return kiln_use_period(_midnight(first), _midnight(last + timedelta(days=1)))
 
 
-def describe_previous_window():
-    def it_is_the_month_before_a_whole_month():
-        assert previous_window(_month(2026, 2)) == (_midnight(date(2026, 1, 1)), _midnight(date(2026, 2, 1)))
-
-    def it_crosses_new_year():
-        assert previous_window(_month(2026, 1)) == (_midnight(date(2025, 12, 1)), _midnight(date(2026, 1, 1)))
-
-    def it_is_the_same_number_of_days_just_before_a_range():
-        report = _range(date(2026, 2, 10), date(2026, 2, 16))
-        assert previous_window(report) == (_midnight(date(2026, 2, 3)), _midnight(date(2026, 2, 10)))
-
-
-def describe_delta():
-    def it_shows_a_small_change_alone():
-        assert delta(7, 5, "September") == Delta("up", "▲ 2", "September")
-        assert delta(5, 6, "September").text == "▼ 1 vs September"
-
-    def it_adds_the_percent_from_one_hundred():
-        assert delta(21860, 19420, "September").change == "▲ 2,440 (+13%)"
-        assert delta(151, 184, "September").change == "▼ 33 (−18%)"
-
-    def it_says_same_when_equal():
-        assert delta(4, 4, "September").text == "Same as September"
-        assert delta(4, 4, "September").direction == "same"
-
-    def it_says_nothing_to_compare_when_the_previous_period_had_none():
-        assert delta(4, 0, "September").text == "Nothing in September to compare"
-        assert delta(0, 0, "September").direction == "none"
-
-
-def describe_percent():
-    def it_rounds_half_up_and_is_zero_of_nothing():
-        assert percent(1, 8) == 13
-        assert percent(5, 0) == 0
-
-
 def describe_kiln_report_page():
     def it_compares_every_tile_with_the_previous_month_from_the_same_sum():
         _fired(_firing(on=date(2026, 1, 5)), quantity=2)
@@ -146,20 +110,20 @@ def describe_kiln_report_page():
         _firing(on=date(2026, 2, 4))
         _firing("glaze", on=date(2026, 2, 5))
         split = kiln_report_page(_month(2026, 2)).split
-        assert [(p.name, p.runs, p.share) for p in split] == [("Bisque", 2, 67), ("Glaze", 1, 33)]
+        assert [(p.name, p.value, p.share) for p in split] == [("Bisque", 2, 67), ("Glaze", 1, 33)]
 
     def it_sizes_each_bar_against_the_top_row_and_shares_the_total():
         firing = _firing(on=date(2026, 2, 5))
         _fired(firing, maker=MemberFactory(full_legal_name="Big"), quantity=4, clay=ClayOptionFactory(name="Buff"))
         _fired(firing, maker=MemberFactory(full_legal_name="Small"), quantity=1, clay=ClayOptionFactory(name="Red"))
         page = kiln_report_page(_month(2026, 2))
-        assert [(r.name, r.fill, r.share, r.pieces) for r in page.makers.rows] == [
-            ("Big", "100.0", 80, 4),
-            ("Small", "25.0", 20, 1),
+        assert [(r.name, r.fill, r.share, r.meta) for r in page.makers.rows] == [
+            ("Big", "100.0", 80, "4 pieces"),
+            ("Small", "25.0", 20, "1 piece"),
         ]
         assert page.makers.rows[0].tip_more == "4 pieces · 80% of kiln use"
         assert page.clays.rows[1].tip_more == "20% of kiln use"
-        assert page.kiln_use_label == "120"
+        assert page.makers.foot == ("All 2 makers", "120")
 
     def it_gives_glazes_no_share_since_a_piece_counts_under_each():
         celadon, tenmoku = GlazeOptionFactory(name="Celadon"), GlazeOptionFactory(name="Tenmoku")

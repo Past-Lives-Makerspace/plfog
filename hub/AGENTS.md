@@ -47,7 +47,7 @@ Rules:
 | `guild_invite_views.py` | guild Invite panel and invite banner Join |
 | `guild_membership.py` | My Guilds settings tab grid |
 | `cubby_views.py`, `cubby_forms.py`, `cubby_staff_views.py`, `cubby_rental_views.py`, `cubby_rental_forms.py`, `cubby_waitlist_views.py` | cubbies: staff manager, Rentals tab, member renting, waitlist |
-| `orientations_views.py`, `orientation_bookings.py` | Orientations page, Bookings tab, QR sheets, orientation bills |
+| `orientations_views.py`, `orientation_bookings.py`, `orientation_discounts.py` | Orientations page, Bookings tab, Discounts tab (the report, its CSV and print page; scope is the Bookings tab's, a preview honoured), QR sheets, orientation bills |
 | `equipment_views.py`, `equipment_session_views.py`, `reservation_bookings.py` | equipment directory, reservation cards, Sessions, Reservations Bookings tab |
 | `bookings_tab.py`, `manage_bookings.py` | shared Bookings tab pieces; Manage Bookings home |
 | `calendar_pages.py`, `calendar_window.py`, `calendar_entries.py`, `hour_grid.py` | list/calendar pages; all calendar date arithmetic lives in `calendar_window.py` |

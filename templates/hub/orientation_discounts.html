@@ -1,0 +1,99 @@
+{% extends "hub/base.html" %}
+{% load classes_tags guidance hub_tags static tab_picker %}
+{% block title %}Orientation Discounts{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/reports.css' %}">
+<link rel="stylesheet" href="{% static 'css/orientation-discounts.css' %}">
+{% endblock %}
+
+{% block content %}
+{% include "components/report/icons.html" with page_icons="hub/partials/_discount_report_symbols.html" %}
+{% include "components/page_header.html" with title="Orientations" description="The discounts given on the orientations you run." new_key="orientations.discounts" %}
+
+{# The Orientations page's tabs, as links: Discounts is a page of its own (#1856). #}
+{% tab_picker "Orientations" %}
+<nav class="pl-tabs" aria-label="Orientations views">
+  <a href="{% url 'hub_orientations' %}" class="vote-tab">List</a>
+  <a href="{% url 'hub_orientations' %}?view=calendar" class="vote-tab">Calendar</a>
+  <a href="{% url 'hub_orientations' %}?view=bookings" class="vote-tab">Bookings</a>
+  <a href="{% url 'hub_orientation_discounts' %}" class="vote-tab vote-tab--active" aria-current="page" data-guidance-target="orientations.discounts">Discounts{% new_badge "orientations.discounts" %}</a>
+</nav>
+{% endtab_picker %}
+
+{% comment %}
+The discounts report (#1856), built on the house report standard (FRONTEND.md, Report Pages) from its shared pieces.
+hub.orientation_discounts.discount_report answers for this page, the CSV and the print page alike. A discount type keeps
+its colour in the split bar and its legend; the tiles and lists, which are about no one type, wear the accent.
+{% endcomment %}
+{% url 'hub_orientation_discounts_csv' as csv_url %}
+{% url 'hub_orientation_discounts_print' as print_url %}
+{% with report_key="discounts" %}
+<div class="pl-report" data-discounts-report>
+    {% include "components/report/period_bar.html" with csv_url=csv_url print_url=print_url filters_template="hub/partials/_discount_report_filters.html" %}
+
+    {% if page %}
+    {% include "components/report/head.html" with period=page.period %}
+
+    {% if page.totals.bookings %}
+    {% include "components/report/tiles.html" %}
+
+    <div class="hub-card pl-report-card">
+        <h2 class="pl-report-card__title">Discount Types</h2>
+        <p class="pl-report-card__sub">The kind of discount each booking was given.</p>
+        {% include "components/report/split.html" with parts=page.split %}
+    </div>
+
+    <div class="pl-report-grid">
+        {% include "components/report/rank_card.html" with rank=page.owners %}
+        {% include "components/report/rank_card.html" with rank=page.types %}
+    </div>
+
+    {% if page.months %}
+    <section class="hub-card pl-report-card" data-discounts-months>
+        <h2 class="pl-report-card__title">By Month</h2>
+        <p class="pl-report-card__sub">Months with no discounts are left out.</p>
+        {% include "hub/partials/_discount_report_months.html" with table_class="pl-members-table pl-discounts-table" %}
+    </section>
+    {% endif %}
+
+    <section class="hub-card pl-report-card" data-discounts-bookings>
+        <h2 class="pl-report-card__title">Bookings</h2>
+        <p class="pl-report-card__sub">Paid is what the member paid, before any refund. A booking refunded in full is not listed.</p>
+        <table class="pl-members-table pl-discounts-table">
+            <thead>
+                <tr>
+                    {% sort_header "Date" "discounted_at" sort sort_dir base_params %}
+                    {% sort_header "Member" "member__full_legal_name" sort sort_dir base_params %}
+                    {% sort_header "Orientation" "orientation_type__name" sort sort_dir base_params %}
+                    {% sort_header "Discount Type" "discount_kind" sort sort_dir base_params %}
+                    {% sort_header "Regular Price" "regular_price_cents" sort sort_dir base_params %}
+                    {% sort_header "Paid" "amount_paid_cents" sort sort_dir base_params %}
+                    {% sort_header "Discount" "discount_cents" sort sort_dir base_params %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for b in bookings %}
+                <tr data-discount-row="{{ b.pk }}">
+                    <td class="pl-discounts-table__date">{{ b.discounted_at|date:"M j, Y" }}</td>
+                    {# As on the Bookings tab: a name opens the booking, and never on the viewer's own row. #}
+                    <td data-label="Member">{% if viewer and b.member_id == viewer.pk %}You{% else %}<a href="{% url 'hub_orientation_respond' b.pk %}">{{ b.member.staff_label }}</a>{% endif %}</td>
+                    <td data-label="Orientation"><span class="pl-discounts-table__name">{{ b.report_name }}</span><span class="pl-discounts-table__owner">{{ b.owner_name }}</span></td>
+                    <td data-label="Discount Type">{{ b.discount_label }}</td>
+                    <td data-label="Regular">{{ b.regular_price_cents|report_money }}</td>
+                    <td data-label="Paid">{{ b.amount_paid_cents|report_money }}</td>
+                    <td data-label="Discount" class="pl-discounts-table__discount">{{ b.discount_cents|report_money }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% include "components/table_pagination.html" with page=bookings %}
+    </section>
+    {% else %}
+    {% include "hub/partials/_discount_report_empty.html" %}
+    {% endif %}
+    {% endif %}
+</div>
+{% endwith %}
+<script src="{% static 'js/reports.js' %}"></script>
+{% endblock %}

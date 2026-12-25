@@ -73,6 +73,10 @@ Drop them the way classes `0127`, core `0165` and membership `0319` drop theirs:
 
 Six tags: `first-time-student` and `start-tour-series` start a series; `second-time-student`, `has-booked-tour`, `member`, `former-member` exclude. `ContactHistory.load(email)` reads bookings, valid tours (`TourBooking.COUNTS_AS_TOUR`) and member status; `sync_contact` writes all six in one tags-only POST (`update_member_tags`) that never creates or resubscribes anyone (404 is `NOT_IN_AUDIENCE`). A start tag goes out once per contact ever (`MailchimpSeriesEntry`), only for a class or tour after `launched_at()`, within `CATCH_UP_DAYS`. Migration `core.0152_mailchimp_tour_series_launch` has no operations and is the deploy marker: a squash must keep it. Task `sync_mailchimp_tags` is enqueued on commit by `Registration.save`, `TourBooking.save`, `Member.save` (`sync_member_mailchimp_tags`), `ClassOffering.cancel` and subscribes. Job `start_mailchimp_series` daily; `backfill_mailchimp_tags` (`--dry-run`) by hand, exclusion tags only. Every other tag is left alone.
 
+## Report pages (`core/reports.py`)
+
+What every report page shares (FRONTEND.md, Report Pages): `ReportPeriod` and `previous_window`, `delta`, the `Tile`, `SplitPart`, `RankRow` and `RankList` data, `report_months` for the month picker, and `core.forms.ReportPeriodForm`. Drawn by `templates/components/report/`. Used by `kiln/reports.py` and `hub/orientation_discounts.py`; each report sums its own figures.
+
 ## Guidance and search
 
 - `core/guidance.py`: registry of feature keys (`docs/GUIDANCE.md`), import light for CI scripts. `registered(key)`, `title_for(key)`.

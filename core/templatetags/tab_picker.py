@@ -201,19 +201,20 @@ def _finish(reading: _Reading) -> PickerTab:
 
 
 def read_tabs(row_html: str) -> tuple[list[PickerTab], bool]:
-    """The tabs of the first row (``.pl-tabs`` or ``.pl-phase-tabs``) in ``row_html``, and whether they are in-page buttons.
+    """The tabs of the first row (``.pl-tabs`` or ``.pl-phase-tabs``) in ``row_html``, and whether any is an in-page button.
+
+    A row with a button in it is mirrored in the browser, links and all: the picker presses the
+    row's own element, so a button switches its pane and a link (the Orientations page's Discounts
+    tab, a page of its own, #1856) goes where it goes.
 
     Raises:
-        ValueError: when there is no row, the row mixes links and buttons (the
-            picker would not know whether to navigate or switch a pane), or a tab link has no href.
+        ValueError: when there is no row, or a tab link has no href.
     """
     reader = _RowReader()
     reader.feed(row_html)
     reader.close()
     if not reader.found_row:
         raise ValueError("{% tab_picker %} wraps no .pl-tabs or .pl-phase-tabs row")
-    if reader.buttons not in (0, len(reader.tabs)):
-        raise ValueError("{% tab_picker %} row mixes links and buttons")
     return reader.tabs, reader.buttons > 0
 
 

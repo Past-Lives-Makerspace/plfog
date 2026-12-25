@@ -58,6 +58,15 @@
 /* Rule 14: the native date picker icon is black by default, invisible on the dark theme. */
 .pl-report-period__date::-webkit-calendar-picker-indicator { filter: invert(1); cursor: pointer; }
 [data-theme="light"] .pl-report-period__date::-webkit-calendar-picker-indicator { filter: none; }
+/* A page's own filters, a form of selects between the period and the actions. */
+.pl-report-period__filters { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem; min-width: 0; }
+.pl-report-period__filters .hub-form-group { flex: 0 1 16rem; min-width: 0; margin-bottom: 0; }
+.pl-report-period__filters select { min-height: 44px; }
+/* From, To and Show stay on one line: filters that do not fit beside them take the next. */
+@media (min-width: 640px) {
+    .pl-report-period:has(.pl-report-period__filters) .pl-report-period__dates { width: 28rem; max-width: 100%; }
+    .pl-report-period__filters:has(.hub-form-group + .hub-form-group) { flex: 1 1 33rem; flex-wrap: nowrap; }
+}
 .pl-report-period__actions { display: flex; gap: 0.5rem; margin-top: 0; }
 .pl-report-period__actions .pl-btn { min-height: 44px; }
 .pl-report-period__actions .pl-report-ico { width: 16px; height: 16px; }
@@ -148,7 +157,8 @@
 /* ---- Phone ---- */
 @media (max-width: 639px) {
     .pl-report-period { padding: 1.25rem; }
-    .pl-report-period__pick, .pl-report-period__actions { flex: 1 1 100%; }
+    .pl-report-period__pick, .pl-report-period__filters, .pl-report-period__actions { flex: 1 1 100%; }
+    .pl-report-period__filters .hub-form-group { flex: 1 1 100%; }
     .pl-report-period__month .hub-form-group { flex: 1 1 auto; }
     .pl-report-period__dates .hub-form-group { flex: 1 1 calc(50% - 0.375rem); }
     .pl-report-period__dates .pl-btn { flex: 1 1 100%; }

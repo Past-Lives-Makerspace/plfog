@@ -1,5 +1,5 @@
 {% extends "hub/base.html" %}
-{% load static tab_picker %}
+{% load guidance static tab_picker %}
 {% block title %}Orientations{% endblock %}
 
 {% block extra_head %}
@@ -32,6 +32,7 @@
   <button type="button" role="tab" class="vote-tab" :class="{ 'vote-tab--active': pane === 'list' }" :aria-selected="pane === 'list' ? 'true' : 'false'" @click="setPane('list')">List</button>
   <button type="button" role="tab" class="vote-tab" :class="{ 'vote-tab--active': pane === 'calendar' }" :aria-selected="pane === 'calendar' ? 'true' : 'false'" @click="setPane('calendar')">Calendar</button>
   <button type="button" role="tab" class="vote-tab" :class="{ 'vote-tab--active': pane === 'bookings' }" :aria-selected="pane === 'bookings' ? 'true' : 'false'" @click="setPane('bookings')">Bookings</button>
+  {% if shows_discounts %}<a href="{% url 'hub_orientation_discounts' %}" role="tab" class="vote-tab" aria-selected="false" data-guidance-target="orientations.discounts">Discounts{% new_badge "orientations.discounts" %}</a>{% endif %}
 </nav>
 {% endtab_picker %}
 
