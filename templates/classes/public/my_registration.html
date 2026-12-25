@@ -91,6 +91,13 @@
           </div>
         </div>
 
+        {% if registration.option_name %}
+          <div class="dc-sec" data-price-option>
+            <div class="dc-lbl">Your Option</div>
+            <div class="dc-txt">{{ registration.option_summary }}{% if registration.option_included %}<br>{{ registration.option_included|linebreaksbr }}{% endif %}</div>
+          </div>
+        {% endif %}
+
         {% if upcoming_sessions %}
           <div class="dc-sec">
             <div class="dc-lbl">Schedule</div>

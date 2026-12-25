@@ -110,6 +110,27 @@
     font-family: var(--heading);
 }
 .cp-page .reg-people { margin-top: 8px; font-size: 14px; font-weight: 700; }
+/* Price options (#1842): one card each, the picked one gold; a full one dims and offers its waitlist. */
+.cp-page .pl-option-pick { margin: 14px 0 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.cp-page .pl-option-pick__title { padding: 0 0 10px; font-size: 14px; font-weight: 700; color: var(--text); }
+.cp-page .pl-option-pick__note { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text2); }
+.cp-page .pl-option-card { border: 1px solid var(--border2); border-radius: var(--r); background: var(--bg2); }
+.cp-page .pl-option-card:has(input:checked) { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
+.cp-page .pl-option-card:has(input:focus-visible) { outline: 2px solid var(--gold); outline-offset: 2px; }
+.cp-page .pl-option-card__label { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; cursor: pointer; }
+.cp-page .pl-option-card__label input { flex-shrink: 0; margin: 3px 0 0; accent-color: var(--gold); }
+.cp-page .pl-option-card__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.cp-page .pl-option-card__top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.cp-page .pl-option-card__name { min-width: 0; font-size: 15px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.cp-page .pl-option-card__price { flex-shrink: 0; font-size: 16px; font-weight: 800; color: var(--gold-text); }
+.cp-page .pl-option-card__price s { font-size: 13px; font-weight: 600; color: var(--text3); }
+.cp-page .pl-option-card__people { font-size: 13px; font-weight: 600; color: var(--text2); }
+.cp-page .pl-option-card__included { display: block; font-size: 13px; line-height: 1.5; color: var(--text2); overflow-wrap: anywhere; }
+.cp-page .pl-option-card--full .pl-option-card__label { opacity: 0.6; cursor: default; }
+.cp-page .pl-option-card__full { margin: 0; padding: 0 16px 14px 41px; font-size: 13px; color: var(--text2); }
+.cp-page .pl-option-card__full a { color: var(--gold-text); text-decoration: underline; }
+.cp-page .pl-option-claimed { margin-top: 12px; font-size: 14px; color: var(--text); }
+.cp-page .pl-option-pick ~ #reg-price-summary { margin-top: 14px; }
 .cp-page .reg-was {
     text-decoration: line-through;
     color: var(--text3);

@@ -405,7 +405,7 @@ def describe_teach_why():
             example = _published_example()
             ClassSessionFactory(class_offering=example)
             _, member = _active_member_user("query-count@example.com")
-            with django_assert_num_queries(7):
+            with django_assert_num_queries(8):
                 context = _why_teach_context(member)
                 html = render_to_string("classes/public/_class_card.html", {"group": context["example_group"]})
             assert example.title in html

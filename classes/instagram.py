@@ -29,7 +29,7 @@ from django.utils.formats import date_format
 from django.utils.timezone import localtime
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from classes.templatetags.classes_tags import cents_as_price, session_time_range, strip_date_suffix
+from classes.templatetags.classes_tags import session_time_range, strip_date_suffix
 
 if TYPE_CHECKING:
     from classes.models import ClassOffering, DiscountCode
@@ -201,7 +201,7 @@ def instagram_copy(offering: ClassOffering, code: DiscountCode | None = None) ->
         title=title,
         byline=f"with {names}" if names else "",
         when=when_lines(offering),
-        price=cents_as_price(offering.price_cents),
+        price=offering.price_label,
         address=offering.public_url.split("://", 1)[-1].rstrip("/"),
         initial=offering.title[:1].upper(),
         promo="" if code is None else f"Use code {code.code} for {code.amount_label}",

@@ -21,13 +21,13 @@ tab charge. Each line names the one it paid for (``Credit.registration``, ``rese
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 from django.db import transaction
 from django.db.models import Min, Sum
 
-from billing.exceptions import CreditChangedError, RefundNotPossibleError
+from billing.exceptions import CreditChangedError, RefundNotPossibleError, SignupMovedOnError
 from billing.models import Credit
 
 if TYPE_CHECKING:
@@ -49,6 +49,7 @@ class CreditSpend:
 
     ``credit_cents`` is all the credit (code and member), ``code_cents`` the code's share of it
     from a code holding ``code_balance_cents``, and the member pays the rest of it from ``balance_cents``.
+    ``line_ids`` are the ledger lines a hold wrote for it, so the hold can be told from a later one.
     """
 
     price_cents: int
@@ -56,6 +57,7 @@ class CreditSpend:
     credit_cents: int
     code_balance_cents: int = 0
     code_cents: int = 0
+    line_ids: tuple[int, ...] = field(default=(), compare=False)
 
     @property
     def member_cents(self) -> int:
@@ -118,6 +120,21 @@ def _lock_certificates(*certificate_ids: int | None) -> None:
     list(GiftCertificate.objects.select_for_update().filter(pk__in=ids).order_by("pk").values_list("pk", flat=True))
 
 
+def _lock_unpaid(*registrations: Registration) -> list[Registration]:
+    """Lock these signups' rows, in pk order, and read them; always before a certificate or a member, as the webhook does.
+
+    Raises:
+        SignupMovedOnError: If any of them is not PENDING any more: only an unpaid signup may hold credit.
+    """
+    from classes.models import Registration, RegistrationStatus
+
+    ids = [registration.pk for registration in registrations]
+    rows = list(Registration.objects.select_for_update().filter(pk__in=ids).order_by("pk"))
+    if len(rows) != len(ids) or any(row.status != RegistrationStatus.PENDING for row in rows):
+        raise SignupMovedOnError
+    return rows
+
+
 def hold_for_registration(
     registration: Registration,
     member: Member | None,
@@ -135,17 +152,22 @@ def hold_for_registration(
     code cannot both spend it. ``member`` is None when the signup uses no member credit and
     ``certificate`` None when it uses no code. ``shown_cents`` and ``code_shown_cents`` are what the
     page showed coming off each: when the balances under the locks plan anything else, nothing moves.
+    What the signup holds is read off its locked row, never off ``registration``, which another tab may
+    have changed since.
 
     Raises:
         CreditChangedError: If the credit this would spend differs from what the page showed.
+        SignupMovedOnError: If the signup is not PENDING any more; what it was paid with stays.
     """
-    if member is None and certificate is None and not registration.credit_cents:
-        # Nothing to spend and nothing held: no lock, no write.
-        spend = plan_spend(price_cents, 0)
-        if spend.credit_cents != shown_cents + code_shown_cents:
-            raise CreditChangedError
-        return spend
     with transaction.atomic():
+        [row] = _lock_unpaid(registration)
+        if member is None and certificate is None and not row.credit_cents:
+            # Nothing to spend and nothing held: nothing more to lock or write.
+            spend = plan_spend(price_cents, 0)
+            if spend.credit_cents != shown_cents + code_shown_cents:
+                raise CreditChangedError
+            registration.credit_cents = 0
+            return spend
         held = list(Credit.objects.held_by(registration).values_list("member_id", "certificate_id"))
         _lock_certificates(certificate.pk if certificate is not None else None, *(code for _, code in held))
         _lock_members(member.pk if member is not None else None, *(owner for owner, _ in held))
@@ -162,10 +184,23 @@ def hold_for_registration(
             )
         if spend.member_cents:
             lines.extend(_member_spend_lines(registration, cast("Any", member).pk, spend.member_cents))
-        Credit.objects.bulk_create(lines)
+        written = Credit.objects.bulk_create(lines)
         registration.credit_cents = spend.credit_cents
         registration.save(update_fields=["credit_cents"])
-    return spend
+    return replace(spend, line_ids=tuple(line.pk for line in written))
+
+
+def release_request_hold(registration: Registration, spend: CreditSpend) -> None:
+    """Give back the hold ``spend`` made, when the unpaid signup still has it: a later hold or a payment is left alone."""
+    with transaction.atomic():
+        try:
+            _lock_unpaid(registration)
+        except SignupMovedOnError:
+            return
+        held = set(Credit.objects.held_by(registration).values_list("pk", flat=True))
+        if held and held == set(spend.line_ids):
+            release_registration_hold(registration)
+            registration.save(update_fields=["credit_cents"])
 
 
 @dataclass(frozen=True)
@@ -215,6 +250,7 @@ def hold_for_order(
 
     Raises:
         CreditChangedError: If the credit this would spend differs from what the page showed.
+        SignupMovedOnError: If a seat was let go since the order was written.
     """
     total = price_cents * len(registrations)
     if member is None and certificate is None:
@@ -224,6 +260,7 @@ def hold_for_order(
             raise CreditChangedError
         return spend, split_order_credit(registrations, spend)
     with transaction.atomic():
+        _lock_unpaid(*registrations)
         _lock_certificates(certificate.pk if certificate is not None else None)
         _lock_members(member.pk if member is not None else None)
         balance = Credit.objects.dollar_balance(member) if member is not None else 0

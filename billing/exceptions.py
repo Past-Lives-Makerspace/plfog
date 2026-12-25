@@ -62,6 +62,10 @@ class GiftCodeTriesExceededError(GiftCodeError):
         super().__init__("Too many codes that did not match. Wait an hour, then try again.")
 
 
+class SignupMovedOnError(Exception):
+    """Raised when credit would be held on a class signup that was paid, confirmed or let go since it was read (#1842)."""
+
+
 class CreditChangedError(Exception):
     """Raised when a member's dollar credit moved between the page's read and the spend's lock (#1490 part 4)."""
 

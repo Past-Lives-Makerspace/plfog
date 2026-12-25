@@ -179,7 +179,6 @@ class ClassCard:
         from django.utils import timezone
         from django.utils.formats import date_format
 
-        from classes.templatetags.classes_tags import cents_as_price
         from core.urls_util import book_absolute_url, member_absolute_url
 
         if offering.is_flexible:
@@ -196,7 +195,7 @@ class ClassCard:
             title=offering.title,
             blurb=offering.seo_description,
             when=when,
-            price=cents_as_price(offering.sale_price_cents),
+            price=offering.sale_price_label,
             image_url=member_absolute_url(image_url),
             url=book_absolute_url(offering.public_path),
         )

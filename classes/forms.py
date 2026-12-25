@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 from django import forms
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.db.models import BLANK_CHOICE_DASH, Q
 from django.forms import BaseInlineFormSet, inlineformset_factory
 from django.forms.formsets import DELETION_FIELD_NAME
@@ -32,6 +32,15 @@ from core.integrations.eventbrite import EVENTBRITE_RULES, ListingCheck, fee_bre
 from core.widgets import PageContentEditorWidget, RichBodyEditorWidget, RichTextEditorWidget
 
 from classes import class_images
+from classes.pricing import (
+    CHOICE_PARAM,
+    EVENTBRITE_REFUSAL,
+    EVENTBRITE_REFUSAL_ON_COMPOSER,
+    STANDARD_KEY,
+    STANDARD_NAME,
+    PriceChoice,
+)
+from classes.templatetags.classes_tags import cents_as_price
 from classes.eventbrite_categories import SUBCATEGORY_PARENT, EventbriteSubcategory, subcategory_fits
 from classes.models import (
     DEFAULT_CLASS_FAQS,
@@ -42,6 +51,7 @@ from classes.models import (
     ClassFaq,
     ClassImage,
     ClassOffering,
+    ClassPriceOption,
     ClassSession,
     ClassSettings,
     DiscountCode,
@@ -320,6 +330,8 @@ class _SaleMixin:
     clean_sale_fields() is invoked from clean().
     """
 
+    sale_amount_too_deep = "The amount off must be less than the price."
+
     def clean_sale_fields(self) -> None:
         cleaned = self.cleaned_data  # type: ignore[attr-defined]
         if not cleaned.get("sale_enabled"):
@@ -352,7 +364,7 @@ class _SaleMixin:
                 self.add_error("sale_amount_cents", "Enter the dollar amount off.")  # type: ignore[attr-defined]
             elif amt >= price:
                 self.add_error(  # type: ignore[attr-defined]
-                    "sale_amount_cents", "The amount off must be less than the price."
+                    "sale_amount_cents", self.sale_amount_too_deep
                 )
 
     def _validate_sale_stripe_floor(self, cleaned: dict, price: int) -> None:
@@ -401,17 +413,7 @@ class _LiveSaleGuardMixin:
             return  # the price is already refused for a reason of its own (blank, or under the floor)
         price: int = self.cleaned_data["price_cents"]  # type: ignore[attr-defined]
         savings = instance.sale_savings_display
-        stored = {
-            "sale_kind": instance.sale_kind,
-            "sale_percent": instance.sale_percent,
-            "sale_amount_cents": instance.sale_amount_cents,
-        }
-        fixed_too_deep = (
-            instance.sale_kind == ClassOffering.SaleKind.FIXED and (instance.sale_amount_cents or 0) >= price
-        )
-        resulting = _SaleMixin._resulting_sale_price_cents(stored, price)
-        under_floor = resulting is not None and 0 < resulting < STRIPE_MIN_CHARGE_CENTS
-        if fixed_too_deep or under_floor:
+        if instance.sale_goes_too_low(price):
             self.add_error(  # type: ignore[attr-defined]
                 "price_cents",
                 f"This class is on sale for {savings}. Turn the sale off or change it from the manage page "
@@ -613,7 +615,7 @@ class _RegistrationCutoffMixin:
 NEW_CLASS_MINIMUM_SIGNUPS = 1
 PEOPLE_PER_SIGNUP_HELP_TEXT = (
     "Usually 1. If one sign-up covers two people, put 2 and students read that each spot is for 2 people. "
-    "Price, capacity and the minimum still count sign-ups."
+    "Price, capacity and the minimum still count sign-ups, unless the class has price options."
 )
 MINIMUM_SIGNUPS_OVER_CAPACITY_MESSAGE = "The minimum cannot be more than the class's {capacity} seats."
 MINIMUM_SIGNUPS_NEEDS_CUTOFF_MESSAGE = (
@@ -662,6 +664,220 @@ class _PeoplePerSignupMixin:
             return people
         posted = self.add_prefix("people_per_signup") in self.data  # type: ignore[attr-defined]
         return 1 if posted else self.instance.people_per_signup  # type: ignore[attr-defined]
+
+
+class PriceOptionRowForm(forms.Form):
+    """One row of the Price Options editor (#1842): the same rules the class's own price follows."""
+
+    name = forms.CharField(max_length=80, error_messages={"required": "Give this option a name."})
+    price = CentsAsDollarsField(error_messages={"required": "Set a price."})
+    people = forms.IntegerField(
+        min_value=1,
+        max_value=100,
+        error_messages={
+            "required": "Say how many people it covers.",
+            "min_value": "An option covers at least 1 person.",
+        },
+    )
+    included = forms.CharField(max_length=1000, required=False)
+
+    def clean_price(self) -> int:
+        price: int = self.cleaned_data["price"]
+        if price < MIN_PAID_PRICE_CENTS:
+            raise forms.ValidationError(PRICE_FLOOR_MESSAGE)
+        return price
+
+
+PRICE_OPTIONS_CHECK = "Check the price options."
+PRICE_OPTIONS_UNREADABLE = "The price options did not come through. Reload the page and try again."
+
+
+class _PriceOptionsMixin:
+    """The Price Options editor on both composers and the live edit form (#1842 part 2).
+
+    ``price_options`` is one hidden field holding the rows as JSON, written by the editor
+    (``templates/classes/_components/price_options.html``): ``{"id", "name", "price", "people",
+    "included", "removed"}``, ``id`` blank for a new one. A saved row left out is left alone, so a page
+    opened before someone else added an option never takes it away; ``removed`` does. A post without the
+    field (a page from before the release) changes nothing. The class's own price is the first option:
+    its two texts are ordinary fields beside it.
+    """
+
+    #: Each posted row with its errors, for the editor to redraw what was typed.
+    _option_rows: list[dict[str, Any]] | None = None
+
+    def setup_price_options_field(self) -> None:
+        fields = self.fields  # type: ignore[attr-defined]
+        fields["price_options"] = forms.CharField(
+            required=False,
+            initial=json.dumps(self._saved_option_rows()),
+            widget=forms.HiddenInput(attrs={":value": "payload"}),
+        )
+        name, included = fields["standard_option_name"], fields["standard_option_included"]
+        name.label, name.help_text = "Name", ""
+        name.widget.attrs["placeholder"] = STANDARD_NAME
+        included.label, included.help_text = "What it includes", ""
+        included.widget.attrs["rows"] = 2
+
+    def _saved_option_rows(self) -> list[dict[str, Any]]:
+        instance: ClassOffering = self.instance  # type: ignore[attr-defined]
+        if instance.pk is None:
+            return []
+        return [
+            {
+                "id": option.pk,
+                "name": option.name,
+                "price": f"{option.price_cents / 100:.2f}",
+                "people": option.people,
+                "included": option.included,
+                "removed": False,
+            }
+            for option in instance.live_price_options
+        ]
+
+    def price_options_state(self) -> dict[str, Any]:
+        """What the editor starts from: the rows as posted with their errors, else as saved."""
+        rows = self._saved_option_rows() if self._option_rows is None else self._option_rows
+        return {"rows": rows}
+
+    def clean_price_options(self) -> list[dict[str, Any]] | None:
+        """The rows to save, cents and all; None when the page posted no editor."""
+        name = self.add_prefix("price_options")  # type: ignore[attr-defined]
+        if name not in self.data:  # type: ignore[attr-defined]
+            return None
+        posted = self._posted_option_rows()
+        ours = {row["id"] for row in self._saved_option_rows()}
+        checked = []
+        self._option_rows = []
+        for row in posted:
+            option_id = row.get("id") or None
+            if option_id is not None and option_id not in ours:
+                if row.get("removed"):
+                    continue  # already off sale: someone else removed it first
+                raise forms.ValidationError(PRICE_OPTIONS_UNREADABLE)
+            removed = bool(row.get("removed"))
+            form = PriceOptionRowForm(row)
+            errors = {} if removed else {key: [str(e) for e in found] for key, found in form.errors.items()}
+            typed = {key: str(row.get(key) or "") for key in ("name", "price", "people", "included")}
+            self._option_rows.append({"id": option_id, **typed, "removed": removed, "errors": errors})
+            if removed:
+                if option_id is not None:
+                    checked.append({"id": option_id, "removed": True})
+            elif not errors:
+                data = form.cleaned_data
+                checked.append(
+                    {
+                        "id": option_id,
+                        "removed": False,
+                        "name": data["name"],
+                        "price_cents": data["price"],
+                        "people": data["people"],
+                        "included": data["included"],
+                    }
+                )
+        if any(row["errors"] for row in self._option_rows):
+            raise forms.ValidationError(PRICE_OPTIONS_CHECK)
+        return checked
+
+    def _posted_option_rows(self) -> list[dict[str, Any]]:
+        """The hidden field's JSON as rows, or a refusal when it is not what the editor writes."""
+        try:
+            rows = json.loads(self.cleaned_data["price_options"] or "[]")  # type: ignore[attr-defined]
+        except ValueError:
+            raise forms.ValidationError(PRICE_OPTIONS_UNREADABLE) from None
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise forms.ValidationError(PRICE_OPTIONS_UNREADABLE)
+        return rows
+
+    def _refuse_option_row(self, index: int, field: str, message: str) -> None:
+        """Put ``message`` under one row's field, and the short pointer on the editor once."""
+        live = [row for row in self._option_rows or [] if not row["removed"]]
+        live[index]["errors"].setdefault(field, []).append(message)
+        if not self.has_error("price_options"):  # type: ignore[attr-defined]
+            self.add_error("price_options", PRICE_OPTIONS_CHECK)  # type: ignore[attr-defined]
+
+    def clean_price_options_rules(self) -> None:
+        """The rules that read the rest of the form: a live sale, the class's capacity and Eventbrite.
+
+        Runs last in ``clean``, after the Eventbrite switch has settled.
+        """
+        data = self.cleaned_data  # type: ignore[attr-defined]
+        instance: ClassOffering = self.instance  # type: ignore[attr-defined]
+        if "price_options" not in data:
+            return  # its own check already refused it
+        posted = data["price_options"]
+        if posted is None:
+            offered = [{"price_cents": o.price_cents, "people": o.people} for o in self._saved_live_options()]
+        else:
+            kept = {row["id"] for row in posted}
+            offered = [row for row in posted if not row["removed"]]
+            # A saved option the page did not post stays on sale, so the class still has options.
+            offered += [
+                {"price_cents": o.price_cents, "people": o.people}
+                for o in self._saved_live_options()
+                if o.pk not in kept
+            ]
+        if not offered:
+            return
+        self._refuse_options_on_eventbrite(posted)
+        if posted is None:
+            return
+        rows = [row for row in posted if not row["removed"]]
+        for index, row in enumerate(rows):
+            if instance.pk and instance.sale_goes_too_low(row["price_cents"]):
+                self._refuse_option_row(
+                    index, "price", f"Too low for the sale running now ({instance.sale_savings_display})."
+                )
+        self._refuse_options_over_capacity(rows)
+
+    def _saved_live_options(self) -> list[ClassPriceOption]:
+        instance: ClassOffering = self.instance  # type: ignore[attr-defined]
+        return instance.live_price_options if instance.pk else []
+
+    def _refuse_options_on_eventbrite(self, posted: list[dict[str, Any]] | None) -> None:
+        """A class sells options here or a ticket on Eventbrite, never both for now (#1842, Felix)."""
+        data = self.cleaned_data  # type: ignore[attr-defined]
+        if "eventbrite_enabled" in self.fields:  # type: ignore[attr-defined]
+            if self.eventbrite_ticked:  # type: ignore[attr-defined]
+                self.add_error("eventbrite_enabled", EVENTBRITE_REFUSAL_ON_COMPOSER)  # type: ignore[attr-defined]
+            elif self.instance.pk and self.instance.eventbrite_listing_stands:  # type: ignore[attr-defined]
+                if posted is not None:
+                    self.add_error("price_options", EVENTBRITE_REFUSAL)  # type: ignore[attr-defined]
+            else:
+                data["eventbrite_enabled"] = False  # unticked, though keep_unagreed_opt_in left it on
+        elif posted is not None and self.instance.pk and self.instance.on_eventbrite:  # type: ignore[attr-defined]
+            self.add_error("price_options", EVENTBRITE_REFUSAL)  # type: ignore[attr-defined]
+
+    def _refuse_options_over_capacity(self, rows: list[dict[str, Any]]) -> None:
+        """With options, capacity counts people: every option must fit in the class, and so must everyone already in it."""
+        data = self.cleaned_data  # type: ignore[attr-defined]
+        instance: ClassOffering = self.instance  # type: ignore[attr-defined]
+        flexible = data.get("scheduling_model", instance.scheduling_model) == ClassOffering.SchedulingModel.FLEXIBLE
+        capacity = data.get("capacity")
+        if flexible or capacity is None:
+            return
+        holds = f"This class holds {capacity} {'person' if capacity == 1 else 'people'}."
+        for index, row in enumerate(rows):
+            if row["people"] > capacity:
+                self._refuse_option_row(index, "people", holds)
+        own = data.get("people_per_signup") or 1
+        if own > capacity:
+            self.add_error("people_per_signup", holds)  # type: ignore[attr-defined]
+        elif instance.pk and not instance.has_price_options:
+            # The first options turn signups into people, so whoever is in already must still fit.
+            taken = instance.people_held_once_counted(own)
+            if taken > capacity:
+                self.add_error(  # type: ignore[attr-defined]
+                    "capacity",
+                    f"With price options, capacity counts people, and {taken} people already have a place. "
+                    f"Set it to {taken} or more.",
+                )
+
+    def _save_m2m(self) -> None:
+        super()._save_m2m()  # type: ignore[misc]
+        rows = self.cleaned_data["price_options"]  # type: ignore[attr-defined]
+        if rows:
+            self.instance.save_price_options(rows)  # type: ignore[attr-defined]
 
 
 class _MinimumSignupsMixin:
@@ -1359,6 +1575,7 @@ class ClassOfferingForm(
     _SchedulingTypeMixin,
     _FlexibleWindowMixin,
     _RegistrationCutoffMixin,
+    _PriceOptionsMixin,
     _PeoplePerSignupMixin,
     _MinimumSignupsMixin,
     forms.ModelForm,
@@ -1384,6 +1601,8 @@ class ClassOfferingForm(
             "price_cents",
             "capacity",
             "people_per_signup",
+            "standard_option_name",
+            "standard_option_included",
             "minimum_signups",
             "scheduling_model",
             "scheduling_type",
@@ -1434,6 +1653,7 @@ class ClassOfferingForm(
         self.setup_flexible_window_fields()
         self.setup_registration_cutoff_fields()
         self.setup_people_per_signup_field()
+        self.setup_price_options_field()
         self.setup_minimum_signups_field()
         self.setup_eventbrite_fields()
         setup_location_field(self, hint=CLASS_LOCATION_HINT)
@@ -1448,6 +1668,7 @@ class ClassOfferingForm(
         self.clean_registration_cutoff()
         self.clean_minimum_signups_on_composer()
         self.clean_eventbrite()
+        self.clean_price_options_rules()
         return data
 
     def save(self, commit: bool = True) -> ClassOffering:
@@ -1476,6 +1697,7 @@ class TeachClassOfferingForm(
     _SchedulingTypeMixin,
     _FlexibleWindowMixin,
     _RegistrationCutoffMixin,
+    _PriceOptionsMixin,
     _PeoplePerSignupMixin,
     _MinimumSignupsMixin,
     _GuildTeachersMixin,
@@ -1506,6 +1728,8 @@ class TeachClassOfferingForm(
             "price_cents",
             "capacity",
             "people_per_signup",
+            "standard_option_name",
+            "standard_option_included",
             "minimum_signups",
             "scheduling_model",
             "scheduling_type",
@@ -1567,6 +1791,7 @@ class TeachClassOfferingForm(
         self.setup_flexible_window_fields()
         self.setup_registration_cutoff_fields()
         self.setup_people_per_signup_field()
+        self.setup_price_options_field()
         self.setup_minimum_signups_field()
         self.setup_eventbrite_fields()
         setup_location_field(self, hint=CLASS_LOCATION_HINT)
@@ -1582,6 +1807,7 @@ class TeachClassOfferingForm(
         self.clean_minimum_signups_on_composer()
         self.clean_eventbrite()
         self.clean_guild_teachers()
+        self.clean_price_options_rules()
         return data
 
     def save(self, commit: bool = True) -> ClassOffering:
@@ -1639,9 +1865,13 @@ class ClassSaleForm(_SaleMixin, forms.ModelForm):
     def clean(self) -> dict:
         data = super().clean() or {}
         # The mixin reads the switch and the price from cleaned_data; the modal has neither
-        # field, so they come from the class being edited.
+        # field, so they come from the class being edited. A sale works on every price option, so
+        # its cheapest one decides how deep it may go (#1842).
         data["sale_enabled"] = True
-        data["price_cents"] = self.instance.price_cents
+        data["price_cents"] = self.instance.lowest_price_cents
+        if self.instance.has_price_options:
+            lowest = cents_as_price(self.instance.lowest_price_cents)
+            self.sale_amount_too_deep = f"The amount off must be less than the lowest price option, {lowest}."
         self.clean_sale_fields()
         return data
 
@@ -1923,6 +2153,7 @@ class TeachPublishedClassForm(
     _HeroCropMixin,
     _PricingRulesMixin,
     _LiveSaleGuardMixin,
+    _PriceOptionsMixin,
     _PeoplePerSignupMixin,
     _MinimumSignupsMixin,
     _RegistrationCutoffMixin,
@@ -1968,6 +2199,8 @@ class TeachPublishedClassForm(
             "price_cents",
             "capacity",
             "people_per_signup",
+            "standard_option_name",
+            "standard_option_included",
             "minimum_signups",
             "area",
             "space_open",
@@ -2010,6 +2243,7 @@ class TeachPublishedClassForm(
         self.setup_also_listed_under_field()
         setup_location_field(self, hint=CLASS_LOCATION_HINT)
         self.setup_people_per_signup_field()
+        self.setup_price_options_field()
         # The booking line exists only on a flexible class's page, and a flexible class has no
         # seat cap, so each class gets only the box that means something for it.
         if self.instance.is_flexible:
@@ -2043,12 +2277,13 @@ class TeachPublishedClassForm(
         """A live class keeps at least one seat, and never fewer than the seats already held (#646, #1186).
 
         Held is :attr:`ClassOffering.active_registration_count`: confirmed, pending payment and
-        waitlisted, so nobody already booked is pushed out by a smaller class.
+        waitlisted, so nobody already booked is pushed out by a smaller class. With price options it
+        is the people they cover (#1842).
         """
         capacity: int = self.cleaned_data["capacity"]
         if capacity < 1:
             raise forms.ValidationError("A class needs at least 1 seat.")
-        held = self.instance.active_registration_count
+        held = self.instance.registrations.seat_holding().places_total()
         if capacity < held:
             people = "1 person already holds a seat" if held == 1 else f"{held} people already hold a seat"
             raise forms.ValidationError(f"{people}, so capacity cannot go below {held}.")
@@ -2073,6 +2308,7 @@ class TeachPublishedClassForm(
         if starts_on is not None and ends_on is not None and ends_on < starts_on:
             self.add_error("flexible_ends_on", FLEXIBLE_WINDOW_ORDER_MESSAGE)
         self.clean_guild_teachers()
+        self.clean_price_options_rules()
         return data
 
     def save(self, commit: bool = True) -> ClassOffering:
@@ -2639,6 +2875,11 @@ SEAT_REQUIRED = {
     "last_name": "Enter their last name.",
     "email": "Enter their email, so we can send them the class.",
 }
+OPTION_HAS_ROOM = "{name} still has room, so there is no waitlist for it. Sign up for it from the class page."
+PLACES_OFFERED = (
+    "The spots left were offered to someone on the waitlist. Try again once their time to claim has passed."
+)
+CLAIM_NOT_THEIRS = "This link was sent to another email. Use that one, or sign up from the class page."
 SEAT_REPEATED_EMAIL = "Each seat needs a different email"
 SEAT_ALREADY_SEATED = "This email already has a seat in this class"
 SEAT_ON_WAITLIST = "This email is on this class's waitlist"
@@ -2820,12 +3061,21 @@ class RegistrationForm(forms.ModelForm):
         refresh_params: Mapping[str, str] | None = None,
         resuming: Registration | None = None,
         gift_rate_key: str = "",
+        claim: Registration | None = None,
         offers_seats: bool = False,
         quote_seats: int = 1,
         **kwargs,
     ) -> None:
         super().__init__(*args, **kwargs)
         self.offering = offering
+        # The unfinished signup this submission goes back to, whose held credit is the member's to spend again.
+        self.resuming = resuming
+        self.is_waitlist = is_waitlist
+        # This email already holds a seat in this class, so the class is not sold out
+        # to THEM: the row making it full is their own. Set by the register view, which
+        # resolves the existing signup before it builds the form.
+        self.holds_seat = holds_seat
+        self._setup_price_option(claim)
         # Who's Coming? (#1671): several seats in one checkout, while the Manage Features switch is on.
         # ``quote_seats`` is the seat count a price refresh carries; a submit counts its own rows.
         self.offers_seats = offers_seats
@@ -2843,8 +3093,6 @@ class RegistrationForm(forms.ModelForm):
             if offers_seats
             else None
         )
-        # The unfinished signup this submission goes back to, whose held credit is the member's to spend again.
-        self.resuming = resuming
         self.settings_obj = settings_obj
         # The buyer, who decides whether a Members only code works (#1072): the member passed in,
         # else the signed in user's own. ``user.member`` raises an AttributeError subclass when
@@ -2855,15 +3103,10 @@ class RegistrationForm(forms.ModelForm):
         # Who a gift code miss counts against: the member, else the guest's address (#1490 part 4c).
         self._gift_rate_key = str(member.pk) if member is not None else f"ip:{gift_rate_key}"
         self.client_ip = client_ip
-        self.is_waitlist = is_waitlist
         # The page's own query (``waitlist``, ``waitlist_token``), kept on the refresh URL so the
         # re-rendered summary is the one this page shows: a claim link keeps its seat and a
         # voluntary waitlist page keeps its no-charge form.
         self._refresh_params = dict(refresh_params or {})
-        # This email already holds a seat in this class, so the class is not sold out
-        # to THEM: the row making it full is their own. Set by the register view, which
-        # resolves the existing signup before it builds the form.
-        self.holds_seat = holds_seat
         self._validated_discount: DiscountCode | None = None
         self.auto_applied_discount: DiscountCode | None = None
         if not offering.requires_model_release:
@@ -2908,6 +3151,156 @@ class RegistrationForm(forms.ModelForm):
                 self.fields["discount_code"].initial = applied.code
                 self.auto_applied_discount = applied
 
+    # --- Price options (#1842 part 2) ------------------------------------------------------------
+
+    def _setup_price_option(self, claim: Registration | None) -> None:
+        """Ask which price option, on a class that has them; a claim keeps the one picked when joining the waitlist.
+
+        ``claim`` is the submitter's own waitlist row: its agreed price is theirs alone (:meth:`clean` refuses
+        any other address).
+
+        The page starts on the option in the link, else the one an unfinished signup holds, else the
+        first that still has room.
+        """
+        self.claim = claim
+        self.claimed_choice = PriceChoice.agreed(claim) if claim is not None and claim.option_name else None
+        self.price_choices = [] if self.claimed_choice is not None else self.offering.price_choices
+        if not self.price_choices:
+            return
+        self.fields[CHOICE_PARAM] = forms.ChoiceField(
+            choices=[(choice.key, choice.name) for choice in self.price_choices],
+            error_messages={
+                "required": "Pick an option.",
+                "invalid_choice": "That option is no longer offered. Pick another.",
+            },
+        )
+
+    @cached_property
+    def _spots_for_them(self) -> int | None:
+        """The places this person may take: what is open, and what their own unfinished signup already holds."""
+        spots = self.offering.spots_remaining
+        if spots is None or self.resuming is None:
+            return spots
+        return spots + self.resuming.places
+
+    def has_room_for(self, choice: PriceChoice) -> bool:
+        """Whether one of ``choice`` still fits; a waitlist signup takes no place, so every option does."""
+        return self.is_waitlist or self._spots_for_them is None or choice.people <= self._spots_for_them
+
+    @property
+    def choice(self) -> PriceChoice | None:
+        """The option this page is for, picked or as it stands; None on a class with one price."""
+        if self.claimed_choice is not None:
+            return self.claimed_choice
+        if not self.price_choices:
+            return None
+        picked = str(self[CHOICE_PARAM].value() or "")
+        by_key = {choice.key: choice for choice in self.price_choices}
+        if picked in by_key and (self.is_bound or self.has_room_for(by_key[picked])):
+            return by_key[picked]
+        if self.resuming is not None:
+            held = STANDARD_KEY if self.resuming.price_option_id is None else str(self.resuming.price_option_id)
+            if held in by_key:
+                return by_key[held]
+        return next((choice for choice in self.price_choices if self.has_room_for(choice)), self.price_choices[0])
+
+    def option_rows(self) -> list[dict[str, Any]]:
+        """Each option as the picker draws it: whether it is the one picked and whether it still has room."""
+        return [
+            {"choice": option, "picked": option == self.choice, "open": self.has_room_for(option)}
+            for option in self.price_choices
+        ]
+
+    @property
+    def full_price_cents(self) -> int:
+        """The price before any sale of what this page is for."""
+        return self.offering.price_cents if self.choice is None else self.choice.price_cents
+
+    @property
+    def places_needed(self) -> int:
+        """The class places this submission takes: the option's people for each seat."""
+        return (1 if self.choice is None else self.choice.people) * self.seat_count
+
+    def places_refusal(self, spots: int | None = None) -> str:
+        """Why the option picked does not fit; ``spots`` when the caller has just counted them."""
+        if self._places_offered:
+            return PLACES_OFFERED
+        left = max(0, (self.offering.spots_remaining if spots is None else spots) or 0)
+        if left == 0 or self.choice is None:
+            return "This class is sold out."
+        only = f"Only {left} spot{pluralize(left)} {'is' if left == 1 else 'are'} left"
+        if self.claimed_choice is not None:
+            return f"{only} and your option needs {self.places_needed}. You keep your place on the waitlist."
+        if self.seat_count > 1:
+            return (
+                f"{only} and this order needs {self.places_needed}. Lower the number of seats or pick another option."
+            )
+        return f"{only} and {self.choice.name} needs {self.places_needed}. Pick another option, or join the waitlist for it."
+
+    def _clean_price_option(self, spots: int | None) -> None:
+        """Refuse a claim's agreed price to any other address, and an option too big for the ``spots`` left.
+
+        The waitlist is only for an option that does not fit: joining it keeps today's price until a spot opens.
+        """
+        if self.claim is not None and str(self.cleaned_data.get("email", "")).lower() != self.claim.email.lower():
+            self.add_error("email", CLAIM_NOT_THEIRS)
+        if self.holds_seat or spots is None or CHOICE_PARAM in self.errors:
+            return
+        if self.is_waitlist:
+            option = cast(PriceChoice, self.choice)
+            if option.people <= spots:
+                raise forms.ValidationError(OPTION_HAS_ROOM.format(name=option.name))
+            return
+        if self.places_needed > spots:
+            raise forms.ValidationError(self.places_refusal(spots))
+
+    #: Set when the only places left were offered to other people waiting (:meth:`places_are_open`).
+    _places_offered = False
+
+    def places_are_open(self, registration: Registration | None) -> bool:
+        """Whether the places this submission needs are open, read under the class row's lock (#1842).
+
+        The lock lasts to the end of the caller's transaction, so a signup written inside it cannot share
+        a place with another buyer's. ``registration`` is the row that would take them: places it already
+        holds are its own, and any more must not have been offered to someone else waiting, unless it is
+        claiming an offer of its own.
+        """
+        with transaction.atomic():
+            offering = ClassOffering.objects.select_for_update().get(pk=self.offering.pk)
+            spots = offering.spots_remaining
+            if spots is None:
+                return True
+            held = registration.places if registration is not None and registration.consumes_seat else 0
+            offered = 0
+            if registration is not None and not registration.has_live_offer:
+                offered = offering.outstanding_waitlist_claims()
+        fits = self.places_needed <= spots + held
+        self._places_offered = fits and self.places_needed > max(held, spots + held - offered)
+        return fits and not self._places_offered
+
+    def take_places(self, registration: Registration, *, status: str = "") -> bool:
+        """Put the option picked on ``registration``, and ``status`` when given, if its places are open; saved at once.
+
+        The row is locked first, then its class, the order the payment webhook takes them in. False too when the
+        row has moved on since it was read (paid, claimed by a second click, or taken to a newer Checkout by another
+        tab, whose page sells that tab's option). A smaller option offers what it frees to the waitlist. An unpaid signup's quote moves
+        with its option, so staff who confirm it by hand ask for the right price.
+        """
+        with transaction.atomic():
+            current = Registration.objects.select_for_update().get(pk=registration.pk)
+            same = (current.status, current.stripe_session_id) == (registration.status, registration.stripe_session_id)
+            if not same or not self.places_are_open(current):
+                return False
+            fields = ["status", *Registration.CHOICE_FIELDS]
+            registration.take_choice(self.choice)
+            if current.amount_paid_cents:
+                registration.amount_paid_cents = self.compute_final_price_cents()
+                fields.append("amount_paid_cents")
+            registration.status = status or registration.status
+            registration.save(update_fields=fields)
+            registration.offer_freed_places(current)
+        return True
+
     def _drop_money_fields_not_offered(self) -> None:
         """Drop the discount box on a waitlist signup, and Use my credit wherever there is no member's seat to pay."""
         if self.is_waitlist:
@@ -2934,6 +3327,11 @@ class RegistrationForm(forms.ModelForm):
 
         select_oob = "#reg-submit-text,#reg-pay-help"
         # The gift code's controls send no answers, so they never redraw the questions (#1490 part 4c).
+        self.refresh_include = (
+            "[name=email],[name=discount_code],[name=use_credit],[name=gift_code][form=reg-form],[name=seats]"
+        )
+        if self.price_choices:
+            self.refresh_include += f",[name={CHOICE_PARAM}]"
         self.refresh_oob = select_oob
         if self._custom_questions:
             select_oob += ",#custom-questions-block"
@@ -2949,7 +3347,7 @@ class RegistrationForm(forms.ModelForm):
         refresh_attrs = {
             "hx-get": url,
             "hx-trigger": "change",
-            "hx-include": "[name=email],[name=discount_code],[name=use_credit],[name=gift_code][form=reg-form],[name=seats]",
+            "hx-include": self.refresh_include,
             "hx-target": "#reg-price-summary",
             "hx-select": "#reg-price-summary",
             "hx-swap": "outerHTML",
@@ -3011,6 +3409,8 @@ class RegistrationForm(forms.ModelForm):
         spots = self.offering.spots_remaining
         if not self.is_waitlist and not self.holds_seat and spots is not None and spots <= 0:
             raise forms.ValidationError("This class is sold out.")
+        if self.choice is not None:
+            self._clean_price_option(spots)
         if self.seats is not None:
             if not self.seats.is_valid():
                 raise forms.ValidationError(SEAT_ROWS_REFUSED)
@@ -3039,7 +3439,8 @@ class RegistrationForm(forms.ModelForm):
     def seat_cap(self) -> int:
         """The most seats this page offers: the seats left, at most :data:`SEAT_CAP`; a class with no cap offers 10."""
         spots = self.offering.spots_remaining
-        return SEAT_CAP if spots is None else max(1, min(SEAT_CAP, spots))
+        people = 1 if self.choice is None else self.choice.people
+        return SEAT_CAP if spots is None else max(1, min(SEAT_CAP, spots // people))
 
     @cached_property
     def _posted_seat_total(self) -> int:
@@ -3130,6 +3531,7 @@ class RegistrationForm(forms.ModelForm):
             "rows": rows,
             "cap": self.seat_cap,
             "spots": spots,
+            "people": 1 if self.choice is None else self.choice.people,
             "gifts": self.offers_seat_gifts,
             "rowErrors": [str(error) for error in seats.non_form_errors()] if self.is_bound else [],
         }
@@ -3139,7 +3541,7 @@ class RegistrationForm(forms.ModelForm):
         seats = cast("BaseSeatFormSet", self.seats)
         count = self.seat_count
         spots = self.offering.spots_remaining
-        if spots is not None and count > spots:
+        if self.choice is None and spots is not None and count > spots:
             raise forms.ValidationError(seats_left_refusal(max(spots, 0)))
         payer_email = str(self.cleaned_data.get("email") or "").lower()
         seen: set[str] = set()
@@ -3206,6 +3608,8 @@ class RegistrationForm(forms.ModelForm):
                 discount_code=self.validated_discount,
                 amount_paid_cents=0,
             )
+            if self.choice is not None:
+                registration.take_choice(self.choice)
             stamp(registration)
             registration.save()
             gifting = cast("SeatForm", seat).gifting
@@ -3345,7 +3749,8 @@ class RegistrationForm(forms.ModelForm):
         The quote on the page and the charge at checkout both come through here, so the
         number a registrant reads is the number Stripe is handed.
         """
-        price = self.offering.sale_price_cents  # == price_cents when no sale
+        # The option picked when the class has them (#1842); each is price_cents when no sale runs.
+        price = self.offering.sale_price_cents if self.choice is None else self.choice.sale_price_cents
         if code is not None and not self.sale_blocks_codes:  # coupon last, unless the sale blocks it
             price = code.apply_to(price)
         return max(0, price)
@@ -3377,6 +3782,8 @@ class RegistrationForm(forms.ModelForm):
         registration: Registration = super().save(commit=False)
         registration.class_offering = self.offering
         registration.discount_code = self.validated_discount
+        if self.choice is not None:
+            registration.take_choice(self.choice)
         if self._newsletter_opt_in_suppressed:
             # We hid the checkbox because this person already opted in, so the
             # unbound field left the flag False. Record the opt-in they actually
@@ -3572,6 +3979,10 @@ class GiftClassChoiceField(forms.ModelChoiceField):
             # The seats a gift may take: a seat offered to someone on the waitlist is theirs to claim.
             left = obj.capacity - obj.gift_seats_used - obj.gift_seats_claimed  # type: ignore[attr-defined]  # ClassOfferingQuerySet.giftable annotations
             parts.append(f"{left} seat{pluralize(left)} left")
+        choices = obj.price_choices
+        if choices:
+            # A gift is the class's own price (#1842), so the picker says which seat the person gets.
+            parts.append(f"{choices[0].name}, {choices[0].people_label.lower()}")
         return " · ".join(parts)
 
 
@@ -3595,7 +4006,7 @@ class GiftClassForm(forms.Form):
     def __init__(self, *args: Any, giver: Member, sees_every_class: bool, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         # The rows' manager joins the member, so an admin's labels name each class's instructors with no query per class.
-        classes = ClassOffering.objects.giftable().prefetch_related("instructor_rows")
+        classes = ClassOffering.objects.giftable().prefetch_related("instructor_rows", "price_options")
         if not sees_every_class:
             classes = classes.filter(instructors=giver)
         field = self.fields["offering"]
@@ -3964,10 +4375,12 @@ class RegistrationMoveForm(forms.Form):
         *args: Any,
         current: "ClassOffering | None" = None,
         instructor: "Member | None" = None,
+        moving: "Registration | None" = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
         self._instructor = instructor
+        self._moving = moving
         if instructor is not None:
             offerings = ClassOffering.objects.bookable().for_instructor(instructor)
         else:
@@ -3988,12 +4401,18 @@ class RegistrationMoveForm(forms.Form):
     def clean_target(self) -> ClassOffering:
         """Instructor moves can't overfill the destination; admin moves can (see the class docstring).
 
-        A flexible destination answers ``None`` for its spots: no cap, so never full (#545).
+        A flexible destination answers ``None`` for its spots: no cap, so never full (#545). A class
+        that counts people needs a place for each person the student's signup covers (#1842).
         """
         target = cast(ClassOffering, self.cleaned_data["target"])
         spots = target.spots_remaining
-        if self._instructor is not None and spots is not None and spots <= 0:
+        if self._instructor is None or spots is None:
+            return target
+        if spots <= 0:
             raise ValidationError("That class is full.")
+        places = self._moving.places_in(target) if self._moving is not None else 1
+        if places > spots:
+            raise ValidationError(f"Their signup is for {places} people and that class has {spots} left.")
         return target
 
     @property

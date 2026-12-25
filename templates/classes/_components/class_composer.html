@@ -344,6 +344,7 @@ Do not merge them.
         <p class="pl-compose-section__note" data-seats-block="flexible" x-show="schedulingModel === 'flexible'" x-cloak>Flexible classes have no seat cap. Students book one at a time with you.</p>
         {# Outside the swap: a flexible class's one booking can cover two people as well (#1842). #}
         <div class="pl-seats-people" data-guidance-target="classes.people-per-signup">{% include "components/form_field.html" with field=form.people_per_signup %}</div>
+        {% include "classes/_components/price_options.html" %}
         {% if is_admin %}
           {% include "components/form_field.html" with field=form.is_private %}
           {% include "components/form_field.html" with field=form.private_for_name %}

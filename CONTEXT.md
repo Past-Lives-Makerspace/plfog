@@ -32,6 +32,13 @@ _Avoid_: "class record" in member-facing copy (it is the class); "course".
 One scheduled instance of a class (`classes.ClassOffering`), called a "run": its own date(s), capacity, price, registrations and payouts, belonging to one **Class**. Its slug stays unique; the class's address replaces it as the public page (ADR 0005).
 _Avoid_: using bare "class" for a single dated run; a run is an offering. Never "workshop" in user-facing copy: everything a member hosts or books is a class ("Host a Class", not "Host a Workshop").
 
+**Price option**:
+One of several prices a class sells at (`classes.ClassPriceOption`, #1842): a name, a price, how many people it covers and what it includes. The class's own price is always the first. A sign-up keeps its option as it was bought.
+_Avoid_: tier, ticket type, package.
+
+**Place**:
+One person's room in a class. A sign-up takes one, or with a **Price option** one for each person it covers; capacity, spots left and the minimum count places. Buyers read "spot".
+
 **Contact**:
 A labeled contact method on a Member — `{label, value}` (e.g. "Booking email" → an address) with per-surface placement toggles (show in the member directory and/or on the instructor page). One list per Member; absorbs the old fixed website/social/other-contact fields. `phone` and `discord` remain first-class fields, not Contacts.
 _Avoid_: contact field, social link, other contact info.

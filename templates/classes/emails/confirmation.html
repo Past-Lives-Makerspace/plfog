@@ -45,10 +45,10 @@
                 <span style="font-size: 14px; color: #33424f;">Past Lives Makerspace, 2808 SE 9th Ave, Portland, OR 97202</span>
             </td>
             </tr>
-            {% if offering.spot_people_note %}<tr>
+            {% if registration.spot_note %}<tr>
             <td style="padding: 12px 0; border-top: 1px solid rgba(13, 72, 118, 0.12);">
                 <span style="font-size: 12px; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">Your Spot</span><br>
-                <span style="font-size: 14px; color: #33424f;">{{ offering.spot_people_note }}</span>
+                <span style="font-size: 14px; color: #33424f;">{{ registration.spot_note }}{% if registration.option_included %}<br>{{ registration.option_included|linebreaksbr }}{% endif %}</span>
             </td>
             </tr>{% endif %}
             {% if amount_paid_cents %}<tr>

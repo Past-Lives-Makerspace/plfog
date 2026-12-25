@@ -138,6 +138,7 @@ def describe_a_waitlist_claim_inside_the_cutoff():
             last_name="Smith",
             email="sam@example.com",
             status=Registration.Status.WAITLISTED,
+            waitlist_notified_at=timezone.now(),
         )
 
     def _claim_url(offering: ClassOffering, waiting: Registration) -> str:

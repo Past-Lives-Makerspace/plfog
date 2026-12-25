@@ -79,6 +79,7 @@
         <p class="pl-compose-section__note" data-seats-flexible>Flexible classes have no seat cap. Students book one at a time with you.</p>
     {% endif %}
     <div class="pl-seats-people" data-guidance-target="classes.people-per-signup">{% include "components/form_field.html" with field=form.people_per_signup %}</div>
+    {% include "classes/_components/price_options.html" %}
     {% include "components/form_field.html" with field=form.area %}
     {% include "components/space_open_fields.html" with open_field=form.space_open note_field=form.space_note %}
     </div>
@@ -88,7 +89,7 @@
             {# Rendered by the banner photo field below, beside the cropper that writes it. #}
         {% elif field.name == 'instructors' or field.name == 'add_instructor' %}
             {# Rendered by the Instructors control above the loop. #}
-        {% elif field.name == 'title' or field.name == 'category' or field.name == 'also_listed_under' or field.name == 'price_cents' or field.name == 'capacity' or field.name == 'people_per_signup' or field.name == 'minimum_signups' or field.name == 'area' or field.name == 'space_open' or field.name == 'space_note' or field.name == 'flexible_starts_on' or field.name == 'flexible_ends_on' or field.name == 'registration_cutoff_enabled' or field.name == 'registration_cutoff_hours' or field.name == 'minimum_signups_enabled' %}
+        {% elif field.name == 'title' or field.name == 'category' or field.name == 'also_listed_under' or field.name == 'price_cents' or field.name == 'capacity' or field.name == 'people_per_signup' or field.name == 'standard_option_name' or field.name == 'standard_option_included' or field.name == 'price_options' or field.name == 'minimum_signups' or field.name == 'area' or field.name == 'space_open' or field.name == 'space_note' or field.name == 'flexible_starts_on' or field.name == 'flexible_ends_on' or field.name == 'registration_cutoff_enabled' or field.name == 'registration_cutoff_hours' or field.name == 'minimum_signups_enabled' %}
             {# Rendered by name above the loop. #}
         {% elif field.is_hidden %}
             {{ field }}

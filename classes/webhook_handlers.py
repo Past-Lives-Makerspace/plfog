@@ -8,6 +8,8 @@ event more than once.
 from __future__ import annotations
 
 import logging
+from copy import copy
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from django.db import IntegrityError, transaction
@@ -27,9 +29,11 @@ from classes.models import (
     FAILED_PAYMENT_CANCEL_REASON,
     SELF_CANCEL_REASON,
     ClassOffering,
+    ClassPriceOption,
     DiscountCode,
     Registration,
 )
+from classes.pricing import PriceChoice
 
 if TYPE_CHECKING:
     from billing.models import LateCancellationFee
@@ -49,6 +53,7 @@ _Outcome = Literal["confirmed", "orphaned", "ignored", "class_cancelled"]
 _ORPHAN_SEAT_ALREADY_CONFIRMED = "this signup was already confirmed, so the payment bought nothing"
 _ORPHAN_SEAT_TAKEN_BY_ANOTHER_SIGNUP = "seat already held by another signup for this email"
 _ORPHAN_SELF_CANCELLED = "the registrant cancelled this signup before paying, so the payment bought no seat"
+_ORPHAN_OPTION_HAS_NO_ROOM = "it paid for a price option that has no room left in the class"
 
 
 def handle_checkout_session_completed(event: dict[str, Any]) -> None:
@@ -395,10 +400,50 @@ def _apply_paid_session(registration: Registration, session: dict[str, Any], pay
         # be spent already. Confirming would sell the seat for the card part alone (#1490 part 4).
         _record_orphaned_payment(registration, session, reason=_ORPHAN_SELF_CANCELLED)
         return "orphaned"
+    if not _match_paid_option(registration, session):
+        _record_orphaned_payment(registration, session, reason=_ORPHAN_OPTION_HAS_NO_ROOM)
+        return "orphaned"
     if _confirm_paid_registration(registration, session, payment_intent):
         return "confirmed"
     _record_orphaned_payment(registration, session, reason=_ORPHAN_SEAT_TAKEN_BY_ANOTHER_SIGNUP)
     return "orphaned"
+
+
+def _match_paid_option(registration: Registration, session: dict[str, Any]) -> bool:
+    """Make the row's price option the one this payment was for (#1842); False when that one has no room left.
+
+    An unpaid signup may change its option, which opens a new Checkout and closes the old one best effort. Money
+    paid on the old page bought the option that page named, at its price, so the row goes back to it. The caller
+    holds the row and its class locked, so the places counted here cannot be sold to anyone else. In a class with
+    options, a signup let go before this payment landed needs its places open again too.
+    """
+    offering = registration.class_offering
+    keeps_places = registration.consumes_seat or not offering.has_price_options
+    metadata = session.get("metadata") or {}
+    paid = PriceChoice.paid(metadata)
+    if keeps_places and paid is None and not registration.option_name:
+        return True
+    held_now = PriceChoice.paid(registration.option_metadata())
+    same = paid is not None and held_now is not None and replace(paid, included="") == replace(held_now, included="")
+    if keeps_places and same:
+        return True
+    plain = offering.people_per_signup if offering.has_price_options else 1
+    needed = plain if paid is None else paid.people
+    spots = offering.spots_remaining
+    held = registration.places if registration.consumes_seat else 0
+    if spots is not None and needed > max(held, spots + held):
+        return False
+    if same:
+        return True
+    if paid is not None and paid.pk is not None and not ClassPriceOption.objects.filter(pk=paid.pk).exists():
+        paid = replace(paid, pk=None)  # the option's class is gone; its name and price stay on the signup
+    before = copy(registration)
+    registration.take_choice(paid)
+    if paid is None:
+        registration.places = plain
+    registration.save(update_fields=[*Registration.CHOICE_FIELDS])
+    registration.offer_freed_places(before)
+    return True
 
 
 def _confirm_paid_registration(registration: Registration, session: dict[str, Any], payment_intent: str) -> bool:
@@ -500,8 +545,8 @@ def _settle_planned_credit(registration: Registration, session: dict[str, Any], 
 def _record_orphaned_payment(registration: Registration, session: dict[str, Any], *, reason: str) -> None:
     """Pin a payment to the row it was made against when that row can no longer take the seat.
 
-    Stamps ``stripe_payment_id`` so a re-delivery recognises this payment as already
-    recorded, and logs DUPLICATE_PAYMENT so the money shows up in the class's activity
+    Stamps ``stripe_payment_id`` (never on a signup still to be paid) so a re-delivery recognises this
+    payment as already recorded, and logs DUPLICATE_PAYMENT so the money shows up in the class's activity
     feed instead of living only in the Stripe dashboard. Nothing about the seat changes:
     whoever owns it keeps it. The caller sends the admin alert once the transaction
     commits, because a payment nobody can apply is not a thing to leave in a log.
@@ -511,8 +556,9 @@ def _record_orphaned_payment(registration: Registration, session: dict[str, Any]
 
     payment_intent = session.get("payment_intent", "") or ""
     amount_total = session.get("amount_total")
-    if not registration.stripe_payment_id:
-        # Only when the row has nothing to lose. A cancelled row never paid, so pinning
+    if not registration.stripe_payment_id and registration.status != Registration.Status.PENDING:
+        # A PENDING row is still on its way to its own payment, for another price option (#1842), so this
+        # one lives only in the activity row below. Only when the row has nothing to lose. A cancelled row never paid, so pinning
         # the payment here is the only record of it. A CONFIRMED row already names the
         # charge that bought the seat, and overwriting that would point a refund at the
         # wrong charge — the activity row below is where this second one lives.

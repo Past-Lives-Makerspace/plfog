@@ -57,7 +57,7 @@
                             <input type="checkbox" name="registration_ids" value="{{ reg.pk }}" @change="allChecked = false" aria-label="Select {{ reg.first_name }} {{ reg.last_name }}">
                             {% endif %}
                         </td>
-                        <td style="padding:0.5rem 0.75rem;">{{ reg.first_name }} {{ reg.last_name }}{% if reg.pronouns %} <span style="color:var(--hub-text-muted);font-size:0.8rem;">({{ reg.pronouns }})</span>{% endif %}</td>
+                        <td style="padding:0.5rem 0.75rem;">{{ reg.first_name }} {{ reg.last_name }}{% if reg.pronouns %} <span style="color:var(--hub-text-muted);font-size:0.8rem;">({{ reg.pronouns }})</span>{% endif %}{% if reg.option_name %}<div class="pl-roster-option" data-roster-option>{{ reg.option_summary }}</div>{% endif %}</td>
                         <td style="padding:0.5rem 0.75rem;">{{ reg.email }}</td>
                         <td style="padding:0.5rem 0.75rem;">{{ reg.get_status_display }}</td>
                         <td style="padding:0.5rem 0.75rem;">{{ reg.registered_at|date:"M j, Y" }}</td>

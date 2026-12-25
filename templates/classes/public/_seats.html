@@ -6,6 +6,7 @@ so a redraw after an error keeps every row as typed. The rows post as the "seat"
 <section class="pl-seats" aria-labelledby="pl-seats-title">
   <h3 class="pl-seats__title" id="pl-seats-title">Who's Coming?</h3>
   {% if offering.seat_people_note %}<p class="pl-seats__shared" data-seats-shared>List one person per seat. {% if offering.people_per_signup == 2 %}The person sharing their seat does{% else %}The people sharing their seat do{% endif %} not need a row.</p>{% endif %}
+  {% if form.price_choices %}<p class="pl-seats__shared" x-show="people > 1" x-cloak data-option-covers x-text="'List one person per seat. Your option already covers ' + people + ' people, so the ' + (people === 2 ? 'person sharing your seat does' : 'people sharing your seat do') + ' not need a row.'"></p>{% endif %}
   <input type="hidden" name="seat-TOTAL_FORMS" :value="rows.length" value="{{ form.seat_count }}">
   <input type="hidden" name="seat-INITIAL_FORMS" value="0">
   <input type="hidden" name="seat-MIN_NUM_FORMS" value="1">
@@ -13,7 +14,7 @@ so a redraw after an error keeps every row as typed. The rows post as the "seat"
   {# The seat count the price summary is quoted for; the stepper and the rows refresh it. #}
   <input type="hidden" name="seats" :value="rows.length" value="{{ form.seat_count }}" data-seats-refresh
          hx-get="{{ form.refresh_url }}" hx-trigger="change"
-         hx-include="[name=email],[name=discount_code],[name=use_credit],[name=gift_code][form=reg-form],[name=seats]"
+         hx-include="{{ form.refresh_include }}"
          hx-target="#reg-price-summary" hx-select="#reg-price-summary" hx-swap="outerHTML"
          hx-select-oob="{{ form.refresh_oob }}" hx-sync="{{ form.refresh_sync }}">
   {% for error in form.seats.non_form_errors %}<div class="reg-error-block">{{ error }}</div>{% endfor %}
@@ -61,7 +62,7 @@ so a redraw after an error keeps every row as typed. The rows post as the "seat"
       </div>
     </div>
   </template>
-  <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm pl-seats__add" @click="add()" :disabled="rows.length >= cap">+ Add Another {% if offering.seat_people_note %}Seat{% else %}Person{% endif %}</button>
+  <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm pl-seats__add" @click="add()" :disabled="rows.length >= cap"{% if form.price_choices %} x-text="people > 1 ? '+ Add Another Seat' : '+ Add Another Person'"{% endif %}>+ Add Another {% if offering.seat_people_note %}Seat{% else %}Person{% endif %}</button>
 </section>
 {{ form.seats_state|json_script:"pl-seats-state" }}
 <script>
@@ -73,11 +74,15 @@ so a redraw after an error keeps every row as typed. The rows post as the "seat"
           rows: [],
           cap: 10,
           spots: null,
+          people: 1,
           nextKey: 0,
           init: function () {
             var source = document.getElementById('pl-seats-state');
-            var state = source ? JSON.parse(source.textContent) : { rows: [{ kind: 'me' }], cap: 10, spots: null };
+            var state = source ? JSON.parse(source.textContent) : { rows: [{ kind: 'me' }], cap: 10, spots: null, people: 1 };
             this.cap = state.cap;
+            this.people = state.people;
+            // Each seat takes a spot for every person its option covers (#1842), so another option fits another number.
+            this.$watch('people', function (people) { this.cap = this.spots === null ? 10 : Math.max(1, Math.min(10, Math.floor(this.spots / people))); }.bind(this));
             this.spots = state.spots;
             this.rows = state.rows.map(this.makeRow.bind(this));
           },
@@ -114,6 +119,10 @@ so a redraw after an error keeps every row as typed. The rows post as the "seat"
           },
           seatsLeftText: function () {
             if (this.spots === null) return '';
+            {% if form.price_choices %}
+            var free = Math.max(0, this.spots - this.rows.length * this.people);
+            return (this.people > 1 ? '1 seat covers ' + this.people + ' people. ' : '') + free + ' of ' + this.spots + ' spots left after yours';
+            {% endif %}
             var left = Math.max(0, this.spots - this.rows.length);
             return left + ' of ' + this.spots + ' seat' + (this.spots === 1 ? '' : 's') + ' left after yours';
           },

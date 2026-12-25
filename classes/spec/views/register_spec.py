@@ -585,7 +585,10 @@ def describe_the_price_quote_at_checkout():
         for _ in range(paid_offering.capacity):
             RegistrationFactory(class_offering=paid_offering, status=Registration.Status.CONFIRMED)
         claim = RegistrationFactory(
-            class_offering=paid_offering, status=Registration.Status.WAITLISTED, email="member@example.com"
+            class_offering=paid_offering,
+            status=Registration.Status.WAITLISTED,
+            email="member@example.com",
+            waitlist_notified_at=timezone.now(),
         )
         client.force_login(verified_member)  # the member clicks the link from their own inbox
         url = paid_offering.register_path

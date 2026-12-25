@@ -12,7 +12,7 @@ Order {{ order_number }}
 Who's coming:
 {% for person in people %}- {{ person.name }}{% if person.you %} (you){% elif person.gift %} (a gift){% endif %}
 {% endfor %}
-Class x {{ seat_count }}: {{ price_cents|cents_as_dollars }}{% if credit_cents %}
+{% if option_summary %}{{ option_summary }}{% else %}Class{% endif %} x {{ seat_count }}: {{ price_cents|cents_as_dollars }}{% if credit_cents %}
 Your credit: -{{ credit_cents|cents_as_dollars }}{% endif %}{% if code_cents %}
 Gift code: -{{ code_cents|cents_as_dollars }}{% endif %}{% if card_cents %}
 Card: {{ card_cents|cents_as_dollars }}{% endif %}{% if balance_due_cents %}

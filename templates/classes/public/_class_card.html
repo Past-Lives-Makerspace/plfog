@@ -101,10 +101,10 @@ which the composer's card preview frames include on their own.
     <div class="cls-footer">
       <div>
         {% if offering.sale_is_active %}
-          <span class="cls-price--was">{{ offering.price_cents|cents_as_price }}</span>
-          <span class="cls-price">{{ offering.sale_price_cents|cents_as_price }}</span>
+          <span class="cls-price--was">{{ offering.lowest_price_cents|cents_as_price }}</span>
+          <span class="cls-price">{{ offering.sale_price_label }}</span>
         {% else %}
-          <span class="cls-price">{{ offering.price_cents|cents_as_price }}</span>
+          <span class="cls-price">{{ offering.price_label }}</span>
         {% endif %}
       </div>
       {% if group.is_multi %}

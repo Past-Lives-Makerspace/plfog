@@ -10,7 +10,7 @@ Context: reg (WAITLISTED registration), offering, spots_remaining.
 {% with due=reg.compute_promote_price_cents %}
 <p style="margin:0 0 1rem;">
     {% if due > 0 %}
-        {{ reg.first_name }} takes a seat immediately. This class costs <strong>{{ due|cents_as_dollars }}</strong> for them.
+        {{ reg.first_name }} takes {% if reg.places > 1 %}{{ reg.places }} spots{% else %}a seat{% endif %} immediately. {% if reg.option_name %}{{ reg.option_name }}{% else %}This class{% endif %} costs <strong>{{ due|cents_as_dollars }}</strong> for them.
         You'll choose whether to send a payment link next. No payment is required to hold the seat.
     {% else %}
         {{ reg.first_name }} takes a seat immediately and gets a confirmation email.
@@ -19,6 +19,11 @@ Context: reg (WAITLISTED registration), offering, spots_remaining.
 {% if spots_remaining == 0 %}
 <p class="pl-confirm-warn">
     ⚠ This class is already full ({{ offering.capacity }} seats). Adding {{ reg.first_name }} puts it over capacity.
+    Your call; make sure the room can take it.
+</p>
+{% elif spots_remaining is not None and spots_remaining < reg.places %}
+<p class="pl-confirm-warn">
+    ⚠ Their option is for {{ reg.places }} people and this class has {{ spots_remaining }} spot{{ spots_remaining|pluralize }} left. Adding {{ reg.first_name }} puts it over capacity.
     Your call; make sure the room can take it.
 </p>
 {% endif %}

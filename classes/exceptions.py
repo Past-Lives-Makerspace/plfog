@@ -23,3 +23,10 @@ class GiftRefusedError(Exception):
         super().__init__(message)
         self.field = field
         """The Gift a Class form field the refusal belongs under: ``offering`` or ``email``."""
+
+
+class PlacesTakenError(Exception):
+    """Raised when a price option's places went to someone else while the form was open (#1842).
+
+    The message is the sentence the Register page shows; nothing was created.
+    """

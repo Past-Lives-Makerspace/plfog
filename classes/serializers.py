@@ -20,6 +20,7 @@ from classes.models import (
     ClassFaq,
     ClassImage,
     ClassOffering,
+    ClassPriceOption,
     ClassSession,
     DiscountCode,
     Registration,
@@ -60,8 +61,11 @@ class ClassCardSerializer(serializers.Serializer):
     image = ClassPhotoSerializer(allow_null=True, help_text="The class's photo, else its Class Type's, else null.")
     category = ClassCategoryRefSerializer()
     instructors = serializers.ListField(child=serializers.CharField(), help_text="Public names, in order.")
-    price_cents = serializers.IntegerField(help_text="Full price of the soonest open run, in cents.")
+    price_cents = serializers.IntegerField(
+        help_text="Full price of the soonest open run, in cents; its lowest with price options."
+    )
     sale_price_cents = serializers.IntegerField(help_text="Its price after any sale; the full price with no sale.")
+    has_price_options = serializers.BooleanField(help_text='True when it has several prices: show "From $100".')
     flexible = serializers.BooleanField(help_text="Book any time: the student picks a day with the instructor.")
     flexible_window = serializers.CharField(help_text="A flexible class's booking window in words, or blank.")
     starts_at = serializers.DateTimeField(allow_null=True, help_text="First session of the soonest open run.")
@@ -77,6 +81,16 @@ class ClassSessionSerializer(serializers.Serializer):
     ends_at = serializers.DateTimeField()
 
 
+class ClassPriceChoiceSerializer(serializers.Serializer):
+    """One price a buyer can pick on a class with price options (#1842)."""
+
+    name = serializers.CharField()
+    price_cents = serializers.IntegerField(help_text="Full price, before any sale.")
+    sale_price_cents = serializers.IntegerField(help_text="Price after any sale.")
+    people = serializers.IntegerField(help_text="How many people it covers; it takes that many of the run's spots.")
+    included = serializers.CharField(help_text="What it includes, in the instructor's words. May be blank.")
+
+
 class ClassRunSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     starts_at = serializers.DateTimeField(allow_null=True, help_text="First session; null for a flexible run.")
@@ -85,8 +99,11 @@ class ClassRunSerializer(serializers.Serializer):
     series = serializers.BooleanField(help_text="One registration enrolls in every session.")
     flexible = serializers.BooleanField()
     flexible_window = serializers.CharField(help_text="The booking window in words, or blank.")
-    price_cents = serializers.IntegerField()
+    price_cents = serializers.IntegerField(help_text="Full price; the lowest one with `price_options`.")
     sale_price_cents = serializers.IntegerField(help_text="Price after any sale; equals `price_cents` with no sale.")
+    price_options = ClassPriceChoiceSerializer(
+        many=True, help_text="Every price a buyer can pick; empty for a run with one price."
+    )
     sale_label = serializers.CharField(help_text='What the sale saves, as "20% off" or "$15 off"; blank with no sale.')
     capacity = serializers.IntegerField(allow_null=True, help_text="Largest class size; null if flexible.")
     people_per_signup = serializers.IntegerField(help_text="How many people one sign-up (one spot) covers; usually 1.")
@@ -272,6 +289,15 @@ class ManagedImageSerializer(serializers.ModelSerializer):
         return {"x": img.focus_x, "y": img.focus_y}
 
 
+class ManagedPriceOptionSerializer(serializers.ModelSerializer):
+    """A price sold beside the class's own (#1842)."""
+
+    class Meta:
+        model = ClassPriceOption
+        fields = ["id", "name", "price_cents", "people", "included"]
+        read_only_fields = fields
+
+
 class ManagedClassSerializer(serializers.ModelSerializer):
     """A class as its composer holds it, in every status: what a create or edit takes, plus its rows.
 
@@ -292,6 +318,12 @@ class ManagedClassSerializer(serializers.ModelSerializer):
     sessions = ManagedSessionSerializer(many=True, read_only=True, help_text="Every date, soonest first.")
     faqs = serializers.SerializerMethodField(
         help_text="The class's own FAQ rows in order. Empty shows the standard questions on the class page."
+    )
+    price_options = ManagedPriceOptionSerializer(
+        source="live_price_options",
+        many=True,
+        read_only=True,
+        help_text="Prices sold beside the class's own, in order; empty for a class with one price.",
     )
     hero = serializers.SerializerMethodField(help_text="The hero photo; change it under `hero/`.")
     images = serializers.SerializerMethodField(help_text="The gallery, cover first; change it under `images/`.")
@@ -318,6 +350,9 @@ class ManagedClassSerializer(serializers.ModelSerializer):
             "price_cents",
             "capacity",
             "people_per_signup",
+            "standard_option_name",
+            "standard_option_included",
+            "price_options",
             "minimum_signups",
             "scheduling_model",
             "scheduling_type",
@@ -395,6 +430,25 @@ class ManagedQuestionSerializer(serializers.ModelSerializer):
 # question needs is the forms' rule, refused there with the portal's own words.
 
 
+class _OptionCents(serializers.IntegerField):
+    """Whole cents only: DRF would read "150.00" as 150 cents (``authoring_api.typed`` says the same of a class's price)."""
+
+    def to_internal_value(self, data: Any) -> int:
+        if not isinstance(data, int) or isinstance(data, bool):
+            raise serializers.ValidationError("Send a whole number of cents.")
+        return super().to_internal_value(data)
+
+
+class ManagedPriceOptionWriteSerializer(serializers.Serializer):
+    """One row of ``price_options`` as sent: ``id`` keeps a saved option, none makes a new one."""
+
+    id = serializers.IntegerField(required=False, min_value=1, max_value=MAX_ID)
+    name = serializers.CharField()
+    price_cents = _OptionCents(help_text="Whole cents; at least 100.")
+    people = serializers.IntegerField(required=False, help_text="How many people it covers; 1 when left out.")
+    included = serializers.CharField(required=False, allow_blank=True)
+
+
 class ManagedClassWriteSerializer(serializers.Serializer):
     #: Fields that take whole cents only (``authoring_api.typed``): "95.00" or 95.5 is refused rather than read.
     CENTS_FIELDS = ("price_cents",)
@@ -424,6 +478,20 @@ class ManagedClassWriteSerializer(serializers.Serializer):
     capacity = serializers.IntegerField(required=False)
     people_per_signup = serializers.IntegerField(
         required=False, help_text="How many people one sign-up covers, 1 or more. Price and capacity count sign-ups."
+    )
+    standard_option_name = serializers.CharField(
+        required=False, allow_blank=True, help_text="The class's own price's name among `price_options`."
+    )
+    standard_option_included = serializers.CharField(
+        required=False, allow_blank=True, help_text="What the class's own price includes."
+    )
+    price_options = ManagedPriceOptionWriteSerializer(
+        many=True,
+        required=False,
+        help_text=(
+            "Every price sold beside the class's own; one left out is taken off sale. With any, capacity, spots "
+            "and the minimum count people, and the class cannot be on Eventbrite."
+        ),
     )
     minimum_signups = serializers.IntegerField(required=False, allow_null=True)
     scheduling_model = serializers.ChoiceField(ClassOffering.SchedulingModel.choices, required=False)
@@ -670,7 +738,7 @@ class ManagedRegistrationSerializer(serializers.ModelSerializer):
     holds_seat = serializers.BooleanField(
         source="consumes_seat",
         read_only=True,
-        help_text="Each registration is one seat. True while this one takes it out of the class's capacity "
+        help_text="Each registration is one signup. True while this one takes it out of the class's capacity "
         "(pending or confirmed); a waitlisted, cancelled or refunded one holds none.",
     )
     member = serializers.PrimaryKeyRelatedField(read_only=True, help_text="The member it is linked to, or null.")
@@ -694,6 +762,8 @@ class ManagedRegistrationSerializer(serializers.ModelSerializer):
             "last_name",
             "email",
             "member",
+            "option_name",
+            "places",
             "paid_cents",
             "answers",
             "registered_at",
