@@ -82,6 +82,7 @@ COMPOSER_STEPS: tuple[ComposerStep, ...] = (
             "space_open",
             "space_note",
             "capacity",
+            "people_per_signup",
             "minimum_signups",
             "minimum_signups_enabled",
             "is_private",

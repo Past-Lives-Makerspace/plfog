@@ -259,6 +259,7 @@ def _full_payload(category, **extra) -> dict:
         "age_guardian_note": "Guardians welcome.",
         "price_cents": "80.00",
         "capacity": "8",
+        "people_per_signup": "2",
         "minimum_signups": "",
         "minimum_signups_enabled": "on",
         "scheduling_model": "flexible",
@@ -306,6 +307,7 @@ def _assert_round_trip(offering: ClassOffering, category) -> None:
     assert offering.age_guardian_note == "Guardians welcome."
     assert offering.price_cents == 8000
     assert offering.capacity == 8
+    assert offering.people_per_signup == 2
     assert (offering.space_open, offering.space_note) == (True, "Both presses are free.")
     assert offering.scheduling_model == "flexible"
     assert offering.scheduling_type == "series_package"
@@ -372,14 +374,15 @@ def describe_teach_composer_get():
 
     def it_announces_every_step_reveal_for_widgets_that_measure_their_pane(instructor_fixture, client):
         # The hero cropper (static/js/hero_cropper.js) can only size itself inside a pane that is
-        # on screen, so the root dispatches composer-step-shown after each phase change has
-        # painted, and once for the opening step so a ?step=2 load is announced too.
+        # on screen, so the root dispatches composer-step-shown after each phase change, on the
+        # animation frame Alpine shows the pane in (#1851), and once for the opening step so a
+        # ?step=2 load is announced too.
         client.force_login(instructor_fixture.user)
         html = client.get(reverse("classes:teach_class_create")).content.decode()
         x_data = _composer_x_data(html)
         assert (
-            "this.$watch('phase', (step) => this.$nextTick(() => this.$dispatch('composer-step-shown', { step })))"
-            in x_data
+            "this.$watch('phase', (step) => this.$nextTick(() => requestAnimationFrame("
+            "() => this.$dispatch('composer-step-shown', { step }))))" in x_data
         )
         assert "this.$nextTick(() => this.$dispatch('composer-step-shown', { step: this.phase }))" in x_data
 

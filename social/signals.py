@@ -49,7 +49,8 @@ def _queue(record_id: int | None) -> None:
 @receiver(post_save, sender="classes.ClassOffering")
 @receiver(post_delete, sender="classes.ClassOffering")
 def class_run_saved(sender: Any, instance: Any, **kwargs: Any) -> None:
-    """A run saved or deleted: its class's posts, and every open catalog, are redrawn (#1551 for delete)."""
+    """A run saved or deleted: its class's posts are redrawn. Its months' newsletter and catalog are not; they
+    say their classes changed until someone builds them again (#1865)."""
     _queue(instance.class_record_id)
 
 

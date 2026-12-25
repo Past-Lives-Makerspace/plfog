@@ -1,0 +1,11 @@
+{% comment %}
+The button that builds a month's newsletter or catalog in the background (social:build_month, #1865). Off while one
+is building; absent in a month with nothing to build. Context: build (social.month_builds.BuildStatus), return_to
+(the page to come back to, else the Newsletter tab).
+{% endcomment %}
+{% if build.can_build %}
+<form method="post" action="{% url 'social:build_month' build.build.kind build.build.month.year build.build.month.month %}">
+    {% csrf_token %}{% if return_to %}<input type="hidden" name="next" value="{{ return_to }}">{% endif %}
+    <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm" data-social-build="{{ build.build.kind }}"{% if build.build.is_building %} disabled{% endif %}>{% if build.build.is_building %}Building…{% elif build.exists %}Build Again{% else %}Build {{ build.build.get_kind_display }}{% endif %}</button>
+</form>
+{% endif %}

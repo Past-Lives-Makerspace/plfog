@@ -11,7 +11,8 @@ The Inbox tab (#1457 part 3, social.team_views.inbox), for Social Media Managers
 complete submission waiting for the team, newest first, each as its preview card with who sent it and
 when. Schedule puts it on the Content Calendar for a day; Boost (optional) beside it sets a budget and a
 schedule for the boost; Edit Caption opens the team's copy of the
-caption and handles; Edit Layout (a filed class post, #1551) opens the calendar's layout popup here and a
+caption and handles; a monthly catalog says when it was built and whether its classes changed since, with Build Again (#1865);
+Edit Layout (a filed class post, #1551) opens the calendar's layout popup here and a
 save comes back to the Inbox; Remove (after a confirm) sets it aside under Declined, never deleting it.
 A post whose slides did not draw says why (render_error). ?show=declined lists the declined ones, each
 with Move to Inbox.
@@ -19,7 +20,7 @@ with Move to Inbox.
 Change Requests above the list are scheduled posts whose submitter asked for a change or a delete (#1841),
 each opening the post page to approve or decline it.
 
-Context: change_requests (PostCards), cards (each {card, caption_form, boost_form, suggested_day}: an automatic post arrives with its planned day and boost filled in, anything else blank), declined, declined_count, today, tab, tabs, instagram_handle.
+Context: change_requests (PostCards), cards (each {card, caption_form, boost_form, suggested_day, build}: an automatic post arrives with its planned day and boost filled in, anything else blank), declined, declined_count, today, tab, tabs, instagram_handle.
 {% endcomment %}
 <div class="hub-card">
     {% include "social/partials/_top.html" with description="What members sent in, newest first. Schedule a post for a day and it moves to the Content Calendar." new_key="social.team" %}
@@ -67,6 +68,12 @@ Context: change_requests (PostCards), cards (each {card, caption_form, boost_for
                 · {{ submission.created_at|date:"M j, g:i A" }}
             </p>
             {% if submission.render_error %}<p class="pl-social-late" data-social-render-error>{{ submission.render_error }}</p>{% endif %}
+            {% if item.build %}
+            <div class="pl-social-build" data-social-build-card>
+                {% include "social/partials/_build_status.html" with build=item.build %}
+                {% include "social/partials/_build_button.html" with build=item.build return_to=request.path %}
+            </div>
+            {% endif %}
             {% if item.card.not_posting %}<p class="pl-social-late" data-social-not-posting>{{ item.card.not_posting }}</p>{% endif %}
 
             {% if declined %}

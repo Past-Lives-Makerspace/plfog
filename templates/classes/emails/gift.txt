@@ -2,7 +2,7 @@
 
 Hi {{ registration.first_name }},
 
-{{ gift.buyer_name }} booked you a seat in "{{ offering.title }}" with {{ offering.public_instructor_names }}.{% if not balance_due_cents %} It's paid for; all you need to do is show up.{% endif %}
+{{ gift.buyer_name }} booked you a seat in "{{ offering.title }}" with {{ offering.public_instructor_names }}.{% if not balance_due_cents %} It's paid for; all you need to do is show up.{% endif %}{% if offering.spot_people_note %} {{ offering.spot_people_note }}.{% endif %}
 {% if gift.message %}
 A note from {{ gift.buyer_first_name }}:
 "{{ gift.message }}"

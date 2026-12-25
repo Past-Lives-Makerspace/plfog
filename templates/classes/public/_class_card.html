@@ -97,6 +97,7 @@ which the composer's card preview frames include on their own.
         {% endwith %}
       {% endif %}
     </div>
+    {% if group.spot_people_note %}<div class="cls-people">{{ group.spot_people_note }}</div>{% endif %}
     <div class="cls-footer">
       <div>
         {% if offering.sale_is_active %}

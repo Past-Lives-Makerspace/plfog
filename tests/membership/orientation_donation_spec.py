@@ -1,4 +1,4 @@
-"""BDD specs for donation based orientation types (#636): the amount rule, the labels and the checkout roads."""
+"""BDD specs for sliding scale orientation types (#636): the amount rule, the labels and the checkout roads."""
 
 from __future__ import annotations
 
@@ -40,50 +40,50 @@ def _slot_for(orientation_type: OrientationType) -> OrientationSlot:
     return OrientationSlotFactory(guild=orientation_type.guild, orientation_type=orientation_type)
 
 
-def describe_checkout_amount_cents():
+def describe_the_amount_a_member_pays():
     def it_charges_a_fixed_type_its_price_whatever_the_member_sent():
         orientation_type = OrientationTypeFactory(price_cents=1500)
-        assert orientation_type.checkout_amount_cents(None) == 1500
-        assert orientation_type.checkout_amount_cents(1) == 1500
+        assert orientation_type.price_at(None).charge_cents(None) == 1500
+        assert orientation_type.price_at(None).charge_cents(1) == 1500
 
     def it_charges_a_donation_type_exactly_what_the_member_entered():
         orientation_type = _donation_type()
-        assert orientation_type.checkout_amount_cents(1234) == 1234
-        assert orientation_type.checkout_amount_cents(100) == 100
+        assert orientation_type.price_at(None).charge_cents(1234) == 1234
+        assert orientation_type.price_at(None).charge_cents(100) == 100
 
     def it_takes_zero_as_a_free_booking_when_the_minimum_is_zero():
-        assert _donation_type().checkout_amount_cents(0) == 0
+        assert _donation_type().price_at(None).charge_cents(0) == 0
 
     @pytest.mark.parametrize("cents", [1, 50, 99])
     def it_refuses_an_amount_between_one_cent_and_ninety_nine(cents: int):
         with pytest.raises(OrientationError, match=r"Any amount above \$0 has to be at least \$1\. Enter \$0"):
-            _donation_type().checkout_amount_cents(cents)
+            _donation_type().price_at(None).charge_cents(cents)
 
     def it_refuses_an_amount_under_the_minimum_with_the_minimum_named():
         orientation_type = _donation_type(minimum=500)
         with pytest.raises(OrientationError, match=r"^The minimum for this orientation is \$5\.$"):
-            orientation_type.checkout_amount_cents(499)
+            orientation_type.price_at(None).charge_cents(499)
         with pytest.raises(OrientationError, match=r"^The minimum for this orientation is \$5\.$"):
-            orientation_type.checkout_amount_cents(0)
-        assert orientation_type.checkout_amount_cents(500) == 500
+            orientation_type.price_at(None).charge_cents(0)
+        assert orientation_type.price_at(None).charge_cents(500) == 500
 
     def it_refuses_an_amount_over_five_hundred_dollars():
         orientation_type = _donation_type()
-        assert orientation_type.checkout_amount_cents(50000) == 50000
+        assert orientation_type.price_at(None).charge_cents(50000) == 50000
         with pytest.raises(OrientationError, match=r"^Enter an amount up to \$500\.$"):
-            orientation_type.checkout_amount_cents(50001)
+            orientation_type.price_at(None).charge_cents(50001)
         with pytest.raises(OrientationError, match=r"^Enter an amount up to \$500\.$"):
-            orientation_type.checkout_amount_cents(9999999)
+            orientation_type.price_at(None).charge_cents(9999999)
 
     def it_refuses_a_negative_amount():
         with pytest.raises(OrientationError, match=r"^Enter \$0 or more\.$"):
-            _donation_type().checkout_amount_cents(-100)
+            _donation_type().price_at(None).charge_cents(-100)
 
     def it_asks_for_an_amount_when_none_was_sent():
         with pytest.raises(OrientationError, match=r"^Enter what you'd like to pay\. \$0 is fine\.$"):
-            _donation_type().checkout_amount_cents(None)
+            _donation_type().price_at(None).charge_cents(None)
         with pytest.raises(OrientationError, match=r"^Enter what you'd like to pay, \$12\.50 or more\.$"):
-            _donation_type(minimum=1250).checkout_amount_cents(None)
+            _donation_type(minimum=1250).price_at(None).charge_cents(None)
 
 
 def describe_is_paid():
@@ -96,8 +96,8 @@ def describe_is_paid():
 
 def describe_labels():
     def it_shows_the_suggestion_on_the_card():
-        assert _donation_type(suggested=1500).donation_label == "Donation, $15 suggested"
-        assert _donation_type(suggested=1250, name="Other").donation_label == "Donation, $12.50 suggested"
+        assert _donation_type(suggested=1500).donation_label == "Sliding scale, $15 suggested"
+        assert _donation_type(suggested=1250, name="Other").donation_label == "Sliding scale, $12.50 suggested"
 
     def it_says_pay_what_you_can_without_a_suggestion():
         assert _donation_type().donation_label == "Pay what you can"
@@ -108,10 +108,10 @@ def describe_labels():
         assert _donation_type(name="None").donation_suggested_dollars == ""
 
     def it_hints_the_floor_under_the_input():
-        assert _donation_type().donation_amount_hint == (
+        assert _donation_type().price_at(None).amount_hint == (
             "$0 sends a free request. Any other amount is at least $1, paid by card when you book."
         )
-        assert _donation_type(minimum=500, name="Min").donation_amount_hint == (
+        assert _donation_type(minimum=500, name="Min").price_at(None).amount_hint == (
             "At least $5, paid by card when you book."
         )
 

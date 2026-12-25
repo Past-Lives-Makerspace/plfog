@@ -1,0 +1,7 @@
+bump = "patch"
+date = "2026-12-23"
+feature = "classes.catalog"
+title = "A class title always opens its class page"
+changes = [
+  "Clicking a class you can sign up for opens that class's page. A few could send you back to their category page instead.",
+]

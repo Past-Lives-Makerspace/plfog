@@ -1,0 +1,33 @@
+{% comment %}
+When a month's newsletter or catalog was built, and whether to trust it (#1865): building now, lost, failed, or
+its classes changed since. Context: build (social.month_builds.BuildStatus).
+{% endcomment %}
+{% with kind=build.build.get_kind_display|lower month=build.build.month|date:"F" %}
+<div class="pl-social-build__status">
+<p class="hub-text-muted" data-social-build-line>
+    {% if build.build.is_building %}
+    Building now, asked for {{ build.build.requested_at|date:"M j, g:i A" }}. It takes a minute or two.
+    {% elif build.exists and build.built_at %}
+    Last built {{ build.built_at|date:"M j, g:i A" }}.
+    {% elif build.exists %}
+    Built before this page kept the date.
+    {% elif build.class_count %}
+    Not built yet. {{ month }} has {{ build.class_count }} class{{ build.class_count|pluralize:"es" }}.
+    {% else %}
+    No classes in {{ month }} yet.
+    {% endif %}
+</p>
+{% if not build.build.is_building %}
+{% if build.build.is_lost %}
+<p class="pl-social-late" data-social-build-lost>The build asked for {{ build.build.requested_at|date:"M j, g:i A" }} never finished. Try again.</p>
+{% elif build.build.error %}
+<p class="pl-social-late" data-social-build-error>The last build failed. {{ build.build.error }}</p>
+{% endif %}
+{% if build.changed %}
+<p class="pl-social-late" data-social-build-changed>Classes have changed since this {{ kind }} was built.</p>
+{% elif build.exists and not build.is_dated %}
+<p class="pl-social-late" data-social-build-undated>Classes may have changed since. Build it again to be sure.</p>
+{% endif %}
+{% endif %}
+</div>
+{% endwith %}

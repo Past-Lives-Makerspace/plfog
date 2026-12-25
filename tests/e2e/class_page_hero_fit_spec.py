@@ -13,13 +13,17 @@ subtitle sits at exactly the photo's height under the cap. Run with ``pytest -m 
 
 from __future__ import annotations
 
+import io
+from datetime import timedelta
 from typing import Any
 from urllib.parse import urlparse
 
 import pytest
+from django.utils import timezone
+from PIL import Image
 from playwright.sync_api import Page
 
-from classes.factories import ClassOfferingFactory
+from classes.factories import ClassOfferingFactory, ClassSessionFactory, InstructorFactory
 from classes.models import ClassOffering
 
 WORDED_150 = (
@@ -119,3 +123,81 @@ def describe_the_class_page_hero():
             assert hero["height"] == CAP
         _assert_nothing_clipped(boxes)
         assert boxes["overflow"] == 0
+
+
+def _luminance(rgb: tuple[float, ...]) -> float:
+    """WCAG relative luminance of an sRGB colour given in 0 to 255 channels."""
+    red, green, blue = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (v / 255 for v in rgb[:3]))
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def _contrast(page: Page, shot: Image.Image, selector: str) -> float:
+    """The lowest contrast of ``selector``'s text against any pixel of ``shot`` behind it.
+
+    ``shot`` is the page with the banner's text hidden, so every pixel in the text's own
+    lines is background: the photo under the shade, and the pill's fill for a pill.
+    """
+    text = page.evaluate(
+        """(s) => {
+          const el = document.querySelector(s);
+          const range = document.createRange(); range.selectNodeContents(el);
+          return {color: getComputedStyle(el).color.match(/[\\d.]+/g).map(Number),
+                  opacity: Number(getComputedStyle(el.closest('.cp-detail__byline') || el).opacity),
+                  lines: [...range.getClientRects()].map(r => [r.left, r.top, r.right, r.bottom])};
+        }""",
+        selector,
+    )
+    behind: list[tuple[int, int, int]] = []
+    for left, top, right, bottom in text["lines"]:
+        if right - left > 4 and bottom - top > 4:
+            line = shot.crop((round(left) + 1, round(top) + 1, round(right) - 1, round(bottom) - 1))
+            behind += [colour for _count, colour in line.getcolors(maxcolors=line.width * line.height)]
+    assert behind, selector
+    worst = max(behind, key=_luminance)
+    ink = tuple(c * text["opacity"] + b * (1 - text["opacity"]) for c, b in zip(text["color"], worst))
+    return (_luminance(ink) + 0.05) / (_luminance(worst) + 0.05)
+
+
+def describe_the_banner_text_over_a_white_photo():
+    # #1851: over a light photo the date pill measured 2.1 and the title 3.1.
+    @pytest.mark.parametrize("width", [390, 1366])
+    @pytest.mark.parametrize("title", ["Leaf Dish", LONG_TITLE])
+    def it_reads_on_every_line_and_leaves_the_photo_above_clear(
+        live_server, page: Page, serve_media, settings, width, title
+    ):
+        offering = ClassOfferingFactory(
+            status=ClassOffering.Status.PUBLISHED,
+            title=title,
+            slug="white-banner",
+            subtitle="Bring a friend",
+            instructor=InstructorFactory(instructor_slug="banner-teacher"),
+            image__width=1200,
+            image__height=1040,
+            image__color="white",
+        )
+        ClassSessionFactory(class_offering=offering, starts_at=timezone.now() + timedelta(days=30))
+        settings.PUBLIC_HOSTS = [urlparse(live_server.url).hostname]
+        page.set_viewport_size({"width": width, "height": 1200})
+        _open(page, live_server, offering)
+        # One shot with the text hidden, then the text back for its colours. A link's colour
+        # transition would leave its text half drawn.
+        page.add_style_tag(content="* { transition: none !important; }")
+        hide = page.add_style_tag(
+            content=".cp-detail__hero-content * { color: transparent !important; text-shadow: none !important; }"
+            " .cp-detail__hero-content img { visibility: hidden !important; }"
+        )
+        shot = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
+        hide.evaluate("el => el.remove()")
+
+        assert _contrast(page, shot, ".cp-detail__next-pill") >= 4.5
+        assert _contrast(page, shot, ".cp-detail__title") >= 3
+        assert _contrast(page, shot, ".cp-detail__subtitle") >= 4.5
+        assert _contrast(page, shot, ".cp-detail__byline") >= 4.5
+        assert _contrast(page, shot, ".cp-detail__byline a") >= 4.5
+        if width == 1366:
+            hero = _boxes(page)["hero"]
+            assert shot.getpixel((round((hero["left"] + hero["right"]) / 2), round(hero["top"]) + 40)) == (
+                255,
+                255,
+                255,
+            )

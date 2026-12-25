@@ -42,7 +42,7 @@
           this.name = (name && name.value.trim()) || "New orientation";
           if (duration && duration.value.trim()) parts.push(duration.value.trim() + " min");
           if (donation && donation.checked) {
-            parts.push("Donation based");
+            parts.push("Sliding scale");
           } else {
             var cents = price ? Math.round(parseFloat(price.value) * 100) : 0;
             parts.push(cents > 0 ? dollars(cents) : "Free");

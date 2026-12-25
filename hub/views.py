@@ -165,6 +165,7 @@ from membership.services.account_deletion import delete_own_account
 
 if TYPE_CHECKING:
     from hub.guild_tools import GuildToolsGuilds
+    from membership.orientation_pricing import OrientationPrice
 
 logger = logging.getLogger("hub")
 
@@ -749,7 +750,7 @@ def guild_announcements(request: HttpRequest, slug: str) -> HttpResponse:
 
 
 def _custom_request_forms(orientation_type: OrientationType) -> tuple[Any, Any]:
-    """The propose a time form for one type's card, and its amount form for a donation type (#733).
+    """The propose a time form for one type's card, and its amount form for a sliding scale type (#733).
 
     ``(None, None)`` unless the type takes custom requests
     (:attr:`OrientationType.allows_custom_requests`), so the Orientations page card and the
@@ -762,11 +763,8 @@ def _custom_request_forms(orientation_type: OrientationType) -> tuple[Any, Any]:
     if not orientation_type.allows_custom_requests:
         return None, None
     auto_id = f"id_custom_{orientation_type.pk}_%s"
-    amount_form = (
-        OrientationAmountForm(orientation_type=orientation_type, auto_id=auto_id)
-        if orientation_type.is_donation
-        else None
-    )
+    price = orientation_type.price_at(None)
+    amount_form = OrientationAmountForm(price=price, auto_id=auto_id) if price.member_chooses else None
     return OrientationCustomRequestForm(auto_id=auto_id), amount_form
 
 
@@ -2451,19 +2449,20 @@ def guild_orientation_times_bulk_cancel(request: HttpRequest, pk: int) -> HttpRe
     return redirect(_guild_orientations_url(guild))
 
 
-def _booking_charge_cents(request: HttpRequest, orientation_type: OrientationType) -> int:
-    """What this booking charges, read from the POST: 0 books a free request, above 0 goes to checkout.
+def _booking_charge_cents(request: HttpRequest, price: OrientationPrice) -> int:
+    """What a booking at ``price`` charges, read from the POST: 0 books a free request, above 0 goes to checkout.
 
-    A donation type (#636) takes the member's ``amount``; a fixed type its price. Shared by
-    the three booking roads so each refuses a bad amount before anything is booked.
+    On a sliding scale (#636) the member's ``amount``; otherwise the price itself, whatever was
+    posted. Shared by the three booking roads so each refuses a bad amount before anything is
+    booked, and a price that is no longer the ``quote`` the confirm step showed (#1856).
 
     Raises:
-        OrientationError: When a donation amount is unreadable, missing or too low.
+        OrientationError: When the price changed, or an amount is unreadable, missing or too low.
     """
     from hub.forms import OrientationAmountForm
 
-    entered = OrientationAmountForm(request.POST).amount_cents() if orientation_type.is_donation else None
-    return orientation_type.checkout_amount_cents(entered)
+    price.ensure_quoted(request.POST.get("quote", ""))
+    return price.charge_cents(OrientationAmountForm(request.POST).amount_cents() if price.member_chooses else None)
 
 
 @login_required
@@ -2482,14 +2481,15 @@ def orientation_book(request: HttpRequest, slot_pk: int) -> HttpResponse:
         return _orientation_return(request, slot.orientation_type)
     # Every refusal arrives as an OrientationError from OrientationSlot.ensure_bookable_for,
     # the choke point every booking road shares, and the handler below shows its sentence.
+    price = slot.price
     try:
-        charge_cents = _booking_charge_cents(request, slot.orientation_type)
+        charge_cents = _booking_charge_cents(request, price)
         if charge_cents:
             checkout_url = orientations.start_orientation_checkout(
-                slot, member, note=request.POST.get("note", ""), amount_cents=charge_cents
+                slot, member, note=request.POST.get("note", ""), amount_cents=charge_cents, quote=price.quote
             )
             return redirect(checkout_url)
-        orientations.request_orientation(slot, member, note=request.POST.get("note", ""))
+        orientations.request_orientation(slot, member, note=request.POST.get("note", ""), quote=price.quote)
         confirmer = "a manager" if slot.orientation_type.is_equipment_owned else "the guild lead"
         messages.success(
             request,
@@ -2542,7 +2542,7 @@ def _send_custom_request(
     """Book a validated custom time request for either owner and land the member (#733).
 
     The tail the guild and equipment roads share once their owner gate and
-    ``OrientationCustomRequestForm`` have passed: a priced or donation type opens Stripe
+    ``OrientationCustomRequestForm`` have passed: a priced or sliding scale type opens Stripe
     Checkout first, a free one becomes a REQUESTED booking at once. The service rechecks
     the owner's switch, so a request the gate let through a moment too early still fails.
     """
@@ -2552,7 +2552,7 @@ def _send_custom_request(
     starts = form.cleaned_data["starts_at"]
     orientation_type = form.cleaned_data["orientation_type"]
     try:
-        charge_cents = _booking_charge_cents(request, orientation_type)
+        charge_cents = _booking_charge_cents(request, orientation_type.price_at(None))
     except OrientationError as exc:
         messages.error(request, str(exc))
         return _orientation_return(request, owner)
@@ -2606,6 +2606,7 @@ def orientation_block_starts(request: HttpRequest, block_pk: int, type_pk: int) 
     orientation_type = get_object_or_404(OrientationType.objects.active(), pk=type_pk, guild_id=block.guild_id)
     form = OrientationBlockBookingForm(block=block, orientation_type=orientation_type)
     start_choices = list(form.fields["starts_at"].widget.choices)
+    price = orientation_type.price_at(block)
     # The Orientations page asks with ?next= so the booking lands back on it; only a local
     # path is carried into the form (the POST side checks it again).
     next_url = request.GET.get("next", "")
@@ -2620,9 +2621,8 @@ def orientation_block_starts(request: HttpRequest, block_pk: int, type_pk: int) 
             "form": form,
             "has_starts": bool(start_choices),
             "next_url": next_url,
-            "amount_form": (
-                OrientationAmountForm(orientation_type=orientation_type) if orientation_type.is_donation else None
-            ),
+            "price": price,
+            "amount_form": OrientationAmountForm(price=price) if price.member_chooses else None,
         },
     )
 
@@ -2652,15 +2652,22 @@ def orientation_block_book(request: HttpRequest, block_pk: int) -> HttpResponse:
     starts = form.cleaned_data["starts_at"]
     orientation_type = form.cleaned_data["orientation_type"]
     note = form.cleaned_data["note"]
+    price = orientation_type.price_at(block)
     try:
-        charge_cents = _booking_charge_cents(request, orientation_type)
+        charge_cents = _booking_charge_cents(request, price)
     except OrientationError as exc:
         messages.error(request, str(exc))
         return _orientation_return(request, block.guild)
     if charge_cents:
         try:
             checkout_url = orientations.start_block_orientation_checkout(
-                block, member, starts, orientation_type=orientation_type, note=note, amount_cents=charge_cents
+                block,
+                member,
+                starts,
+                orientation_type=orientation_type,
+                note=note,
+                amount_cents=charge_cents,
+                quote=price.quote,
             )
         except OrientationError as exc:
             messages.error(request, str(exc))
@@ -2671,7 +2678,9 @@ def orientation_block_book(request: HttpRequest, block_pk: int) -> HttpResponse:
             return _orientation_return(request, block.guild)
         return redirect(checkout_url)
     try:
-        orientations.request_block_orientation(block, member, starts, orientation_type=orientation_type, note=note)
+        orientations.request_block_orientation(
+            block, member, starts, orientation_type=orientation_type, note=note, quote=price.quote
+        )
         messages.success(
             request,
             "Orientation requested! Check your email for the details. It's not official until the guild confirms.",

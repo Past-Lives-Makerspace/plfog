@@ -494,6 +494,8 @@
         onChange(el) {
           var form = formOf(el);
           if (!form || ignored(el) || !el.name) return;
+          // A choice that needs a number first (price_terms.js, #1856): the number's own change saves both.
+          if (el.plAutosaveHold && el.plAutosaveHold()) return;
           markEdited(form);
           noteKey(form, el);
           this.saveNow(form);

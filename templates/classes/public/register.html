@@ -44,13 +44,15 @@
               <button type="button" class="pl-stepper__btn" @click="add()" :disabled="rows.length >= cap" aria-label="One more seat">+</button>
             </span>
           </div>
-          <div class="pl-seats-count__left" x-show="spots !== null" x-text="seatsLeftText()"></div>
           {% endif %}
+          {# In this page's own word, a seat, and at the counter, so a couple never picks 2 seats for the two of them (#1842). #}
+          {% if offering.seat_people_note %}<div class="reg-people" data-people-per-signup="{{ offering.people_per_signup }}">{{ offering.seat_people_note }}</div>{% endif %}
+          {% if form.seats %}<div class="pl-seats-count__left" x-show="spots !== null" x-text="seatsLeftText()"></div>{% endif %}
           {# The quote for the email, code, Use my credit and gift code as they stand; swapped whole by the HTMX refresh those inputs carry. #}
           <div id="reg-price-summary">
             {% if form.shows_bill or form.seats %}
               {% if form.seat_count > 1 %}
-              <ul class="pl-reg-bill"><li class="pl-reg-bill__row"><span>Class &times; {{ form.seat_count }}</span><span><span class="pl-reg-bill__each">{{ quoted_price_cents|cents_as_dollars }} each</span> {{ quoted_total_cents|cents_as_dollars }}</span></li></ul>
+              <ul class="pl-reg-bill"><li class="pl-reg-bill__row"><span>Class &times; {{ form.seat_count }}</span><span><span class="pl-reg-bill__each{% if offering.seat_people_note %} pl-reg-bill__each--seat{% endif %}">{{ quoted_price_cents|cents_as_dollars }} {% if offering.seat_people_note %}per seat{% else %}each{% endif %}</span> {{ quoted_total_cents|cents_as_dollars }}</span></li></ul>
               {% else %}
               <ul class="pl-reg-bill"><li class="pl-reg-bill__row"><span>Class</span><span>{% if offering.sale_is_active %}<span class="reg-was">{{ offering.price_cents|cents_as_dollars }}</span> {% endif %}{{ quoted_price_cents|cents_as_dollars }}</span></li></ul>
               {% endif %}
@@ -75,7 +77,7 @@
             {% endif %}
           </div>
           {# None is a flexible class: no seat cap, no seat line (#545). #}
-          {% if spots_remaining is not None and spots_remaining <= 3 %}<div style="font-size:11px;color:var(--red);margin-top:6px">Only {{ spots_remaining }} spot{{ spots_remaining|pluralize }} left</div>{% endif %}
+          {% if spots_remaining is not None and spots_remaining <= 3 %}<div style="font-size:11px;color:var(--red);margin-top:6px">Only {{ spots_remaining }} {% if offering.seat_people_note %}seat{% else %}spot{% endif %}{{ spots_remaining|pluralize }} left</div>{% endif %}
         </div>
 
         {% if run_options|length > 1 %}
