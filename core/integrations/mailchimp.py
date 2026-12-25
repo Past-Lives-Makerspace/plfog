@@ -302,6 +302,15 @@ class MailchimpClient:
         return sorted(clicks, key=lambda c: c.at, reverse=True)
 
 
+class CampaignState(StrEnum):
+    """Where a campaign stands in Mailchimp (:func:`campaign_state`)."""
+
+    DRAFT = "draft"  # still editable there: nothing went out
+    OUT = "out"  # sent, sending or scheduled: people have it or will
+    GONE = "gone"  # deleted there
+    UNKNOWN = "unknown"  # no clear answer: never read this as "not sent"
+
+
 class CampaignDraft:
     """What a regular campaign needs; ``save_campaign_draft`` writes it, never sends it."""
 
@@ -312,10 +321,10 @@ class CampaignDraft:
         self.from_name, self.reply_to, self.html = from_name, reply_to, html
 
 
-def _campaign_call(
+def _campaign_request(
     client: MailchimpClient, method: str, path: str, payload: dict[str, object] | None = None
-) -> dict[str, object] | None:
-    """One campaign API call; the parsed body (``{}`` for an empty one), or None on any failure, logged."""
+) -> requests.Response | None:
+    """One campaign API call; Mailchimp's answer, refusals included, or None when there was none. Failures are logged."""
     if client.config is None:
         return None
     try:
@@ -326,15 +335,41 @@ def _campaign_call(
         return None
     if not response.ok:
         logger.warning("Mailchimp %s %s failed: %s %s", method, path, response.status_code, response.text[:300])
+    return response
+
+
+def _campaign_call(
+    client: MailchimpClient, method: str, path: str, payload: dict[str, object] | None = None
+) -> dict[str, object] | None:
+    """One campaign API call; the parsed body (``{}`` for an empty one), or None on any failure, logged."""
+    response = _campaign_request(client, method, path, payload)
+    if response is None or not response.ok:
         return None
     return response.json() if response.content else {}
+
+
+def campaign_state(client: MailchimpClient, campaign_id: str) -> CampaignState:
+    """Ask Mailchimp where a campaign stands. Read-only."""
+    response = _campaign_request(client, "GET", f"/campaigns/{campaign_id}?fields=status")
+    if response is None:
+        return CampaignState.UNKNOWN
+    if response.status_code == 404:
+        return CampaignState.GONE
+    try:
+        status = response.json().get("status") if response.ok else None
+    except ValueError:  # a 200 that is not JSON is no answer
+        status = None
+    if status == "save":
+        return CampaignState.DRAFT
+    return CampaignState.OUT if status in ("schedule", "sending", "sent") else CampaignState.UNKNOWN
 
 
 def save_campaign_draft(client: MailchimpClient, draft: CampaignDraft, campaign_id: str = "") -> str:
     """Create (no ``campaign_id``) or update a regular campaign to the configured audience, and set its HTML.
 
-    Returns the campaign id, or ``""`` when Mailchimp is not set up or refused. A campaign Mailchimp no
-    longer holds as a draft (sent, or deleted there) is not touched: a new one is made instead.
+    Returns the campaign id, or ``""`` when Mailchimp is not set up or refused. A ``campaign_id`` is only ever
+    updated, never replaced by a new campaign: whether it is still a draft is the caller's to ask first
+    (:func:`campaign_state`), since a second campaign is how a list gets an email twice (#1867).
     """
     if client.config is None:
         return ""
@@ -345,10 +380,6 @@ def save_campaign_draft(client: MailchimpClient, draft: CampaignDraft, campaign_
         "from_name": draft.from_name,
         "reply_to": draft.reply_to,
     }
-    if campaign_id:
-        current = _campaign_call(client, "GET", f"/campaigns/{campaign_id}?fields=status")
-        if not current or current.get("status") != "save":
-            campaign_id = ""
     if campaign_id:
         if _campaign_call(client, "PATCH", f"/campaigns/{campaign_id}", {"settings": settings}) is None:
             return ""
@@ -373,6 +404,14 @@ def send_campaign_test(client: MailchimpClient, campaign_id: str, emails: list[s
     return _campaign_call(client, "POST", path, {"test_emails": emails, "send_type": "html"}) is not None
 
 
-def send_campaign(client: MailchimpClient, campaign_id: str) -> bool:
-    """Send the campaign to its whole audience. There is no undo."""
-    return _campaign_call(client, "POST", f"/campaigns/{campaign_id}/actions/send") is not None
+def send_campaign(client: MailchimpClient, campaign_id: str) -> bool | None:
+    """Send the campaign to its whole audience. There is no undo.
+
+    Returns:
+        True when Mailchimp took it, False when it said no, None when there was no clear answer (a timeout, a
+        server error): it may be going out, so ask :func:`campaign_state` before saying or trying anything.
+    """
+    response = _campaign_request(client, "POST", f"/campaigns/{campaign_id}/actions/send")
+    if response is None or response.status_code >= 500:
+        return None
+    return bool(response.ok)

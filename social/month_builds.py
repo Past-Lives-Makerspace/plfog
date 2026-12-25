@@ -29,6 +29,8 @@ Kind = MonthBuild.Kind
 _NOT_DRAWN = {
     "cover does not fit": "",
     "sent already": "",
+    "being sent now": "The newsletter is being sent, so it wasn't rebuilt.",
+    "sent meanwhile": "The newsletter was sent while it was being rebuilt, so the new version wasn't kept.",
     "posted already": "",
     "publishing, left alone": "The catalog is being posted, so it wasn't rebuilt.",
     "changed since, left for the next refresh": "Someone moved the catalog while it was being drawn. Build it again.",
