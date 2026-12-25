@@ -27,7 +27,7 @@ _orientation_type_state.html and _orientation_slot_confirm.html (#502).
   <div id="orientation-type-{{ sec.type.pk }}" class="pl-orient-type{% if request.GET.type == sec.type.pk|stringformat:'s' %} pl-orient-type--highlight{% endif %}"{% if not forloop.first %} style="margin-top:1rem; padding-top:1rem; border-top:1px solid var(--hub-border);"{% endif %}>
     <div class="pl-orient-heading">
       <h3 class="hub-detail-label" style="margin:0;">{{ sec.type.name }}</h3>
-      {% if sec.type.is_paid %}<span class="pl-price-chip">{{ sec.type.price_cents|cents_as_price }}</span>{% elif sec.type.is_donation %}<span class="pl-price-chip">{{ sec.type.donation_label }}</span>{% endif %}
+      {% if sec.type.is_paid %}<span class="pl-price-chip">{{ sec.type.price_cents|cents_as_price }}</span>{% include "hub/partials/_first_orientation_chip.html" with price=sec.first_price %}{% elif sec.type.is_donation %}<span class="pl-price-chip">{{ sec.type.donation_label }}</span>{% endif %}
       <span class="hub-text-muted" style="font-size:0.85rem;">{{ sec.type.duration_minutes }} min</span>
     </div>
     {% if sec.type.description %}{% if sec.type.description|wordcount > 40 %}
@@ -68,10 +68,10 @@ _orientation_type_state.html and _orientation_slot_confirm.html (#502).
       </div>
       <ul style="list-style:none; padding:0; margin:0;">
         {% for slot in sec.slots %}
-        {% with pks=slot.pk|stringformat:"s" price=sec.type|price_at:slot %}
+        {% with pks=slot.pk|stringformat:"s" price=sec|price_at:slot %}
         <li x-show="{{ forloop.counter0 }} >= page * size && {{ forloop.counter0 }} < (page + 1) * size" class="pl-orient-slots__row">
           <span class="pl-orient-slots__date">{{ slot.starts_at|date:"D M j" }}</span>
-          <span class="pl-orient-slots__time">{{ slot.starts_at|time:"g:i A" }} to {{ slot.ends_at|time:"g:i A" }}{% if price.discount_kind %}<span class="pl-price-chip pl-price-chip--time" data-guidance-target="orientations.time-price" data-time-price>{{ price.label }}</span>{% endif %}</span>
+          <span class="pl-orient-slots__time">{{ slot.starts_at|time:"g:i A" }} to {{ slot.ends_at|time:"g:i A" }}{% if price.is_time_discount %}<span class="pl-price-chip pl-price-chip--time" data-guidance-target="orientations.time-price" data-time-price>{{ price.label }}</span>{% endif %}</span>
           <span class="pl-orient-slots__with">
             {% if slot.with_display %}
             {% if slot.orienter.display_photo and slot.orienter|is_public:"profile_photo" %}<img src="{{ slot.orienter.display_photo.url }}" alt="" class="pl-orient-avatar">{% else %}<span class="pl-orient-avatar pl-orient-avatar--initials">{{ slot.orienter.greeting_name|slice:":1" }}</span>{% endif %}
@@ -114,6 +114,10 @@ _orientation_type_state.html and _orientation_slot_confirm.html (#502).
           {% include "components/form_field.html" with field=sec.custom_form.starts_at %}
           {% include "components/form_field.html" with field=sec.custom_form.note %}
           {% if sec.custom_amount_form %}{% include "components/form_field.html" with field=sec.custom_amount_form.amount %}{% endif %}
+          {% with price=sec|price_at:None %}
+          {% include "hub/partials/_orientation_price_line.html" %}
+          <input type="hidden" name="quote" value="{{ price.quote }}">
+          {% endwith %}
           <div style="display:flex; gap:0.5rem; margin-top:0.75rem;">
             <button type="submit" class="hub-btn hub-btn--sm hub-btn--primary">Send request</button>
             <button type="button" class="hub-btn hub-btn--sm hub-btn--ghost" @click="showCustom = false">Cancel</button>

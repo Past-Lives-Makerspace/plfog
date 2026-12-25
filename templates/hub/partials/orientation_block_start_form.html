@@ -7,7 +7,7 @@ hub_orientation_block_starts. Context:
   form             — OrientationBlockBookingForm (starts_at select carries the choices)
   has_starts       — bool, False when every interval was taken since the page rendered
   next_url         — a local path to land back on after booking (the Orientations page), or ""
-  price            — what a start in this window costs (OrientationType.price_at, #1856)
+  price            — what a start in this window costs this member (OrientationType.price_at, #1856)
   amount_form      — an OrientationAmountForm on a sliding scale (#636), else None
 {% endcomment %}
 {% if block is None %}
