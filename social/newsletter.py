@@ -196,7 +196,8 @@ def build(year: int, month: int) -> str:
     chapters = chapters_for(year, month)
     if not chapters:
         if letter.html:
-            return "emptied" if _keep(letter, "", 0) else "sent meanwhile"
+            letter.html, letter.class_count, letter.built_at = "", 0, timezone.now()
+            return "emptied" if _keep(letter) else "sent meanwhile"
         return "nothing to do"
     from classes.emails import _absolute_url
 
@@ -209,14 +210,16 @@ def build(year: int, month: int) -> str:
             n += 1
             saved_row.append((_save_piece(piece, month_start, n), piece))
         saved.append(saved_row)
-    html_drawn = email_html(month_start.strftime("%B"), saved, _backdrop_url())
-    return "built" if _keep(letter, html_drawn, sum(len(cs) for _g, cs in chapters)) else "sent meanwhile"
+    letter.html = email_html(month_start.strftime("%B"), saved, _backdrop_url())
+    letter.class_count = sum(len(cs) for _g, cs in chapters)
+    letter.built_at = timezone.now()
+    return "built" if _keep(letter) else "sent meanwhile"
 
 
-def _keep(letter: Newsletter, html_drawn: str, class_count: int) -> bool:
+def _keep(letter: Newsletter) -> bool:
     """Save what a build drew, unless Send was pressed while it drew: the email that went out stays."""
     drafts = type(letter).objects.filter(pk=letter.pk, status=letter.Status.DRAFT)
-    return bool(drafts.update(html=html_drawn, class_count=class_count, built_at=timezone.now()))
+    return bool(drafts.update(html=letter.html, class_count=letter.class_count, built_at=letter.built_at))
 
 
 def _draft(letter: Newsletter) -> str:
