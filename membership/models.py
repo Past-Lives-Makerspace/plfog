@@ -85,6 +85,7 @@ from membership.orientation_pricing import (
     AMOUNT_CEILING_MESSAGE,
     AMOUNT_FLOOR_CENTS,
     DiscountKind,
+    FirstDiscountScope,
     HoldsPriceTerms,
     OrientationPrice,
     PriceKind,
@@ -2471,6 +2472,48 @@ class Member(HeroCropMixin):
         return set(bookings.values_list("orientation_type_id", flat=True)) | set(
             records.values_list("orientation_type_id", flat=True)
         )
+
+    def first_discount_type_ids(self, orientation_types: Iterable[OrientationType]) -> set[int]:
+        """Which of ``orientation_types`` this member would get at their first orientation discount (#1856).
+
+        The one answer to who is new. A type counts when it has a fixed price and a percent, and
+        the member has neither completed (by booking, bill or record, as
+        :meth:`completed_orientation_type_ids` reads it) nor holds a live booking or checkout on:
+
+        - New to this guild: any orientation of the same guild, its equipment's included.
+          Equipment with no guild counts only its own.
+        - New to Past Lives: any orientation at all.
+
+        A cancelled, declined or no-show booking gives it back. One query however many types, none
+        when no type has a discount. A booking road asks under the member's person lock
+        (``membership.orientations._lock_people``), so two bookings never both get it.
+        """
+        offering = [t.pk for t in orientation_types if t.is_paid and t.first_discount_percent is not None]
+        if not offering:
+            return set()
+        booked = self.orientation_bookings.filter(
+            Q(is_completed=True) | Q(status__in=OrientationBooking.LIVE_STATUSES)
+        ).order_by()
+        taken = Q(pk__in=booked.values("orientation_type_id")) | Q(
+            pk__in=self.orientation_records.order_by().values("orientation_type_id")
+        )
+        rows = list(
+            OrientationType.objects.filter(taken | Q(pk__in=offering))
+            .annotate(is_taken=ExpressionWrapper(taken, output_field=BooleanField()))
+            .values_list("pk", "guild_id", "equipment__guild_id", "equipment_id", "first_discount_scope", "is_taken")
+        )
+
+        def owner(guild_id: int | None, equipment_guild_id: int | None, equipment_id: int | None) -> tuple[str, Any]:
+            guild = guild_id or equipment_guild_id
+            return ("guild", guild) if guild is not None else ("equipment", equipment_id)
+
+        taken_from = {owner(*owners) for _pk, *owners, _scope, is_taken in rows if is_taken}
+        return {
+            pk
+            for pk, *owners, scope, _is_taken in rows
+            if pk in offering
+            and (not taken_from if scope == FirstDiscountScope.PAST_LIVES else owner(*owners) not in taken_from)
+        }
 
     def is_oriented_for(self, guild: Guild) -> bool:
         """True when the member has completed an orientation of ANY type this guild owns.
@@ -16565,6 +16608,24 @@ class OrientationType(models.Model):
             "when set, at least the minimum and at least 100."
         ),
     )
+    first_discount_percent = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="First orientation discount",
+        help_text=(
+            "Percent off the fixed price on a member's first orientation, 1 to 99. Empty for none. "
+            "Never added to a time's own discount."
+        ),
+    )
+    # db_default: the migration runs while the previous release still inserts types.
+    first_discount_scope = models.CharField(
+        max_length=10,
+        choices=FirstDiscountScope.choices,
+        default=FirstDiscountScope.GUILD,
+        db_default=FirstDiscountScope.GUILD,
+        verbose_name="Who gets it",
+        help_text="Who counts as first-time for the first orientation discount: new to the guild, or to Past Lives.",
+    )
     default_seats = models.PositiveSmallIntegerField(
         default=4, help_text="Default capacity for new slots of this type."
     )
@@ -16621,6 +16682,14 @@ class OrientationType(models.Model):
                 condition=Q(equipment__isnull=False),
                 name="uq_orienttype_equip_name",
             ),
+            models.CheckConstraint(
+                condition=(
+                    Q(first_discount_percent__isnull=True)
+                    | Q(first_discount_percent__gte=1, first_discount_percent__lte=99)
+                ),
+                name="ck_orienttype_first_discount",
+                violation_error_message="Enter a percent from 1 to 99, or leave it blank for no discount.",
+            ),
         ]
 
     def __str__(self) -> str:
@@ -16663,20 +16732,38 @@ class OrientationType(models.Model):
 
     dollars = staticmethod(dollars)
 
-    def price_at(self, time: HoldsPriceTerms | None) -> OrientationPrice:
-        """What a member pays for this orientation at ``time``: the one pricing rule (#1856).
+    def price_at(
+        self, time: HoldsPriceTerms | None, member: Member | None = None, *, is_new: bool | None = None
+    ) -> OrientationPrice:
+        """What ``member`` pays for this orientation at ``time``: the one pricing rule (#1856).
 
         Every page, both view roads and every Checkout ask it. A time's own terms count only
         while this type has a fixed price above $0 (:attr:`is_paid`); once it turns free or
-        sliding scale its own rule wins and stored terms are ignored. A percent off that the $1
-        floor cancels out is the regular price, not a discount.
+        sliding scale its own rule wins and stored terms are ignored. A member's first orientation
+        discount applies only where the time carries no terms, so the two never stack. A percent
+        off that the $1 floor cancels out is the regular price, not a discount.
 
         Args:
             time: The slot or open window being booked (or an hours row, for its label), or
-                ``None`` for a custom time, which pays the regular price.
+                ``None`` for a custom time, which carries no terms.
+            member: Who is booking, or ``None`` where nobody is: a flyer, a staff schedule line,
+                the regular price a bill compares with.
+            is_new: Whether the first orientation discount is theirs, when a page listing many
+                already asked for all of them at once (:meth:`Member.first_discount_type_ids`).
+                Asked here, only at a time that could use it, when left out.
         """
-        if time is None or not self.is_paid or time.price_kind == PriceKind.REGULAR:
+        if not self.is_paid:
             return self._regular_price
+        if time is None or time.price_kind == PriceKind.REGULAR:
+            if self.first_discount_percent is None:
+                return self._regular_price
+            if is_new is None:
+                is_new = member is not None and self.pk in member.first_discount_type_ids([self])
+            if not is_new:
+                return self._regular_price
+            return self._percent_price(
+                self.first_discount_percent, DiscountKind.FIRST, first_with=self.first_discount_with
+            )
         if time.price_kind == PriceKind.SLIDING:
             return OrientationPrice(
                 regular_cents=self.price_cents,
@@ -16686,16 +16773,41 @@ class OrientationType(models.Model):
                 suggested_cents=time.sliding_suggested_cents,
                 discount_kind=DiscountKind.SLIDING.value,
             )
-        percent = cast(int, time.percent_off)  # ck_orient*_price_terms: a percent off time has one
+        # ck_orient*_price_terms: a percent off time has a percent.
+        return self._percent_price(cast(int, time.percent_off), DiscountKind.PERCENT)
+
+    def _percent_price(self, percent: int, kind: DiscountKind, *, first_with: str = "") -> OrientationPrice:
+        """The fixed price less ``percent``, or the regular price when the $1 floor left nothing to take off."""
         reduced = percent_off_cents(self.price_cents, percent)
         if reduced == self.price_cents:
-            return self._regular_price  # the $1 floor left nothing to take off
+            return self._regular_price
         return OrientationPrice(
             regular_cents=self.price_cents,
             cents=reduced,
-            discount_kind=DiscountKind.PERCENT.value,
+            discount_kind=kind.value,
             discount_percent=percent,
+            first_with=first_with,
         )
+
+    @property
+    def first_discount_with(self) -> str:
+        """Whose first orientation is discounted, as a member reads it: "Tech Guild", "Past Lives", or the equipment."""
+        if self.first_discount_scope == FirstDiscountScope.PAST_LIVES:
+            return "Past Lives"
+        if self.equipment is not None and self.equipment.guild is not None:
+            return self.equipment.guild.name
+        return self.owner_name
+
+    def ensure_not_taken_by(self, member: Member) -> None:
+        """Raise :class:`OrientationError` when ``member`` completed this orientation, or is booked or checking out on it."""
+        if member.is_oriented_for_type(self):
+            raise OrientationError("You've already completed this orientation.")
+        if member.pending_payment_orientation_for_type(self) is not None:
+            raise OrientationError(
+                "You already have a checkout in progress for this orientation. Resume or cancel it first."
+            )
+        if member.active_orientation_for_type(self) is not None:
+            raise OrientationError("You already have a pending booking for this orientation.")
 
     @property
     def _regular_price(self) -> OrientationPrice:
@@ -18192,8 +18304,12 @@ class OrientationSlot(HoldsPriceTerms):
 
     @property
     def price(self) -> OrientationPrice:
-        """What booking this slot costs now (:meth:`OrientationType.price_at`)."""
+        """What booking this slot costs now, whoever books (:meth:`OrientationType.price_at`): staff lines and staff adds."""
         return self.orientation_type.price_at(self)
+
+    def price_for(self, member: Member) -> OrientationPrice:
+        """What ``member`` pays for this slot now, their first orientation discount included."""
+        return self.orientation_type.price_at(self, member)
 
     @property
     def seats_taken(self) -> int:
@@ -18347,8 +18463,7 @@ class OrientationSlot(HoldsPriceTerms):
                 oriented for, mid-checkout on, or actively booked on this orientation type.
         """
         self.ensure_seat_open(by_staff=by_staff)
-        if member.is_oriented_for_type(self.orientation_type):
-            raise OrientationError("You've already completed this orientation.")
+        self.orientation_type.ensure_not_taken_by(member)
         # The block until paid (#456): an unpaid late cancellation fee closes every member
         # road into a new booking. A staffer seating someone by hand is not blocked by it.
         if not by_staff:
@@ -18356,14 +18471,8 @@ class OrientationSlot(HoldsPriceTerms):
 
             if unpaid_fee_for(member) is not None:
                 raise OrientationError("Pay your late cancellation fee to book again.")
-        if member.pending_payment_orientation_for_type(self.orientation_type) is not None:
-            raise OrientationError(
-                "You already have a checkout in progress for this orientation. Resume or cancel it first."
-            )
-        if member.active_orientation_for_type(self.orientation_type) is not None:
-            raise OrientationError("You already have a pending booking for this orientation.")
 
-    def book(self, member: Member, *, note: str = "", by_staff: bool = False) -> OrientationBooking:
+    def book(self, member: Member, *, note: str = "", by_staff: bool = False, quote: str = "") -> OrientationBooking:
         """Create a requested booking for ``member`` on this slot.
 
         Args:
@@ -18372,22 +18481,27 @@ class OrientationSlot(HoldsPriceTerms):
                 booking's thread, written as the member, telling nobody (the request's own
                 notice carries it).
             by_staff: A staffer is seating this member by hand — see
-                :meth:`ensure_bookable_for` for the one guard that relaxes.
+                :meth:`ensure_bookable_for` for the one guard that relaxes. Nobody pays, so it
+                never uses or records their first orientation discount.
+            quote: The price the member was shown (:attr:`OrientationPrice.quote`), "" for none.
 
         Returns:
             The newly created (REQUESTED) OrientationBooking.
 
         Raises:
-            OrientationError: If the slot can't be booked, or the member already
-                completed or already has a live booking for this slot's orientation type.
+            OrientationError: If the slot can't be booked, the member already
+                completed or already has a live booking for this slot's orientation type, or
+                the price is no longer the ``quote``.
         """
         self.ensure_bookable_for(member, by_staff=by_staff)
+        price = self.price if by_staff else self.price_for(member)
+        price.ensure_quoted(quote)
         booking = OrientationBooking.objects.create(
             slot=self,
             guild=self.guild,
             orientation_type=self.orientation_type,
             member=member,
-            **self.price.booking_fields(),
+            **price.booking_fields(),
         )
         booking.write_message(author=member.user, body=note)
         return booking
@@ -18737,7 +18851,9 @@ class OrientationBooking(models.Model):
         help_text="Why the booking cost less than the regular price. Blank for no discount.",
     )
     discount_percent = models.PositiveSmallIntegerField(
-        null=True, blank=True, help_text="The percent off, 1 to 99, on a booking of a percent off time."
+        null=True,
+        blank=True,
+        help_text="The percent off, 1 to 99, on a booking of a percent off time or at the first orientation discount.",
     )
 
     #: The columns an open proposal lives in; cleared together on accept, keep, decline and cancel.
@@ -18776,7 +18892,7 @@ class OrientationBooking(models.Model):
                         regular_price_cents__gt=0,
                     )
                     | Q(
-                        discount_kind=DiscountKind.PERCENT.value,
+                        discount_kind__in=[DiscountKind.PERCENT.value, DiscountKind.FIRST.value],
                         discount_percent__isnull=False,
                         regular_price_cents__isnull=False,
                         discount_percent__gte=1,
@@ -18998,9 +19114,13 @@ class OrientationBooking(models.Model):
         the hours row: a member who booked at 50% off never reaches a regular time because the row
         went back to the regular price. A sliding scale time must also carry the same minimum and
         suggestion as the time they hold, and take what they chose to pay. A booking from before
-        discounts were recorded reads as regular, the only price there was.
+        discounts were recorded reads as regular, the only price there was. A first orientation
+        discount was given at the regular price, so it moves among regular times and keeps what
+        was paid; a booking at the regular price never gains one by moving.
         """
         price = self.orientation_type.price_at(time)
+        if self.discount_kind == DiscountKind.FIRST:
+            return not price.discount_kind
         if (price.discount_kind, price.discount_percent) != (self.discount_kind, self.discount_percent):
             return False
         if self.discount_kind != DiscountKind.SLIDING:

@@ -76,6 +76,10 @@ _Avoid_: path, route, requirement set, option.
 An orientation time that costs less than the orientation's regular price (#1856): a sliding scale, or a percent off. The discount belongs to the time, so completing one counts as the regular orientation. In code, the price terms (`HoldsPriceTerms`) on the hours, the open window and the slot; staff set them under Price for these times.
 _Avoid_: coupon, promo, discounted orientation as a separate orientation.
 
+**First orientation discount**:
+A percent off an orientation's fixed price for a member who is new (#1856), set on the orientation: new to this guild (nothing completed and nothing booked with the guild or its equipment) or new to Past Lives. It applies by itself at regular and custom times and never adds to a discounted time.
+_Avoid_: new member discount, welcome discount, coupon.
+
 **Sliding scale**:
 The member chooses what they pay, from a minimum (which may be $0) with an optional suggestion. An orientation can be sliding scale at every time (`OrientationType.is_donation`, "Donation based" until #1856), or one time of a priced orientation can. Equipment still says Donation based.
 _Avoid_: donation, for an orientation.

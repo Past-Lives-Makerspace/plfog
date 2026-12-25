@@ -32,6 +32,7 @@ if TYPE_CHECKING:
         Equipment,
         EquipmentReservation,
         Guild,
+        Member,
         OrientationType,
     )
 
@@ -257,19 +258,24 @@ def orientation_legend_key(orientation_type: OrientationType) -> str:
     return str(orientation_type.guild_id)
 
 
-def orientation_page_entries(types: Iterable[OrientationType], fetch_from: date, fetch_to: date) -> list[CalendarEntry]:
+def orientation_page_entries(
+    types: Iterable[OrientationType], fetch_from: date, fetch_to: date, member: Member | None = None
+) -> list[CalendarEntry]:
     """Every bookable slot with a seat left, of ``types``, starting in ``[fetch_from, fetch_to]``.
 
     The Orientations calendar (#502): the chip says the type, the list says the type, its
-    owner, the seats left and any discount (#1856), and each entry links the type's card on the List view. A
+    owner, the seats left and any discount ``member`` would pay at, the time's own or their first
+    orientation's (#1856), and each entry links the type's card on the List view. A
     full slot and a cancelled one are absent: ``bookable()`` drops the cancelled, closed
     and departed, and the seat annotation drops the full, all in one query.
     """
     from membership.models import OrientationSlot
 
+    types = list(types)
+    new_type_ids = member.first_discount_type_ids(types) if member is not None else set()
     slots = (
         OrientationSlot.objects.bookable()
-        .filter(orientation_type__in=list(types), starts_at__date__gte=fetch_from, starts_at__date__lte=fetch_to)
+        .filter(orientation_type__in=types, starts_at__date__gte=fetch_from, starts_at__date__lte=fetch_to)
         .with_seat_holding_count()
         .select_related(
             "orientation_type",
@@ -285,7 +291,7 @@ def orientation_page_entries(types: Iterable[OrientationType], fetch_from: date,
             continue
         orientation_type = slot.orientation_type
         seats = slot.seats_remaining
-        price = slot.price
+        price = orientation_type.price_at(slot, is_new=orientation_type.pk in new_type_ids)
         discount = f" · {price.label}" if price.discount_kind else ""
         owner_label = (
             _equipment_owner_label(orientation_type.equipment)

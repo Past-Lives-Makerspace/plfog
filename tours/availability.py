@@ -44,7 +44,7 @@ show them in local time through the ``date`` filter as always).
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
@@ -489,6 +489,42 @@ def open_tour_at(
     return next((tour for tour in tours if tour.starts_at == starts_at), None)
 
 
+class _PickedAnother(Exception):
+    """Unwinds :func:`_person_locked`'s savepoint, and the person locks taken in it, when its read picks an unlocked guide."""
+
+    def __init__(self, guide_id: int) -> None:
+        self.guide_id = guide_id
+
+
+def _person_locked(read: Callable[[], OpenTour | None]) -> OpenTour | None:
+    """The tour ``read`` picks, read while its guide's person lock is held; None when it picks none.
+
+    Who to lock is only known once read, so the pick is read, its guide locked
+    (:func:`hours.follow.lock_person`) and the pick read again: an orientation that landed on them
+    meanwhile is seen, and none can land until the caller's transaction ends. When that second read
+    picks someone else, the locks are let go (PostgreSQL releases a row lock when the savepoint it
+    was taken in rolls back) and taken again with the new guide's, lower pk first, the order every
+    road that holds two people takes them in (``membership.orientations._lock_people``, #1856).
+    Nothing read before the letting go is used after it. Each round adds a guide, so it ends. A guide
+    locked in an earlier round and no longer picked stays locked until the caller's transaction ends.
+
+    ``read`` only reads: a round that is let go would undo a write. Call it under
+    :func:`lock_bookings`, so no tour booking moves the pick.
+    """
+    guides: set[int] = set()
+    while True:
+        try:
+            with transaction.atomic():
+                for guide_id in sorted(guides):
+                    lock_person(guide_id)
+                tour = read()
+                if tour is not None and tour.guide.pk not in guides:
+                    raise _PickedAnother(tour.guide.pk)
+                return tour
+        except _PickedAnother as picked:
+            guides.add(picked.guide_id)
+
+
 def tour_at(
     starts_at: datetime,
     *,
@@ -506,28 +542,25 @@ def tour_at(
     being moved) never blocks or claims anything. Booking calls it with ``lock``
     (:func:`lock_bookings`), so
     the first booking claims the time for one guide and every later one joins that tour. With
-    ``lock`` the guide it picks is person locked (:func:`hours.follow.lock_person`) and the time
-    read again, until the guide it picks is one already locked: an orientation that landed on them
-    meanwhile is seen, and none can land until this transaction ends. ``skip_guides`` (#1409) are
-    never picked (:func:`open_tours`).
+    ``lock`` the guide it picks is person locked and the time read again under it
+    (:func:`_person_locked`). ``skip_guides`` (#1409) are never picked (:func:`open_tours`).
 
     Raises:
         RuntimeError: ``lock`` outside a transaction, where the lock would end at once.
     """
-    if lock:
-        lock_bookings()
     starts_at = starts_at.astimezone(UTC)
     day = timezone.localdate(starts_at)
-    locked: set[int] = set()
-    while True:
+
+    def read() -> OpenTour | None:
         tours = open_tours(
             day, day, include_full=True, now=now, guide_notice=guide_notice, moving=moving, skip_guides=skip_guides
         )
-        tour = next((tour for tour in tours if tour.starts_at == starts_at), None)
-        if not lock or tour is None or tour.guide.pk in locked:
-            return tour
-        lock_person(tour.guide.pk)
-        locked.add(tour.guide.pk)
+        return next((tour for tour in tours if tour.starts_at == starts_at), None)
+
+    if not lock:
+        return read()
+    lock_bookings()
+    return _person_locked(read)
 
 
 def hand_off_tour(
@@ -548,7 +581,7 @@ def hand_off_tour(
     time no other tour may run, so then nobody is. A picked guide whose tour is too small for the
     party is passed over for the next. Every guide the visitor is skipping (:class:`TourLapse`) is
     skipped too, so a hand off never places them with one. Takes :func:`lock_bookings` and the
-    picked guide's person lock.
+    person lock of the guide it settles on, not of one passed over as too small (:func:`_person_locked`).
 
     A declined request (#1510) asks for more: ``automatic_only`` leaves out every guide on Confirm
     First (no settings row is Confirm Automatically), and ``guide_notice`` keeps only a guide whose
@@ -568,17 +601,23 @@ def hand_off_tour(
     if automatic_only:
         first = TourGuideSettings.objects.filter(confirm_mode=TourGuideSettings.ConfirmMode.FIRST)
         skip.update(first.values_list("guide_id", flat=True))
-    while True:
-        tour = tour_at(
-            request.starts_at,
-            lock=True,
-            now=now,
-            guide_notice=guide_notice,
-            moving=party if together else request,
-            skip_guides=skip,
-        )
-        if tour is None or tour.seats_taken:
-            return None
-        if tour.seats >= sum(booking.party_size for booking in party):
-            return tour
-        skip.add(tour.guide.pk)
+    seats = sum(booking.party_size for booking in party)
+
+    def read() -> OpenTour | None:
+        too_small: set[int] = set()
+        while True:
+            tour = tour_at(
+                request.starts_at,
+                now=now,
+                guide_notice=guide_notice,
+                moving=party if together else request,
+                skip_guides=skip | too_small,
+            )
+            if tour is None or tour.seats_taken:
+                return None
+            if tour.seats >= seats:
+                return tour
+            too_small.add(tour.guide.pk)
+
+    lock_bookings()
+    return _person_locked(read)

@@ -41,6 +41,7 @@ def lock_person(member_id: int) -> None:
     Taken once per transaction: a second call for the same person (a tour hours save, then the
     regroup its rows' saves run) finds the lock already held and sends nothing, so a save still
     issues one lock query. NO KEY, so a booking's insert (FOR KEY SHARE on that row) never waits on it.
+    A transaction that locks two people takes the lower pk first, so two of them never deadlock.
 
     Raises:
         RuntimeError: outside a transaction, where the lock would end at once.
@@ -80,7 +81,8 @@ class FollowsHours(_Base):
             None if hours_id is None else Hours.objects.filter(pk=hours_id).values_list("member_id", flat=True).first()
         )
         person: int | None = getattr(self, f"{self.hours_person}_id")
-        for member_id in dict.fromkeys(member_id for member_id in (before, person) if member_id is not None):
+        # Each regroup takes its person's lock, and an outer transaction keeps both: lower pk first (#1856).
+        for member_id in sorted({member_id for member_id in (before, person) if member_id is not None}):
             Hours.objects.regroup(member_id)
 
     def save(self, *args: Any, **kwargs: Any) -> None:

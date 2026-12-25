@@ -1,14 +1,26 @@
 {% comment %}
-One orientation type's pricing (#636), shared by the guild editor and the equipment manage
-page, saved rows and the cloned empty row alike. The Sliding scale toggle swaps the Price
-field for the minimum and the suggested amount; the form saves those two only
-while it is on. Context:
+One orientation type's pricing (#636), shared by the guild editor, the equipment manage page and
+Add an Orientation, saved rows and the cloned empty row alike. The Sliding scale toggle swaps the
+Price field for the minimum and the suggested amount; the form saves those two only while it is on.
+First orientation discount (#1856) shows beside a price above $0, and Who gets it once there is a
+percent. Hidden, they are disabled: they neither post nor stop a save, and the form keeps what is
+stored. Context:
   type_form — an OrientationTypeForm (a formset row or its empty_form)
 {% endcomment %}
-<div class="pl-otype-pricing" x-data="{ donation: {% if type_form.is_donation.value %}true{% else %}false{% endif %} }">
+<div class="pl-otype-pricing" x-data="{ donation: {% if type_form.is_donation.value %}true{% else %}false{% endif %}, price: '{{ type_form.price.value|default_if_none:''|escapejs }}', first: '{{ type_form.first_discount_percent.value|default_if_none:''|escapejs }}' }">
   {% include "components/form_field.html" with field=type_form.is_donation field_hint="Members choose what they pay when they book. $0 books as a free request." %}
-  <div x-show="!donation" x-cloak>
-    {% include "components/form_field.html" with field=type_form.price field_hint="In dollars. Blank means free." %}
+  <div class="pl-otype-pricing__fixed" x-show="!donation" x-cloak>
+    <div class="pl-otype-pricing__row">
+      <div class="pl-otype-pricing__field" @input="price = $event.target.value">{% include "components/form_field.html" with field=type_form.price field_hint="In dollars. Blank means free." %}</div>
+      <fieldset class="pl-otype-pricing__field pl-otype-pricing__set" data-guidance-target="orientations.first-discount" x-show="parseFloat(price) > 0" :disabled="donation || !(parseFloat(price) > 0)" @input="first = $event.target.value">{% include "components/form_field.html" with field=type_form.first_discount_percent field_hint="Percent off a member's first orientation, 1 to 99. Blank means none." %}</fieldset>
+    </div>
+    <fieldset class="pl-otype-pricing__set pl-otype-pricing__who" x-show="parseFloat(price) > 0 && first !== ''" :disabled="donation || !(parseFloat(price) > 0) || first === ''" data-first-scope>
+      <legend class="pl-booking-style__label">{{ type_form.first_discount_scope.label }}</legend>
+      <div class="pl-booking-style">
+        {% for radio in type_form.first_discount_scope %}<label class="pl-chip" for="{{ radio.id_for_label }}">{{ radio.tag }} {{ radio.choice_label }}</label>{% endfor %}
+      </div>
+      {% for error in type_form.first_discount_scope.errors %}<p class="pl-field-error">{{ error }}</p>{% endfor %}
+    </fieldset>
   </div>
   <div class="pl-otype-pricing__row" x-show="donation" x-cloak>
     <div class="pl-otype-pricing__field">{% include "components/form_field.html" with field=type_form.donation_minimum %}</div>

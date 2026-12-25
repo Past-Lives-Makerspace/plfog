@@ -798,7 +798,7 @@ def _equipment_orientation_sections(equipment: Equipment, member: Member | None)
     never make a member's Cancel / Resume payment controls vanish (they render the
     state block only; ``bookable()`` already keeps inactive types slot-free).
     """
-    from hub.views import _orientation_sections
+    from hub.views import _orientation_sections, offer_first_discount
     from membership.models import OrientationSlot
 
     # Active types first in the owner's order, then any retired one the member is holding
@@ -828,6 +828,11 @@ def _equipment_orientation_sections(equipment: Equipment, member: Member | None)
         no_open_time = all(slot.is_full for slot in section["slots"])
         section["custom_form"], section["custom_amount_form"] = (
             _custom_request_forms(section["type"]) if open_for_type and no_open_time else (None, None)
+        )
+        offer_first_discount(
+            section,
+            [slot for slot in section["slots"] if not slot.is_full],
+            takes_custom=section["custom_form"] is not None,
         )
     return sections
 

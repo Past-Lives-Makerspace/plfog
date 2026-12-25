@@ -90,7 +90,7 @@ from membership.forms import (
 )
 from membership.markdown import sanitize_page_submission, sanitize_wiki_submission
 from membership.names import member_label, user_display_name, user_label, user_name_or_email
-from membership.orientation_pricing import OrientationPrice, PriceKind, PriceTerms
+from membership.orientation_pricing import FirstDiscountScope, OrientationPrice, PriceKind, PriceTerms
 from membership.permission_setup import spec_for
 from membership.space_open import SpaceUse
 from membership.repeats import (
@@ -3409,6 +3409,10 @@ class OrientationTypeForm(forms.ModelForm):
     $1), also in dollars. They are checked and saved only while the toggle is on, so the
     hidden fields of a fixed price type never block its save, and the stored price waits
     untouched for the toggle to go back off.
+
+    "First orientation discount" (#1856) is a percent off the fixed price, and once it is set, who
+    counts as first-time. The page offers them only with a price above $0; whatever it leaves
+    out of the POST, or posts without a price, keeps what is stored (:meth:`_clean_first_discount`).
     """
 
     price = forms.DecimalField(
@@ -3434,6 +3438,25 @@ class OrientationTypeForm(forms.ModelForm):
         help_text="Optional. In dollars, at least the minimum and at least $1. The booking form starts with it.",
         widget=forms.NumberInput(attrs={"placeholder": "None", "min": "0", "max": "500", "step": "0.01"}),
     )
+    first_discount_percent = _PercentField(
+        required=False,
+        label="First orientation discount",
+        widget=forms.NumberInput(
+            attrs={
+                "placeholder": "None",
+                "min": "1",
+                "max": "99",
+                "step": "1",
+            }
+        ),
+    )
+    first_discount_scope = _PriceKindField(
+        required=False,
+        label="Who gets it",
+        choices=FirstDiscountScope.choices,
+        initial=FirstDiscountScope.GUILD.value,  # a new orientation's form reads no model default
+        widget=forms.RadioSelect,
+    )
 
     class Meta:
         model = OrientationType
@@ -3445,6 +3468,8 @@ class OrientationTypeForm(forms.ModelForm):
             "thankyou_body",
             "duration_minutes",
             "is_donation",
+            "first_discount_percent",
+            "first_discount_scope",
             "default_seats",
             "area",
             "default_location",
@@ -3496,6 +3521,7 @@ class OrientationTypeForm(forms.ModelForm):
         *args: Any,
         equipment_options: list[tuple[int, str]] | None = None,
         owner_equipment_id: int | None = None,
+        owner_has_guild: bool = True,
         **kwargs: Any,
     ) -> None:
         """Bind the form, with the formset's shared "Equipment it uses" setup (#658).
@@ -3507,6 +3533,8 @@ class OrientationTypeForm(forms.ModelForm):
                 equipment validates either way.
             owner_equipment_id: The owning equipment on the equipment editor, where a blank row's
                 instance has no owner yet; it starts selected there.
+            owner_has_guild: False on the editor of equipment no guild runs, where a first
+                orientation is the equipment's own (#1856).
         """
         super().__init__(*args, **kwargs)
         owner_id = self.instance.equipment_id or owner_equipment_id
@@ -3528,6 +3556,11 @@ class OrientationTypeForm(forms.ModelForm):
             self.fields["donation_minimum"].initial = Decimal(self.instance.donation_minimum_cents) / 100
         if self.instance.pk and self.instance.donation_suggested_cents is not None:
             self.fields["donation_suggested"].initial = Decimal(self.instance.donation_suggested_cents) / 100
+        if not owner_has_guild:
+            cast(forms.ChoiceField, self.fields["first_discount_scope"]).choices = [
+                (FirstDiscountScope.GUILD.value, "New to this equipment"),
+                (FirstDiscountScope.PAST_LIVES.value, FirstDiscountScope.PAST_LIVES.label),
+            ]
         setup_location_field(
             self, hint="The area its slots use. A booked slot shows the area in use on its guild page. Optional."
         )
@@ -3582,12 +3615,33 @@ class OrientationTypeForm(forms.ModelForm):
         """Hold a sliding scale type's minimum and suggestion to the $1 floor (#636), only while it is on."""
         super().clean()
         cleaned = self.cleaned_data
+        self._clean_first_discount()
         if not cleaned["is_donation"]:
             return cleaned
         amounts = _clean_sliding_amounts(self, "donation_minimum", "donation_suggested")
         if amounts is not None:
             cleaned["donation_minimum_cents"], cleaned["donation_suggested_cents"] = amounts
         return cleaned
+
+    def _clean_first_discount(self) -> None:
+        """Keep the stored first orientation discount wherever the page did not offer to change it (#1856).
+
+        The percent shows only with a fixed price above $0, and Who gets it only with a percent.
+        A hidden control is disabled, so the browser leaves it out: absent means unchanged, never
+        cleared. Without a price nothing posted is read, so a hidden number never stops a save.
+        """
+        cleaned, stored = self.cleaned_data, self.instance
+        # A refused price is not in cleaned_data: whether there is one is unknown, so the percent is still checked.
+        offered = not cleaned["is_donation"] and cleaned.get("price", 1) > 0
+        for name in ("first_discount_percent", "first_discount_scope"):
+            if offered and self.add_prefix(name) in self.data:
+                continue
+            self.errors.pop(name, None)
+            cleaned[name] = getattr(stored, name)
+        cleaned["first_discount_scope"] = cleaned.get("first_discount_scope") or stored.first_discount_scope
+        percent = cleaned.get("first_discount_percent")
+        if offered and percent is not None and not 1 <= percent <= 99:
+            self.add_error("first_discount_percent", "Enter a percent from 1 to 99, or leave it blank for none.")
 
     def save(self, commit: bool = True) -> OrientationType:
         """Save the type and its "Equipment it uses" list, keeping an equipment owner on it (#658).
@@ -3681,6 +3735,7 @@ class BaseOrientationTypeFormSet(forms.BaseInlineFormSet):
             **super().get_form_kwargs(index),
             "equipment_options": self._equipment_options,
             "owner_equipment_id": owner_equipment_id,
+            "owner_has_guild": owner_equipment_id is None or self.instance.guild_id is not None,
         }
 
     @staticmethod
@@ -5439,8 +5494,15 @@ class OrientationCustomRequestForm(forms.Form):
     has_types = False
 
     def __init__(
-        self, *args: Any, guild: Guild | None = None, equipment: Equipment | None = None, **kwargs: Any
+        self,
+        *args: Any,
+        guild: Guild | None = None,
+        equipment: Equipment | None = None,
+        new_type_ids: Collection[int] = (),
+        **kwargs: Any,
     ) -> None:
+        """``new_type_ids`` are the types the member would get at their first orientation discount (#1856),
+        so the guild page's form can say so as they pick, and post the price it showed."""
         super().__init__(*args, **kwargs)
         if equipment is not None:
             # The equipment road (#733) posts one card's type as a hidden input; no picker renders.
@@ -5463,14 +5525,27 @@ class OrientationCustomRequestForm(forms.Form):
             # sliding scale type and refills it with that type's suggestion.
             type_field.widget.attrs["x-model"] = "typePk"
             self.donation_suggestions = {str(t.pk): t.donation_suggested_dollars for t in types if t.is_donation}
+            self.prices = {str(t.pk): t.price_at(None, is_new=t.pk in new_type_ids) for t in types}
 
     #: Sliding scale types' suggestions by type pk ("" for none), for the guild page's picker.
     donation_suggestions: dict[str, str] = {}
+    #: What a custom time of each type costs this member, by type pk, for the guild page's picker.
+    prices: dict[str, OrientationPrice] = {}
 
     @property
     def donation_suggestions_json(self) -> str:
         """:attr:`donation_suggestions` as JSON for the picker's Alpine state."""
         return json.dumps(self.donation_suggestions)
+
+    @property
+    def quotes_json(self) -> str:
+        """Each type's quote as JSON for the picker's Alpine state: the form posts the picked one's."""
+        return json.dumps({pk: price.quote for pk, price in self.prices.items()})
+
+    @property
+    def first_prices(self) -> dict[str, OrientationPrice]:
+        """The :attr:`prices` that are a first orientation discount, whose line the form shows when picked."""
+        return {pk: price for pk, price in self.prices.items() if price.is_first_discount}
 
     def clean_starts_at(self) -> Any:
         starts = self.cleaned_data["starts_at"]
