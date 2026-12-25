@@ -13,8 +13,8 @@ import pytest
 from classes.models import ClassOffering
 from membership.models import MemberContact
 from social import class_posts, uploads
-from social.models import Submission, SubmissionChange, SubmissionStatusError
-from social.tasks import refresh_class_posts, refresh_every_class
+from social.models import MonthBuild, Submission, SubmissionChange, SubmissionStatusError
+from social.tasks import build_month, refresh_class_posts, refresh_every_class
 from tests.membership.factories import MemberFactory
 from tests.social.cadence_spec import _ahead, _Bucket, _run
 from tests.social.factories import make_post
@@ -120,6 +120,30 @@ def describe_a_refresh():
 
         catalog.refresh_from_db()
         assert catalog.caption == "All our classes, in one place"
+
+
+def describe_a_build_from_the_newsletter_tab():
+    """The catalog is drawn only when someone presses Build (#1865); its caption follows the same rule."""
+
+    @pytest.mark.parametrize("status", [S.INBOX, S.SCHEDULED])
+    def it_keeps_the_catalogs_edited_caption_and_its_posts_captions(bucket, status):
+        offering, post = _filed()
+        post.edit_caption(MINE, ["quillfeather"])
+        month = _ahead(40)
+        build_month.call(MonthBuild.Kind.CATALOG, month.year, month.month)
+        catalog = Submission.objects.get(plan_kind=Submission.PlanKind.CATALOG)
+        Submission.objects.filter(pk=catalog.pk).update(status=status, scheduled_for=_ahead(20))
+        catalog.edit_caption("All our classes, in one place", [])
+        _new_price(offering)
+        bucket.sizes.clear()
+
+        build_month.call(MonthBuild.Kind.CATALOG, month.year, month.month)
+
+        assert bucket.sizes  # its pages were drawn again
+        build = MonthBuild.objects.get(kind=MonthBuild.Kind.CATALOG)
+        assert build.fingerprint and not build.error
+        assert Submission.objects.get(pk=catalog.pk).caption == "All our classes, in one place"
+        assert Submission.objects.get(pk=post.pk).caption == MINE
 
 
 def describe_naming_the_instructors():

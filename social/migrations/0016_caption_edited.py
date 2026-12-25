@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("social", "0013_delete_by_submitter"),
+        ("social", "0015_newsletter_sending"),
     ]
 
     operations = [
