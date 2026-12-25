@@ -35,8 +35,8 @@ buttons or tooltips. The same tiles, split and lists as the tab. It opens the pr
   {% else %}
   <div class="pl-report-empty" data-kiln-report-empty>
     <span class="pl-report-empty__icon"><svg class="pl-report-ico" aria-hidden="true"><use href="#rep-i-kiln"/></svg></span>
-    <h2 class="pl-report-empty__title">No Firings in {{ report.period_label }}</h2>
-    <p>No firings were unloaded in {{ report.period_label }}.</p>
+    <h2 class="pl-report-empty__title">No Firings {{ report.when_label }}</h2>
+    <p>No firings were unloaded {{ report.when_label }}.</p>
   </div>
   {% endif %}
   <footer class="pl-report-sheet__foot"><span>Kiln use is height × width × length × pieces, in cubic inches.</span><span>Printed {{ printed_on|date:"F j, Y" }}</span></footer>

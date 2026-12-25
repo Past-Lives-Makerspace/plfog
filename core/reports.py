@@ -70,9 +70,12 @@ class ReportPeriod:
     @property
     def dates_label(self) -> str:
         """The days it covers in Portland time: "October 1 to October 31, 2026", with the
-        first year too when the days span two ("December 15, 2025 to January 10, 2026")."""
+        first year too when the days span two ("December 15, 2025 to January 10, 2026"), and a
+        single day on its own ("November 3, 2026")."""
         first = timezone.localdate(self.month_start)
         last = self.last_day
+        if first == last:
+            return f"{last:%B} {last.day}, {last.year}"
         first_year = f", {first.year}" if first.year != last.year else ""
         return f"{first:%B} {first.day}{first_year} to {last:%B} {last.day}, {last.year}"
 
@@ -97,6 +100,12 @@ class ReportPeriod:
     def period_label(self) -> str:
         """The report's heading: "October 2026" for a whole month, else :attr:`dates_label`."""
         return self.month_label if self.is_whole_month else self.dates_label
+
+    @property
+    def when_label(self) -> str:
+        """The period in a sentence: "in October 2026", or "on November 3, 2026" for a single day."""
+        is_one_day = timezone.localdate(self.month_start) == self.last_day
+        return f"{'on' if is_one_day else 'in'} {self.period_label}"
 
     @property
     def file_stamp(self) -> str:

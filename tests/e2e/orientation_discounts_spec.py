@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from django.utils import timezone
@@ -118,3 +119,58 @@ def describe_the_discounts_tab():
         picker.locator("summary").click()
         picker.get_by_role("link", name=exact("Bookings")).click()
         page.locator("[data-bookings-pane=staff]").wait_for()
+
+    @pytest.mark.parametrize("width", [800, 834, 911, 1024, 1100, 1280])
+    def it_shows_every_column_beside_the_open_sidebar_on_a_tablet(page, live_server, login_via_code, width: int):
+        lead = _lead()
+        _seed(lead)
+        long_names = OrientationTypeFactory(
+            guild=GuildFactory(name="Metalworking and Blacksmithing Guild", guild_lead=lead),
+            name="Oxyacetylene Certification and Forge Orientation",
+            price_cents=1234550,
+        )
+        OrientationBookingFactory(
+            slot=OrientationSlotFactory(orientation_type=long_names, guild=long_names.guild),
+            member=MemberFactory(full_legal_name="Maximiliana Wolfeschlegelsteinhausenberger Featherstonehaugh"),
+            status=OrientationBooking.Status.CONFIRMED,
+            regular_price_cents=1234550,
+            discount_kind="bill",
+            amount_paid_cents=123450,
+            paid_at=_last_month(),
+        )
+        login_via_code(LEAD_EMAIL)
+        page.set_viewport_size({"width": width, "height": 1100})
+        first = _last_month().replace(day=1) - timedelta(days=1)
+        dates = f"start={first:%Y-%m-%d}&end={_last_month():%Y-%m-%d}"
+        page.goto(f"{live_server.url}{reverse('hub_orientation_discounts')}?{dates}")
+        page.locator("[data-discounts-bookings]").wait_for()
+        assert page.locator(".hub-sidebar").bounding_box()["x"] == 0
+        # .hub-content clips, so the page's own scroll width never shows a cut column: measure each piece in its card.
+        cut = page.evaluate(
+            """() => {
+                const out = [];
+                for (const card of document.querySelectorAll('.pl-report .hub-card, .pl-discounts-scroll')) {
+                    const edge = card.getBoundingClientRect().right + 0.5;
+                    const parts = card.querySelectorAll('table, td, th, a, button, select, input, .pl-report-tile__value');
+                    for (const part of parts) {
+                        const box = part.getBoundingClientRect();
+                        if (box.width && box.right > edge) out.push(part.tagName + ' ' + part.textContent.trim().slice(0, 40));
+                    }
+                }
+                const right = document.querySelector('.hub-content').getBoundingClientRect().right;
+                for (const card of document.querySelectorAll('.pl-report > *')) {
+                    if (card.getBoundingClientRect().right > right) out.push(card.className);
+                }
+                // Nor may an amount break across lines ("$22.5" over "0").
+                for (const money of document.querySelectorAll('.pl-discounts-table__money')) {
+                    const text = document.createRange();
+                    text.selectNodeContents(money);
+                    if (text.getClientRects().length > 1) out.push('wrapped ' + money.textContent);
+                }
+                return out;
+            }"""
+        )
+        assert cut == []
+        for wrapper in page.locator(".pl-discounts-scroll").all():
+            assert wrapper.evaluate("el => el.scrollWidth <= el.clientWidth")
+        assert page.locator("[data-discount-row]", has_text="Oxyacetylene").get_by_text("$11,111").is_visible()

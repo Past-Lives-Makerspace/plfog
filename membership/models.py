@@ -19195,18 +19195,17 @@ class OrientationBooking(models.Model):
         discounts were recorded reads as regular, the only price there was. A first orientation
         discount was given at the regular price, so it moves among regular times and keeps what
         was paid; a booking at the regular price never gains one by moving. A seat staff gave by
-        hand paid nothing and records no discount, so it goes by the terms of the time it holds.
+        hand paid nothing and never will, so it moves to any time with the terms of the one it
+        holds, a sliding scale's minimum included.
         """
         price = self.orientation_type.price_at(time)
+        if self.is_staff_seat:
+            return price == self.orientation_type.price_at(self.slot)
         if self.discount_kind == DiscountKind.FIRST:
             return not price.discount_kind
-        kind, percent = self.discount_kind, self.discount_percent
-        if self.is_staff_seat:
-            held = self.orientation_type.price_at(self.slot)
-            kind, percent = held.discount_kind, held.discount_percent
-        if (price.discount_kind, price.discount_percent) != (kind, percent):
+        if (price.discount_kind, price.discount_percent) != (self.discount_kind, self.discount_percent):
             return False
-        if kind != DiscountKind.SLIDING:
+        if self.discount_kind != DiscountKind.SLIDING:
             return True
         chosen = self.amount_paid_cents or self.authorized_cents
         return time.terms == self.slot.terms and chosen >= price.minimum_cents

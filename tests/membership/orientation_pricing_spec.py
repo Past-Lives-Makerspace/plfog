@@ -3,6 +3,7 @@ travel, what a booking records, and the moves a member may not make between pric
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
@@ -764,7 +765,7 @@ def describe_a_seat_staff_give_by_hand():
         assert _recorded(booking) == (5000, "", None)
         assert booking.is_staff_seat
 
-    @pytest.mark.parametrize("terms", [REGULAR, HALF, SLIDING_FREE])
+    @pytest.mark.parametrize("terms", [REGULAR, HALF, SLIDING, SLIDING_FREE])
     @pytest.mark.parametrize("confirmed", [True, False])
     def it_still_moves_among_times_like_the_one_it_holds(terms: PriceTerms, confirmed: bool):
         orientation_type = _type()
@@ -773,8 +774,9 @@ def describe_a_seat_staff_give_by_hand():
             booking.confirm()
         times = {
             _slot(orientation_type, other, days=6 + index).pk: other
-            for index, other in enumerate((REGULAR, HALF, FIFTH, SLIDING, SLIDING_FREE))
+            for index, other in enumerate((REGULAR, HALF, FIFTH, SLIDING, replace(SLIDING, sliding_minimum_cents=1000)))
         }
+        times[_slot(orientation_type, SLIDING_FREE, days=11).pk] = SLIDING_FREE
         booking = OrientationBooking.objects.get(pk=booking.pk)
         offered = {option.target.slot.pk for option in orientations.change_options(booking)}  # type: ignore[union-attr]
         assert offered == {pk for pk, other in times.items() if other == terms}

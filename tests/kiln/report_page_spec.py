@@ -99,6 +99,7 @@ def describe_kiln_report_page():
     def it_says_day_for_a_one_day_range():
         page = kiln_report_page(_range(date(2026, 2, 10), date(2026, 2, 10)))
         assert page.versus == "the previous 1 day"
+        assert (page.report.period_label, page.compared_with) == ("February 10, 2026", "February 9, 2026")
 
     def it_notes_tickets_with_no_size_on_the_kiln_use_tile():
         firing = _firing(on=date(2026, 2, 5))
@@ -181,6 +182,11 @@ def describe_the_page():
         assert "No Firings in February 2026" in html
         assert "data-kiln-report-csv" in html
         assert "data-kiln-report-totals" not in html
+
+    def it_names_a_single_empty_day_once(crew_client):
+        html = crew_client.get(REPORTS, {"start": "2026-02-10", "end": "2026-02-10"}).content.decode()
+        assert "No firings were unloaded on February 10, 2026." in html
+        assert "to February 10" not in html
 
     def it_says_no_pieces_when_the_firings_held_none(crew_client):
         _firing(on=date(2026, 2, 5))

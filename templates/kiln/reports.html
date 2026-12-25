@@ -51,8 +51,8 @@ and print links carry the same query string, so all three show one period. Every
     {% else %}
     <div class="hub-card pl-report-empty" data-kiln-report-empty>
         <span class="pl-report-empty__icon"><svg class="pl-report-ico" aria-hidden="true"><use href="#rep-i-kiln"/></svg></span>
-        <h2 class="pl-report-empty__title">No Firings in {{ report.period_label }}</h2>
-        <p>No firings were unloaded in {{ report.period_label }}. Try another month or a wider range of dates.</p>
+        <h2 class="pl-report-empty__title">No Firings {{ report.when_label }}</h2>
+        <p>No firings were unloaded {{ report.when_label }}. Try another month or a wider range of dates.</p>
     </div>
     {% endif %}
     {% endif %}

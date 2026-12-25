@@ -53,13 +53,14 @@ its colour in the split bar and its legend; the tiles and lists, which are about
     <section class="hub-card pl-report-card" data-discounts-months>
         <h2 class="pl-report-card__title">By Month</h2>
         <p class="pl-report-card__sub">Months with no discounts are left out.</p>
-        {% include "hub/partials/_discount_report_months.html" with table_class="pl-members-table pl-discounts-table" %}
+        <div class="pl-discounts-scroll">{% include "hub/partials/_discount_report_months.html" with table_class="pl-members-table pl-discounts-table" %}</div>
     </section>
     {% endif %}
 
     <section class="hub-card pl-report-card" data-discounts-bookings>
         <h2 class="pl-report-card__title">Bookings</h2>
         <p class="pl-report-card__sub">Paid is what the member paid, before any refund. A booking refunded in full is not listed.</p>
+        <div class="pl-discounts-scroll pl-discounts-stack">
         <table class="pl-members-table pl-discounts-table">
             <thead>
                 <tr>
@@ -77,16 +78,17 @@ its colour in the split bar and its legend; the tiles and lists, which are about
                 <tr data-discount-row="{{ b.pk }}">
                     <td class="pl-discounts-table__date">{{ b.discounted_at|date:"M j, Y" }}</td>
                     {# As on the Bookings tab: a name opens the booking, and never on the viewer's own row. #}
-                    <td data-label="Member">{% if viewer and b.member_id == viewer.pk %}You{% else %}<a href="{% url 'hub_orientation_respond' b.pk %}">{{ b.member.staff_label }}</a>{% endif %}</td>
+                    <td data-label="Member" class="pl-discounts-table__member">{% if viewer and b.member_id == viewer.pk %}You{% else %}<a href="{% url 'hub_orientation_respond' b.pk %}">{{ b.member.staff_label }}</a>{% endif %}</td>
                     <td data-label="Orientation"><span class="pl-discounts-table__name">{{ b.report_name }}</span><span class="pl-discounts-table__owner">{{ b.owner_name }}</span></td>
                     <td data-label="Discount Type">{{ b.discount_label }}</td>
-                    <td data-label="Regular">{{ b.regular_price_cents|report_money }}</td>
-                    <td data-label="Paid">{{ b.amount_paid_cents|report_money }}</td>
-                    <td data-label="Discount" class="pl-discounts-table__discount">{{ b.discount_cents|report_money }}</td>
+                    <td data-label="Regular" class="pl-discounts-table__money">{{ b.regular_price_cents|report_money }}</td>
+                    <td data-label="Paid" class="pl-discounts-table__money">{{ b.amount_paid_cents|report_money }}</td>
+                    <td data-label="Discount" class="pl-discounts-table__money pl-discounts-table__discount">{{ b.discount_cents|report_money }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
+        </div>
         {% include "components/table_pagination.html" with page=bookings %}
     </section>
     {% else %}

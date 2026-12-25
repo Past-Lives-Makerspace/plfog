@@ -405,7 +405,9 @@ def describe_the_figures():
     def it_leaves_out_what_was_refunded_in_full(admin: Client):
         booking = _give(_type(GuildFactory()))
         PaymentRefundFactory(registration=None, orientation_booking=booking, amount_cents=2500, status="succeeded")
-        assert "No Discounts in December 2026" in _html(admin)
+        page = _html(admin)
+        assert "No Discounts to Report in December 2026" in page
+        assert "Bookings refunded in full or still waiting on payment are not counted." in page
 
     def it_counts_a_booking_once_for_a_lead_who_is_also_staff(client: Client):
         lead = _login(client)
@@ -419,22 +421,28 @@ def describe_the_figures():
 def describe_an_empty_report():
     def it_says_there_were_none_in_the_period(admin: Client):
         page = _html(admin)
-        assert "No Discounts in December 2026" in page
-        assert "No orientation discounts were recorded in December 2026." in page
+        assert "No Discounts to Report in December 2026" in page
+        assert "There are no orientation discounts to report in December 2026." in page
         assert "data-discounts-report-totals" not in page
         assert "data-discounts-clear" not in page
         assert "data-discounts-report-csv" in page
         assert _csv(admin) == []
-        assert "No orientation discounts were recorded in December 2026." in _html(admin, PRINT)
+        assert "There are no orientation discounts to report in December 2026." in _html(admin, PRINT)
+
+    def it_names_a_single_empty_day_once(admin: Client):
+        page = _html(admin, start="2026-11-03", end="2026-11-03")
+        assert "No Discounts to Report on November 3, 2026" in page
+        assert "to November 3" not in page
 
     def it_says_there_were_none_for_the_filters_and_clears_them(admin: Client):
         wood = GuildFactory(name="Woodshop")
         _give(_type(wood))
         _give(_type(GuildFactory(name="Clay")))
         page = _html(admin, month="2026-12", guild=str(wood.pk), kind="bill")
-        assert "No Discounts Match These Filters" in page
+        assert "No Discounts to Report for These Filters" in page
         assert (
-            "No discounts of the type Bill below the regular price were recorded for Woodshop in December 2026." in page
+            "There are no discounts of the type Bill below the regular price to report for Woodshop in December 2026."
+            in page
         )
         assert 'href="?month=2026-12" class="hub-btn hub-btn--sm pl-discounts-clear"' in page
         assert "data-discounts-clear" not in _html(admin, PRINT, guild=str(wood.pk), kind="bill")

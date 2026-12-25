@@ -3,7 +3,7 @@
     <thead><tr><th scope="col">Month</th><th scope="col">Bookings</th><th scope="col">Paid</th><th scope="col">Discount</th></tr></thead>
     <tbody>
         {% for month in page.months %}
-        <tr data-discount-month="{{ month.label }}"><td class="pl-discounts-table__date">{{ month.label }}</td><td data-label="Bookings">{{ month.bookings }}</td><td data-label="Paid">{{ month.paid }}</td><td data-label="Discount" class="pl-discounts-table__discount">{{ month.discount }}</td></tr>
+        <tr data-discount-month="{{ month.label }}"><td class="pl-discounts-table__date">{{ month.label }}</td><td data-label="Bookings">{{ month.bookings }}</td><td data-label="Paid" class="pl-discounts-table__money">{{ month.paid }}</td><td data-label="Discount" class="pl-discounts-table__money pl-discounts-table__discount">{{ month.discount }}</td></tr>
         {% endfor %}
     </tbody>
 </table>

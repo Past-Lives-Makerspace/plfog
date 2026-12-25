@@ -66,6 +66,7 @@ def describe_a_period():
         [
             (_month(2026, 2), "February 2026", "2026-02", False),
             (_range(date(2026, 2, 1), date(2026, 2, 27)), "February 1 to February 27, 2026", None, False),
+            (_range(date(2026, 11, 3), date(2026, 11, 3)), "November 3, 2026", "2026-11-03-to-2026-11-03", False),
             (_range(date(2026, 1, 31), date(2026, 2, 1)), "January 31 to February 1, 2026", None, True),
             (_range(date(2025, 2, 1), date(2026, 2, 28)), "February 1, 2025 to February 28, 2026", None, True),
         ],
@@ -73,6 +74,10 @@ def describe_a_period():
     def it_is_named_by_its_month_or_its_days(period: ReportPeriod, label: str, stamp: str | None, spans: bool):
         assert (period.period_label, period.spans_months) == (label, spans)
         assert period.file_stamp == (stamp or period.file_stamp)
+
+    def it_reads_in_a_sentence():
+        day = _range(date(2026, 11, 3), date(2026, 11, 3))
+        assert (day.when_label, _month(2026, 11).when_label) == ("on November 3, 2026", "in November 2026")
 
     def it_names_the_period_it_is_compared_with():
         month, days = _month(2026, 1), _range(date(2026, 2, 10), date(2026, 2, 16))
