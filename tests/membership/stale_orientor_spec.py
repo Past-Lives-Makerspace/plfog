@@ -129,12 +129,9 @@ def describe_replacing_or_clearing_a_lead():
         assert window.pk not in set(OrientationAvailabilityBlock.objects.offered().values_list("pk", flat=True))
 
     def it_keeps_every_time_when_the_old_lead_is_kept_on_as_staff_through_the_staff_tab():
-        # The Staff tab refuses to add the sitting lead, so the UI order is replace, then add.
         old_lead = MemberFactory()
         guild = _guild(old_lead)
         rule, slots = _hours(guild, old_lead)
-        with pytest.raises(ValueError):
-            guild.add_staff(old_lead, role=GuildStaffMembership.Role.ORIENTER)
 
         guild.assign_lead(MemberFactory(), changed_by=acting_admin())
         guild.add_staff(old_lead, role=GuildStaffMembership.Role.ORIENTER)

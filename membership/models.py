@@ -4286,8 +4286,7 @@ class Guild(HeroCropMixin, models.Model):
         admin-only Staff-tab control. Assigning the FK is all that's needed — guild-lead perks
         flow from it, no FOG role required. A replaced lead's orientation times stop being offered at
         once unless they are on this guild's staff (``orientor_ids``, #1129); nothing is deleted here,
-        so keeping them on as staff the same day (the Staff tab refuses the sitting lead, so that
-        comes after) restores every time. The nightly ``retire_stale_orientor_hours`` job removes the
+        so keeping them on as staff, the same day or as Orientor beforehand (#1884), keeps every time. The nightly ``retire_stale_orientor_hours`` job removes the
         open times if they are still off staff by then, and keeps their hours rows (#1857). The assignment always succeeds; advisory conditions
         (the member can't log in yet, or isn't Active) are returned as warning strings for the
         caller to surface (CLI output, web messages). A new lead writes one permission row naming
