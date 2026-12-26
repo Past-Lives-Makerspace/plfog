@@ -1,0 +1,8 @@
+bump = "patch"
+audience = "internal"
+date = "2026-12-22"
+title = "The Tour Follow Up email says 27,000 square feet and capitalises a lowercase name"
+changes = [
+  "The Tour Follow Up email now gives the shop's size as 27,000 square feet.",
+  "A guest who booked their name in all lowercase gets a capitalised name in the subject and greeting (\"bob\" becomes \"Bob\"); a name with its own capitals stays as typed.",
+]
