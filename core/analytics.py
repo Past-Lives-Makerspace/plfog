@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from dataclasses import dataclass
 from functools import lru_cache
 
 from django.urls import URLPattern, URLResolver, get_resolver
@@ -72,22 +73,43 @@ def ga_token_path_patterns() -> list[str]:
     return sorted(sources)
 
 
-# The Meta Pixel (classes.pastlives.space only) measures our Meta ads. It runs on the public class
-# site's own pages, never the class admin or teaching screens, nor the staff registration actions.
-META_PIXEL_PATH_PREFIX = "/classes/"
-META_PIXEL_EXCLUDED_PREFIXES: tuple[str, ...] = ("/classes/admin/", "/classes/teach/", "/classes/registrations/")
+# The Meta Pixel measures our Meta ads on two public sites, each on its own host (``request.surface``):
+# the class site (classes.pastlives.space) and the facility tour site (tours.pastlives.space). On each
+# it runs on the visitor's own pages only: an exact path or a prefix, less the staff and token prefixes.
+# Never the class admin or teaching screens, the staff registration actions, a booked tour's own pages
+# (``/tour/b/<token>/``, which the token rules also catch), the tour kiosk, or sign in.
+@dataclass(frozen=True)
+class MetaPixelPages:
+    """Where on one surface the pixel may run."""
+
+    prefixes: tuple[str, ...]
+    exact: tuple[str, ...] = ()
+    excluded: tuple[str, ...] = ()
+
+
+META_PIXEL_PAGES: dict[str, MetaPixelPages] = {
+    "public": MetaPixelPages(
+        prefixes=("/classes/",),
+        excluded=("/classes/admin/", "/classes/teach/", "/classes/registrations/"),
+    ),
+    # The host's root is the booking page (day, time and form); /tour/booked/ is the confirmation.
+    "tours": MetaPixelPages(prefixes=("/tour/",), exact=("/",), excluded=("/tour/b/",)),
+}
 # Query parameters that keep a page's address from Meta: free-text search, a prefilled email, and the
 # tokens GA strips. Meta's script reads the address itself, so a page carrying one sends nothing.
 META_PIXEL_SECRET_PARAMS: tuple[str, ...] = ("q", "email", *GA_SECRET_QUERY_PARAMS)
 
 
-def meta_pixel_serves(path: str) -> bool:
-    """Whether the Meta Pixel may run on ``path``: a class site page whose address carries no token.
+def meta_pixel_serves(path: str, surface: str = "public") -> bool:
+    """Whether the Meta Pixel may run on ``path`` on ``surface``: one of its pages, carrying no token.
 
     Meta's script sends the page's address and cannot be handed a cleaned one, so a token in the path
     keeps the pixel off the page altogether. The browser applies the same rules on an hx-boost
     navigation (``templates/includes/meta_pixel.html``), where no request reaches this check.
     """
-    if not path.startswith(META_PIXEL_PATH_PREFIX) or path.startswith(META_PIXEL_EXCLUDED_PREFIXES):
+    pages = META_PIXEL_PAGES.get(surface)
+    if pages is None or path.startswith(pages.excluded):
+        return False
+    if path not in pages.exact and not path.startswith(pages.prefixes):
         return False
     return not any(re.search(source, path) for source in ga_token_path_patterns())

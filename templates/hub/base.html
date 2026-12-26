@@ -25,7 +25,7 @@
     <link rel="stylesheet" href="{% static 'css/space-open.css' %}">
     <meta name="default-theme" content="{% block default_theme %}dark{% endblock %}">
     {% include "includes/google_analytics.html" %}
-    {# The Meta Pixel: the public class site's own pages only (core.context_processors.meta_pixel). #}
+    {# The Meta Pixel: the public class and tour sites' own pages only (core.context_processors.meta_pixel). #}
     {% include "includes/meta_pixel.html" %}
     <script>
         (function() {
@@ -584,7 +584,7 @@
         guarded IIFE. Scripts that must run exactly once belong in <head> above.
     {% endcomment %}
     {% block extra_js %}{% endblock %}
-    {# A class page's Meta Pixel event (ViewContent, InitiateCheckout, Purchase), set by its view. #}
+    {# A page's Meta Pixel event (a class's ViewContent, InitiateCheckout, Purchase; a tour's Schedule), set by its view. #}
     {% include "includes/meta_pixel_event.html" %}
     {# A ?show=<key> arrival (#1051): the entry guidance.js rings, read once and removed; core.context_processors.guidance_show. #}
     {% if guidance_show %}{{ guidance_show|json_script:"pl-guidance-show" }}{% endif %}

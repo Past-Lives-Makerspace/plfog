@@ -170,9 +170,11 @@ def describe_tour_booking():
         assert tour is not None and tour.seats_left == 2
         confirmed = _only("Your Past Lives tour is booked")
         guide_booked = _only("New tour booked", to=GUIDE_EMAIL)
-        # Google sees the booking page with its token redacted, never the token itself.
+        # The confirmation's address carries no token (the Meta Pixel sends a page's address), so
+        # Google sees /tour/booked/ and never the token.
+        assert page.url.endswith("/tour/booked/")
         locations = _page_locations(page)
-        assert locations and all("/tour/b/redacted/" in location for location in locations), locations
+        assert locations and all("/tour/booked/" in location for location in locations), locations
         assert not any(booking.self_serve_token in location for location in locations)
 
         # Reschedule from the confirmation email.

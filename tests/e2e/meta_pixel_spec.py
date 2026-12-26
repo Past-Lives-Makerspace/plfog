@@ -117,3 +117,63 @@ def describe_the_meta_pixel_in_a_browser():
                 },
             ],
         ]
+
+
+def describe_the_meta_pixel_on_the_tour_site():
+    """tours.pastlives.space: PageView on the booking page and the confirmation, one Schedule per booking."""
+
+    def _tours(live_server: Any, page: Any, settings: Any) -> Any:
+        from tests.e2e.tour_booking_spec import _make_guide
+        from tests.tours.factories import TourHoursFactory
+
+        settings.TOURS_HOSTS = [urlparse(live_server.url).hostname]
+        settings.TOURS_BASE_URL = live_server.url
+        settings.META_PIXEL_ID = PIXEL_ID
+        page.route("https://connect.facebook.net/**", lambda route: route.abort())
+        guide = _make_guide()
+        day = timezone.localdate() + timedelta(days=4)
+        TourHoursFactory(guide=guide, weekday=day.weekday(), seats=4)
+        return day, guide
+
+    def it_counts_a_booking_once_and_sends_nothing_about_the_visitor(live_server, page, settings):
+        from tours.models import TourBooking
+
+        day, _ = _tours(live_server, page, settings)
+        page.goto(f"{live_server.url}/?date={day:%Y-%m-%d}")
+        assert ["init", PIXEL_ID] in _queue(page)
+        assert _tracked(page) == [["PageView"]]
+
+        page.locator(".pl-tourpub__time").filter(has_text="4:00 PM").click()
+        page.locator("[data-tour-form]").wait_for()
+        page.locator('input[name="name"]').fill("Sam Rivera")
+        page.locator('input[name="email"]').fill("sam.rivera@example.com")
+        page.locator('input[name="phone"]').fill("503 555 0142")
+        with page.expect_navigation():
+            page.locator("[data-tour-form] button[type=submit]").click()
+        page.locator("[data-tour-confirmed]").wait_for()
+
+        booking = TourBooking.objects.get()
+        assert page.url == f"{live_server.url}/tour/booked/"
+        assert _tracked(page)[-2:] == [["PageView"], ["Schedule", {"content_name": "Facility Tour"}]]
+        queued = str(_queue(page))
+        for secret in (booking.self_serve_token, "Sam", "sam.rivera", "555"):
+            assert secret not in queued, secret
+
+        page.reload()
+        page.locator("[data-tour-confirmed]").wait_for()
+        assert _tracked(page) == [["PageView"]]
+
+    def it_sends_nothing_on_a_bookings_own_pages(live_server, page, settings):
+        from tests.tours.factories import TourBookingFactory
+
+        _, guide = _tours(live_server, page, settings)
+        booking = TourBookingFactory(guide=guide, starts_at=timezone.now() + timedelta(days=3))
+        for path in ("", "reschedule/", "cancel/"):
+            page.goto(f"{live_server.url}/tour/b/{booking.self_serve_token}/{path}")
+            assert _queue(page) == [], path
+
+        # The booking page reached from a token page sends nothing either: Meta would read the referrer.
+        page.goto(f"{live_server.url}/tour/b/{booking.self_serve_token}/")
+        page.evaluate("() => { window.location.href = '/'; }")
+        page.wait_for_url(f"{live_server.url}/")
+        assert _tracked(page) == []

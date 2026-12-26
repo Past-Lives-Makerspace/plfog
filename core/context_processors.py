@@ -183,16 +183,17 @@ def google_analytics(request: HttpRequest) -> dict[str, str]:
 
 
 def meta_pixel(request: HttpRequest) -> dict[str, str]:
-    """Expose ``META_PIXEL_ID`` on the public class site's own pages, and nowhere else.
+    """Expose ``META_PIXEL_ID`` on the public class and tour sites' own pages, and nowhere else.
 
     Unlike GA, which measures every surface, the pixel is for ads: it is blank on the members host,
-    the Django admin, the class admin and teaching screens, and a page whose address carries a
-    token (``core.analytics.meta_pixel_serves``). A blank setting turns it off everywhere.
+    the Django admin, the class admin and teaching screens, a booked tour's pages, the tour kiosk,
+    and a page whose address carries a token (``core.analytics.meta_pixel_serves``). A blank
+    setting turns it off everywhere.
     """
     from core.analytics import meta_pixel_serves
 
     pixel_id = settings.META_PIXEL_ID
-    if not pixel_id or getattr(request, "surface", "members") != "public" or not meta_pixel_serves(request.path):
+    if not pixel_id or not meta_pixel_serves(request.path, getattr(request, "surface", "members")):
         return {"meta_pixel_id": ""}
     return {"meta_pixel_id": pixel_id}
 

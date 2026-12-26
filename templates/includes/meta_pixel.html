@@ -37,7 +37,12 @@
       function mayTrack() {
         try {
           var u = new URL(window.location.href);
-          if (u.pathname.indexOf(rules.prefix) !== 0) { return false; }
+          // This site's pages: an exact path (the tour site's root) or a prefix (/classes/, /tour/).
+          var mine = rules.exact.indexOf(u.pathname) !== -1;
+          for (var p = 0; p < rules.prefixes.length && !mine; p++) {
+            if (u.pathname.indexOf(rules.prefixes[p]) === 0) { mine = true; }
+          }
+          if (!mine) { return false; }
           for (var i = 0; i < rules.excluded.length; i++) {
             if (u.pathname.indexOf(rules.excluded[i]) === 0) { return false; }
           }
