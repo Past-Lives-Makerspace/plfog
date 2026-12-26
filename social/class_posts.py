@@ -1,7 +1,7 @@
 """A class's Instagram post, built from its own class records (Morlock, 2026-12-05).
 
 The silver step between the class records (bronze: what instructors entered and the portal published)
-and the post on the Content Calendar (gold: two rendered slides, a caption, a date and a boost). One post
+and the post on the Content Calendar (gold: one rendered picture, a caption, a date and a boost). One post
 per class per month, covering every run of it that starts that month, as December's hand-made posts did.
 
 The wording rules are the approved ones from plm/programs/class-catalog (when.py, about.py, caption.py),
@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING, Any, cast
 
 from social import schedule
 from social.render.newsletter import MEASURE as NEWSLETTER_PHOTO_PX
-from social.render.slides import ClassSlides, taught_by
 
 if TYPE_CHECKING:
     from classes.models import ClassOffering, ClassRecord
@@ -125,27 +124,55 @@ def when_line(runs: list[Run]) -> str:
     return " · ".join(part for part in (kind, dates, time) if part)
 
 
-def note_dates(runs: list[Run]) -> tuple[str, list[str]]:
-    """The back's dates: (label, one line per run), every day spelled out with its weekday."""
-    abbr = runs[0].days[0].strftime("%b")
+def cover_title(title: str) -> str:
+    """The class name on the cover, short (QC 2026-12-19): the part before a colon ("Quickie Kitty: Sculpt a
+    Scrap Metal Cat" is "Quickie Kitty"), without a trailing "with <teacher>" (the next line names them) or a
+    trailing "Class" (the label above it says CLASS)."""
+    short = title.split(":", 1)[0].strip() or title
+    short = re.sub(r"\s+(?:with|w/)\s+.+$", "", short, flags=re.IGNORECASE).strip() or short
+    return re.sub(r"\s+class$", "", short, flags=re.IGNORECASE).strip() or short
 
-    def line(dates: str, time: str) -> str:
-        return f"{dates} · {time}" if time else dates
 
-    n = len(runs[0].days)
-    choose = " · choose one" if len(runs) > 1 else ""
-    if n == 1:
-        lines = [line(f"{run.days[0]:%a} {abbr} {run.days[0].day}", run.time) for run in runs]
-        return ("Choose one" if len(runs) > 1 else ""), lines
-    word = WORDS.get(n, str(n))
-    if _gaps(runs) == {7}:
-        lines = [
-            line(f"{PLURAL[run.days[0].strftime('%a')]} {abbr} {_amp([str(d.day) for d in run.days])}", run.time)
-            for run in runs
+def cover_dates(runs: list[Run]) -> str:
+    """The cover's dates (class-post-standard.md §3): every run, "or" between them; a run of several sessions by
+    its dates ("Jan 23 & 24"); the weekday only when the whole line is one date ("Wed Jan 13")."""
+
+    def run_text(run: Run) -> str:
+        parts = [
+            f"{d:%b} {d.day}" if i == 0 or d.month != run.days[i - 1].month else str(d.day)
+            for i, d in enumerate(run.days)
         ]
-        return f"{word}-week series{choose}", lines
-    kind = f"{word}-day class" if _gaps(runs) == {1} else f"{word}-session class"
-    return kind + choose, [line(_amp([f"{d:%a} {abbr} {d.day}" for d in run.days]), run.time) for run in runs]
+        return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " & " + parts[-1]
+
+    if len(runs) == 1 and len(runs[0].days) == 1:
+        day = runs[0].days[0]
+        return f"{day:%a} {day:%b} {day.day}"
+    texts = [run_text(run) for run in runs]
+    return texts[0] if len(texts) == 1 else ", ".join(texts[:-1]) + " or " + texts[-1]
+
+
+def cover_line(runs: list[Run], cost: str) -> str:
+    """ "<dates> · <price>"; when that will not fit, "Starts <each run's first day> · <price>", then the first day."""
+    from social.render.class_cover import line_fits
+
+    line = f"{cover_dates(runs)} · {cost}"
+    if line_fits(line):
+        return line
+    # Every run by its first day ("Starts Jan 6, 7, 27 or 28", the live 12-28 post), then the first day alone.
+    firsts = [run.days[0] for run in runs]
+    parts = [
+        f"{d:%b} {d.day}" if i == 0 or d.month != firsts[i - 1].month else str(d.day) for i, d in enumerate(firsts)
+    ]
+    starts = f"Starts {parts[0] if len(parts) == 1 else ', '.join(parts[:-1]) + ' or ' + parts[-1]} · {cost}"
+    if line_fits(starts):
+        return starts
+    first = firsts[0]
+    return f"Starts {first:%a} {first:%b} {first.day} · {cost}"
+
+
+def taught_by(who: str) -> str:
+    """The caption's instructor line: "Taught by <name>"."""
+    return f"Taught by {who}"
 
 
 # -- Words ---------------------------------------------------------------------------------------------
@@ -317,6 +344,9 @@ class ClassPost:
     lead: ClassOffering | None = None
     #: A repeated single-day class's post day (#1551); None for a series, planned from its first date.
     post_on: datetime.date | None = None
+    #: The class, so the cover can read every run people can still book (:meth:`bookable`). Read only when the
+    #: post is drawn, so the catalog, which builds a post per class and never draws one, pays nothing for it.
+    record: ClassRecord | None = None
 
     @property
     def first_starts_on(self) -> datetime.date:
@@ -348,23 +378,33 @@ class ClassPost:
                 shown = shown.crop((x, y, x + side, y + side))
         return _bounded(shown)
 
-    def slides(self) -> ClassSlides:
-        photo = self.photo()
-        label, lines = note_dates(self.runs)
-        return ClassSlides(
-            title=self.title,
-            photo=photo,
-            focus=self.focus,
-            when=when_line(self.runs),
-            who=self.who,
-            price=self.cost,
-            about=note_text(self.about),
-            date_label=label,
-            date_lines=lines,
-        )
+    def bookable(self) -> list[Run]:
+        """Every run of the class people can still book, from today on, earliest first: the cover's dates
+        (class-post-standard.md §3). Empty when none is."""
+        return _bookable(self.record) if self.record is not None else []
+
+    def cover(self) -> Image.Image:
+        """The post's picture in the house layout (:mod:`social.render.class_cover`): the photo whole on its own
+        backdrop (the class's best square when one is set and still fits), the name, teacher, and the dates
+        people can still book with the price."""
+        from social.render import class_cover
+
+        with self.photo_field.open("rb") as handle:  # type: ignore[attr-defined]
+            photo = Image.open(io.BytesIO(handle.read()))
+            photo.load()
+        shown: Image.Image = ImageOps.exif_transpose(photo)
+        canvas = None
+        if self.square is not None:
+            x, y, side = self.square
+            if x + side <= shown.width and y + side <= shown.height:
+                canvas = class_cover.compose(shown.crop((x, y, x + side, y + side)), (0.5, 0.5))
+        if canvas is None:
+            canvas = class_cover.compose(shown, (self.focus[0] / 100, self.focus[1] / 100))
+        line = cover_line(self.bookable() or self.runs, self.cost)
+        return class_cover.build(canvas, cover_title(self.title), self.who, line)
 
     def caption(self) -> str:
-        # The caption names each instructor with their @handle (Morlock, 2026-12-17); the slides keep ``who``.
+        # The caption names each instructor with their @handle (Morlock, 2026-12-17); the cover keeps ``who``.
         credit = credit_line(self.lead) if self.lead is not None else self.who
         return caption(self.title, self.about, when_line(self.runs), credit, self.cost)
 
@@ -424,13 +464,27 @@ def _runs_of(record: ClassRecord) -> list[RunRow]:
     return sorted(rows, key=lambda row: (row[0], row[1].pk))
 
 
+def _run(sessions: list[Any]) -> Run:
+    times = {time_range(s.starts_at, s.ends_at) for s in sessions}
+    days = tuple(timezone.localtime(s.starts_at).date() for s in sessions)
+    return Run(days=days, time=times.pop() if len(times) == 1 else "")
+
+
+def _bookable(record: ClassRecord) -> list[Run]:
+    """Every run of ``record`` from today on that still takes sign-ups: a seat left and registration open."""
+    now, today = timezone.now(), timezone.localdate()
+    return [
+        _run(sessions)
+        for first, offering, sessions in _runs_of(record)
+        if first >= today
+        and (offering.spots_remaining is None or offering.spots_remaining > 0)
+        and (offering.registration_closes_at is None or offering.registration_closes_at > now)
+    ]
+
+
 def _build(record: ClassRecord, rows: list[RunRow], post_on: datetime.date | None = None) -> ClassPost:
     """The post for these runs of ``record`` (non-empty, earliest first)."""
-    runs = []
-    for _first, _offering, sessions in rows:
-        times = {time_range(s.starts_at, s.ends_at) for s in sessions}
-        days = tuple(timezone.localtime(s.starts_at).date() for s in sessions)
-        runs.append(Run(days=days, time=times.pop() if len(times) == 1 else ""))
+    runs = [_run(sessions) for _first, _offering, sessions in rows]
     lead = rows[0][1]
     seats = [offering.spots_remaining for _first, offering, _sessions in rows]
     open_seats = None if any(s is None for s in seats) else sum(s or 0 for s in seats)
@@ -449,6 +503,7 @@ def _build(record: ClassRecord, rows: list[RunRow], post_on: datetime.date | Non
         registration_closes_at=None if any(c is None for c in closes) else max(closes),  # type: ignore[type-var]
         lead=lead,
         post_on=post_on,
+        record=record,
     )
 
 
@@ -795,13 +850,14 @@ def instructor_handles(offering: ClassOffering | None) -> list[str]:
 def _draw(record: ClassRecord, period: Period, existing: Submission | None) -> str:
     """Render ``period``'s post and file it new, or write it over ``existing``."""
     from social.models import FileSpec, Submission
-    from social.render.slides import back, front
 
     post = _build(record, list(period.rows), period.post_on)
-    slides = post.slides()
-    images = [_png(front(slides)), _png(back(slides))]
+    # One picture in the house layout (qc-standards §3.12, class-post-standard.md). There is no framed print
+    # to fall back to (Morlock, 2026-12-19: "I no longer want the thing to automatically frame stuff").
+    image = post.cover()
+    images = [_png(image)]
     slug = re.sub(r"[^a-z0-9]+", "-", post.title.lower()).strip("-") or "class"
-    names = [f"{slug}.png", f"{slug}-2.png"]
+    names = [f"{slug}.png"]
     lead = post.lead
 
     if existing is None:
@@ -855,7 +911,12 @@ def _draw(record: ClassRecord, period: Period, existing: Submission | None) -> s
 
 
 def _redraw_in_place(
-    submission: Submission, record: ClassRecord, period: Period, post: ClassPost, names: list[str], images: list[bytes]
+    submission: Submission,
+    record: ClassRecord,
+    period: Period,
+    post: ClassPost,
+    names: list[str],
+    images: list[bytes],
 ) -> str:
     """Under the row lock, save the fields a redraw owns, then write the redrawn files; a refusal or ``""``.
 
@@ -1158,13 +1219,13 @@ def file_catalog(year: int, month: int, member: object | None = None) -> str:
 
     items = []
     for post, guild, _lead in entries:
-        slides = post.slides()
+        photo = post.photo()
         items.append(
             CatalogClass(
                 title=post.title,
                 guild=guild,
                 first_date=f"{post.first_starts_on:%b} {post.first_starts_on.day}",
-                photo=slides.photo,
+                photo=photo,
                 focus=post.focus,
                 when=when_line(post.runs),
                 who=post.who,

@@ -1,0 +1,8 @@
+bump = "minor"
+audience = "internal"
+date = "2026-12-19"
+title = "Class posts are drawn in the house layout, never the framed print"
+changes = [
+  "Each automatic class post is now one 4:5 picture in the layout live on Instagram: the class photo whole on its own backdrop, and at the bottom CLASS, the class name, who teaches it, and the dates people can still book with the price.",
+  "The framed print (photo window, crest and kraft note) is gone, so no refresh or class save can draw it again.",
+]
