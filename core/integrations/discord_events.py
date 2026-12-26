@@ -146,7 +146,9 @@ class DiscordScheduledEventsClient:
         )
         return {str(event["id"]) for event in events}
 
-    def list_interested_user_ids(self, server_id: str, event_id: str) -> "list[str]":
+    def list_interested_user_ids(
+        self, server_id: str, event_id: str, *, retry_on_rate_limit: bool = False
+    ) -> "list[str]":
         """Every Discord user id marked Interested on a Scheduled Event, paginated.
 
         Walks ``GET /guilds/{id}/scheduled-events/{id}/users`` in pages of 100 (Discord's
@@ -162,7 +164,7 @@ class DiscordScheduledEventsClient:
                 path += f"&after={after}"
             # This endpoint returns a JSON array; _execute is annotated for the dict-shaped
             # calls, so narrow the actual shape here.
-            page = cast("list[dict[str, Any]]", self._execute("GET", path))
+            page = cast("list[dict[str, Any]]", self._execute("GET", path, retry_on_rate_limit=retry_on_rate_limit))
             ids.extend(row["user"]["id"] for row in page)
             if len(page) < 100:
                 return ids
