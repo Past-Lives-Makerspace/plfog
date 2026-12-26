@@ -1567,6 +1567,14 @@ class SocialSettings(models.Model):
             "Suite, and the portal is the calendar and the submission inbox (Morlock, 2026-12-19)."
         ),
     )
+    auto_generate = models.BooleanField(
+        default=True,
+        help_text=(
+            "Whether the portal draws and files class posts, catalogs and newsletters by itself when a class "
+            "changes. Off: nothing is drawn in the background; Rebuild Now on the Newsletter tab still works "
+            '(Morlock, 2026-12-23: "PLease pause that feature").'
+        ),
+    )
     updated_at = models.DateTimeField(auto_now=True, help_text="When a setting last changed.")
     updated_by = models.ForeignKey(
         "membership.Member",
@@ -1589,6 +1597,11 @@ class SocialSettings(models.Model):
         """The one row, made with the defaults the first time it is read."""
         settings, _ = cls.objects.get_or_create(pk=1)
         return settings
+
+    @classmethod
+    def generating_is_on(cls) -> bool:
+        """True unless the team paused drawing posts in the background; read without making the row."""
+        return not cls.objects.filter(pk=1, auto_generate=False).exists()
 
     @classmethod
     def publishing_is_on(cls) -> bool:
