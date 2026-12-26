@@ -442,6 +442,7 @@ TEMPLATES = [
                 "core.context_processors.feature_flags",
                 "core.context_processors.brand",
                 "core.context_processors.google_analytics",
+                "core.context_processors.meta_pixel",
                 "core.context_processors.surface",
                 "core.context_processors.environment",
                 "core.context_processors.persona",
@@ -585,6 +586,11 @@ MAILCHIMP_LIST_ID = os.environ.get("MAILCHIMP_LIST_ID", "")
 # the push service acts only when BOTH are on and a target Calendar ID is set.
 GOOGLE_SERVICE_ACCOUNT_JSON = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "")
 GOOGLE_CALENDAR_SYNC_ENABLED = os.environ.get("GOOGLE_CALENDAR_SYNC_ENABLED", "").lower() == "true"
+
+# The Meta Pixel on the public class site (classes.pastlives.space), measuring PLM's Meta ads.
+# Blank leaves it off everywhere, so dev and tests never load Meta's script. Production sets the
+# pixel of PLM's Meta business, the one www.pastlives.space already runs.
+META_PIXEL_ID = os.environ.get("META_PIXEL_ID", "").strip()
 
 # Tour Guides connect their own Google Calendar (#951): a Google Cloud OAuth client of type "Web
 # application" whose authorized redirect URI is MEMBER_BASE_URL + /facility-tours/google/callback/.

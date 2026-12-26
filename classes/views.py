@@ -657,6 +657,7 @@ def _render_class_page(request: HttpRequest, offering: ClassOffering, *, times_t
             "view_as": view_as,
             "times_taught": times_taught,
             "register_query": _register_code_query(request),
+            "meta_pixel_event": _meta_pixel_event("ViewContent", offering),
         }
     )
     # Several open dates (#1260): the page books through Upcoming Dates, and the soonest of them
@@ -971,6 +972,56 @@ _SESSION_REGISTRATION_LIMIT = 50
 # One resume link per registration per window, however many times the form is POSTed.
 # Without it, anyone who knows an address could use this to mail-bomb its owner.
 _RESUME_LINK_THROTTLE_SECONDS = 15 * 60
+# The signups this browser has already reported to Meta as a Purchase, so a reload of the thank you
+# page counts nothing twice. Same ceiling as the list above.
+_SESSION_META_PURCHASES_KEY = "meta_pixel_purchases"
+# The thank you page's query parameters that carry a token, taken off its address before Meta reads it.
+_META_PURCHASE_DROP_PARAMS = ("reg", "session_id")
+
+
+def _meta_pixel_event(
+    name: str, offering: ClassOffering, *, drop_params: tuple[str, ...] = (), **extra: Any
+) -> dict[str, Any]:
+    """One Meta Pixel standard event about ``offering`` for ``includes/meta_pixel_event.html``.
+
+    Only the class is described: its title and its run's id. Nothing about the person goes to Meta.
+    """
+    return {
+        "name": name,
+        "data": {"content_name": offering.title, "content_ids": [str(offering.pk)], "content_type": "product", **extra},
+        "drop_params": list(drop_params),
+    }
+
+
+def _meta_purchase_event(request: HttpRequest, offering: ClassOffering) -> dict[str, Any] | None:
+    """The Purchase for the seats this browser just booked on ``offering``, or None.
+
+    The thank you page is a plain GET anyone can reload, so a booking counts once: the seats are the
+    ones this browser made (``_remember_registration``) that hold a seat and were not reported before.
+    The value is what the seats were booked for, credit and gift codes included (the same provisional
+    ``amount_paid_cents`` the webhook settles). With the pixel off the session is left alone.
+    """
+    if not settings.META_PIXEL_ID or getattr(request, "surface", "members") != "public":
+        return None
+    reported = list(request.session.get(_SESSION_META_PURCHASES_KEY, []))
+    rows = list(
+        Registration.objects.filter(
+            pk__in=request.session.get(_SESSION_REGISTRATION_KEY, []),
+            class_offering=offering,
+            status__in=CAPACITY_CONSUMING_REGISTRATION_STATUSES,
+        ).exclude(pk__in=reported)
+    )
+    if not rows:
+        return None
+    request.session[_SESSION_META_PURCHASES_KEY] = [*reported, *(row.pk for row in rows)][-_SESSION_REGISTRATION_LIMIT:]
+    return _meta_pixel_event(
+        "Purchase",
+        offering,
+        drop_params=_META_PURCHASE_DROP_PARAMS,
+        num_items=len(rows),
+        value=sum(row.amount_paid_cents for row in rows) / 100,
+        currency="USD",
+    )
 
 
 def _remember_registration(request: HttpRequest, registration: Registration) -> None:
@@ -1881,6 +1932,10 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
             # A Discount QR's code rides along when the date picker switches runs (#1452).
             "register_query": _register_code_query(request),
             "answers_prefilled": answers_prefilled,
+            # The form opening for a seat starts a checkout; a re-shown POST or the waitlist does not.
+            "meta_pixel_event": (
+                _meta_pixel_event("InitiateCheckout", offering) if request.method == "GET" and not is_waitlist else None
+            ),
         },
     )
 
@@ -1897,6 +1952,7 @@ def register_success(request: HttpRequest, class_slug: str, pk: int) -> HttpResp
             "order": request.GET.get("order") == "1",
             "settings_obj": ClassSettings.load(),
             "site_config": SiteConfiguration.load(),
+            "meta_pixel_event": _meta_purchase_event(request, offering),
         },
     )
 
