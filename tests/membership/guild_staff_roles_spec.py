@@ -121,6 +121,14 @@ def describe_add_staff():
         with pytest.raises(ValueError, match="is already Orientor"):
             guild.add_staff(member, role=Role.ORIENTER)
 
+    def it_leaves_no_class_reviewer_behind_when_the_lead_steps_down():
+        member = MemberFactory()
+        guild = GuildFactory(guild_lead=member)
+        guild.add_staff(member, role=Role.ORIENTER, class_reviewer=True)
+        guild.clear_lead(changed_by=acting_admin())
+        assert guild.staff_memberships.filter(member=member).exists()
+        assert guild.reviews_classes(member) is False
+
     def it_still_renames_a_row_the_lead_held_before():
         member = MemberFactory()
         guild = GuildFactory(guild_lead=member)

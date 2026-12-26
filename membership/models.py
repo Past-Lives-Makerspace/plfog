@@ -4430,7 +4430,7 @@ class Guild(HeroCropMixin, models.Model):
         makes them a Class Reviewer in one step: a member already on the staff has the switch
         turned on, and anyone else gets a row titled "Class Reviewer". ``class_reviewer`` sets
         every row they hold here (:meth:`set_class_reviewer`), so the switch reads one state
-        per person. Their first role on this guild sends the Guild Staff Tools welcome (#1076), and
+        per person; it does nothing for the lead, who reviews as lead (#1884). Their first role on this guild sends the Guild Staff Tools welcome (#1076), and
         offers again any orientation hours they kept from an earlier turn on it (#1857).
         A row added writes one permission row naming ``granted_by``, the guild and its title, and
         Class Reviewer turned on writes its own (#1361).
@@ -4469,7 +4469,7 @@ class Guild(HeroCropMixin, models.Model):
                 guild=self, member=member, role=role, custom_title=custom_title, can_review_classes=reviews
             )
             log_change(member, GUILD_STAFF, GRANTED, by=granted_by, guild=self, title=staff.display_title)
-            if class_reviewer:
+            if class_reviewer and self.guild_lead_id != member.pk:
                 self.set_class_reviewer(member, True, granted_by=granted_by)
                 staff.can_review_classes = True  # the update above wrote the row, not this instance
             from core.events.discord_leadership_roles import reconcile_on_commit
