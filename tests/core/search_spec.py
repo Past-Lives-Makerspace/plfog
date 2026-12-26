@@ -133,6 +133,7 @@ TOUR_PAGES = {
     "tours.trade",
     "tours.calendar",
     "tours.follow-up",
+    "tours.mark-and-cancelled",
     "tours.send-reminder",
     "tours.get-set-up",
 }
