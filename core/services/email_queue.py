@@ -258,13 +258,14 @@ def daily_email_sources() -> list[Callable[[datetime, datetime], Iterable[Schedu
 
     The Discord only voting reminder is not listed: it sends no email.
     """
-    from classes.tasks import class_reminder_occurrences, minimum_warning_occurrences
+    from classes.tasks import class_reminder_occurrences, class_thank_you_occurrences, minimum_warning_occurrences
     from membership.events import event_reminder_occurrences
     from membership.voting import closing_soon_occurrences, officers_closing_soon_occurrences, vote_soon_occurrences
 
     return [
         class_reminder_occurrences,
         minimum_warning_occurrences,
+        class_thank_you_occurrences,
         event_reminder_occurrences,
         closing_soon_occurrences,
         vote_soon_occurrences,

@@ -7,7 +7,7 @@ before a run could send it (a signup after the morning run, a failed run) goes o
 None goes after the thing it is about, and the :class:`core.models.EventDelivery` ledger keeps a
 retry or Run now from sending anything twice.
 
-The sources: class reminders, the warning on a class under its minimum signups, tour reminders,
+The sources: class reminders, the thank you after a class's last date, the warning on a class under its minimum signups, tour reminders,
 community event reminders, space agreement expiry, and the voting reminders (members who voted,
 members who have not, guild leadership, and the #general-member-chat post), which only have
 something to send on their one day a month.
@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
-from classes.tasks import class_reminder_occurrences, minimum_warning_occurrences
+from classes.tasks import class_reminder_occurrences, class_thank_you_occurrences, minimum_warning_occurrences
 from core.events.scheduler import ScheduledOccurrence, run_daily
 from core.events.scheduling import local_noon
 from membership.events import event_reminder_occurrences
@@ -74,6 +74,7 @@ def lease_expiry_occurrences(start: datetime, end: datetime) -> Iterable[Schedul
 DAILY_SOURCES = (
     class_reminder_occurrences,
     minimum_warning_occurrences,
+    class_thank_you_occurrences,
     tour_reminder_occurrences,
     event_reminder_occurrences,
     lease_expiry_occurrences,

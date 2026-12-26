@@ -63,6 +63,7 @@ _BRAND_NEW_KEYS = {
     "billing.gift_certificate_reversed",
     "classes.order_receipt",
     "classes.gifted_seat",
+    "classes.thank_you",
     "billing.orientation_bill",
     "billing.orientation_bill_reminder",
     "billing.orientation_bill_unpaid",
@@ -222,6 +223,8 @@ def describe_event_registry():
                 "classes.order_receipt",
                 # A Gift a Class seat's email goes by email_to its holder, who may have no account (#1703).
                 "classes.gifted_seat",
+                # The after class thank you goes by email_to each student, who may have no account.
+                "classes.thank_you",
                 # A piece's receipt goes by email_to the address the Shopper gave Stripe Checkout (#1584).
                 "sell.piece_receipt",
                 # A facility tour visitor's emails go by email_to; most visitors have no account (#948).

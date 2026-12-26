@@ -180,6 +180,22 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="class_gifted_seat_context",
     ),
     GalleryEmail(
+        key="class_thank_you",
+        name="Thanks for taking the class",
+        section="Classes",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent by the morning run the day after a class's last date, once per confirmed seat: thanks, "
+            "the newsletter (left out when the portal knows they are on it) and a Google review link."
+        ),
+        edit_pointer=_tpl("classes/emails", "thank_you"),
+        audience="Each student holding a seat; they may have no account.",
+        event_keys=frozenset({"classes.thank_you"}),
+        text_template="classes/emails/thank_you.txt",
+        html_template="classes/emails/thank_you.html",
+        context_builder="class_thank_you_context",
+    ),
+    GalleryEmail(
         key="class_order_receipt",
         name="Class order receipt (to the buyer)",
         section="Classes",
