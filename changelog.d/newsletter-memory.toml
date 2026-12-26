@@ -1,0 +1,8 @@
+bump = "patch"
+audience = ["admins"]
+feature = "social.team"
+date = "2026-12-23"
+title = "The monthly newsletter redraws again after class changes"
+changes = [
+  "Redrawing the class newsletters and catalogs no longer runs the background worker out of memory, so a class published after the email was built shows up in it again without a manual Rebuild.",
+]
