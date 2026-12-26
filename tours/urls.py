@@ -14,6 +14,7 @@ app_name = "tours"
 urlpatterns = [
     path("", views.tour_upcoming, name="upcoming"),
     path("past/", views.tour_past, name="past"),
+    path("cancelled/", views.tour_cancelled, name="cancelled"),
     path("leaderboard/", views.tour_leaderboard, name="leaderboard"),
     path("add/", views.tour_add, name="add"),
     path("calendar/", views.tour_calendar, name="calendar"),

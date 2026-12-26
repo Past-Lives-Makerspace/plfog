@@ -1,5 +1,5 @@
 {% comment %}
-One booking in the Tours page's Upcoming or Past table (#949, a table row since #1274): when, the visitor
+One booking in the Tours page's Upcoming, Past or Cancelled table (#949, a table row since #1274): when, the visitor
 with their party, email and phone (tap to mail or call; a walk in may give only one, #1451), the guide ("You" for the viewer's own)
 and where the tour came from (booking.source_note: the kiosk, a walk in, added by a guide), the
 status with a request's confirm by time (#1166), the guides a No preference request also went to
@@ -8,7 +8,9 @@ status with a request's confirm by time (#1166), the guides a No preference requ
 Calendar tab link to. A reschedule waiting on the visitor (#1283) shows Waiting for the Visitor
 and the proposed time in the status cell. An open trade between guides (#1308) shows Trade Offered (or
 Take Asked) and who it waits on to everyone; the guide it waits on gets Accept Trade (or Approve) and
-Decline beside it, with the note, and whoever made it gets Withdraw (booking.answers_trade, withdraws_trade). Past rows come back from tours.views.tour_booking_mark over htmx in their new state.
+Decline beside it, with the note, and whoever made it gets Withdraw (booking.answers_trade, withdraws_trade). A started tour on Upcoming (#1885)
+says Started until it is marked; a Cancelled row says Cancelled, Declined or Lapsed, who and when
+(booking.cancelled_pill, cancelled_label). Marked rows come back from tours.views.tour_booking_mark over htmx in their new state.
 
 The visitor's email and phone go only to the tour's own guide and admins (Felix, #1274:
 booking.can_see_contact); any other Tour Guide gets the row without them. The booking questions'
@@ -16,7 +18,7 @@ answers (#32, booking.guest_answers: pronouns, how they found us, referral, what
 the same rule, under the contact line.
 
 Context: booking (stamped can_act, can_answer and can_see_contact by tours.views._with_row_rights, note_count annotated),
-tab ("upcoming" or "past"), is_admin, viewer_pk (the viewer's member pk).
+tab ("upcoming", "past" or "cancelled"), is_admin, viewer_pk (the viewer's member pk).
 {% endcomment %}
 <tr class="pl-tours-row{% if booking.is_request %} pl-tours-row--request{% endif %}" id="tour-booking-{{ booking.pk }}" data-tour-booking="{{ booking.pk }}">
   <td class="pl-bookings-table__when" data-tour-booking-when>{{ booking.starts_at|date:"D, M j" }}<span class="pl-tours-row__sep" aria-hidden="true"> · </span><span class="pl-tours-row__time">{{ booking.starts_at|time:"g:i A" }} to {{ booking.ends_at|time:"g:i A" }}</span></td>
@@ -31,15 +33,17 @@ tab ("upcoming" or "past"), is_admin, viewer_pk (the viewer's member pk).
     {% if booking.source_note %}<span class="pl-bookings-table__owner" data-tour-booking-source="{{ booking.source }}">{{ booking.source_note }}</span>{% endif %}
   </td>
   <td data-label="Status" class="pl-bookings-table__status">
-    <span class="hub-pill {% if booking.is_request %}hub-pill--warn{% elif booking.status == 'attended' or tab == 'upcoming' %}hub-pill--ok{% elif booking.status == 'no_show' %}hub-pill--danger{% else %}hub-pill--neutral{% endif %}" data-tour-booking-status="{{ booking.status }}">{% if tab == "past" and booking.status == "booked" %}Not Marked{% elif tab == "upcoming" and booking.status == "booked" %}Confirmed{% else %}{{ booking.get_status_display }}{% endif %}</span>
+    <span class="hub-pill {% if booking.is_request or booking.cancel_reason == 'lapsed' %}hub-pill--warn{% elif booking.status == 'no_show' or booking.cancel_reason == 'declined' %}hub-pill--danger{% elif tab == 'upcoming' and booking.status == 'booked' and booking.has_started %}hub-pill--warn{% elif booking.status == 'attended' or tab == 'upcoming' %}hub-pill--ok{% else %}hub-pill--neutral{% endif %}" data-tour-booking-status="{{ booking.status }}">{% if tab == "past" and booking.status == "booked" %}Not Marked{% elif tab == "upcoming" and booking.status == "booked" and booking.has_started %}Started{% elif tab == "upcoming" and booking.status == "booked" %}Confirmed{% elif tab == "cancelled" %}{{ booking.cancelled_pill }}{% else %}{{ booking.get_status_display }}{% endif %}</span>
+    {% if tab == "cancelled" %}<span class="pl-bookings-table__paid" data-tour-cancelled-label>{{ booking.cancelled_label }}</span>{% endif %}
+    {% if tab == "upcoming" and booking.can_mark and booking.status == "booked" %}<span class="pl-bookings-table__paid" data-tour-mark-hint>Mark Attended or No Show in its menu</span>{% endif %}
     {% if booking.note_count %}<span class="hub-pill hub-pill--neutral" data-tour-note-count>{{ booking.note_count }} note{{ booking.note_count|pluralize }}</span>{% endif %}
     {% if booking.checked_in_at %}<span class="pl-bookings-table__paid" data-tour-booking-checked-in>Checked in at {{ booking.checked_in_at|time:"g:i A" }}</span>{% endif %}
-    {% if tab == "past" and booking.follow_up_sent_at %}<span class="pl-bookings-table__paid" data-tour-follow-up-sent data-guidance-target="tours.follow-up-sent">{{ booking.follow_up_label }}</span>{% elif tab == "past" and booking.follow_up_failed_at %}<span class="pl-bookings-table__paid" data-tour-follow-up-failed>{{ booking.follow_up_failed_label }}</span>{% endif %}
-    {% if tab == "upcoming" and booking.has_open_proposal %}
+    {% if booking.follow_up_sent_at %}<span class="pl-bookings-table__paid" data-tour-follow-up-sent data-guidance-target="tours.follow-up-sent">{{ booking.follow_up_label }}</span>{% elif booking.follow_up_failed_at %}<span class="pl-bookings-table__paid" data-tour-follow-up-failed>{{ booking.follow_up_failed_label }}</span>{% endif %}
+    {% if tab == "upcoming" and booking.shows_proposal %}
     <span class="hub-pill hub-pill--warn" data-tour-proposal="{{ booking.pk }}">Waiting for the Visitor</span>
     <span class="pl-bookings-table__paid" data-tour-proposed-when>Asked to move to {{ booking.proposed_starts_at|date:"D, M j" }} · {{ booking.proposed_starts_at|time:"g:i A" }}{% if booking.proposed_guide and booking.proposed_guide_id != booking.guide_id %} with {{ booking.proposed_guide.staff_label }}{% endif %}</span>
     {% endif %}
-    {% if tab == "upcoming" and booking.has_open_trade %}
+    {% if tab == "upcoming" and booking.shows_trade %}
     <span class="hub-pill hub-pill--warn" data-tour-trade-status="{{ booking.trade_kind }}">{% if booking.is_take %}Take Asked{% else %}Trade Offered{% endif %}</span>
     <span class="pl-bookings-table__paid" data-tour-trade-waiting>{% if booking.is_take %}{% if booking.trade_to_id == viewer_pk %}You asked{% else %}{{ booking.trade_to_name }} asked{% endif %} to take it, waiting{% else %}Trade offered to {% if booking.trade_to_id == viewer_pk %}you{% else %}{{ booking.trade_to_name }}{% endif %}, waiting{% endif %}</span>
     {% if booking.answers_trade and booking.trade_note %}<span class="pl-bookings-table__paid hub-text-muted" data-tour-trade-note>“{{ booking.trade_note }}”</span>{% endif %}

@@ -2,7 +2,7 @@
 The confirms one Tours table row's menu opens (#1274), rendered after the table so no modal sits inside
 a <tr>: a request's Decline for its own guide (#1166; it may go to another free guide, #1510; a No preference
 request's says it stays with the other guides, #1255), a booked tour's Cancel Tour and Send Reminder Again (#1722, on every row that offers Send Reminder) for whoever may act, and Take this tour's ask (#1308) for
-anyone else. On Past, Send Follow Up Again's confirm (#1345), on every
+anyone else. On a started tour, Send Follow Up Again's confirm (#1345), on every
 row that offers it, so it is there once the first send swaps the row in. For admins, Someone from this tour joined's member pick (#1711) on every Past row with a guide, so it is there once Mark Attended swaps the row in. Context: booking (with its
 row rights), tab, is_admin, joiners.
 {% endcomment %}
@@ -11,7 +11,7 @@ row rights), tab, is_admin, joiners.
 {% url 'tours:booking_decline' booking.pk as decline_url %}
 {% if booking.shared_with %}{% include "components/confirm_modal.html" with confirm_id="tour-decline-"|add:pks confirm_title="Decline This Request?" confirm_message="It stays with the other guides, and the visitor is emailed only if none of them takes it." confirm_hx_post=decline_url confirm_note_name="message" confirm_note_label="Message to the visitor (optional)" confirm_note_hint="Sent only if you turn out to be the last guide to decline." confirm_button_text="Decline" confirm_cancel_text="Keep It" %}{% else %}
 {% include "components/confirm_modal.html" with confirm_id="tour-decline-"|add:pks confirm_title="Decline This Request?" confirm_message="It goes to another free guide if one can take it. If not, it is cancelled and the visitor is emailed." confirm_hx_post=decline_url confirm_note_name="message" confirm_note_label="Message to the visitor (optional)" confirm_note_hint="They see it only if no other guide can take the tour." confirm_button_text="Decline" confirm_cancel_text="Keep It" %}{% endif %}
-{% elif tab == "upcoming" and not booking.is_request and booking.can_act %}
+{% elif tab == "upcoming" and booking.can_change %}
 {% url 'tours:booking_cancel' booking.pk as cancel_url %}
 {% include "components/confirm_modal.html" with confirm_id="tour-cancel-"|add:pks confirm_title="Cancel This Tour?" confirm_body_include="tours/partials/_cancel_confirm_body.html" confirm_hx_post=cancel_url confirm_note_name="message" confirm_note_label="Message to the visitor (optional)" confirm_note_hint="Added to the cancellation email we send them." confirm_button_text="Cancel Tour" confirm_cancel_text="Keep It" %}
 {% endif %}
@@ -25,7 +25,7 @@ row rights), tab, is_admin, joiners.
 {% include "components/confirm_modal.html" with confirm_id="tour-take-"|add:pks confirm_title="Take This Tour?" confirm_message="We ask "|add:guide_name|add:" to give it to you. It stays theirs until they approve, and the time does not change." confirm_hx_post=take_url confirm_note_name="note" confirm_note_label="Note (optional)" confirm_note_hint="Only "|add:guide_name|add:" sees it." confirm_button_text="Ask to Take It" confirm_button_style="primary" confirm_cancel_text="Cancel" %}
 {% endwith %}
 {% endif %}
-{% if tab == "past" and booking.can_act and booking.offers_follow_up %}
+{% if booking.can_act and booking.offers_follow_up %}
 {% url 'tours:booking_follow_up' booking.pk as follow_up_url %}
 {% include "components/confirm_modal.html" with confirm_id="tour-follow-up-"|add:pks confirm_title="Send the Follow Up Again?" confirm_message="The guest already got the Tour Follow Up email. They get it a second time." confirm_hx_post=follow_up_url confirm_hx_target="#tour-booking-"|add:pks confirm_hx_vals='{"again": "1"}' confirm_button_text="Send Again" confirm_button_style="primary" confirm_cancel_text="Keep It" %}
 {% endif %}

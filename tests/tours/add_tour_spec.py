@@ -218,9 +218,10 @@ def describe_an_added_tour_on_the_tours_pages():
         added.refresh_from_db()
         assert added.status == TourBooking.Status.CANCELLED
 
-    def it_moves_to_past_once_it_starts_to_be_marked(wren: Member, added: TourBooking):
+    def it_moves_to_past_once_it_ends_and_can_be_marked(wren: Member, added: TourBooking):
         assert added in TourBooking.objects.upcoming(timezone.now())
-        later = added.starts_at + timedelta(minutes=1)
+        started, later = added.starts_at + timedelta(minutes=1), added.ends_at + timedelta(minutes=1)
+        assert added in TourBooking.objects.upcoming(started) and added not in TourBooking.objects.past(started)
         assert added not in TourBooking.objects.upcoming(later) and added in TourBooking.objects.past(later)
         TourBooking.objects.filter(pk=added.pk).update(
             starts_at=timezone.now() - timedelta(hours=2), ends_at=timezone.now() - timedelta(hours=1)

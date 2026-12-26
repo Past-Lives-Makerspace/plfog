@@ -290,7 +290,9 @@ def describe_the_line():
         assert expected in activity_message(row)
 
     def it_links_the_same_notes_the_bell_opens(booked: TourBooking):
-        mark_tour_outcome(booked, TourBooking.Status.ATTENDED, now=AFTER)
+        yesterday = timezone.now() - timedelta(days=1)
+        TourBooking.objects.filter(pk=booked.pk).update(starts_at=yesterday, ends_at=yesterday + timedelta(hours=1))
+        mark_tour_outcome(booked, TourBooking.Status.ATTENDED)
         booked.refresh_from_db()
         assert booked.activity_url == notes_url(booked)
         assert booked.activity_url.startswith(f"{reverse('tours:past')}?notes={booked.pk}")
@@ -298,8 +300,8 @@ def describe_the_line():
     @pytest.mark.parametrize(
         ("status", "days_ago"),
         [
-            (TourBooking.Status.CANCELLED, 0),  # a cancel, a decline or a lapse: on neither tab
-            (TourBooking.Status.PENDING, 40),  # a request whose start passed unanswered: on neither tab
+            (TourBooking.Status.CANCELLED, 0),  # a cancel, a decline or a lapse: on Cancelled
+            (TourBooking.Status.PENDING, 40),  # a request whose start passed unanswered: on no tab
             (TourBooking.Status.ATTENDED, 400),  # far past the Past tab's first page
         ],
         ids=["cancelled", "unanswered", "old"],

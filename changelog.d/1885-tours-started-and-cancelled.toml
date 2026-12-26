@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2026-12-26"
+audience = ["members"]
+title = "Mark a late visitor from Upcoming, and see cancelled tours"
+changes = [
+  "Tour Guides: a tour now stays on Upcoming until it ends, so you can still mark it when your visitor is late.",
+  "Once a tour starts, its menu on Upcoming has Mark Attended and Mark No Show. After it ends you can still mark it on Past, any time.",
+  "A new Cancelled tab shows tours that were cancelled, declined, or lapsed because nobody confirmed them in time, with who did it and when.",
+]
+feature = "tours.mark-and-cancelled"
+guidance = "shots"
+target = "tours.cancelled"
+
+[[shots]]
+caption = "A tour stays on Upcoming until it ends. Once it starts, press the ... on it, then Mark Attended or Mark No Show."
+
+[[shots]]
+caption = "Press Cancelled to see tours that were cancelled, declined or lapsed, with who did it and when."
