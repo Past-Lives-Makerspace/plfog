@@ -14,6 +14,8 @@ app_name = "tours_public"
 
 urlpatterns = [
     path("", public_views.book, name="book"),
+    # The confirmation right after booking: no token in its address, so the Meta Pixel may run there.
+    path("booked/", public_views.booked, name="booked"),
     path("b/<str:token>/", public_views.manage, name="manage"),
     path("b/<str:token>/reschedule/", public_views.reschedule, name="reschedule"),
     path("b/<str:token>/cancel/", public_views.cancel, name="cancel"),

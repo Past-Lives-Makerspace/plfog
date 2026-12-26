@@ -178,14 +178,17 @@ def describe_booking_page():
 
 def describe_booking():
     def it_books_and_lands_on_the_confirmation(guide: Member, hours: Any):
-        response = _client().post("/", _post(guide))
+        client = _client()
+        response = client.post("/", _post(guide))
         booking = TourBooking.objects.get()
         assert response.status_code == 302
-        assert response["Location"] == f"{reverse('tours_public:manage', args=[booking.self_serve_token])}?booked=1"
+        # The confirmation's address carries no token (the Meta Pixel sends a page's address).
+        assert response["Location"] == reverse("tours_public:booked")
         assert (booking.party_size, booking.starts_at, booking.user) == (2, local(_day(), 16), None)
         tour = open_tour_at(guide, local(_day(), 16))
         assert tour is not None and tour.seats_left == 2
-        content = _client().get(response["Location"]).content.decode()
+        # The same browser: the confirmation reads the booking it made off the session.
+        content = client.get(response["Location"]).content.decode()
         assert "You're Booked</h1>" in content
         assert "data-tour-confirmed>We emailed sam@example.com a confirmation" in content
         assert "2808 SE 9th Ave, Portland, OR 97202" in content

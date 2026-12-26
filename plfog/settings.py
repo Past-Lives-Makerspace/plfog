@@ -262,6 +262,7 @@ TOURS_BASE_URL = os.environ.get("TOURS_BASE_URL", "https://tours.pastlives.space
 TOURS_ALLOWED_VIEW_NAMES: frozenset[str] = frozenset(
     {
         "tours_public:book",
+        "tours_public:booked",
         "tours_public:manage",
         "tours_public:reschedule",
         "tours_public:cancel",

@@ -101,7 +101,8 @@ def _book(page, *, email: str, party: str) -> None:
     page.locator('select[name="party_size"]').select_option(party)
     with page.expect_navigation():
         page.get_by_role("button", name="Book My Tour").click()
-    page.wait_for_url("**/b/**")
+    # The confirmation (tours_public:booked) carries no token in its address.
+    page.wait_for_url("**/tour/booked/")
 
 
 def describe_one_tour_at_a_time():

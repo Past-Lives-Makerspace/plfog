@@ -19,6 +19,7 @@ from typing import Any
 
 import logging
 
+from django.conf import settings
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -228,7 +229,8 @@ def book(request: HttpRequest) -> HttpResponse:
     if request.method == "POST":
         attempt = post_booking(request, tours)
         if attempt.booking is not None:
-            return redirect(f"{reverse('tours_public:manage', args=[attempt.booking.self_serve_token])}?booked=1")
+            _remember_booking(request, attempt.booking)
+            return redirect("tours_public:booked")
         if attempt.redirect_to:
             return redirect(attempt.redirect_to)
         if attempt.already:
@@ -250,6 +252,64 @@ def book(request: HttpRequest) -> HttpResponse:
             "form": attempt.form,
             "error": attempt.error,
             "page_url": request.path,
+        },
+    )
+
+
+#: The bookings this browser made on the website, newest last, for the confirmation (``booked``).
+_SESSION_BOOKED_KEY = "tours_booked_pks"
+#: Those already reported to Meta as a Schedule, so a reload of the confirmation counts nothing twice.
+_SESSION_META_SCHEDULED_KEY = "tours_meta_scheduled"
+#: How many of each the session keeps.
+_SESSION_BOOKED_LIMIT = 10
+
+
+def _remember_booking(request: HttpRequest, booking: TourBooking) -> None:
+    """Note on the session that this browser made ``booking``, for the confirmation page."""
+    made = [pk for pk in request.session.get(_SESSION_BOOKED_KEY, []) if pk != booking.pk]
+    request.session[_SESSION_BOOKED_KEY] = [*made, booking.pk][-_SESSION_BOOKED_LIMIT:]
+
+
+def _meta_schedule_event(request: HttpRequest, booking: TourBooking) -> dict[str, Any] | None:
+    """The Meta Pixel ``Schedule`` for ``booking``, the first time this browser's confirmation shows it.
+
+    For ``includes/meta_pixel_event.html``. It names the tour and nothing about the visitor: no name,
+    email, phone or party size. With the pixel off the session is left alone.
+    """
+    if not settings.META_PIXEL_ID:
+        return None
+    reported = list(request.session.get(_SESSION_META_SCHEDULED_KEY, []))
+    if booking.pk in reported:
+        return None
+    request.session[_SESSION_META_SCHEDULED_KEY] = [*reported, booking.pk][-_SESSION_BOOKED_LIMIT:]
+    return {"name": "Schedule", "data": {"content_name": "Facility Tour"}, "drop_params": []}
+
+
+@tours_surface_only
+def booked(request: HttpRequest) -> HttpResponse:
+    """The confirmation right after booking: the newest booking this browser made, as the manage page shows it.
+
+    Its address carries no token, unlike the booking's own page (``manage``, from the email), so the
+    Meta Pixel can count the booking here (``Schedule``, once). A browser with no booking on its
+    session, or whose booking is gone, is sent to the booking page.
+    """
+    made = request.session.get(_SESSION_BOOKED_KEY, [])
+    booking = (
+        TourBooking.objects.select_related("guide", "proposed_guide").filter(pk=made[-1]).first() if made else None
+    )
+    if booking is None:
+        return redirect("/")
+    return render_page(
+        request,
+        "tours/public/manage.html",
+        {
+            **_booking_context(booking),
+            "refusal": _refusal(booking),
+            "proposal_open": not booking.proposal_refusal(booking.proposal_key, timezone.now()),
+            "proposal_closed": "",
+            "picked": "accept",
+            "just": "booked",
+            "meta_pixel_event": _meta_schedule_event(request, booking),
         },
     )
 
@@ -314,8 +374,8 @@ _ANSWER_LANDINGS: dict[str, str] = {ACCEPTED: "moved", KEPT: "kept", UNAVAILABLE
 def manage(request: HttpRequest, token: str) -> HttpResponse:
     """The visitor's booking: when and where, and the Reschedule and Cancel buttons while they apply.
 
-    The confirmation after booking (``?booked=1``) and the landing after a move (``?moved=1``) or
-    a cancel (``?cancelled=1``).
+    The landing after a move (``?moved=1``) or a cancel (``?cancelled=1``). ``?booked=1`` still shows
+    the confirmation, though booking now lands on :func:`booked`, which has no token in its address.
 
     While a guide's proposed new time is open (#1283) it shows that time with Accept New Time and
     Keep My Time, which POST here with the proposal's key. The email's two buttons open this page
