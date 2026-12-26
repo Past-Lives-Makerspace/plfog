@@ -1602,7 +1602,7 @@ def _guild_edit_context(
         "can_set_class_reviewers": can_set_class_reviewers(request, guild),
         "staff_add_form": GuildStaffAddForm(
             initial=member_initial,
-            member_queryset=_staff_candidates(guild),
+            member_queryset=_staff_candidates(),
             guild=guild,
             allow_co_lead=_viewing_as_admin(request),
             allow_class_reviewer=can_set_class_reviewers(request, guild),
@@ -2106,14 +2106,11 @@ def guild_studio_hours_save(request: HttpRequest, pk: int) -> HttpResponse:
     return render(request, "hub/guild_edit.html", ctx)
 
 
-def _staff_candidates(guild: Guild) -> Any:
-    """Active members who can be added as guild staff — excludes the guild's lead."""
+def _staff_candidates() -> Any:
+    """Active members who can be added as guild staff, the lead included: they can be an Orientor too (#1884)."""
     from membership.models import Member
 
-    qs = Member.objects.filter(status=Member.Status.ACTIVE).without_hidden()
-    if guild.guild_lead_id is not None:
-        qs = qs.exclude(pk=guild.guild_lead_id)
-    return qs.order_by("full_legal_name")
+    return Member.objects.filter(status=Member.Status.ACTIVE).without_hidden().order_by("full_legal_name")
 
 
 def _lead_candidates(guild: Guild) -> Any:
@@ -2150,7 +2147,7 @@ def guild_staff_add(request: HttpRequest, pk: int) -> HttpResponse:
 
     form = GuildStaffAddForm(
         request.POST,
-        member_queryset=_staff_candidates(guild),
+        member_queryset=_staff_candidates(),
         guild=guild,
         allow_co_lead=_viewing_as_admin(request),
         allow_class_reviewer=can_set_class_reviewers(request, guild),

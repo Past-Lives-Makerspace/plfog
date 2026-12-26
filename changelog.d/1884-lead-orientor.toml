@@ -1,0 +1,8 @@
+bump = "patch"
+date = "2026-12-26"
+audience = ["guild-leads"]
+title = "Guild leads can be Orientors too"
+changes = [
+  "If you lead a guild and run orientations, add yourself as Orientor on your guild's Staff tab to get every orientation request by email and in your notifications.",
+  "Leads who are not Orientors stay as they are: the guild's Orientors get the requests.",
+]

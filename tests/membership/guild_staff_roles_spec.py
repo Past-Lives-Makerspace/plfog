@@ -8,11 +8,19 @@ is what the Permissions tab lists.
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
-from membership.models import Guild, GuildRoles, GuildStaffMembership, Member
-from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MemberFactory
-from tests.membership.factories import acting_admin
+from membership.models import Guild, GuildRoles, GuildStaffMembership, Member, OrientationSlot
+from tests.membership.factories import (
+    GuildFactory,
+    GuildStaffMembershipFactory,
+    MemberFactory,
+    OrientationAvailabilityFactory,
+    OrientationSlotFactory,
+    acting_admin,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -87,11 +95,38 @@ def describe_add_staff():
         staff = guild.add_staff(member, role=Role.ORIENTER)
         assert staff is not None and staff.can_review_classes is True
 
-    def it_refuses_the_guild_lead():
+    @pytest.mark.parametrize(
+        "asked",
+        [
+            {"role": Role.TREASURER},
+            {"role": Role.CO_LEAD},
+            {"role": Role.SECRETARY},
+            {"custom_title": "Glaze Tech"},
+            {"class_reviewer": True},
+        ],
+    )
+    def it_refuses_the_guild_lead_anything_but_orientor(asked: dict[str, Any]):
         member = MemberFactory()
         guild = GuildFactory(guild_lead=member)
-        with pytest.raises(ValueError, match="already has every staff power"):
-            guild.add_staff(member, role=Role.TREASURER)
+        with pytest.raises(ValueError, match="can only be added as Orientor"):
+            guild.add_staff(member, **asked)
+        assert not guild.staff_memberships.exists()
+
+    def it_adds_the_guild_lead_as_orientor_once():
+        member = MemberFactory()
+        guild = GuildFactory(guild_lead=member)
+        staff = guild.add_staff(member, role=Role.ORIENTER)
+        assert staff is not None and staff.role == Role.ORIENTER
+        assert _flags(guild, member) == [False]  # reviews as lead, so not once they stop leading
+        with pytest.raises(ValueError, match="is already Orientor"):
+            guild.add_staff(member, role=Role.ORIENTER)
+
+    def it_still_renames_a_row_the_lead_held_before():
+        member = MemberFactory()
+        guild = GuildFactory(guild_lead=member)
+        row = GuildStaffMembershipFactory(guild=guild, member=member, role=Role.TREASURER)
+        row.retitle(Role.SECRETARY, "")
+        assert guild.staff_memberships.get(member=member).role == Role.SECRETARY
 
     def it_refuses_a_bad_title():
         guild, member = GuildFactory(), MemberFactory()
@@ -122,6 +157,18 @@ def describe_remove_staff():
         assert guild.remove_staff(row, changed_by=acting_admin()) == 2
         assert seen == [(guild, member)]
         assert not guild.staff_memberships.exists()
+
+    def it_leaves_the_lead_in_place_with_their_hours():
+        member = MemberFactory()
+        guild = GuildFactory(guild_lead=member)
+        rule = OrientationAvailabilityFactory(guild=guild, orienter=member)
+        slot = OrientationSlotFactory(guild=guild, orienter=member, availability=rule)
+        row = GuildStaffMembershipFactory(guild=guild, member=member, role=Role.ORIENTER)
+        assert guild.remove_staff(row, changed_by=acting_admin()) == 0
+        guild.refresh_from_db()
+        assert guild.guild_lead == member
+        assert not guild.staff_memberships.exists()
+        assert OrientationSlot.objects.filter(pk=slot.pk, is_cancelled=False).exists()
 
     def it_refuses_a_row_from_another_guild():
         row = GuildStaffMembershipFactory(role=Role.TREASURER)

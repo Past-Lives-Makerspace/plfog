@@ -4446,11 +4446,9 @@ class Guild(HeroCropMixin, models.Model):
             The row added, or None when an existing member of the staff was only switched on.
 
         Raises:
-            ValueError: The member leads this guild, or the title is refused
-                (:meth:`GuildStaffMembership.title_problem`).
+            ValueError: The title is refused (:meth:`GuildStaffMembership.title_problem`), as any
+                but Orientor is for the guild's lead.
         """
-        if self.guild_lead_id == member.pk:
-            raise ValueError(f"{member.staff_label} leads {self.name} and already has every staff power.")
         problem = GuildStaffMembership.title_problem(self, member, role, custom_title, class_reviewer=class_reviewer)
         if problem:
             raise ValueError(problem)
@@ -4463,8 +4461,9 @@ class Guild(HeroCropMixin, models.Model):
                     return None
                 custom_title = GuildStaffMembership.CLASS_REVIEWER_TITLE
             # The new row starts as their other rows here read; set_class_reviewer turns it on, so it
-            # can tell a new reviewer (who is emailed) from one already reviewing.
-            reviews = self.reviews_classes(member)
+            # can tell a new reviewer (who is emailed) from one already reviewing. A lead reviews as
+            # lead, so their row stays off and they stop reviewing when they stop leading (#1884).
+            reviews = self.staff_memberships.filter(member=member, can_review_classes=True).exists()
             first_role_here = not self.staff_memberships.filter(member=member).exists()
             staff = GuildStaffMembership.objects.create(
                 guild=self, member=member, role=role, custom_title=custom_title, can_review_classes=reviews
@@ -4890,7 +4889,7 @@ class GuildStaffMembership(models.Model):
     Every staff role grants the same authority as the guild lead, with one exception:
     staff may edit the guild page, manage its classes and run its orientations. Orientation
     requests go only to the staff holding the Orientor role (#1127), to the lead when there
-    are none; a new Orientor is sent the requests already waiting (#1299), and the rest of
+    are none or when the lead holds the role too (#1884); a new Orientor is sent the requests already waiting (#1299), and the rest of
     the staff see waiting requests on Home. Class review is the exception (#816): a class review
     request, Remind lead, the review queues and the guild-lead decision belong to the lead
     and to the staff marked ``can_review_classes`` (Class Reviewers), see
@@ -5028,8 +5027,15 @@ class GuildStaffMembership(models.Model):
         One preset role or one custom title, never both. Neither is allowed only when the action
         is just turning on Class Reviewer (:meth:`Guild.add_staff`). A custom title may not
         repeat a preset's label, and the member may not hold the same role or title twice.
-        ``exclude_pk`` skips the row being renamed.
+        The guild's lead already has every staff power, so the one row they can be given is
+        Orientor, which sends them the orientation requests (#1884). ``exclude_pk`` skips the row
+        being renamed, and a row the lead already holds may still be renamed.
         """
+        if exclude_pk is None and guild.guild_lead_id == member.pk and role != cls.Role.ORIENTER:
+            return (
+                f"{member.staff_label} leads {guild.name} and already has every staff power. "
+                "A lead can only be added as Orientor, to get the orientation requests."
+            )
         if role and custom_title:
             return "Pick a preset role or type a custom title — not both."
         if not role and not custom_title:

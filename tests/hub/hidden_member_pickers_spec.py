@@ -16,7 +16,6 @@ from hub.views import _staff_candidates
 from membership.models import Member
 from tests.membership.factories import (
     EquipmentFactory,
-    GuildFactory,
     MemberFactory,
     MembershipPlanFactory,
 )
@@ -54,11 +53,10 @@ def describe_announcement_add_member_choices():
 
 def describe_staff_candidates():
     def it_leaves_out_a_hidden_member():
-        guild = GuildFactory()
         shown = MemberFactory()
         hidden = MemberFactory(hide_from_directory=True)
 
-        candidates = list(_staff_candidates(guild))
+        candidates = list(_staff_candidates())
 
         assert shown in candidates
         assert hidden not in candidates

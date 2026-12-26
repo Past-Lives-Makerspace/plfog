@@ -105,7 +105,11 @@ Immediate controls only: it sits above the capabilities form so that form's Save
   {% for sm in roles.staff %}
     {% url 'hub_admin_member_guild_staff_remove' member.pk sm.pk as staff_remove_url %}
     {% with pks=sm.pk|stringformat:"s" %}
+      {% if roles.is_lead %}
+      {% include "components/confirm_modal.html" with confirm_id="member-del-staff-"|add:pks confirm_action_url=staff_remove_url confirm_title="Remove staff title?" confirm_message="They stay the guild lead and lose only this title. You can add it back anytime." %}
+      {% else %}
       {% include "components/confirm_modal.html" with confirm_id="member-del-staff-"|add:pks confirm_action_url=staff_remove_url confirm_title="Remove staff title?" confirm_message="They lose this title on the guild, and guild staff access if it is their last one there. You can add them back anytime." %}
+      {% endif %}
     {% endwith %}
   {% endfor %}
 {% endfor %}

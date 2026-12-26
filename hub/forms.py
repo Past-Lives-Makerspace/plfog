@@ -6223,9 +6223,10 @@ def staff_role_choices(*, allow_co_lead: bool) -> list[tuple[str, str]]:
 class MemberGuildStaffForm(forms.Form):
     """The member edit page's Add to a Guild form (#968): one person, any active guild.
 
-    Admin only, so Co-Lead is offered. A guild the person leads is left out (the lead already holds
-    every staff power). With only Class Reviewer on, :meth:`membership.models.Guild.add_staff` turns it
-    on for a member already on that guild's staff, or adds them titled "Class Reviewer".
+    Admin only, so Co-Lead is offered. A guild the person leads takes only Orientor, since the lead
+    already holds every staff power (#1884). With only Class Reviewer on,
+    :meth:`membership.models.Guild.add_staff` turns it on for a member already on that guild's
+    staff, or adds them titled "Class Reviewer".
     """
 
     guild = forms.ModelChoiceField(queryset=Guild.objects.none(), label="Guild", empty_label="Choose a guild…")
@@ -6245,8 +6246,8 @@ class MemberGuildStaffForm(forms.Form):
     def __init__(self, member: Member, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.member = member
-        cast(forms.ModelChoiceField, self.fields["guild"]).queryset = (
-            Guild.objects.filter(is_active=True).exclude(guild_lead=member).order_by("name")
+        cast(forms.ModelChoiceField, self.fields["guild"]).queryset = Guild.objects.filter(is_active=True).order_by(
+            "name"
         )
         cast(forms.ChoiceField, self.fields["role"]).choices = staff_role_choices(allow_co_lead=True)
 
