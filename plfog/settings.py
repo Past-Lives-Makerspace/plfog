@@ -152,6 +152,8 @@ MAKERSPACE_WIKI_URL = os.environ.get("MAKERSPACE_WIKI_URL", "https://wiki.pastli
 # member holding an old link is not turned away — but this is the address the portal hands out.
 DEFAULT_KNOWLEDGE_BASE_URL = "https://kb.pastlives.space"
 KNOWLEDGE_BASE_URL = os.environ.get("KNOWLEDGE_BASE_URL", DEFAULT_KNOWLEDGE_BASE_URL).rstrip("/")
+# Where the after class thank you email asks students to leave a Google review of Past Lives.
+GOOGLE_REVIEW_URL = os.environ.get("GOOGLE_REVIEW_URL", "https://g.page/r/CfZgCOUQ4RjOEBM/review").strip()
 MEMBER_ONLY_PATH_PREFIXES: tuple[str, ...] = (
     "/admin/",
     "/billing/",

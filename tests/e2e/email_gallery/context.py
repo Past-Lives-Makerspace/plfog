@@ -236,6 +236,18 @@ def class_gifted_seat_context(data: SampleData) -> dict[str, Any]:
     }
 
 
+def class_thank_you_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``classes.emails.build_class_thank_you_occurrence``: the morning after the last date."""
+    from classes.emails import thank_you_context
+    from classes.models import Registration
+
+    registration = Registration.objects.get(pk=data.registration.pk)
+    return {
+        "subject": f"Thanks for taking {data.offering.title}",
+        "template_context": thank_you_context(registration),
+    }
+
+
 def class_order_receipt_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``classes.emails.send_order_receipt``, the buyer's one receipt for an order (#1671)."""
     from classes.emails import order_receipt_context

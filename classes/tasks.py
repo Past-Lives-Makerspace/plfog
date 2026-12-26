@@ -6,14 +6,19 @@ import logging
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from django.db.models import Q
+from django.db.models import Max, Q
 from django.tasks import task
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.timezone import localtime
 
-from classes.emails import _absolute_url, build_class_reminder_occurrence
+from classes.emails import (
+    THANK_YOU_CATCH_UP,
+    _absolute_url,
+    build_class_reminder_occurrence,
+    build_class_thank_you_occurrence,
+)
 from classes.models import (
     MINIMUM_SIGNUPS_WARNING_LEAD,
     ClassOffering,
@@ -52,6 +57,34 @@ def class_reminder_occurrences(start: datetime, end: datetime) -> Iterable[Sched
         )
         for registration in registrations:
             yield build_class_reminder_occurrence(registration, session, hours_before=hours_before)
+
+
+def class_thank_you_occurrences(start: datetime, end: datetime) -> Iterable[ScheduledOccurrence]:
+    """The after class thank yous due by ``end`` (a daily reminder source): one per confirmed seat on a
+    class whose last session ended in the days this batch can still send for.
+
+    A class that ran (live, or archived since) with fixed dates only; a cancelled or draft class
+    thanks nobody. :func:`core.events.scheduler.run_daily` keeps the exact window: due the morning
+    after the last session, still sent the morning after that, never later.
+    """
+    # Noon the day after the last session is due, and a day of catch up after it: a last session
+    # that ended three days before ``start`` is already past both.
+    earliest = start - timedelta(days=2) - THANK_YOU_CATCH_UP
+    offerings = (
+        ClassOffering.objects.filter(
+            status__in=[ClassOffering.Status.PUBLISHED, ClassOffering.Status.ARCHIVED],
+            scheduling_model=ClassOffering.SchedulingModel.FIXED,
+        )
+        .annotate(last_ends_at=Max("sessions__ends_at"))
+        .filter(last_ends_at__gte=earliest, last_ends_at__lt=end)
+    )
+    for offering in offerings:
+        last_ends_at: datetime = offering.last_ends_at  # type: ignore[attr-defined]  # queryset annotation
+        registrations = offering.registrations.filter(status=Registration.Status.CONFIRMED).select_related(
+            "member__user__profile"
+        )
+        for registration in registrations:
+            yield build_class_thank_you_occurrence(registration, last_ends_at)
 
 
 # --- Minimum signups (#1182) ----------------------------------------------------

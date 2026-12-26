@@ -558,6 +558,7 @@ CLASSES_BILLING_REVIEW_ALERT = "classes.billing_review_alert"  # class money the
 CLASSES_EVENTBRITE_FINISH_REGISTRATION = "classes.eventbrite_finish_registration"  # an Eventbrite buyer's finish link
 CLASSES_ORDER_RECEIPT = "classes.order_receipt"  # the buyer's one receipt for seats others take (#1671)
 CLASSES_GIFTED_SEAT = "classes.gifted_seat"  # a free seat an instructor or admin gave you, to finish (#1703)
+CLASSES_THANK_YOU = "classes.thank_you"  # the morning after a class's last date: thanks, newsletter, review
 BILLING_LATE_FEE_ORPHAN_PAYMENT = "billing.late_fee_orphan_payment"  # a paid fee Checkout with no fee to mark
 MEMBERSHIP_ORIENTATION_ORPHAN_PAYMENT = "membership.orientation_orphan_payment"  # a paid Checkout, no booking
 BILLING_GIFT_CERTIFICATE_REVERSED = "billing.gift_certificate_reversed"  # a certificate's payment went back: frozen
@@ -930,6 +931,19 @@ _NEW_EVENTS: list[EventType] = [
         key=CLASSES_GIFTED_SEAT,
         label="You've been gifted a class",
         description="A free seat an instructor or admin gave someone, with the link to add their name and sign the waiver.",
+        category="Classes",
+        recipient=Recipients.REGISTRANT,
+        channels=(),
+        activity_kind=None,
+    ),
+    # The thank you the morning after a class's last date: the newsletter (when they are not known to
+    # be on it) and a Google review. Goes only through ``email_to``, to a student who may have no
+    # account, so it declares no channel and stays off the settings matrix, like the gifted seat
+    # email; the ledger keys it on the registration (``reg:<pk>:thank-you``).
+    EventType(
+        key=CLASSES_THANK_YOU,
+        label="Thanks for taking the class",
+        description="The morning after a class's last date: thanks, the newsletter and a Google review.",
         category="Classes",
         recipient=Recipients.REGISTRANT,
         channels=(),

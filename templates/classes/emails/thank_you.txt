@@ -1,0 +1,12 @@
+Hi {{ registration.greeting_name }},
+
+Thank you for taking {{ offering.title }}{% if instructor_names %} with {{ instructor_names }}{% endif %} at Past Lives Makerspace.
+{% if newsletter_url %}
+Sign up for our newsletter for new classes and events, twice a month: {{ newsletter_url }}
+{% endif %}
+If you had a nice time, please leave us a Google review: {{ review_url }}
+Reviews make a big difference in helping the public find our instructors' classes.
+
+Thank you,
+Past Lives Makerspace
+{% include "membership/emails/_footer.txt" %}

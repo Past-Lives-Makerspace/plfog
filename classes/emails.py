@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from django.conf import settings
 from django.template.loader import render_to_string
 
 from classes.marketing import came_from, came_from_lines, credit_newsletter_click, they_said
@@ -1638,6 +1640,79 @@ def build_class_reminder_occurrence(
         title="Class reminder",
         body=f"{offering.title} starts soon.",
         url=reverse("classes:my_registration", kwargs={"token": registration.self_serve_token}),
+        messages={Channel.EMAIL: email_message},
+        email_to=registration.email,
+    )
+
+
+# --- After class thank you ---------------------------------------------------------
+
+#: How long after its morning the thank you may still go out, so a failed run is made up the next
+#: morning. Never later: the first run after this shipped does not thank every past class's students.
+THANK_YOU_CATCH_UP = timedelta(days=1)
+
+
+def thank_you_send_at(last_ends_at: datetime) -> datetime:
+    """When a class's thank you is due: noon the day after its last session ends (Portland time),
+    which the morning run of that day (about 6 AM) sends."""
+    from core.events.scheduling import local_noon
+
+    return local_noon(timezone.localdate(last_ends_at) + timedelta(days=1))
+
+
+def knows_newsletter_signup(registration: "Registration") -> bool:
+    """Whether the portal knows this student is on the newsletter: a booking at their address whose
+    Mailchimp subscribe succeeded, or their account's subscribe at signup. Mailchimp is not asked, so
+    someone who signed up only on the website, or unsubscribed since, reads as not known."""
+    from classes.models import Registration
+
+    if Registration.objects.filter(email__iexact=registration.email, subscribed_to_mailchimp=True).exists():
+        return True
+    user = registration.member.user if registration.member is not None else None
+    profile = getattr(user, "profile", None) if user is not None else None
+    return profile is not None and profile.subscribed_to_mailchimp_at is not None
+
+
+def thank_you_context(registration: "Registration") -> dict[str, object]:
+    """The thank you email's context: the class, who taught it, and the newsletter and review links."""
+    from tours.notify import NEWSLETTER_URL
+
+    return {
+        "registration": registration,
+        "offering": registration.class_offering,
+        "instructor_names": registration.class_offering.public_instructor_names,
+        "newsletter_url": "" if knows_newsletter_signup(registration) else NEWSLETTER_URL,
+        "review_url": settings.GOOGLE_REVIEW_URL,
+    }
+
+
+def build_class_thank_you_occurrence(registration: "Registration", last_ends_at: datetime) -> "ScheduledOccurrence":
+    """The ``classes.thank_you`` occurrence for one seat on a class whose last session ended at ``last_ends_at``.
+
+    Due at :func:`thank_you_send_at`; its anchor is the last moment it may still go, a day later, so
+    :func:`core.events.scheduler.run_daily` (which sends only while the anchor is ahead) never sends an
+    older one. Keyed on the registration (``reg:<pk>:thank-you``), so the ledger sends it once.
+    """
+    from core.events.channels import Message
+    from core.events.registry import CLASSES_THANK_YOU, Channel
+    from core.events.scheduler import ScheduledOccurrence
+    from core.events.senders import email_shell_message
+
+    offering = registration.class_offering
+    email_message: Message = email_shell_message(
+        event_key=CLASSES_THANK_YOU,
+        subject=f"Thanks for taking {offering.title}",
+        text_template="classes/emails/thank_you.txt",
+        html_template="classes/emails/thank_you.html",
+        template_context=thank_you_context(registration),
+    )
+    return ScheduledOccurrence(
+        event_key=CLASSES_THANK_YOU,
+        anchor=thank_you_send_at(last_ends_at) + THANK_YOU_CATCH_UP,
+        offset=-THANK_YOU_CATCH_UP,
+        context={"member": None},
+        period=f"reg:{registration.pk}:thank-you",
+        target=registration,
         messages={Channel.EMAIL: email_message},
         email_to=registration.email,
     )
