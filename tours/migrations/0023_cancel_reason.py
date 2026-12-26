@@ -25,7 +25,10 @@ def read_reasons(apps: Any, schema_editor: Any) -> None:
         for target_id, kind, actor_id in rows.values_list("target_id", "kind", "actor_id"):
             logged[target_id] = LOGGED[kind] or ("visitor" if actor_id is None else "staff")
     for booking in TourBooking.objects.filter(status="cancelled", cancel_reason=""):
-        reason = logged.get(booking.pk) or ("staff" if booking.cancelled_by_id else "")
+        reason = logged.get(booking.pk, "")
+        if not reason and booking.cancelled_by_id:
+            # A guide's Confirm cancels the other copies of a shared request (#1255) and logs only its own row.
+            reason = "taken" if booking.request_group else "staff"
         if reason:
             TourBooking.objects.filter(pk=booking.pk).update(cancel_reason=reason)
 

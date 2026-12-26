@@ -224,6 +224,7 @@ def describe_the_backfill():
             old(Kind.TOUR_CANCELLED): Reason.VISITOR,
             old(Kind.TOUR_CANCELLED, user, cancelled_by=user): Reason.STAFF,
             old(cancelled_by=user): Reason.STAFF,
+            old(cancelled_by=user, request_group="7b0d6b0e-52a6-4d0e-8f1c-3f4a3c0f7f10"): Reason.TAKEN,
             old(): "",
             _tour(guide, 600): "",
         }
