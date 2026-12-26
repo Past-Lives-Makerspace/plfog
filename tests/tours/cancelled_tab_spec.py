@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 from django.apps import apps
+from django.contrib.auth.models import User
 from django.urls import reverse
 from django.utils import timezone
 
@@ -44,6 +45,14 @@ def _tour(guide: Member | None, minutes: int, **kwargs: Any) -> TourBooking:
 def _request(guide: Member, **kwargs: Any) -> TourBooking:
     kwargs = {"requested_at": timezone.now(), **kwargs}
     return _tour(guide, 5 * 24 * 60, status=Status.PENDING, **kwargs)
+
+
+def _user(member: Member) -> User:
+    """The member's account, which signing in makes."""
+    signed_in(member)
+    member.refresh_from_db()
+    assert member.user is not None
+    return member.user
 
 
 def _page(member: Member, url: str) -> str:
@@ -121,13 +130,13 @@ def describe_cancel_reasons():
         assert booking.cancelled_label.startswith("By the visitor, ") and booking.sequence == 1
 
     def it_records_a_staff_cancel(guide: Member):
-        booking = cancel_tour_by_staff(_tour(guide, 600), actor=guide.user)
+        booking = cancel_tour_by_staff(_tour(guide, 600), actor=_user(guide))
         booking.refresh_from_db()
         assert (booking.cancel_reason, booking.cancelled_pill) == (Reason.STAFF, "Cancelled")
         assert booking.cancelled_label.startswith(f"By {guide.staff_label}, ")
 
     def it_records_a_decline(guide: Member):
-        booking = decline_tour_request(_request(guide), actor=guide.user)
+        booking = decline_tour_request(_request(guide), actor=_user(guide))
         booking.refresh_from_db()
         assert (booking.cancel_reason, booking.cancelled_pill) == (Reason.DECLINED, "Declined")
 
@@ -141,7 +150,7 @@ def describe_cancel_reasons():
     def it_records_a_shared_request_another_guide_took_and_leaves_it_off_the_tab(guide: Member):
         group = "7b0d6b0e-52a6-4d0e-8f1c-3f4a3c0f7f10"
         mine, theirs = (_request(who, request_group=group) for who in (guide, make_guide()))
-        confirm_tour_request(mine, actor=guide.user)
+        confirm_tour_request(mine, actor=_user(guide))
         theirs.refresh_from_db()
         assert (theirs.cancel_reason, theirs.sequence) == (Reason.TAKEN, 0)
         assert not _lists(_page(guide, CANCELLED), theirs)
@@ -201,6 +210,7 @@ def describe_the_backfill():
     def it_reads_the_log_then_the_canceller_and_undoes_itself(guide: Member):
         migration = importlib.import_module("tours.migrations.0023_cancel_reason")
         Kind = SiteActivity.Kind
+        user = _user(guide)
 
         def old(kind: Any = None, actor: Any = None, **kwargs: Any) -> TourBooking:
             booking = _tour(guide, 600, status=Status.CANCELLED, **kwargs)
@@ -210,10 +220,10 @@ def describe_the_backfill():
 
         expected = {
             old(Kind.TOUR_LAPSED): Reason.LAPSED,
-            old(Kind.TOUR_DECLINED, guide.user, cancelled_by=guide.user): Reason.DECLINED,
+            old(Kind.TOUR_DECLINED, user, cancelled_by=user): Reason.DECLINED,
             old(Kind.TOUR_CANCELLED): Reason.VISITOR,
-            old(Kind.TOUR_CANCELLED, guide.user, cancelled_by=guide.user): Reason.STAFF,
-            old(cancelled_by=guide.user): Reason.STAFF,
+            old(Kind.TOUR_CANCELLED, user, cancelled_by=user): Reason.STAFF,
+            old(cancelled_by=user): Reason.STAFF,
             old(): "",
             _tour(guide, 600): "",
         }

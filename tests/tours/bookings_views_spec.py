@@ -199,7 +199,7 @@ def describe_upcoming():
 
 
 def describe_past():
-    def it_lists_started_tours_newest_first_without_cancelled_ones(guide: Member, booked: TourBooking):
+    def it_lists_ended_tours_newest_first_without_cancelled_ones(guide: Member, booked: TourBooking):
         older = _past(guide, 5, visitor_name="Older Olga", status=TourBooking.Status.ATTENDED)
         newer = _past(guide, 1, visitor_name="Newer Ned")
         _past(guide, 2, visitor_name="Cancelled Cal", status=TourBooking.Status.CANCELLED)

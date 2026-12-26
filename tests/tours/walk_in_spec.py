@@ -268,8 +268,7 @@ def describe_a_walk_in_on_the_tours_pages():
         assert "<strong>Goes by:</strong> Dess" in content
 
     def it_is_on_exactly_one_tab_at_every_moment_like_a_website_booking(quill: Member):
-        # A running walk in is on Upcoming alone until it ends, then on Past alone; a running website
-        # booking is on Past alone, as before (#1451).
+        # A running tour, a walk in or a website booking, is on Upcoming alone until it ends, then on Past alone (#1885).
         walk_in = _walk_in(quill)
         now = timezone.now()
         website = TourBooking.objects.create(
@@ -281,20 +280,15 @@ def describe_a_walk_in_on_the_tours_pages():
             visitor_email="pell@example.com",
         )
         after = walk_in.ends_at + timedelta(minutes=1)
-        for moment, upcoming, past in ((now, [walk_in], [website]), (after, [], [website, walk_in])):
-            assert list(TourBooking.objects.upcoming(moment)) == upcoming
+        for moment, upcoming, past in ((now, [website, walk_in], []), (after, [], [website, walk_in])):
+            assert set(TourBooking.objects.upcoming(moment)) == set(upcoming)
             assert set(TourBooking.objects.past(moment)) == set(past)
         assert (walk_in.table_url_name(now), walk_in.table_url_name(after)) == ("tours:upcoming", "tours:past")
-        assert website.table_url_name(now) == "tours:past"
+        assert (website.table_url_name(now), website.table_url_name(after)) == ("tours:upcoming", "tours:past")
         tabs = {tab: signed_in(quill).get(url).content.decode() for tab, url in (("up", UPCOMING), ("past", PAST))}
-        assert (
-            f'data-tour-booking="{walk_in.pk}"' in tabs["up"]
-            and f'data-tour-booking="{walk_in.pk}"' not in tabs["past"]
-        )
-        assert (
-            f'data-tour-booking="{website.pk}"' in tabs["past"]
-            and f'data-tour-booking="{website.pk}"' not in tabs["up"]
-        )
+        for booking in (walk_in, website):
+            row = f'data-tour-booking="{booking.pk}"'
+            assert row in tabs["up"] and row not in tabs["past"]
 
     def it_offers_cancel_tour_while_it_is_under_way_and_emails_nobody_without_an_address(
         quill: Member, django_capture_on_commit_callbacks: Any

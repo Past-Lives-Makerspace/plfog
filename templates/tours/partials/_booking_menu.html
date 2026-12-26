@@ -56,7 +56,7 @@ over, offers I'm Giving This Tour (#1451) to any Tour Guide of either tier (book
 <div class="pl-row-menu__divider" role="separator"></div>
 <form method="post" action="{% url 'tours:booking_mark' booking.pk %}" hx-post="{% url 'tours:booking_mark' booking.pk %}" hx-target="#tour-booking-{{ booking.pk }}" hx-swap="outerHTML" data-tour-mark-form>
   {% csrf_token %}
-  <button type="submit" name="outcome" value="attended" class="pl-row-menu__item" role="menuitem" aria-pressed="{% if booking.status == 'attended' %}true{% else %}false{% endif %}" data-tour-mark="attended">Mark Attended</button>
+  <button type="submit" name="outcome" value="attended" class="pl-row-menu__item" role="menuitem" aria-pressed="{% if booking.status == 'attended' %}true{% else %}false{% endif %}" data-tour-mark="attended" data-guidance-target="tours.mark-attended">Mark Attended</button>
   <button type="submit" name="outcome" value="no_show" class="pl-row-menu__item" role="menuitem" aria-pressed="{% if booking.status == 'no_show' %}true{% else %}false{% endif %}" data-tour-mark="no_show">Mark No Show</button>
 </form>
 {% if booking.offers_follow_up %}
