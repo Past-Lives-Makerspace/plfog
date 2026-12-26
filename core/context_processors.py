@@ -182,6 +182,21 @@ def google_analytics(request: HttpRequest) -> dict[str, str]:
     return {"google_analytics_measurement_id": SiteConfiguration.load().google_analytics_measurement_id}
 
 
+def meta_pixel(request: HttpRequest) -> dict[str, str]:
+    """Expose ``META_PIXEL_ID`` on the public class site's own pages, and nowhere else.
+
+    Unlike GA, which measures every surface, the pixel is for ads: it is blank on the members host,
+    the Django admin, the class admin and teaching screens, and a page whose address carries a
+    token (``core.analytics.meta_pixel_serves``). A blank setting turns it off everywhere.
+    """
+    from core.analytics import meta_pixel_serves
+
+    pixel_id = settings.META_PIXEL_ID
+    if not pixel_id or getattr(request, "surface", "members") != "public" or not meta_pixel_serves(request.path):
+        return {"meta_pixel_id": ""}
+    return {"meta_pixel_id": pixel_id}
+
+
 def notification_badge(request: HttpRequest) -> dict[str, int]:
     """Unread notification count for the topbar bell. 0 for anonymous users.
 

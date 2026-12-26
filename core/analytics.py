@@ -70,3 +70,24 @@ def ga_token_path_patterns() -> list[str]:
         ]
         sources.add("^(\\/" + "\\/".join(segments) + ")[^\\/]+")
     return sorted(sources)
+
+
+# The Meta Pixel (classes.pastlives.space only) measures our Meta ads. It runs on the public class
+# site's own pages, never the class admin or teaching screens, nor the staff registration actions.
+META_PIXEL_PATH_PREFIX = "/classes/"
+META_PIXEL_EXCLUDED_PREFIXES: tuple[str, ...] = ("/classes/admin/", "/classes/teach/", "/classes/registrations/")
+# Query parameters that keep a page's address from Meta: free-text search, a prefilled email, and the
+# tokens GA strips. Meta's script reads the address itself, so a page carrying one sends nothing.
+META_PIXEL_SECRET_PARAMS: tuple[str, ...] = ("q", "email", *GA_SECRET_QUERY_PARAMS)
+
+
+def meta_pixel_serves(path: str) -> bool:
+    """Whether the Meta Pixel may run on ``path``: a class site page whose address carries no token.
+
+    Meta's script sends the page's address and cannot be handed a cleaned one, so a token in the path
+    keeps the pixel off the page altogether. The browser applies the same rules on an hx-boost
+    navigation (``templates/includes/meta_pixel.html``), where no request reaches this check.
+    """
+    if not path.startswith(META_PIXEL_PATH_PREFIX) or path.startswith(META_PIXEL_EXCLUDED_PREFIXES):
+        return False
+    return not any(re.search(source, path) for source in ga_token_path_patterns())

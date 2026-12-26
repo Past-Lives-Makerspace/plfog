@@ -1,0 +1,19 @@
+{% if meta_pixel_id and meta_pixel_event %}{{ meta_pixel_event|json_script:"pl-meta-event" }}
+<script>
+  // This page's Meta Pixel event (a class view, a checkout start, a booking). In the body, so it runs
+  // again on every boosted arrival here, once per arrival (FRONTEND.md, Scripts under hx-boost).
+  (function () {
+    var e = JSON.parse(document.getElementById('pl-meta-event').textContent);
+    // The thank you page's ?reg= is the seat's self-serve token, which the page itself never reads:
+    // it leaves the address first, because Meta reads the address and would send it.
+    if (e.drop_params.length) {
+      var u = new URL(window.location.href);
+      var dropped = false;
+      e.drop_params.forEach(function (key) {
+        if (u.searchParams.has(key)) { u.searchParams.delete(key); dropped = true; }
+      });
+      if (dropped) { window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); }
+    }
+    if (window.plMetaTrack) { window.plMetaTrack(e.name, e.data); }
+  })();
+</script>{% endif %}

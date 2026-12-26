@@ -1,0 +1,74 @@
+{% if meta_pixel_id %}{% load meta_pixel %}
+{% meta_pixel_rules %}
+<script>
+  // Meta's base code (Events Manager), unchanged: a queue until fbevents.js arrives.
+  !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+  n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
+  n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
+  t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
+  document,'script','https://connect.facebook.net/en_US/fbevents.js');
+
+  // Ads measurement only, and no personal data reaches Meta:
+  //   - init takes the ID alone, so there is no advanced matching (no email, name or phone);
+  //   - autoConfig off stops Meta reading button text and page metadata on its own;
+  //   - disablePushState stops Meta's own PageView on every address change, because Meta sends
+  //     the page's address and a token address must not go. plMetaPageView below decides instead.
+  // Base code and guard are both keyed on window: head-support re-runs this block when a boosted
+  // navigation comes back to the class site from a page without it (FRONTEND.md, Scripts under hx-boost).
+  if (!window.plMetaReady) {
+    window.plMetaReady = true;
+    fbq.disablePushState = true;
+    fbq('set', 'autoConfig', false, '{{ meta_pixel_id|escapejs }}');
+    fbq('init', '{{ meta_pixel_id|escapejs }}');
+
+    (function () {
+      // core.analytics.meta_pixel_serves decides the first page on the server; these are the same
+      // rules for the pages an hx-boost navigation reaches without asking it.
+      var rules = JSON.parse(document.getElementById('pl-meta-pixel-rules').textContent);
+      function carriesSecret(u) {
+        for (var i = 0; i < rules.params.length; i++) {
+          if (u.searchParams.has(rules.params[i])) { return true; }
+        }
+        for (var j = 0; j < rules.tokenPaths.length; j++) {
+          if (new RegExp(rules.tokenPaths[j]).test(u.pathname)) { return true; }
+        }
+        return false;
+      }
+      function mayTrack() {
+        try {
+          var u = new URL(window.location.href);
+          if (u.pathname.indexOf(rules.prefix) !== 0) { return false; }
+          for (var i = 0; i < rules.excluded.length; i++) {
+            if (u.pathname.indexOf(rules.excluded[i]) === 0) { return false; }
+          }
+          if (carriesSecret(u)) { return false; }
+          // Meta also sends document.referrer: one of our own token addresses must not go that way.
+          if (document.referrer) {
+            var r = new URL(document.referrer);
+            if (r.origin === u.origin && carriesSecret(r)) { return false; }
+          }
+          return true;
+        } catch (e) {
+          return false;  // fail closed: an address we cannot read is not sent
+        }
+      }
+      var sentFor = null;
+      window.plMetaPageView = function () {
+        if (!mayTrack()) { sentFor = null; return; }
+        var here = window.location.pathname + window.location.search;
+        if (here === sentFor) { return; }  // a partial swap that left the address alone
+        sentFor = here;
+        fbq('track', 'PageView');
+      };
+      // A page's own event (includes/meta_pixel_event.html), after its PageView.
+      window.plMetaTrack = function (name, data) {
+        window.plMetaPageView();
+        if (mayTrack()) { fbq('track', name, data); }
+      };
+      window.plMetaPageView();
+      document.addEventListener('htmx:afterSettle', window.plMetaPageView);
+      document.addEventListener('htmx:historyRestore', window.plMetaPageView);
+    })();
+  }
+</script>
+{% endif %}
