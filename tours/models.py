@@ -780,15 +780,17 @@ class TourBookingQuerySet(models.QuerySet["TourBooking"]):
         return int(total["total"] or 0)
 
     def upcoming(self, now: datetime) -> TourBookingQuerySet:
-        """The Tours page's Upcoming tab (#949): booked tours and requests (#1166) still to come, soonest first.
+        """The Tours page's Upcoming tab (#949): tours not over yet and requests (#1166) still to come, soonest first.
 
-        Still to come is not started, or a walk in (#1451) not yet over: it starts the moment the
-        visitor walks in, and stays here, where a guide picks it up, until it ends. The SQL twin of
-        :meth:`TourBooking.is_still_to_come`.
+        A tour stays here until it ends (#1885), marked or not, so a guide whose visitor is late finds
+        it where they left it. A request nobody answered by its start never became a tour, so it goes then.
         """
-        under_way_walk_in = Q(source=TourBooking.Source.WALK_IN, ends_at__gt=now)
-        return self.filter(Q(starts_at__gt=now) | under_way_walk_in, status__in=TourBooking.UPCOMING).order_by(
-            "starts_at", "pk"
+        unanswered = Q(status=TourBooking.Status.PENDING, starts_at__lte=now)
+        return (
+            self.filter(ends_at__gt=now)
+            .exclude(status=TourBooking.Status.CANCELLED)
+            .exclude(unanswered)
+            .order_by("starts_at", "pk")
         )
 
     def awaiting_guide(self, guide: Member, now: datetime) -> TourBookingQuerySet:
@@ -818,18 +820,28 @@ class TourBookingQuerySet(models.QuerySet["TourBooking"]):
         )
 
     def past(self, now: datetime) -> TourBookingQuerySet:
-        """The Tours page's Past tab (#949): tours no longer still to come and not cancelled, newest first.
+        """The Tours page's Past tab (#949): tours that ended and were not cancelled, newest first.
 
-        No longer still to come is started, but for a walk in (#1451) ended: one running is still on
-        Upcoming (:meth:`upcoming`), so every tour is on exactly one tab. Booked ones are waiting to be
-        marked attended or no show. A request its guide never answered (#1166) never became a tour, so
-        it is left out.
+        One under way is still on Upcoming (:meth:`upcoming`) and a cancelled one is on Cancelled
+        (:meth:`cancelled`), so every tour is on exactly one tab. Booked ones are waiting to be marked
+        attended or no show. A request its guide never answered (#1166) never became a tour, so it is
+        left out.
         """
         return (
-            self.filter(starts_at__lte=now)
-            .exclude(source=TourBooking.Source.WALK_IN, ends_at__gt=now)
+            self.filter(ends_at__lte=now)
             .exclude(status__in=[TourBooking.Status.CANCELLED, TourBooking.Status.PENDING])
             .order_by("-starts_at", "-pk")
+        )
+
+    def cancelled(self) -> TourBookingQuerySet:
+        """The Tours page's Cancelled tab (#1885): cancelled, declined and lapsed tours, latest first.
+
+        A guide's copy of a request another guide took (#1255) is left out: that tour went ahead.
+        """
+        return (
+            self.filter(status=TourBooking.Status.CANCELLED)
+            .exclude(cancel_reason=TourBooking.CancelReason.TAKEN)
+            .order_by(models.F("cancelled_at").desc(nulls_last=True), "-pk")
         )
 
     def follow_ups_due(self, now: datetime, after: timedelta, since: datetime) -> TourBookingQuerySet:
@@ -902,6 +914,15 @@ class TourBooking(models.Model):
         ATTENDED = "attended", "Attended"
         NO_SHOW = "no_show", "No show"
         PENDING = "pending", "Requested"
+
+    class CancelReason(models.TextChoices):
+        """How a cancelled tour came to be cancelled (#1885)."""
+
+        VISITOR = "visitor", "Cancelled by the visitor"
+        STAFF = "staff", "Cancelled by a guide or an admin"
+        DECLINED = "declined", "Declined by its guide"
+        LAPSED = "lapsed", "Lapsed: nobody confirmed it in time"
+        TAKEN = "taken", "Taken by another guide"
 
     class Source(models.TextChoices):
         WEBSITE = "website", "Website"
@@ -1028,6 +1049,14 @@ class TourBooking(models.Model):
         help_text="Who cancelled it. Empty for a visitor cancelling from the email link, or while not cancelled.",
     )
     cancelled_at = models.DateTimeField(null=True, blank=True, help_text="When it was cancelled.")
+    cancel_reason = models.CharField(
+        max_length=12,
+        choices=CancelReason.choices,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="How it came to be cancelled (#1885). Empty while not cancelled, or when an old cancel left no record.",
+    )
     self_serve_token = models.CharField(
         max_length=64,
         unique=True,
@@ -1298,7 +1327,7 @@ class TourBooking(models.Model):
 
     @property
     def offers_follow_up(self) -> bool:
-        """Whether the Past tab offers Send Follow Up (#1345): a tour that has started, attended or not marked.
+        """Whether a tour's menu offers Send Follow Up (#1345): one that has started, attended or not marked.
 
         Never one with no email (#1451: a walk in who gave a phone): there is nobody to send it to.
         """
@@ -1315,7 +1344,7 @@ class TourBooking(models.Model):
         return self.SOURCE_NOTES[self.source]
 
     def is_still_to_come(self, now: datetime) -> bool:
-        """Not started, or a walk in not yet over (#1451): the Upcoming tab's rule, :meth:`TourBookingQuerySet.upcoming`."""
+        """Not started, or a walk in not yet over (#1451): while so, staff may still move, trade or cancel it."""
         return self.starts_at > now or (self.source == self.Source.WALK_IN and self.ends_at > now)
 
     def can_be_given_by_anyone(self, now: datetime) -> bool:
@@ -1467,8 +1496,7 @@ class TourBooking(models.Model):
         """The booking's Notes on the Tours page, for the activity log (#1410): the bell's link (:func:`tours.notify.notes_url`).
 
         ``?notes=<pk>`` opens the Notes modal, which shows the booking's visitor, time, guide and
-        status, for any booking whatever its status, age or page, so a cancelled, declined or
-        lapsed tour (on neither tab) and one past the first page still open.
+        status, for any booking whatever its status, age or page, so one past the first page still opens.
         """
         from tours.notify import notes_url  # notify imports this module
 
@@ -1522,6 +1550,43 @@ class TourBooking(models.Model):
         """The phone number as a ``tel:`` link wants it: digits, and a leading plus when typed."""
         digits = "".join(char for char in self.visitor_phone if char.isdigit())
         return f"+{digits}" if self.visitor_phone.strip().startswith("+") else digits
+
+    def cancel(self, reason: str, *, at: datetime, by: User | None = None, raises_sequence: bool = True) -> None:
+        """Cancel and save this row, already locked by the caller, recording why (#1885), when and who.
+
+        ``raises_sequence`` is False only for a row whose visitor holds no invite to retract.
+        """
+        self.status = self.Status.CANCELLED
+        self.cancel_reason = reason
+        self.cancelled_at = at
+        self.cancelled_by = by
+        fields = ["status", "cancel_reason", "cancelled_at", "cancelled_by"]
+        if raises_sequence:
+            self.sequence += 1
+            fields.append("sequence")
+        self.save(update_fields=fields)
+
+    @property
+    def cancelled_pill(self) -> str:
+        """The Cancelled tab's status (#1885): Declined, Lapsed or Cancelled."""
+        if self.cancel_reason == self.CancelReason.DECLINED:
+            return "Declined"
+        return "Lapsed" if self.cancel_reason == self.CancelReason.LAPSED else "Cancelled"
+
+    @property
+    def cancelled_label(self) -> str:
+        """The Cancelled tab's line (#1885): "By the visitor, Dec 10, 3:12 PM"; the time alone when nothing says who."""
+        parts = []
+        if self.cancel_reason == self.CancelReason.VISITOR:
+            parts.append("By the visitor")
+        elif self.cancel_reason == self.CancelReason.LAPSED:
+            parts.append("Nobody confirmed it in time")
+        elif self.cancelled_by is not None:
+            member = getattr(self.cancelled_by, "member", None)
+            parts.append(f"By {member.staff_label if member is not None else 'an admin'}")
+        if self.cancelled_at is not None:
+            parts.append(date_format(timezone.localtime(self.cancelled_at), "M j, g:i A"))
+        return ", ".join(parts)
 
     def staff_refusal(self, now: datetime) -> str:
         """Why a Tour Guide or an admin may not move or cancel this tour (#949), or "" when they may.
@@ -1693,8 +1758,10 @@ class TourBooking(models.Model):
         return ""
 
     def table_url_name(self, now: datetime) -> str:
-        """Which Tours table lists this booking (#1274): Upcoming while still to come (:meth:`is_still_to_come`), Past after."""
-        return "tours:upcoming" if self.status in self.UPCOMING and self.is_still_to_come(now) else "tours:past"
+        """Which Tours table lists this booking (#1274): Cancelled, else Upcoming until it ends and Past after (#1885)."""
+        if self.status == self.Status.CANCELLED:
+            return "tours:cancelled"
+        return "tours:upcoming" if self.ends_at > now else "tours:past"
 
     @property
     def note_target(self) -> TourBooking:

@@ -4,9 +4,9 @@ booking, tab and the row's rights (booking.can_act: its guide or an admin; booki
 own guide, #1166; booking.can_take, #1308) from the table loop. Upcoming: a request offers Confirm (posts at
 once) and Decline (its confirm in partials/_booking_modals.html) to its own guide; a booked tour offers Edit
 Time (the Edit Time modal), Trade this tour (the tour-trade modal, #1308), Send Reminder (#1722; Send Reminder Again behind its confirm once this start's reminder went) and Cancel Tour to whoever may act,
-and Take this tour (its confirm, #1308) to anyone but its guide while no trade is open. Past: Mark Attended and Mark No Show, posted
+and Take this tour (its confirm, #1308) to anyone but its guide while no trade is open. Once it starts, on Upcoming until it ends and on Past after (#1885): Mark Attended and Mark No Show (booking.can_mark), posted
 over htmx so the row comes back, then on an attended or not marked tour Send Follow Up (#1345), which
-reads Send Follow Up Again behind its confirm once one went; on an attended tour with a guide, admins get Someone from this tour joined (#1711). Every row offers Notes, which loads the booking's thread into the page's
+reads Send Follow Up Again behind its confirm once one went; on an attended tour with a guide, admins get Someone from this tour joined (#1711). Every row, Cancelled ones included, offers Notes, which loads the booking's thread into the page's
 Notes modal; a row the viewer may not act on offers Notes alone. A booked tour with no guide, not yet
 over, offers I'm Giving This Tour (#1451) to any Tour Guide of either tier (booking.can_give).
 {% endcomment %}
@@ -29,7 +29,7 @@ over, offers I'm Giving This Tour (#1451) to any Tour Guide of either tier (book
 </form>
 <button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'tour-decline-{{ pks }}')" data-tour-decline="{{ booking.pk }}">Decline</button>
 {% endif %}
-{% elif tab == "upcoming" and booking.can_act %}
+{% elif tab == "upcoming" and booking.can_change %}
 <button type="button" class="pl-row-menu__item" role="menuitem"
         hx-get="{% url 'tours:booking_reschedule' booking.pk %}" hx-target="#tour-reschedule-body" hx-swap="innerHTML"
         @click="closeAndRefocus(); $dispatch('open-modal', 'tour-reschedule')" data-tour-reschedule="{{ booking.pk }}">Edit Time</button>
@@ -51,7 +51,8 @@ over, offers I'm Giving This Tour (#1451) to any Tour Guide of either tier (book
 <button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'tour-cancel-{{ pks }}')" data-tour-cancel="{{ booking.pk }}">Cancel Tour</button>
 {% elif tab == "upcoming" and booking.can_take %}
 <button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'tour-take-{{ pks }}')" data-tour-take="{{ booking.pk }}">Take this tour</button>
-{% elif tab == "past" and booking.can_act %}
+{% endif %}
+{% if booking.can_mark %}
 <div class="pl-row-menu__divider" role="separator"></div>
 <form method="post" action="{% url 'tours:booking_mark' booking.pk %}" hx-post="{% url 'tours:booking_mark' booking.pk %}" hx-target="#tour-booking-{{ booking.pk }}" hx-swap="outerHTML" data-tour-mark-form>
   {% csrf_token %}
@@ -69,7 +70,7 @@ over, offers I'm Giving This Tour (#1451) to any Tour Guide of either tier (book
 </form>
 {% endif %}
 {% endif %}
-{% if is_admin and booking.status == "attended" and booking.guide_id %}
+{% if tab == "past" and is_admin and booking.status == "attended" and booking.guide_id %}
 <div class="pl-row-menu__divider" role="separator"></div>
 <button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'tour-joined-{{ pks }}')" data-tour-joined="{{ booking.pk }}">Someone from this tour joined</button>
 {% endif %}

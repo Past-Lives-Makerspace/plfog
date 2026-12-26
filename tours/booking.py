@@ -579,16 +579,9 @@ def cancel_tour_by_visitor(booking: TourBooking, *, now: datetime | None = None)
         if was_request:
             # A No preference request (#1255) is withdrawn from every guide still deciding.
             for other in _other_pending(group, locked):
-                other.status = TourBooking.Status.CANCELLED
-                other.cancelled_at = moment
-                other.cancelled_by = None
-                other.save(update_fields=["status", "cancelled_at", "cancelled_by"])
+                other.cancel(TourBooking.CancelReason.VISITOR, at=moment, raises_sequence=False)
                 _after_commit(other, signals.CANCELLED, was_request=True, tell_visitor=False)
-        locked.status = TourBooking.Status.CANCELLED
-        locked.cancelled_at = moment
-        locked.cancelled_by = None
-        locked.sequence += 1
-        locked.save(update_fields=["status", "cancelled_at", "cancelled_by", "sequence"])
+        locked.cancel(TourBooking.CancelReason.VISITOR, at=moment)
         gather_notes(group, locked)
         log_tour_change(locked, signals.CANCELLED)
         _after_commit(locked, signals.CANCELLED, was_request=was_request)
@@ -759,12 +752,8 @@ def lapse_request(booking_id: int, *, now: datetime | None = None) -> TourBookin
         # on the row that carries their link (the first still pending).
         rows = [row for row in group if row.is_request] or [locked]
         for row in rows:
-            row.status = TourBooking.Status.CANCELLED
-            row.cancelled_at = moment
-            row.cancelled_by = None
             # The visitor holds the invite (#1510): the cancel outranks it.
-            row.sequence += 1
-            row.save(update_fields=["status", "cancelled_at", "cancelled_by", "sequence"])
+            row.cancel(TourBooking.CancelReason.LAPSED, at=moment)
             _after_commit(row, signals.LAPSED, tell_visitor=row is rows[0])
         # One line for the visitor's request, on the row that carries their link, as a cancel logs once.
         log_tour_change(rows[0], signals.LAPSED)
@@ -852,10 +841,7 @@ def _take_shared_request(locked: TourBooking, others: list[TourBooking], *, acto
     if holder.pk != locked.pk:
         locked.take_visitor_link_from(holder)
     for other in others:
-        other.status = TourBooking.Status.CANCELLED
-        other.cancelled_at = now
-        other.cancelled_by = actor
-        other.save(update_fields=["status", "cancelled_at", "cancelled_by"])
+        other.cancel(TourBooking.CancelReason.TAKEN, at=now, by=actor, raises_sequence=False)
         _after_commit(other, signals.TAKEN, tell_visitor=False, taken_by=locked.guide)
 
 
@@ -909,12 +895,8 @@ def decline_tour_request(
         # yet, and the link they hold moves to the next row still pending.
         if others and locked.pk < others[0].pk:
             others[0].take_visitor_link_from(locked)
-        locked.status = TourBooking.Status.CANCELLED
-        locked.cancelled_at = moment
-        locked.cancelled_by = actor
         # The visitor holds the invite (#1510): the cancel outranks it.
-        locked.sequence += 1
-        locked.save(update_fields=["status", "cancelled_at", "cancelled_by", "sequence"])
+        locked.cancel(TourBooking.CancelReason.DECLINED, at=moment, by=actor)
         # The notes go with the visitor's link: to the row now holding it, or stay here on the last
         # decline. After the save, so this row, no longer pending, points on.
         gather_notes(group, others[0] if others else locked)
@@ -1277,11 +1259,7 @@ def cancel_tour_by_staff(
     moment = now or timezone.now()
     with transaction.atomic():
         locked = _locked_for_staff(booking, moment)
-        locked.status = TourBooking.Status.CANCELLED
-        locked.cancelled_at = moment
-        locked.cancelled_by = actor
-        locked.sequence += 1
-        locked.save(update_fields=["status", "cancelled_at", "cancelled_by", "sequence"])
+        locked.cancel(TourBooking.CancelReason.STAFF, at=moment, by=actor)
         log_tour_change(locked, signals.CANCELLED, actor=actor)
         _after_commit(locked, signals.CANCELLED, actor=actor, staff_message=message.strip())
     return locked

@@ -130,10 +130,11 @@ if TYPE_CHECKING:
 
 #: Members who already have tour hours, whatever their permission says now: an admin can still open them.
 _HAS_HOURS = Q(tour_hours__isnull=False)
-#: Bookings per page on the Upcoming and Past tabs.
+#: Bookings per page on the Upcoming, Past and Cancelled tabs.
 BOOKINGS_PER_PAGE = 25
 UPCOMING = "upcoming"
 PAST = "past"
+CANCELLED = "cancelled"
 #: The session key holding the Connect Google Calendar flow's ``state`` (#951), checked on the callback.
 GOOGLE_STATE_SESSION_KEY = "tours_google_oauth_state"
 #: Where every hours door leads since #1300 part 5.
@@ -650,9 +651,9 @@ def _filter_guides() -> list[Member]:
     return sorted(people, key=lambda member: member.staff_label.casefold())
 
 
-#: The Upcoming table's status chips (#1274): ``?show=`` and the statuses each one lists.
+#: The Upcoming table's status chips (#1274): ``?show=`` and the statuses each one lists (All: every one).
 SHOW_CHIPS: dict[str, tuple[str, tuple[str, ...]]] = {
-    "all": ("All", TourBooking.UPCOMING),
+    "all": ("All", ()),
     "requested": ("Requested", (TourBooking.Status.PENDING,)),
     "confirmed": ("Confirmed", (TourBooking.Status.BOOKED,)),
 }
@@ -676,16 +677,23 @@ def _with_row_rights(request: HttpRequest, bookings: list[TourBooking]) -> list[
     gives_tours = AdminCapability.Capability.TOUR_GUIDE in held
     for booking in bookings:
         booking.can_act = is_admin or booking.guide_id == viewer_pk  # type: ignore[attr-defined]
+        # A started tour stays on Upcoming until it ends (#1885): from its start it is marked, no longer
+        # moved, traded or cancelled (a walk in under way still may be).
+        may_change = not booking.staff_refusal(now)
+        booking.has_started = booking.starts_at <= now  # type: ignore[attr-defined]
+        booking.can_change = booking.can_act and may_change  # type: ignore[attr-defined]
+        booking.can_mark = booking.can_act and booking.has_started and booking.status in TourBooking.COUNTS_AS_TOUR  # type: ignore[attr-defined]
+        booking.shows_trade = booking.has_open_trade and may_change  # type: ignore[attr-defined]
+        booking.shows_proposal = booking.has_open_proposal and may_change  # type: ignore[attr-defined]
         booking.can_answer = booking.is_request and booking.guide_id == viewer_pk  # type: ignore[attr-defined]
         # Trades between guides (#1308): who the open one waits on answers it, whoever made it may withdraw
         # it, and any Full Tour Guide but the tour's guide may ask to take a booked tour with none open.
-        booked = booking.status == TourBooking.Status.BOOKED
         booking.trade_to_name = guide_first_name(booking.trade_to) if booking.has_open_trade else ""  # type: ignore[attr-defined]
         booking.answers_trade = booking.has_open_trade and booking.trade_answerer_id == viewer_pk  # type: ignore[attr-defined]
         booking.withdraws_trade = booking.has_open_trade and booking.trade_asker_id == viewer_pk  # type: ignore[attr-defined]
         booking.can_take = (  # type: ignore[attr-defined]
             takes_tours
-            and booked
+            and may_change
             and booking.guide_id is not None
             and booking.guide_id != viewer_pk
             and not booking.has_open_trade
@@ -704,29 +712,33 @@ def _with_row_rights(request: HttpRequest, bookings: list[TourBooking]) -> list[
 
 
 def _render_bookings(request: HttpRequest, tab: str) -> HttpResponse:
-    """One of the two table tabs (#1274): every guide's bookings, or one guide's, paged, with each row's menu."""
+    """One of the table tabs (#1274): every guide's bookings, or one guide's, paged, with each row's menu."""
     now = timezone.now()
     guide = _list_guide(request)
     show = request.GET.get("show", "all") if tab == UPCOMING else "all"
     if show not in SHOW_CHIPS:
         show = "all"
-    bookings = TourBooking.objects.select_related("guide", "proposed_guide", "follow_up_sent_by", "trade_to").annotate(
-        note_count=Count("notes")
-    )
-    listed = bookings.upcoming(now) if tab == UPCOMING else bookings.past(now)
+    bookings = TourBooking.objects.select_related(
+        "guide", "proposed_guide", "follow_up_sent_by", "trade_to", "cancelled_by__member"
+    ).annotate(note_count=Count("notes"))
+    if tab == CANCELLED:
+        listed = bookings.cancelled()
+    else:
+        listed = bookings.upcoming(now) if tab == UPCOMING else bookings.past(now)
     if guide is not None:
         listed = listed.filter(guide=guide)
     requested_count = 0
     if tab == UPCOMING:
         requested_count = listed.filter(status=TourBooking.Status.PENDING).count()
-        listed = listed.filter(status__in=SHOW_CHIPS[show][1])
+        if show != "all":
+            listed = listed.filter(status__in=SHOW_CHIPS[show][1])
     page = Paginator(listed, BOOKINGS_PER_PAGE).get_page(request.GET.get("page"))
     listed_bookings = _with_row_rights(request, list(page.object_list))
     TourBooking.attach_shared_with(listed_bookings)
     _count_shared_notes(listed_bookings)
     viewer = _viewer(request)
     params: dict[str, Any] = {"guide": guide.pk if guide else "", "show": show}
-    url = reverse("tours:past" if tab == PAST else "tours:upcoming")
+    url = reverse(f"tours:{tab}")
     chips = [
         {
             "key": key,
@@ -741,6 +753,7 @@ def _render_bookings(request: HttpRequest, tab: str) -> HttpResponse:
         "tours/bookings.html",
         {
             "tab": tab,
+            "tab_url": url,
             "is_admin": _is_admin(request),
             "viewer_pk": viewer.pk,
             "page": page,
@@ -791,14 +804,20 @@ def _notes_to_open(request: HttpRequest) -> int | None:
 
 @tour_guide_access_required
 def tour_upcoming(request: HttpRequest) -> HttpResponse:
-    """The Tours page's first tab: every guide's booked tours and requests that have not started, soonest first (#1274: ``?guide=``, ``?show=``)."""
+    """The Tours page's first tab: every guide's tours not over yet and open requests, soonest first (#1274: ``?guide=``, ``?show=``)."""
     return _render_bookings(request, UPCOMING)
 
 
 @tour_guide_access_required
 def tour_past(request: HttpRequest) -> HttpResponse:
-    """The Past tab: tours that have started, newest first, each to mark attended or no show."""
+    """The Past tab: tours that have ended, newest first, each to mark attended or no show."""
     return _render_bookings(request, PAST)
+
+
+@tour_guide_access_required
+def tour_cancelled(request: HttpRequest) -> HttpResponse:
+    """The Cancelled tab (#1885): cancelled, declined and lapsed tours, latest first, read only but for Notes."""
+    return _render_bookings(request, CANCELLED)
 
 
 #: Who the Leaderboard refuses, by URL: it has no Give Tours landing like the other tabs (#1711).
@@ -1270,12 +1289,12 @@ def _may_email(request: HttpRequest, booking: TourBooking) -> bool:
 
 
 def _safe_tours_next(request: HttpRequest) -> str:
-    """The Upcoming or Past table the Notes modal came from (``next``, filters kept), so Add Note lands back on it.
+    """The bookings table the Notes modal came from (``next``, filters kept), so Add Note lands back on it.
 
     Anything else, another site or another page, is Upcoming.
     """
     raw = request.POST.get("next") or request.GET.get("next") or ""
-    tables = {reverse("tours:upcoming"), reverse("tours:past")}
+    tables = {reverse("tours:upcoming"), reverse("tours:past"), reverse("tours:cancelled")}
     if url_has_allowed_host_and_scheme(raw, allowed_hosts={request.get_host()}) and urlsplit(raw).path in tables:
         return raw
     return reverse("tours:upcoming")
@@ -1406,7 +1425,7 @@ def _with_setup_finished(request: HttpRequest, booking: TourBooking, outcome: st
 @tour_guide_access_required
 @require_POST
 def tour_booking_mark(request: HttpRequest, pk: int) -> HttpResponse:
-    """Mark a tour on the Past tab attended or no show (``outcome``); over htmx the row comes back with a toast."""
+    """Mark a tour that has started attended or no show (``outcome``); over htmx the row comes back with a toast."""
     booking = _staff_booking(request, pk)
     outcome = request.POST.get("outcome", "")
     if outcome not in OUTCOMES:
@@ -1502,8 +1521,9 @@ _FLASH_LEVELS: dict[str, int] = {"success": messages.SUCCESS, "info": messages.I
 
 
 def _past_row_response(request: HttpRequest, booking: TourBooking, text: str, tone: str) -> HttpResponse:
-    """A Past tab action's answer: the row and a toast over htmx, else a flash and the Past tab."""
-    return _row_response(request, booking, text, tone, PAST)
+    """A started tour's action's answer, on the tab listing it (#1885: Upcoming until it ends, then Past)."""
+    tab = UPCOMING if booking.table_url_name(timezone.now()) == "tours:upcoming" else PAST
+    return _row_response(request, booking, text, tone, tab)
 
 
 def _row_response(request: HttpRequest, booking: TourBooking, text: str, tone: str, tab: str) -> HttpResponse:

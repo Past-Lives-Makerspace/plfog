@@ -208,8 +208,8 @@ TOUR_GUIDE_SETUP = PermissionSetupSpec(
         SetupStep(
             key=FIRST_TOUR,
             title="Give Your First Tour",
-            note="Then mark it Attended on the Past tab, and your Tour Guide badge is yours",
-            why="Meet your visitors in the lobby. Afterwards, mark the tour Attended on the Past tab, and "
+            note="Then mark it Attended, and your Tour Guide badge is yours",
+            why="Meet your visitors in the lobby. Once the tour starts you can mark it Attended on Upcoming, or on Past after it ends, and "
             "your Tour Guide badge is yours.",
             email_line="Give your first tour",
             action_label="Open the Past Tab",
