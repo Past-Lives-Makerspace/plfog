@@ -53,7 +53,7 @@ def describe_staff_tab_on_guild_edit():
         assert [row.member_id for row in rows] == [co.member.pk]
         assert reverse("hub_guild_staff_add", args=[guild.pk]).encode() in response.content
 
-    def it_excludes_the_lead_from_the_candidate_list(client: Client):
+    def it_offers_the_lead_in_the_candidate_list(client: Client):
         lead = _member_user("s_cand_lead")
         guild = GuildFactory(guild_lead=lead.member)
         fresh = _member_user("s_cand_fresh")
@@ -61,7 +61,16 @@ def describe_staff_tab_on_guild_edit():
         response = client.get(reverse("hub_guild_edit", args=[guild.pk]))
         ids = set(response.context["staff_add_form"].fields["member"].queryset.values_list("pk", flat=True))
         assert fresh.member.pk in ids
-        assert lead.member.pk not in ids
+        assert lead.member.pk in ids
+
+    def it_says_a_lead_stays_lead_when_their_title_is_removed(client: Client):
+        lead = _member_user("s_rm_lead")
+        guild = GuildFactory(guild_lead=lead.member)
+        GuildStaffMembershipFactory(guild=guild, member=lead.member, role=Role.ORIENTER)
+        client.login(username="s_rm_lead", password="pass")
+        page = client.get(reverse("hub_guild_edit", args=[guild.pk])).content.decode()
+        assert "They stay the guild lead and lose only this title." in page
+        assert "lose guild-lead access" not in page
 
 
 def describe_GuildStaffAddForm():
@@ -145,6 +154,28 @@ def describe_GuildStaffAddForm():
 
 
 def describe_guild_staff_add():
+    def it_lets_a_lead_add_themself_as_orientor(client: Client):
+        lead = _member_user("a_self_lead")
+        guild = GuildFactory(guild_lead=lead.member)
+        client.login(username="a_self_lead", password="pass")
+        client.post(
+            reverse("hub_guild_staff_add", args=[guild.pk]),
+            {"member": lead.member.pk, "role": Role.ORIENTER.value},
+        )
+        assert guild.staff_memberships.get(member=lead.member).role == Role.ORIENTER
+
+    def it_refuses_the_lead_any_other_role_with_a_message(client: Client):
+        lead = _member_user("a_self_treas")
+        guild = GuildFactory(guild_lead=lead.member)
+        client.login(username="a_self_treas", password="pass")
+        response = client.post(
+            reverse("hub_guild_staff_add", args=[guild.pk]),
+            {"member": lead.member.pk, "role": Role.TREASURER.value},
+            follow=True,
+        )
+        assert "A lead can only be added as Orientor" in response.content.decode()
+        assert not guild.staff_memberships.exists()
+
     def it_lets_a_lead_add_a_staff_member(client: Client):
         lead = _member_user("a_lead")
         guild = GuildFactory(guild_lead=lead.member)

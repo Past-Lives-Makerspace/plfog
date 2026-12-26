@@ -113,6 +113,20 @@ def describe_add_to_a_guild():
     def _post(client: Client, member: Member, **data):
         return client.post(reverse("hub_admin_member_guild_staff_add", args=[member.pk]), data)
 
+    def it_adds_a_lead_as_orientor_of_the_guild_they_lead(client: Client, admin: Member, erin: Member):
+        guild = GuildFactory(name="Glass Guild", guild_lead=erin)
+        response = _post(client, erin, guild=guild.pk, role=Role.ORIENTER)
+        assert _messages(response) == ["Erin Example is now Orientor of Glass Guild."]
+        assert guild.staff_memberships.get(member=erin).role == Role.ORIENTER
+        assert "They stay the guild lead and lose only this title." in client.get(_edit_url(erin)).content.decode()
+
+    def it_refuses_a_lead_any_other_role_with_a_message(client: Client, admin: Member, erin: Member):
+        guild = GuildFactory(name="Glass Guild", guild_lead=erin)
+        response = _post(client, erin, guild=guild.pk, role=Role.CO_LEAD)
+        assert response.status_code == 302
+        assert "A lead can only be added as Orientor" in _messages(response)[0]
+        assert not guild.staff_memberships.exists()
+
     def it_adds_a_class_reviewer_in_one_step(client: Client, admin: Member, erin: Member):
         guild = GuildFactory(name="Printmaking Guild")
         response = _post(client, erin, guild=guild.pk, class_reviewer="on")

@@ -394,6 +394,46 @@ def _tokens(message: Any) -> list[str]:
     return re.findall(re.escape(TOKEN_PREFIX) + r"([^/\s\"]+)/", message.body)
 
 
+def describe_a_lead_who_is_also_an_orientor():
+    """The lead holds the Orientor role as well (#1884), so requests reach them like any Orientor."""
+
+    def _requests_to(member: Member) -> list[str]:
+        return [
+            message.subject
+            for message in mail.outbox
+            if member.primary_email in message.to and "orientation request" in message.subject
+        ]
+
+    def it_sends_them_a_request_already_waiting_once(cx: Ceramics, django_capture_on_commit_callbacks: Any):
+        with django_capture_on_commit_callbacks(execute=True):
+            cx.request()
+        assert _requests_to(cx.lead) == []
+        with django_capture_on_commit_callbacks(execute=True):
+            cx.guild.add_staff(cx.lead, role=GuildStaffMembership.Role.ORIENTER)
+        assert len(_requests_to(cx.lead)) == 1
+        orientations.send_waiting_requests.call(cx.lead.pk, guild_id=cx.guild.pk)
+        assert len(_requests_to(cx.lead)) == 1
+
+    def it_sends_them_a_new_request_with_the_other_orientors_once_each(
+        cx: Ceramics, django_capture_on_commit_callbacks: Any
+    ):
+        cx.guild.add_staff(cx.lead, role=GuildStaffMembership.Role.ORIENTER)
+        with django_capture_on_commit_callbacks(execute=True):
+            cx.request()
+        for person in (cx.lead, cx.olive, cx.otto):
+            assert len(_requests_to(person)) == 1
+            assert Notification.objects.filter(user=person.user, trigger="orientation_requested").count() == 1
+
+    def it_stops_when_the_orientor_row_is_removed(cx: Ceramics, django_capture_on_commit_callbacks: Any):
+        row = cx.guild.add_staff(cx.lead, role=GuildStaffMembership.Role.ORIENTER)
+        assert row is not None
+        cx.guild.remove_staff(row, changed_by=cx.lead.user)
+        with django_capture_on_commit_callbacks(execute=True):
+            cx.request()
+        assert _requests_to(cx.lead) == []
+        assert len(_requests_to(cx.olive)) == 1
+
+
 def describe_a_new_orientor_inherits_the_waiting_requests():
     def it_sends_a_new_orientor_the_shared_request_with_links_that_credit_them(
         cx: Ceramics, django_capture_on_commit_callbacks: Any

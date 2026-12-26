@@ -4286,8 +4286,7 @@ class Guild(HeroCropMixin, models.Model):
         admin-only Staff-tab control. Assigning the FK is all that's needed — guild-lead perks
         flow from it, no FOG role required. A replaced lead's orientation times stop being offered at
         once unless they are on this guild's staff (``orientor_ids``, #1129); nothing is deleted here,
-        so keeping them on as staff the same day (the Staff tab refuses the sitting lead, so that
-        comes after) restores every time. The nightly ``retire_stale_orientor_hours`` job removes the
+        so keeping them on as staff, the same day or as Orientor beforehand (#1884), keeps every time. The nightly ``retire_stale_orientor_hours`` job removes the
         open times if they are still off staff by then, and keeps their hours rows (#1857). The assignment always succeeds; advisory conditions
         (the member can't log in yet, or isn't Active) are returned as warning strings for the
         caller to surface (CLI output, web messages). A new lead writes one permission row naming
@@ -4430,7 +4429,7 @@ class Guild(HeroCropMixin, models.Model):
         makes them a Class Reviewer in one step: a member already on the staff has the switch
         turned on, and anyone else gets a row titled "Class Reviewer". ``class_reviewer`` sets
         every row they hold here (:meth:`set_class_reviewer`), so the switch reads one state
-        per person. Their first role on this guild sends the Guild Staff Tools welcome (#1076), and
+        per person; it does nothing for the lead, who reviews as lead (#1884). Their first role on this guild sends the Guild Staff Tools welcome (#1076), and
         offers again any orientation hours they kept from an earlier turn on it (#1857).
         A row added writes one permission row naming ``granted_by``, the guild and its title, and
         Class Reviewer turned on writes its own (#1361).
@@ -4446,11 +4445,9 @@ class Guild(HeroCropMixin, models.Model):
             The row added, or None when an existing member of the staff was only switched on.
 
         Raises:
-            ValueError: The member leads this guild, or the title is refused
-                (:meth:`GuildStaffMembership.title_problem`).
+            ValueError: The title is refused (:meth:`GuildStaffMembership.title_problem`), as any
+                but Orientor is for the guild's lead.
         """
-        if self.guild_lead_id == member.pk:
-            raise ValueError(f"{member.staff_label} leads {self.name} and already has every staff power.")
         problem = GuildStaffMembership.title_problem(self, member, role, custom_title, class_reviewer=class_reviewer)
         if problem:
             raise ValueError(problem)
@@ -4463,14 +4460,15 @@ class Guild(HeroCropMixin, models.Model):
                     return None
                 custom_title = GuildStaffMembership.CLASS_REVIEWER_TITLE
             # The new row starts as their other rows here read; set_class_reviewer turns it on, so it
-            # can tell a new reviewer (who is emailed) from one already reviewing.
-            reviews = self.reviews_classes(member)
+            # can tell a new reviewer (who is emailed) from one already reviewing. A lead reviews as
+            # lead, so their row stays off and they stop reviewing when they stop leading (#1884).
+            reviews = self.staff_memberships.filter(member=member, can_review_classes=True).exists()
             first_role_here = not self.staff_memberships.filter(member=member).exists()
             staff = GuildStaffMembership.objects.create(
                 guild=self, member=member, role=role, custom_title=custom_title, can_review_classes=reviews
             )
             log_change(member, GUILD_STAFF, GRANTED, by=granted_by, guild=self, title=staff.display_title)
-            if class_reviewer:
+            if class_reviewer and self.guild_lead_id != member.pk:
                 self.set_class_reviewer(member, True, granted_by=granted_by)
                 staff.can_review_classes = True  # the update above wrote the row, not this instance
             from core.events.discord_leadership_roles import reconcile_on_commit
@@ -4890,7 +4888,7 @@ class GuildStaffMembership(models.Model):
     Every staff role grants the same authority as the guild lead, with one exception:
     staff may edit the guild page, manage its classes and run its orientations. Orientation
     requests go only to the staff holding the Orientor role (#1127), to the lead when there
-    are none; a new Orientor is sent the requests already waiting (#1299), and the rest of
+    are none or when the lead holds the role too (#1884); a new Orientor is sent the requests already waiting (#1299), and the rest of
     the staff see waiting requests on Home. Class review is the exception (#816): a class review
     request, Remind lead, the review queues and the guild-lead decision belong to the lead
     and to the staff marked ``can_review_classes`` (Class Reviewers), see
@@ -5028,8 +5026,15 @@ class GuildStaffMembership(models.Model):
         One preset role or one custom title, never both. Neither is allowed only when the action
         is just turning on Class Reviewer (:meth:`Guild.add_staff`). A custom title may not
         repeat a preset's label, and the member may not hold the same role or title twice.
-        ``exclude_pk`` skips the row being renamed.
+        The guild's lead already has every staff power, so the one row they can be given is
+        Orientor, which sends them the orientation requests (#1884). ``exclude_pk`` skips the row
+        being renamed, and a row the lead already holds may still be renamed.
         """
+        if exclude_pk is None and guild.guild_lead_id == member.pk and role != cls.Role.ORIENTER:
+            return (
+                f"{member.staff_label} leads {guild.name} and already has every staff power. "
+                "A lead can only be added as Orientor, to get the orientation requests."
+            )
         if role and custom_title:
             return "Pick a preset role or type a custom title — not both."
         if not role and not custom_title:
