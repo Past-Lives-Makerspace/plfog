@@ -1,19 +1,19 @@
 #!/usr/bin/env zsh
-# Print the #suggestions-member-portal posts that still need triage, as a JSON array.
+# Print the #🐞-portal-ideas-and-bugs posts that still need triage, as a JSON array.
 #
 # A post is a message that starts a conversation: not a reply, not from a bot, not from Felix.
 # It needs triage until Fog Bot has reacted to it with ✅, which step 5 does once Felix has
 # decided it. Each post carries the replies to it and the messages of any thread started on it,
 # so the discussion is read with it.
 #
-#   zsh .claude/skills/triage-feedback/discord_posts.zsh [days]   # default 60 days back
+#   zsh .claude/skills/triage-discord-ideas-and-bugs-channel/discord_posts.zsh [days]   # default 60 days back
 set -euo pipefail
 
 set -a && source ~/Code/plfog/.env && set +a
 API=https://discord.com/api/v10
 AUTH="Authorization: Bot $DISCORD_BOT_TOKEN"
 GUILD=933589656996565023
-CHANNEL=${DISCORD_POSTS_CHANNEL:-1583489730220269569}  # #suggestions-member-portal, under 💬-GENERAL
+CHANNEL=${DISCORD_POSTS_CHANNEL:-1583489730220269569}  # #🐞-portal-ideas-and-bugs
 FELIX=150063478210691081                               # covo
 DAYS=${1:-60}
 SINCE=$(date -u -d "-$DAYS days" +%Y-%m-%dT%H:%M:%S)
