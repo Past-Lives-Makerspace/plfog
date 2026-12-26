@@ -11,6 +11,17 @@ from django.utils import timezone
 logger = logging.getLogger(__name__)
 
 
+PAUSED = "Auto-generated posts are paused (SocialSettings.auto_generate); nothing was drawn."
+
+
+def _paused() -> bool:
+    """True while the team has drawing posts in the background switched off (Morlock, 2026-12-23: "PLease pause
+    that feature"; 12-25: review submissions by hand for now)."""
+    from social.models import SocialSettings
+
+    return not SocialSettings.generating_is_on()
+
+
 class ClassPostsFailed(Exception):
     """Some classes' posts could not be refreshed; the others were. The message counts and names them."""
 
@@ -35,7 +46,7 @@ def refresh_class_posts(record_id: int) -> None:
     """
     from social import uploads
 
-    if not uploads.is_configured():
+    if _paused() or not uploads.is_configured():
         return
     _refresh_class(record_id)
 
@@ -118,7 +129,7 @@ def redraw_post(submission_id: int) -> None:
     from social.models import MonthBuild, Submission
 
     post = Submission.all_objects.filter(pk=submission_id).first()
-    if post is None or post.deleted_at is not None or not uploads.is_configured():
+    if _paused() or post is None or post.deleted_at is not None or not uploads.is_configured():
         return
     if post.plan_kind == Submission.PlanKind.CATALOG and post.plan_month is not None:
         year, month = post.plan_month.year, post.plan_month.month
@@ -143,6 +154,8 @@ def refresh_every_class() -> list[str]:
     from classes.models import ClassOffering, ClassSession
     from social import uploads
 
+    if _paused():
+        return [PAUSED]
     if not uploads.is_configured():
         return ["the social bucket is not set up"]
     ahead = ClassSession.objects.filter(

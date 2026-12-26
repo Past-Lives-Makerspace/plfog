@@ -1,0 +1,10 @@
+bump = "minor"
+audience = ["admins"]
+feature = "social.team"
+date = "2026-12-25"
+title = "Automatic class posts are paused; submissions are reviewed by hand"
+changes = [
+  "Saving a class no longer draws or files its Instagram posts by itself, and the daily class-post refresh draws nothing.",
+  "Members' submissions still arrive in the Inbox as before, for the team to review and post by hand.",
+  "An admin can switch automatic posts back on in the Social Media settings (Auto generate).",
+]
