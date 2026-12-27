@@ -77,7 +77,7 @@ click==8.5.1
     # via
     #   -c requirements.txt
     #   x-wr-timezone
-coverage[toml]==7.18.0
+coverage==7.18.0
     # via pytest-cov
 cryptography==51.0.1
     # via
@@ -127,7 +127,7 @@ django-allauth==65.23.3
     # via
     #   -c requirements.txt
     #   -r requirements.in
-django-anymail[resend]==15.3
+django-anymail==15.3
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -137,7 +137,7 @@ django-oauth-toolkit==3.4.2
     # via
     #   -c requirements.txt
     #   -r requirements.in
-django-storages[s3]==1.14.6
+django-storages==1.14.6
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -177,7 +177,7 @@ faker==40.83.0
     # via
     #   -r requirements-dev.in
     #   factory-boy
-fonttools[woff]==4.69.1
+fonttools==4.69.1
     # via
     #   -c requirements.txt
     #   weasyprint
@@ -350,7 +350,7 @@ protobuf==7.36.2
     #   google-api-core
     #   googleapis-common-protos
     #   proto-plus
-psycopg[binary]==3.3.11
+psycopg==3.3.11
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -522,6 +522,7 @@ types-requests==2.33.0.20261030
 typing-extensions==4.16.0
     # via
     #   -c requirements.txt
+    #   anyio
     #   django-stubs
     #   django-stubs-ext
     #   django-tasks-db
