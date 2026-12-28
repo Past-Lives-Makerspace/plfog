@@ -23,6 +23,8 @@ from classes.composer import (
 from classes.factories import CategoryFactory, ClassOfferingFactory, InstructorFactory
 from classes.forms import ClassOfferingForm, ClassSessionFormSet, TeachClassOfferingForm, build_class_faq_formset
 from classes.models import ClassOffering, readiness_items
+from tests.classes.price_every_date_spec import _another_date
+from tests.classes.seat_orders import paid_class
 
 pytestmark = pytest.mark.django_db
 
@@ -87,7 +89,10 @@ def describe_composer_steps():
         settings.EVENTBRITE_VENUE_ID = "venue"
         settings.EVENTBRITE_ORGANIZER_ID = "organizer-1"
         SiteConfiguration.objects.filter(pk=SiteConfiguration.load().pk).update(eventbrite_sync_enabled=True)
-        known = set(ClassOfferingForm().fields)
+        # price_scope is on a live class with other upcoming dates only (#1898).
+        offering = paid_class()
+        _another_date(offering)
+        known = set(ClassOfferingForm().fields) | set(ClassOfferingForm(instance=offering).fields)
         for step in COMPOSER_STEPS:
             unknown = [name for name in step.fields if name not in known]
             assert unknown == [], f"step {step.number} names {unknown}"
