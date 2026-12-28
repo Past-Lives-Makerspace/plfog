@@ -216,12 +216,10 @@ def describe_the_edit_pages():
 
 
 def describe_the_authoring_api():
-    def it_reprices_the_one_class_it_names(client: Client):
+    def _reprice(client: Client, offering: ClassOffering) -> None:
         from rest_framework.authtoken.models import Token
 
         admin = get_user_model().objects.create_superuser("api-admin", "api-admin@example.com", "pw")
-        offering = paid_class(price_cents=18500)
-        other = _another_date(offering)
         response = client.patch(
             f"/api/v1/classes/manage/{offering.pk}/",
             json.dumps({"price_cents": 23500}),
@@ -229,7 +227,17 @@ def describe_the_authoring_api():
             headers={"authorization": f"Token {Token.objects.create(user=admin).key}"},
         )
         assert response.status_code == 200, response.content
+
+    def it_reprices_the_one_class_it_names(client: Client):
+        offering = paid_class(price_cents=18500)
+        other = _another_date(offering)
+        _reprice(client, offering)
         assert (_price(offering), _price(other)) == (23500, 18500)
+
+    def it_reprices_a_class_with_one_date(client: Client):
+        offering = paid_class(price_cents=18500)
+        _reprice(client, offering)
+        assert _price(offering) == 23500
 
 
 def describe_the_public_page():
