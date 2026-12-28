@@ -1,5 +1,6 @@
 {% extends "hub/base.html" %}
 {% load guidance %}
+{% load classes_tags %}
 
 {% block title %}Manage Members — Past Lives{% endblock %}
 
@@ -145,7 +146,7 @@
     {% endif %}
   </form>
 
-  <table class="pl-members-table">
+  <table class="pl-members-table pl-people-table">
     <thead>
       <tr>
         <th>Name</th>
@@ -153,7 +154,7 @@
         <th>Status</th>
         <th>Role</th>
         <th style="text-align:right;">Classes</th>
-        <th style="text-align:right;">Edit</th>
+        {% if shows_member_actions %}<th class="pl-people-table__actions">Actions</th>{% endif %}
       </tr>
     </thead>
     <tbody>
@@ -177,9 +178,12 @@
             <span class="hub-text-muted">—</span>
           {% endif %}
         </td>
-        <td data-label="Edit" style="text-align:right;">
-          <a href="{{ person.edit_url }}" class="hub-btn hub-btn--sm" hx-boost="false">Edit</a>
+        {% if shows_member_actions %}
+        {% concat "Actions for " person.name as actions_label %}
+        <td class="pl-people-table__actions">
+          {% if person.menu %}{% include "components/row_actions.html" with menu_include="hub/partials/_member_actions_menu.html" menu=person.menu menu_label=actions_label menu_script_off=True %}{% else %}{% include "components/row_actions.html" with menu_src=person.actions_url menu_label=actions_label menu_script_off=True %}{% endif %}
         </td>
+        {% endif %}
       </tr>
       {% empty %}
       <tr><td colspan="6" style="padding:1.5rem;text-align:center;color:var(--hub-text-muted);">
@@ -188,6 +192,11 @@
       {% endfor %}
     </tbody>
   </table>
+
+  {% if shows_member_actions %}
+  {% include "components/row_actions_script.html" %}
+  {% include "hub/partials/_member_guild_modal.html" %}
+  {% endif %}
 
   {% if page.paginator.num_pages > 1 %}
   <div style="display:flex;gap:0.5rem;justify-content:center;margin-top:1rem;align-items:center;">

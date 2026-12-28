@@ -5991,12 +5991,13 @@ class _OrientationTypeChoiceField(forms.ModelChoiceField):
 
 
 class MarkOrientedForm(forms.Form):
-    """Mark Oriented on the guild page's Members tab (#1735): followers oriented at no charge.
+    """Mark Oriented on the guild page's Members tab (#1735): members oriented at no charge.
 
     The members arrive as hidden inputs from the tab's row checkboxes or a row menu; the modal
-    asks only Orientation, Date and Note. One orientation type for every chosen follower, each written through
+    asks only Orientation, Date and Note. One orientation type for every chosen member, each written through
     :meth:`OrientationRecord.record_many`, which skips anyone who already holds the type.
-    Members are the guild's followers and types the guild's own and its equipment's
+    ``members`` are the ones the viewer may act on, followers or not
+    (:func:`membership.permissions.actionable_members`, #1889), and types the guild's own and its equipment's
     (:func:`membership.guild_roster.guild_orientation_types`), so a crafted POST naming anyone
     or anything else fails the form. Date and Note are Record Orientation's own fields, with
     its rule that a record is history: today or a day in the past.
@@ -6005,12 +6006,12 @@ class MarkOrientedForm(forms.Form):
     members = forms.ModelMultipleChoiceField(
         queryset=Member.objects.none(),
         label="Members",
-        help_text="The followers ticked on the Members tab, or the one whose row menu opened the modal.",
+        help_text="The members ticked on the Members tab, or the one whose Actions menu opened the modal.",
         widget=forms.MultipleHiddenInput,
         error_messages={
             "required": "Tick at least one member.",
-            "invalid_choice": "Pick members who follow this guild.",
-            "invalid_pk_value": "Pick members who follow this guild.",
+            "invalid_choice": "Pick members from the Member Directory or your guild.",
+            "invalid_pk_value": "Pick members from the Member Directory or your guild.",
         },
     )
     orientation = _OrientationTypeChoiceField(
@@ -6025,13 +6026,11 @@ class MarkOrientedForm(forms.Form):
 
     clean_completed_on = OrientationRecordForm.clean_completed_on
 
-    def __init__(self, guild: Guild, *args: Any, **kwargs: Any) -> None:
+    def __init__(self, guild: Guild, *args: Any, members: QuerySet[Member], **kwargs: Any) -> None:
         from membership.guild_roster import guild_orientation_types
 
         super().__init__(*args, **kwargs)
-        cast(forms.ModelMultipleChoiceField, self.fields["members"]).queryset = Member.objects.filter(
-            guild_memberships__guild=guild
-        )
+        cast(forms.ModelMultipleChoiceField, self.fields["members"]).queryset = members
         types = guild_orientation_types(guild)
         cast(forms.ModelChoiceField, self.fields["orientation"]).queryset = types
         self.fields["completed_on"].initial = timezone.localdate()

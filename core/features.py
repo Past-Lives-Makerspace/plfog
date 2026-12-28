@@ -123,7 +123,7 @@ FEATURES: list[Feature] = [
             "Takes Member Directory out of the sidebar and off the home page. Whether signed-out "
             "visitors can see it while it IS on is the separate Public member directory switch below."
         ),
-        pages=("hub_member_directory",),
+        pages=("hub_member_directory", "hub_member_action*"),
     ),
     Feature(
         key="leadership",

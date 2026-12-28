@@ -29,6 +29,7 @@ from . import (
     leadership_views,
     location_views,
     manage_bookings,
+    member_actions,
     notification_views,
     orientations_views,
     own_password,
@@ -48,6 +49,12 @@ urlpatterns = [
     path("guilds/voting/history/", views.snapshot_history, name="hub_snapshot_history"),
     path("guilds/voting/history/<int:pk>/", views.snapshot_detail, name="hub_snapshot_detail"),
     path("members/", views.member_directory, name="hub_member_directory"),
+    path("members/<int:pk>/actions/", member_actions.hub_member_actions, name="hub_member_actions"),
+    path(
+        "members/<int:pk>/actions/<slug:action>/",
+        member_actions.hub_member_action_guild,
+        name="hub_member_action_guild",
+    ),
     path("leadership/", views.leadership_directory, name="hub_leadership_directory"),
     # The guild directory, members only (#1616).
     path("guilds/", views.guild_directory, name="hub_guild_directory"),

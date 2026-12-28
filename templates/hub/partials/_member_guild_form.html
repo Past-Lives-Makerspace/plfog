@@ -1,0 +1,21 @@
+{% comment %}
+The Pick a Guild modal's body (#1889). A guild option of the member Actions menu sends pl-member-guild with
+{label, name, url, guilds: [{pk, name}]}; the picked guild goes to that url (hub_member_action_guild), which
+checks it and opens the guild's screen. Closing the modal gives focus back to the "..." that opened it. hx-boost is off because htmx reads a form's action once, before it is set.
+{% endcomment %}
+<form method="get" :action="url" hx-boost="false" x-data="{ label: '', name: '', url: '', guilds: [], guild: '', opener: null }"
+      x-init="$watch('open', (open) => { if (!open && opener) { opener.focus(); opener = null; } })"
+      @pl-member-guild.window="opener = document.activeElement; label = $event.detail.label; name = $event.detail.name; url = $event.detail.url; guilds = $event.detail.guilds; guild = ''; $dispatch('modal-title', {id: 'member-action-guild', title: label}); $nextTick(() => $nextTick(() => $refs.guild.focus()))"
+      data-testid="member-guild-form">
+  <div class="hub-form-group">
+    <label for="member-action-guild-select">Pick the guild for <span x-text="name"></span></label>
+    <select id="member-action-guild-select" name="guild" required x-ref="guild" x-model="guild">
+      <option value="">Pick a guild</option>
+      <template x-for="choice in guilds" :key="choice.pk"><option :value="choice.pk" x-text="choice.name"></option></template>
+    </select>
+  </div>
+  <div class="pl-modal__actions">
+    <button type="submit" class="pl-btn pl-btn--primary">Continue</button>
+    <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'member-action-guild')">Cancel</button>
+  </div>
+</form>
