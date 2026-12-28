@@ -14,7 +14,6 @@ from django.utils.functional import SimpleLazyObject
 from core.whats_new import unopened
 from hub.spotlight import LatestUpdate, sees_spotlight
 from kiln.access import KilnNav
-from membership import financials
 from membership.models import AdminCapability, Guild, Member
 from membership.permissions import sidebar_guilds
 
@@ -469,17 +468,17 @@ def _admin_capability_rows(request: HttpRequest, member: Member | None) -> list[
     capabilities so the toggles start in the right state. ``description`` is the shared
     ``AdminCapability.DESCRIPTIONS`` line the member edit page also shows, rendered here as
     the "?" tooltip beside each duty. Financials (#1892) is listed only for an admin who may
-    change it: one who holds it, or anyone while nobody does.
+    change it: one who holds it, or anyone while no grant exists.
     """
     view_as = getattr(request, "view_as", None)
     if member is None or view_as is None or not view_as.actual_is_admin:
         return []
-    # One query, since this runs on every hub page: this admin's own grants, and anyone's Financials that counts.
+    # One query, since this runs on every hub page: this admin's own grants, and anyone's Financials.
     grants = AdminCapability.objects.filter(
-        Q(member=member) | Q(capability=AdminCapability.Capability.FINANCIALS, member__in=financials.holders())
+        Q(member=member) | Q(capability=AdminCapability.Capability.FINANCIALS)
     ).values_list("member_id", "capability")
     held = {capability for member_id, capability in grants if member_id == member.pk}
-    someone_else_holds_financials = any(member_id != member.pk for member_id, _capability in grants)
+    someone_else_has_financials = any(member_id != member.pk for member_id, _capability in grants)
     return [
         {
             "value": value,
@@ -488,7 +487,7 @@ def _admin_capability_rows(request: HttpRequest, member: Member | None) -> list[
             "description": AdminCapability.DESCRIPTIONS[value],
         }
         for value, label in AdminCapability.Capability.choices
-        if value != AdminCapability.Capability.FINANCIALS or value in held or not someone_else_holds_financials
+        if value != AdminCapability.Capability.FINANCIALS or value in held or not someone_else_has_financials
     ]
 
 

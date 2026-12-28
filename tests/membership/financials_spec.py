@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import importlib
 import json
+from io import StringIO
 
 import pytest
 from django.contrib.auth.models import AnonymousUser, User
+from django.core.management import CommandError, call_command
 from django.test import Client
 from django.urls import reverse
 
@@ -78,12 +80,6 @@ def describe_the_first_grant():
         target.member.set_admin_capability(FINANCIALS, True, granted_by=boss)  # type: ignore[attr-defined]
         assert _held(target) == {"financials"}
 
-    def it_may_be_given_again_when_the_only_holder_has_left():
-        give_financials(_user("gone", status=Member.Status.FORMER))
-        boss = _user("boss", admin=True)
-        boss.member.set_admin_capability(FINANCIALS, True, granted_by=boss)  # type: ignore[attr-defined]
-        assert financials.is_holder(boss)
-
     def it_is_refused_to_a_member_who_is_not_an_admin():
         plain = _user("plain")
         with pytest.raises(financials.FinancialsGrantError, match="Only someone who holds Financials"):
@@ -121,6 +117,98 @@ def describe_an_admin_without_financials():
         second.member.sync_admin_capabilities([BILLING], granted_by=boss)  # type: ignore[attr-defined]
         assert _held(second) == {"financials", "billing_approver"}
         assert _rows() == [("billing_approver", "granted")]
+
+
+def _suspend(user: User) -> None:
+    Member.objects.filter(user=user).update(status=Member.Status.SUSPENDED)
+
+
+def _deactivate(user: User) -> None:
+    User.objects.filter(pk=user.pk).update(is_active=False)
+
+
+def _make_guest(user: User) -> None:
+    Member.objects.filter(user=user).update(status=Member.Status.GUEST)
+
+
+def _unlink(user: User) -> None:
+    Member.objects.filter(user=user).update(user=None)
+
+
+def describe_making_every_holder_unusable():
+    """No admin gets in by locking the holders out: a grant nobody can use still closes the first one."""
+
+    @pytest.fixture(params=[_suspend, _deactivate, _make_guest, _unlink])
+    def boss(request) -> User:
+        for name in ("holder", "second"):
+            request.param(give_financials(_user(name)))
+        assert not financials.holders().exists()
+        return _user("boss", admin=True)
+
+    def it_leaves_an_admin_refused_by_the_model(boss: User):
+        with pytest.raises(financials.FinancialsGrantError):
+            boss.member.set_admin_capability(FINANCIALS, True, granted_by=boss)  # type: ignore[attr-defined]
+        assert _held(boss) == set()
+
+    def it_leaves_an_admin_refused_by_the_page_and_a_crafted_post(client: Client, boss: User):
+        client.force_login(boss)
+        url = reverse("hub_admin_member_edit", args=[boss.member.pk])  # type: ignore[attr-defined]
+        assert financials.LOCKED_MESSAGE in client.get(url).content.decode()
+        client.post(url, {"form_id": "capabilities", "cap_financials": "on"})
+        assert _held(boss) == set()
+
+    def it_leaves_an_admin_refused_by_view_as(client: Client, boss: User):
+        client.force_login(boss)
+        rows = client.get(reverse("hub_home"), follow=True).context["view_as_capabilities"]
+        assert "financials" not in {row["value"] for row in rows}
+        body = json.dumps({"capability": "financials", "enabled": True})
+        response = client.post(reverse("hub_view_as_capability_set"), body, content_type="application/json")
+        assert response.status_code == 403
+        assert _held(boss) == set()
+
+
+def describe_the_give_financials_command():
+    def _run(member: str = "target@example.com", by: str = "boss@example.com") -> None:
+        call_command("give_financials", member=member, by=by, stdout=StringIO())
+
+    def it_gives_it_when_every_holder_is_gone(mailoutbox, django_capture_on_commit_callbacks):
+        give_financials(_user("gone", status=Member.Status.FORMER))
+        boss, target = _user("boss", admin=True), _user("target")
+        with django_capture_on_commit_callbacks(execute=True):
+            _run()
+        assert financials.is_holder(target)
+        assert AdminCapability.objects.get(member__user=target).granted_by == boss
+        assert _rows() == [("financials", "granted")]
+        assert "You have been granted Financials" in [message.subject for message in mailoutbox]
+
+    def it_refuses_while_someone_holds_it():
+        give_financials(_user("holder"))
+        _user("boss", admin=True)
+        target = _user("target")
+        with pytest.raises(CommandError, match="Someone still holds Financials"):
+            _run()
+        assert _held(target) == set()
+
+    def it_refuses_an_unknown_email_on_either_side():
+        _user("boss", admin=True)
+        _user("target")
+        for options in ({"member": "nobody@example.com"}, {"by": "nobody@example.com"}):
+            with pytest.raises(CommandError, match="No member found with email 'nobody@example.com'"):
+                _run(**options)
+
+    def it_refuses_a_by_who_is_not_an_admin():
+        _user("plain")
+        target = _user("target")
+        with pytest.raises(CommandError, match="is not an admin"):
+            _run(by="plain@example.com")
+        assert _held(target) == set()
+
+    def it_refuses_a_member_who_could_not_use_it():
+        _user("boss", admin=True)
+        target = _user("target", status=Member.Status.FORMER)
+        with pytest.raises(CommandError, match="must be an Active member"):
+            _run()
+        assert _held(target) == set()
 
 
 def describe_a_holder():

@@ -644,10 +644,10 @@
     </div>
     {# Footer only when it can hold something: the admin link (fog-admins) or the injected #}
     {# "+ Add Charge" button (My Tab on). Both gone → no empty strip under a border. #}
-    {% if features.my_tab.site_is_on or viewer_is_fog_admin %}
+    {% if features.my_tab.site_is_on or viewer_is_fog_admin and not amounts_hidden %}
     <div class="pl-modal__footer">
       <div style="display:flex;gap:0.5rem" id="tdm-actions"></div>
-      {% if viewer_is_fog_admin %}
+      {% if viewer_is_fog_admin and not amounts_hidden %}
       <a id="tdm-admin-link" href="#" class="pl-btn pl-btn--sm pl-btn--secondary">View in Admin →</a>
       {% endif %}
     </div>

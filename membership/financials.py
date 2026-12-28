@@ -3,11 +3,13 @@
 Financials (``AdminCapability.Capability.FINANCIALS``) opens Past Lives' money: every amount on Payments and
 Reports (:class:`billing.scope.PaymentsScope`), the money changing Reconciliation actions and the monthly money
 report. Being an admin is not enough, and only a holder may change who holds it, so an admin cannot let
-themselves in. While nobody holds it any admin may give the first one.
+themselves in. Any admin may give the first one, and only the first: once a grant exists, whether or not its
+holder can still use it, suspending or deactivating the holders lets nobody in. When every holder is really gone,
+``manage.py give_financials`` starts again (:func:`recover`).
 
 A *holder* here is someone who can use it today (:func:`holders`): an Active member with an account that can sign
-in. A grant left on someone suspended, departed or never signed up counts for nothing, or the last such person
-would lock everybody out.
+in. A grant left on someone suspended, departed or never signed up shows them nothing, and does not make them someone
+the last holder could leave it to.
 
 :meth:`Member.sync_admin_capabilities` and :meth:`Member.set_admin_capability` call :func:`check_change` before
 they write, so no page, crafted POST or command gets around the rule.
@@ -17,8 +19,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from django.db import transaction
+
 if TYPE_CHECKING:
-    from django.contrib.auth.models import AbstractBaseUser, AnonymousUser
+    from django.contrib.auth.models import AbstractBaseUser, AnonymousUser, User
     from django.db.models import QuerySet
 
     from membership.models import Member
@@ -48,16 +52,26 @@ def is_holder(user: AbstractBaseUser | AnonymousUser | None) -> bool:
 
 
 def may_change(user: AbstractBaseUser | AnonymousUser | None) -> bool:
-    """True when ``user`` may give Financials or take it away: a holder, or any admin while nobody holds it.
+    """True when ``user`` may give Financials or take it away: a holder, or any admin while no grant exists at all.
 
+    A grant nobody can use still counts here, so an admin cannot open the first grant by suspending the holders.
     Admin is the actual role (:func:`hub.view_as.compute_actual_roles`), so a View As preview changes nothing.
     ``None`` (a change nobody is named for) may not.
     """
-    from hub.view_as import ROLE_ADMIN, compute_actual_roles
+    from membership.models import AdminCapability
 
     if is_holder(user):
         return True
-    return ROLE_ADMIN in compute_actual_roles(user) and not holders().exists()
+    return (
+        _is_admin(user)
+        and not AdminCapability.objects.filter(capability=AdminCapability.Capability.FINANCIALS).exists()
+    )
+
+
+def _is_admin(user: AbstractBaseUser | AnonymousUser | None) -> bool:
+    from hub.view_as import ROLE_ADMIN, compute_actual_roles
+
+    return ROLE_ADMIN in compute_actual_roles(user)
 
 
 def lock() -> None:
@@ -86,3 +100,29 @@ def check_change(member: Member, *, grant: bool, by: AbstractBaseUser | None) ->
         raise FinancialsGrantError(
             f"{member.display_name} is the last person with Financials. Give it to someone else first."
         )
+
+
+def recover(member: Member, *, by: User) -> None:
+    """Give ``member`` Financials when every holder is gone; the ``give_financials`` command's one step.
+
+    The way back in once the grants left are all on people who cannot use them. Only the command calls it, so it
+    needs access to the server, never just the Admin role. Sends the grant email and writes the activity row.
+
+    Raises:
+        FinancialsGrantError: Someone still holds it, ``by`` is not an admin, or ``member`` could not use it.
+    """
+    from membership.models import AdminCapability, Member
+    from membership.permission_grants import GRANTED, log_change, record
+
+    capability = AdminCapability.Capability.FINANCIALS
+    with transaction.atomic():
+        lock()
+        if holders().exists():
+            raise FinancialsGrantError("Someone still holds Financials. Ask them to give it on the Permissions tab.")
+        if not _is_admin(by):
+            raise FinancialsGrantError("The person named by --by is not an admin.")
+        if member.status != Member.Status.ACTIVE or member.user is None or not member.user.is_active:
+            raise FinancialsGrantError("They must be an Active member with an account that can sign in.")
+        member.admin_capabilities.create(capability=capability, granted_by=by)
+        record(member, [capability], granted_by=by)
+        log_change(member, capability, GRANTED, by=by)
