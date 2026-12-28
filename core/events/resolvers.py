@@ -964,9 +964,16 @@ def _past_due_cubby_rentals() -> dict[str, QuerySet[Any]]:
 
 
 def _owed_tour_credits() -> dict[str, QuerySet[Any]]:
+    from django.utils import timezone
+
     from billing.models import Payout, TourCredit
 
-    owed = TourCredit.objects.filter(payout__status=Payout.Status.OWED_MANUALLY, payout__paid_by_hand_at__isnull=True)
+    # Due ones only (#1896): a snapshot can record one before it falls due, when nothing can be chosen yet.
+    owed = TourCredit.objects.filter(
+        payout__status=Payout.Status.OWED_MANUALLY,
+        payout__paid_by_hand_at__isnull=True,
+        payout__due_at__lte=timezone.now(),
+    )
     return {"tour_credit_owed": owed}
 
 

@@ -212,7 +212,7 @@ def describe_the_send_run():
         assert row.target_ref == f"user:{biller.user_id}"
         assert row.period == f"tour_credit_owed:{credit.pk}"
         assert "Tour credit: toured Olivia V., joined Nov 30" in row.body
-        assert row.url.endswith(f"#tour-credit-{credit.pk}")
+        assert row.url == reverse("billing_reconciliation_tour_credit", args=[credit.pk])
 
     def it_drops_the_digest_line_once_the_credit_is_marked_paid():
         _turn_on()

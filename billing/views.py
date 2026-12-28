@@ -709,6 +709,27 @@ def reconciliation_table(request: HttpRequest) -> HttpResponse:
 
 
 @reports_access_required
+def reconciliation_tour_credit(request: HttpRequest, credit_pk: int) -> HttpResponse:
+    """Where a digest line's link lands (#1896): the Reconciliation tab on the month that lists the credit, at its card.
+
+    A scoped viewer finds only their own credits, as on the tab.
+    """
+    from urllib.parse import urlencode
+
+    from django.shortcuts import get_object_or_404
+
+    from billing.models import TourCredit
+    from billing.payouts import credit_month
+    from billing.scope import PaymentsScope
+
+    scope = PaymentsScope.for_request(request, reports=True)
+    credit = get_object_or_404(scope.restrict("tour_credit", TourCredit.objects.all()), pk=credit_pk)
+    start, end = credit_month(credit.pk)
+    query = urlencode({"tab": "reconciliation", "start": start.isoformat(), "end": end.isoformat()})
+    return redirect(f"{reverse('billing_admin_dashboard')}?{query}#tour-credit-{credit.pk}")
+
+
+@reports_access_required
 def admin_reconciliation_csv(request: HttpRequest) -> StreamingHttpResponse:
     """Streaming CSV of the per-recipient allocation for the current window; a non-admin's own rows only (#1294)."""
     from billing.payments_panel import parse_window
@@ -1456,7 +1477,7 @@ def reconciliation_send_credits(request: HttpRequest, member_pk: int) -> HttpRes
     except (CreditNotSendableError, ShareNotOwedError) as exc:
         return _reconciliation_refresh(str(exc), "error")
     credits = "1 credit" if count == 1 else f"{count} credits"
-    return _reconciliation_refresh(f"Stripe sends {credits} within 15 minutes.", "success")
+    return _reconciliation_refresh(f"Stripe starts sending {credits} within 15 minutes.", "success")
 
 
 @fog_admin_required

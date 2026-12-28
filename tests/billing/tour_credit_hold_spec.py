@@ -466,12 +466,101 @@ def describe_a_rejected_transfer():
         assert fake.transfers == []
         assert (_payout(credit).status, _payout(credit).stripe_transfer_id) == (Payout.Status.SENT, "tr_landed")
 
+    def it_is_retried_not_owed_at_once_when_a_snapshot_had_counted_the_last_choice_as_sent(clock: _Clock):
+        credit = _credit(_connected())
+        _run()
+        clock.at(datetime(2026, 12, 31, 20, tzinfo=UTC))
+        _send(credit)
+        january = clock.at(datetime(2027, 1, 1, 20, tzinfo=UTC))
+        december = ReconciliationSnapshot.take(period_start=DECEMBER.start, period_end=DECEMBER.end)
+        assert _payout(credit).counted_as_stripe_in == december
+        _run(january, error=SHORT)
+        assert _payout(credit).status == Payout.Status.OWED_MANUALLY
+        _send(credit)
+        assert _payout(credit).counted_as_stripe_in is None
+        _run(january, error=SHORT)
+        assert _payout(credit).status == Payout.Status.FAILED
+
+    def it_alerts_again_when_a_credit_chosen_again_is_rejected_again(clock: _Clock):
+        _biller()
+        credit = _credit(_connected())
+        for day in (0, 5):
+            clock.at(NOW + timedelta(days=day))
+            _send(credit)
+            _run(clock.now, error=SHORT)
+            assert _payout(credit).give_up(lookup=False)
+        sent = EventDelivery.objects.filter(event_key="billing.payout_failed_admin", channel="email")
+        pk = _payout(credit).pk
+        assert set(sent.values_list("period", flat=True)) == {
+            f"payout:{pk}:{kind}:{day}200000" for kind in ("failed", "owed") for day in ("20261214", "20261219")
+        }
+
+    def it_says_a_credit_waits_for_a_choice_and_never_to_pay_it_by_hand():
+        _biller()
+        credit = _credit(_connected())
+        _send(credit)
+        _run(error=SHORT)
+        _payout(credit).give_up(lookup=False)
+        failed, owed = [message.body for message in mail.outbox if "Stripe rejected a payout" in message.body]
+        assert "it waits for you to choose again" in failed
+        assert "it waits for you to choose money or credit" in owed
+        assert "by hand" not in failed + owed
+
     def it_clears_an_unreachable_flag_when_chosen_again():
         credit = _credit(_connected())
         _run()
         Payout.objects.filter(tour_credit=credit).update(failure_reason=PAYOUT_LOOKUP_UNREACHABLE)
         _send(credit)
         assert _state(credit) == LineState.SENDING
+
+
+def describe_a_rejected_credit_while_payouts_are_off():
+    def _rejected(clock: _Clock) -> TourCredit:
+        """Recorded and counted in November, chosen on Dec 14, rejected, and then payouts are switched off."""
+        _biller()
+        credit = _credit(_connected(), recorded=datetime(2026, 11, 20, 20, tzinfo=UTC))
+        ReconciliationSnapshot.take(period_start=NOVEMBER.start, period_end=NOVEMBER.end)
+        _send(credit)
+        _run(error=SHORT)
+        _payouts_off()
+        return credit
+
+    def it_is_owed_again_three_days_after_the_choice(clock: _Clock):
+        credit = _rejected(clock)
+        _run(clock.at(NOW + timedelta(days=2)))
+        assert _payout(credit).status == Payout.Status.FAILED
+        fake = _run(clock.at(NOW + timedelta(days=4)))
+        assert (fake.lookups, fake.transfers) == (1, [])
+        assert _payout(credit).status == Payout.Status.OWED_MANUALLY
+        assert [_owed_cents(window) for window in (NOVEMBER, DECEMBER)] == [5000, 0]
+        assert _still_listed()
+        assert _mark(credit) == 1
+
+    def it_is_sent_when_an_earlier_transfer_had_landed(clock: _Clock):
+        credit = _rejected(clock)
+        _run(clock.at(NOW + timedelta(days=4)), found="tr_landed")
+        assert _payout(credit).status == Payout.Status.SENT
+
+    def it_waits_while_stripe_cannot_say(clock: _Clock):
+        credit = _rejected(clock)
+        with patch("billing.stripe_utils.find_payout_transfer", side_effect=stripe.APIConnectionError("timeout")):
+            payouts.run_payouts(clock.at(NOW + timedelta(days=4)))
+        assert _payout(credit).status == Payout.Status.FAILED
+
+    def it_leaves_a_row_another_run_has_already_moved(clock: _Clock):
+        credit = _rejected(clock)
+        run = payouts.PayoutRun()
+        Payout.objects.filter(tour_credit=credit).update(status=Payout.Status.SENT)
+        payouts._give_up_rejected_choice(_payout(credit).pk, NOW + timedelta(days=4), run)
+        assert run.gave_up == 0
+
+    def it_is_owed_at_the_snapshot_of_the_month_it_was_chosen_in(clock: _Clock):
+        credit = _rejected(clock)
+        clock.at(datetime(2027, 1, 2, 20, tzinfo=UTC))
+        december = ReconciliationSnapshot.take(period_start=DECEMBER.start, period_end=DECEMBER.end)
+        assert _payout(credit).status == Payout.Status.OWED_MANUALLY
+        assert result_from_snapshot(december).owed_now_total_cents == 0
+        assert _owed_cents(NOVEMBER) == 5000
 
 
 def describe_snapshots():
@@ -515,6 +604,34 @@ def describe_the_digest():
         assert _still_listed()
         _send(credit)
         assert not _still_listed()
+
+    def it_lists_a_credit_a_snapshot_recorded_early_only_once_it_falls_due(clock: _Clock):
+        _biller()
+        credit = _credit(_connected(), recorded=datetime(2026, 11, 30, 20, tzinfo=UTC))
+        clock.at(datetime(2026, 12, 1, 10, tzinfo=UTC))
+        ReconciliationSnapshot.take(period_start=NOVEMBER.start, period_end=NOVEMBER.end)
+        assert _payout(credit).status == Payout.Status.OWED_MANUALLY
+        _run(clock.now)
+        assert _digest_rows() == []
+        due = clock.at(datetime(2026, 12, 2, 21, tzinfo=UTC))
+        _run(due)
+        _run(due)
+        assert len(_digest_rows()) == 1 and _still_listed()
+
+    def it_does_not_list_a_line_queued_before_the_credit_is_due(clock: _Clock):
+        _biller()
+        credit = _credit(_connected())
+        _run()
+        Payout.objects.filter(tour_credit=credit).update(due_at=NOW + timedelta(hours=1))
+        assert not _still_listed()
+
+    def it_still_matches_a_line_queued_with_the_old_link():
+        _biller()
+        credit = _credit(_connected())
+        _run()
+        old = f"/billing/admin/dashboard/?tab=reconciliation#tour-credit-{credit.pk}"
+        EventDelivery.objects.filter(channel="digest").update(url=old)
+        assert open_request_urls("billing.tour_credit_owed_admin", _digest_rows()) == {old}
 
     def it_lists_it_again_when_stripe_gives_up_after_the_line_was_dropped(clock: _Clock):
         _biller()
@@ -577,6 +694,19 @@ def describe_the_earner():
         assert [(row.state, row.label) for row in earnings.rows] == [("paid", label)]
         assert (earnings.waiting_cents, earnings.owed_cents) == (0, 0)
 
+    @pytest.mark.parametrize("status", [None, *PayoutAccount.Status.values])
+    def it_promises_month_end_only_for_what_they_teach_or_run(client: Client, status: str | None):
+        earner = _earner()
+        if status is not None:
+            _connect(earner, status)
+        _credit(earner)
+        client.login(username="wren", password="pass")
+        content = client.get(f"{reverse('hub_user_settings')}?tab=payouts").content.decode()
+        assert f'data-payouts-state="{status or "not_set_up"}"' in content
+        lead = content[content.index('class="pl-payouts__lead">') :].split("</p>")[0]
+        assert "you're paid by hand" not in lead and "nything you earn" not in lead
+        assert ("month" not in lead) or ("your share of anything you teach or run" in lead.lower())
+
     def it_tells_them_they_earned_it_with_no_day_or_bank():
         from billing.notifications import send_tour_credit_earned
 
@@ -612,6 +742,35 @@ def describe_the_page():
         for marker in ("data-tour-credit-send-confirm", "data-credit-line-send-confirm"):
             confirm = content[content.index(marker) :][:200]
             assert "Wren Halvorsen" in confirm and "$50.00" in confirm
+        assert "Stripe starts sending it within 15 minutes" in content
+        assert "Stripe starts sending them within 15 minutes" in content
+
+    def it_names_the_credits_mark_all_paid_would_settle_as_cash(client: Client):
+        _admin(client)
+        earner = _connected()
+        for days in (4, 6):  # one signup's share by hand: they were not paid through Stripe
+            offering = ClassOfferingFactory(instructor=earner)
+            ClassSessionFactory(class_offering=offering, starts_at=NOW - timedelta(days=days))
+            reg = RegistrationFactory(class_offering=offering, amount_paid_cents=10000, stripe_payment_id="")
+            Registration.objects.filter(pk=reg.pk).update(confirmed_at=NOW - timedelta(days=7))
+        sentence = "This includes $50.00 of tour and referral credits."
+        assert sentence not in client.get(_TABLE, _QUERY).content.decode()
+        credit = _credit(earner)
+        assert sentence in client.get(_TABLE, _QUERY).content.decode()
+        _mark(credit)
+        assert sentence not in client.get(_TABLE, _QUERY).content.decode()
+
+    def it_says_in_the_lead_that_a_credit_waits_for_a_choice(client: Client):
+        _admin(client)
+        _credit(_connected())
+        content = client.get(_TABLE, _QUERY).content.decode()
+        assert "A tour or referral credit waits for you to choose money or credit." in content
+
+    def it_names_the_choice_in_the_guidance():
+        from core.guidance import GUIDANCE
+
+        steps = " ".join(GUIDANCE["admin.reconciliation"].steps)
+        assert "Send through Stripe, Paid by hand or Paid by credit" in steps
 
     @pytest.mark.parametrize("why", ["no account", "paused", "payouts off"])
     def it_leaves_send_out_and_refuses_a_crafted_post_when_stripe_cannot_pay_them(client: Client, why: str):
@@ -636,7 +795,7 @@ def describe_the_page():
         with _Stripe() as fake:
             response = client.post(_send_url(credit.earner), data)
         assert (response.status_code, fake.transfers) == (204, [])
-        assert "Stripe sends 1 credit within 15 minutes." in response.headers["HX-Trigger"]
+        assert "Stripe starts sending 1 credit within 15 minutes." in response.headers["HX-Trigger"]
         assert _payout(credit).stripe_chosen_by == user
         assert CHANGED in client.post(_send_url(credit.earner), data).headers["HX-Trigger"]
         content = client.get(_TABLE, _QUERY).content.decode()
@@ -647,7 +806,7 @@ def describe_the_page():
         earner = _connected()
         lines = ",".join(f"tour_credit:{_credit(earner).pk}" for _ in range(2))
         response = client.post(_send_url(earner), {"lines": lines})
-        assert "Stripe sends 2 credits within 15 minutes." in response.headers["HX-Trigger"]
+        assert "Stripe starts sending 2 credits within 15 minutes." in response.headers["HX-Trigger"]
 
     def it_answers_400_and_404_for_lines_that_are_not_credits(client: Client):
         _admin(client)
@@ -682,3 +841,60 @@ def describe_the_page():
             mark = reverse("billing_reconciliation_mark_row_paid", args=["tour_credit", credit.earner_id])
             assert client.post(mark, {**_QUERY, **data}).status_code == 403
         assert not Payout.objects.exists()
+
+
+def describe_the_digest_link():
+    def _link(credit: TourCredit) -> str:
+        return reverse("billing_reconciliation_tour_credit", args=[credit.pk])
+
+    def _lands(client: Client, credit: TourCredit) -> str:
+        """Where the link redirects, less the dashboard's path."""
+        return client.get(_link(credit)).url.partition("?tab=reconciliation&")[2]
+
+    def it_opens_the_month_the_credit_is_owed_in_with_the_choice(client: Client, clock: _Clock):
+        _admin(client)
+        _biller()
+        credit = _credit(_connected(), recorded=datetime(2026, 11, 20, 20, tzinfo=UTC))
+        _run(clock.at(datetime(2026, 11, 25, 20, tzinfo=UTC)))
+        (row,) = _digest_rows()
+        clock.at(NOW)
+        response = client.get(row.url, follow=True)
+        assert response.redirect_chain[0][0].endswith(f"start=2026-11-01&end=2026-11-30#tour-credit-{credit.pk}")
+        content = response.content.decode()
+        assert f'id="tour-credit-{credit.pk}"' in content and "data-tour-credit-send" in content
+
+    def it_ends_today_in_the_current_month(client: Client):
+        _admin(client)
+        credit = _credit(_connected())
+        assert _lands(client, credit) == f"start=2026-12-01&end=2026-12-14#tour-credit-{credit.pk}"
+
+    def it_follows_the_month_that_counts_it(client: Client, clock: _Clock):
+        """Recorded Nov 30 and due Dec 2: owed in December, though its line is November's before and once sent."""
+        _admin(client)
+        credit = _credit(_connected(), recorded=datetime(2026, 11, 30, 20, tzinfo=UTC))
+        december, november = "start=2026-12-01", "start=2026-11-01&end=2026-11-30"
+        clock.at(datetime(2026, 12, 1, 20, tzinfo=UTC))
+        assert _lands(client, credit).startswith(november)
+        clock.at(NOW)
+        assert _lands(client, credit).startswith(december)
+        _run()
+        _mark(credit, CREDIT)
+        assert _lands(client, credit).startswith(december)
+        payouts.undo_paid_by_hand("tour_credit", credit.pk, credit.earner_id)
+        _send(credit)
+        _run()
+        assert _lands(client, credit).startswith(november)
+        assert _state(credit, NOVEMBER) == LineState.SENT
+
+    def it_answers_404_for_no_such_credit_and_keeps_to_the_tabs_gate(client: Client):
+        _admin(client)
+        credit, other = _credit(_connected()), _credit(_member("Aster Quill"))
+        assert client.get(reverse("billing_reconciliation_tour_credit", args=[other.pk + 1000])).status_code == 404
+        User.objects.create_user(username="plain", password="pass", email="plain@example.com")
+        client.login(username="plain", password="pass")
+        assert client.get(_link(credit)).status_code == 403
+        user = User.objects.create_user(username="earner", password="pass", email="earner@example.com")
+        TourCredit.objects.filter(pk=credit.pk).update(earner=user.member)  # type: ignore[attr-defined]
+        client.login(username="earner", password="pass")
+        assert client.get(_link(credit)).status_code == 302
+        assert client.get(_link(other)).status_code == 404

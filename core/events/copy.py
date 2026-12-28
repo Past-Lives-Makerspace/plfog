@@ -3199,7 +3199,7 @@ _CURATED: dict[str, EventCopy] = {
             "earner_name": "Renee Marsh",
             "line_text": "Tour credit: toured Olivia V., joined Nov 30",
             "amount": "$50.00",
-            "admin_url": "https://pastlives.example/billing/admin/dashboard/?tab=reconciliation#tour-credit-1",
+            "admin_url": "https://pastlives.example/billing/admin/reconciliation/tour-credit/1/",
         },
         channels={
             Channel.IN_APP: ChannelCopy(

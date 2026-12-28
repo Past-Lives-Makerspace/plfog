@@ -1,2 +1,2 @@
 {% load classes_tags %}{# #1896: the Send through Stripe confirm body for a Tour and Referral Credits row; needs row. #}
-<p class="pl-confirm-lead" data-tour-credit-send-confirm>Send <strong>{{ row.label }}</strong>'s <strong>{{ row.owed_cents|cents_as_dollars }}</strong> of owed credits to their bank through Stripe? They leave Owed now, and Stripe sends them within 15 minutes. This cannot be undone.</p>
+<p class="pl-confirm-lead" data-tour-credit-send-confirm>Send <strong>{{ row.label }}</strong>'s <strong>{{ row.owed_cents|cents_as_dollars }}</strong> of owed credits to their bank through Stripe? They leave Owed now, and Stripe starts sending them within 15 minutes. This cannot be undone.</p>

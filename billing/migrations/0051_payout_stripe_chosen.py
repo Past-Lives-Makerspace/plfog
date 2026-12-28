@@ -17,7 +17,7 @@ class Migration(migrations.Migration):
             name="stripe_chosen_at",
             field=models.DateTimeField(
                 blank=True,
-                help_text="When an admin last chose Send through Stripe for this tour or referral credit (#1896). Stripe never sends one without it. The send window and the retries count from here, not from when the credit fell due.",
+                help_text="When an admin last chose Send through Stripe for this tour or referral credit (#1896). Empty on one nobody chose to send, and on one sent before the choice existed. The send window and the retries count from here, not from when the credit fell due.",
                 null=True,
             ),
         ),

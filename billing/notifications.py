@@ -154,7 +154,8 @@ def _payout_item(payout: Payout) -> str:
 def _counted_note(payout: Payout) -> str:
     """What happens next for this share, in the words its current state supports.
 
-    "Pay it by hand" only once the row has given up: until then a transfer may still land.
+    "Pay it by hand" only once the row has given up: until then a transfer may still land. A tour or referral
+    credit (#1896) is never only a matter of paying it: it goes back to waiting for a choice.
     """
     from billing.models import Payout as PayoutModel
 
@@ -165,13 +166,22 @@ def _counted_note(payout: Payout) -> str:
         else ""
     )
     if payout.status == PayoutModel.Status.OWED_MANUALLY:
+        if payout.tour_credit_id is not None:
+            return f"{counted}It will not be retried: it waits for you to choose money or credit."
         return f"{counted}It will not be retried: pay it by hand."
     if payout.status == PayoutModel.Status.PENDING:
         return (
             f"{counted}plfog could not confirm with Stripe whether it was sent, so do not pay it yet. "
             "It stays on the Reconciliation tab until Stripe answers."
         )
+    if payout.tour_credit_id is not None:
+        return "plfog retries it daily. If it still fails at the month end snapshot, it waits for you to choose again."
     return "plfog retries it daily. If it still fails when its month is snapshotted, it is owed by hand."
+
+
+def _round(began: datetime | None) -> str:
+    """What a ``period`` ends with to tell the same thing again (#1896): when this round began, nothing for the first."""
+    return "" if began is None else f":{began:%Y%m%d%H%M%S}"
 
 
 def notify_admins_payout_failed(payout: Payout, *, owed: bool = False) -> None:
@@ -179,7 +189,8 @@ def notify_admins_payout_failed(payout: Payout, *, owed: bool = False) -> None:
 
     The ``period`` is per share and not per attempt, so the daily retries stay quiet. The
     give up (``owed``, "pay it by hand") has its own period, so a share already alerted as
-    failed or unconfirmed still gets the alert that says to pay it.
+    failed or unconfirmed still gets the alert that says to pay it. A credit an admin chose to send (#1896)
+    is alerted once per choice, so one chosen again and rejected again is told again.
     """
     from core.events.emit import emit
 
@@ -196,17 +207,29 @@ def notify_admins_payout_failed(payout: Payout, *, owed: bool = False) -> None:
             "admin_url": _member_url(f"{reverse('billing_admin_dashboard')}?tab=reconciliation"),
         },
         url=f"{reverse('billing_admin_dashboard')}?tab=reconciliation",
-        period=f"payout:{payout.pk}:{'owed' if owed else 'failed'}",
+        period=f"payout:{payout.pk}:{'owed' if owed else 'failed'}{_round(payout.stripe_chosen_at)}",
     )
 
 
 def tour_credit_owed_url(credit_pk: int) -> str:
-    """The Reconciliation tab, at the Tour and Referral Credits card, for one credit (#1311).
+    """One credit on Reconciliation's Tour and Referral Credits card (#1311), whichever month that is when it is opened
+    (#1896): a digest line is written once and may wait for weeks.
 
-    The fragment names the credit so each digest line has its own link: the still-open check
-    keeps or drops lines by link.
+    It names the credit, so each digest line has its own link: the still-open check keeps or drops lines by link.
     """
-    return f"{reverse('billing_admin_dashboard')}?tab=reconciliation#tour-credit-{credit_pk}"
+    return reverse("billing_reconciliation_tour_credit", args=[credit_pk])
+
+
+def tour_credit_told(payout: Payout) -> bool:
+    """True when the Billing Administrators were ever told ``payout``'s credit is waiting (#1896)."""
+    from django.db.models import Q
+
+    from core.models import EventDelivery
+
+    period = f"tour_credit_owed:{payout.tour_credit_id}"
+    return EventDelivery.objects.filter(
+        Q(period=period) | Q(period__startswith=f"{period}:"), event_key="billing.tour_credit_owed_admin"
+    ).exists()
 
 
 def notify_admins_tour_credit_owed(payout: Payout, *, again: datetime | None = None) -> None:
@@ -231,7 +254,7 @@ def notify_admins_tour_credit_owed(payout: Payout, *, again: datetime | None = N
             "admin_url": _member_url(url),
         },
         url=url,
-        period=f"tour_credit_owed:{credit.pk}{'' if again is None else f':{again:%Y%m%d%H%M%S}'}",
+        period=f"tour_credit_owed:{credit.pk}{_round(again)}",
     )
 
 
