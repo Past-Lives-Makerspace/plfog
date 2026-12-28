@@ -7,7 +7,7 @@ Parameters: form, a class form.
 {% endcomment %}
 {% load classes_tags %}
 {% if form.price_scope %}
-<div data-price-dates
+<div data-price-dates data-guidance-target="classes.price-dates"
      x-data="{ saved: {{ form.initial.price_cents|stringformat:'d' }}, cents: {{ form.initial.price_cents|stringformat:'d' }}, read(box) { this.cents = Math.round(parseFloat(box.value) * 100) } }"
      x-init="read($el.querySelector('[name=price_cents]'))"
      @input="if ($event.target.name === 'price_cents') read($event.target)">
