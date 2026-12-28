@@ -179,6 +179,13 @@ _Avoid_: store credit, gift balance, points; EquipmentCredit (the old hours only
 $50 owed to a member when someone joins Past Lives for the first time (`billing.TourCredit`, #1311): a **tour credit** to the guide of their newest attended tour, and a **referral credit** to the one active member the tour's "Referred by" answer names. One of each per new member, ever; never for someone who was a member before, and never taken back. Money owed, paid like a class payout (a `Payout` from no payment, sent from the platform's Stripe balance), never a balance to spend (that is **Credit**).
 _Avoid_: bonus, reward, commission.
 
+**Fine**:
+What a member owes for breaking a rule or damaging equipment, under the Fines & Remediation Charges Policy (`billing.Fine`, #1676): a **tier**, an **incident** (same member, guild and day), a **notice** by email that starts a 48 hour window to **contest**, and a **decision** (upheld, reduced, voided) by the Guild Executor. A fine whose notice was never sent does not stand.
+_Avoid_: late fee (the late cancellation fee, a different charge), penalty, violation (the register lists fines).
+
+**Source of authority (SOA)**:
+Whose call a fine is: an officer of the guild, or an admin. May or may not be who wrote it.
+
 **Gift certificate**:
 Dollar credit anyone can buy for someone, signed in or not (`billing.GiftCertificate`, #1490 part 2): an amount, the recipient, a message and, once paid, a **code** like `PL-7KQM-3VXA` that holds the amount as a dollar line in the credit ledger until it is redeemed. It never expires and carries no fees.
 _Avoid_: gift card, voucher, coupon (a discount code is something else).

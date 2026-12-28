@@ -1,6 +1,6 @@
 # billing app
 
-Stripe money: tabs, refunds, late fees, orientation bills, payouts (Connect Express), fee records, credit, gift certificates, Payments and Reconciliation.
+Stripe money: tabs, refunds, late fees, fines, orientation bills, payouts (Connect Express), fee records, credit, gift certificates, Payments and Reconciliation.
 
 ## Models (`billing/models.py`)
 
@@ -14,6 +14,7 @@ Stripe money: tabs, refunds, late fees, orientation bills, payouts (Connect Expr
 | `PaymentRefund` | Exactly one source: registration, orientation_booking, late_fee, reservation or sale (`ck_refund_one_source`; a piece sale's is a Stripe dashboard refund, #1744). `credit_cents` is the credit part of `amount_cents`, `card_cents` the rest. `share_decision` records what happened to a sent payout share |
 | `TransactionAdjustment`, `ReconciliationSnapshot` | Reconciliation edits; frozen months |
 | `LateCancellationFee` | A late self cancel's fee on one orientation booking or reservation. Never on the tab |
+| `Fine`, `FineSplit` | A fine under the Fines Policy (#1676) and who its money goes to. The lines always sum to `amount`; `sent_at` set means the notice went out and the fine stands |
 | `PayoutAccount` | A payee's Stripe Express account per Stripe mode. ID and status only: no bank, SSN or tax field exists anywhere |
 | `Payout`, `ShareReversal`, `PayoutTransfer` | A payee's share of one source; its reversals; its credit parts and a second card charge's part (`payment_intent_id`, no certificate) |
 | `StripeFeeRecord`, `StripeFeeRefund` | Stripe's fee and payout per charge and per refund |
@@ -29,6 +30,7 @@ Stripe money: tabs, refunds, late fees, orientation bills, payouts (Connect Expr
 | `stripe_utils.py` | Every Stripe call. `Account` is one account plus its key: `platform_account()`, the previous account, or `guild_accounts()` |
 | `webhook_handlers.py` | Stripe event handlers, including the Checkout fan-in |
 | `late_fees.py` | Late fee charge, Checkout (`kind=late_cancel_fee`), mark paid, block until paid, `waive` |
+| `fines.py` | Fines (#1676): the policy's amounts and splits (`split_fine`, `NAMED_FINES`), every move between states, who may see, approve and decide |
 | `orientation_bills.py` | Bills for completed orientation bookings (no model; fields on `membership.OrientationBooking`). `mark_paid` is the one money in hand transition, under the booking row lock. `send_due_reminders`: 7, 14, 30 days after `billed_at`, latest step only. A bill below the type's fixed price is recorded as a discount of kind `bill` (#1856) |
 | `refunds.py` | `issue_refund` |
 | `payouts.py` | `run_payouts`, `goes_through_stripe`, `line_payouts`, `mark_paid_by_hand`, `settle_refund_share`, `record_together` |
@@ -48,6 +50,18 @@ Stripe money: tabs, refunds, late fees, orientation bills, payouts (Connect Expr
 4. A failed card keeps its credit; retries charge `card_cents` only. After `BillingSettings.max_retry_attempts`, `Tab.lock()` and `TabCharge.gave_up_at` is stamped; the Gift Credit card counts that credit as spent from then, never again on a later success. There is no tab refund.
 
 Guild shares of tab revenue are paid by hand from Reports; only instructor, orientor, equipment manager, cubby payee and artist shares go through Stripe Connect.
+
+## Fines (`Fine`, #1676)
+
+Built to Fines & Remediation Charges Policy v1.0.0. Part 1 is the fine, its notice and the contest; nothing bills yet, and no menu links to the form (`hub_fine_new?member=&guild=`) until it does.
+
+- States: draft, then sent (or awaiting approval, approved, then sent), contested, decided (`uphold`, `reduce`, `void`). Each move in `billing/fines.py` locks the row and reads the state again.
+- `split_fine` is the only place a fine is added up: the form's live amount posts to `hub_fine_preview`, which calls it. `save_draft` rewrites the `FineSplit` rows; the notice freezes them and stamps `original_amount`. A reduction cuts every line in proportion (`reduced_amounts`).
+- `submit` sends the notice (`billing.fine_notice`, email only) inside the transaction that stamps `sent_at`. A refused email leaves the fine unsent; `ck_fine_sent_is_stamped` holds every later status to a send time.
+- The member may contest strictly before `contest_deadline` (`sent_at` + 48h); at exactly 48 hours the window is closed. Billing an uncontested fine must lock the row and find it still SENT at or after the deadline.
+- An admin approves an incident (same member, guild and `incident_date`, voids left out) over $200 in total, and any fine paying its writer for labor. Never the writer, the paid worker or the fined member (`approvers`); an approval names the version it saw, and an edit takes it back.
+- Contested fines go to whoever holds the leadership listing title Guild Executor (`deciders`), else the admins; never the fined member.
+- `can_view`: the fined member once sent, the guild's officers (`membership.permissions.fining_officers`), the source of authority, the Guild Executor, admins; a 404 to anyone else. The media bucket is public, so a photo's key is random and only `hub_fine_photo` serves it: never render `fine.photo.url`.
 
 ## Payouts (`Payout`)
 

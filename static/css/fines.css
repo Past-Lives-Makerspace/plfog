@@ -1,0 +1,53 @@
+/* Fines (#1676): the Fine a Member form and a fine's own page. Theme tokens only. */
+.pl-fine-form, .pl-fine-page { display: flex; flex-direction: column; gap: 1.5rem; max-width: 760px; }
+.pl-fine-page { margin-top: 1.5rem; }
+.pl-fine-card { padding: 1.5rem; }
+.pl-fine-card__title { margin: 0 0 1.25rem; font-size: 1.15rem; color: var(--hub-text); }
+/* form_field strips the last group's margin inside a wrapper, so each wrapper carries its own top one. */
+.pl-fine-card [class*="pl-fine-input--"], .pl-fine-card .pl-form-group + .pl-form-group,
+.pl-fine-card .pl-fine-photo { margin-top: 1.25rem; }
+.pl-fine-card__title + [class*="pl-fine-input--"] { margin-top: 0; }
+.pl-fine-card .pl-form-group { margin-bottom: 0; }
+.pl-fine-card form .pl-form-group { margin-top: 1.25rem; }
+.pl-fine-card form [class*="pl-fine-input--"] .pl-form-group { margin-top: 0; }
+.pl-fine-input--short input, .pl-fine-input--short select { width: 11rem; }
+.pl-fine-input--date input { width: 12rem; }
+.pl-fine-input--text select { width: 100%; max-width: 520px; }
+
+.pl-fine-history:not(:empty) { margin-top: 1rem; }
+.pl-fine-history__title { margin: 0 0 0.75rem; font-size: 0.9rem; color: var(--hub-text); }
+.pl-fine-history__none { margin: 0; font-size: 0.9rem; color: var(--hub-text-muted); }
+.pl-fine-history__list, .pl-fine-split { list-style: none; margin: 0; padding: 0 1rem; border: 1px solid var(--hub-border-strong); border-radius: 8px; background: var(--hub-surface); max-width: 520px; }
+.pl-fine-history__row, .pl-fine-split__row { display: flex; justify-content: space-between; gap: 1rem; padding: 0.75rem 0; font-size: 0.9375rem; color: var(--hub-text); }
+.pl-fine-history__row + .pl-fine-history__row, .pl-fine-split__row + .pl-fine-split__row { border-top: 1px solid var(--hub-border); }
+.pl-fine-history__main, .pl-fine-split__label { min-width: 0; overflow-wrap: anywhere; }
+.pl-fine-history__amount, .pl-fine-split__amount { flex: 0 0 auto; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pl-fine-history__row small, .pl-fine-split__row small { display: block; margin-top: 0.25rem; font-size: 0.8125rem; font-weight: 400; color: var(--hub-text-muted); }
+
+.pl-fine-total { margin: 0; font-family: Lato, sans-serif; font-size: 2rem; font-weight: 900; line-height: 1.2; color: var(--hub-text); }
+.pl-fine-total + .pl-fine-split { margin-top: 1rem; }
+.pl-fine-total__was { font-size: 1.1rem; font-weight: 400; color: var(--hub-text-muted); }
+.pl-fine-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.pl-fine-head .hub-pill { flex: 0 0 auto; }
+.pl-fine-head__tier { margin: 0.25rem 0 0; color: var(--hub-text-muted); }
+[data-theme="light"] .pl-fine-head .hub-pill--warn { color: #7a5300; }
+[data-theme="light"] .pl-fine-head .hub-pill--neutral { color: #5b6675; }
+
+.pl-fine-callout { margin-top: 1.25rem; padding: 1rem; border: 1px solid var(--hub-border-strong); border-left: 4px solid var(--color-tuscan-yellow); border-radius: 8px; background: var(--hub-surface); font-size: 0.9375rem; line-height: 1.6; color: var(--hub-text); overflow-wrap: anywhere; }
+.pl-fine-callout__text { margin: 0.5rem 0 0; }
+
+.pl-fine-facts { display: flex; flex-direction: column; gap: 1rem; margin: 1.5rem 0 0; }
+.pl-fine-fact { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 1rem; }
+.pl-fine-fact dt { color: var(--hub-text-muted); font-size: 0.9rem; }
+.pl-fine-fact dd { margin: 0; color: var(--hub-text); overflow-wrap: anywhere; }
+.pl-fine-photo { display: block; padding: 0; border: 0; background: none; }
+button.pl-fine-photo { margin-top: 1.5rem; cursor: zoom-in; }
+.pl-fine-photo__img { display: block; max-width: min(100%, 320px); max-height: 240px; border: 1px solid var(--hub-border-strong); border-radius: 8px; }
+
+.pl-fine-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.pl-fine-card .pl-fine-actions, .pl-modal .pl-fine-actions { margin-top: 1.5rem; }
+@media (max-width: 639.98px) {
+    .pl-fine-card { padding: 1.25rem; }
+    .pl-fine-fact { grid-template-columns: 1fr; gap: 0.25rem; }
+    .pl-fine-actions .pl-btn { flex: 1 1 100%; min-height: 48px; display: inline-flex; align-items: center; justify-content: center; }
+}

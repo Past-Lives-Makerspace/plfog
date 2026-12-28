@@ -544,6 +544,10 @@ BILLING_GIFT_CERTIFICATE_RECEIPT = "billing.gift_certificate_receipt"  # the buy
 BILLING_ORIENTATION_BILL = "billing.orientation_bill"  # an orientor billed you for an orientation you took (#1111)
 BILLING_ORIENTATION_BILL_REMINDER = "billing.orientation_bill_reminder"  # your orientation bill is still unpaid (#1120)
 BILLING_ORIENTATION_BILL_UNPAID = "billing.orientation_bill_unpaid"  # a bill you sent is unpaid at 30 days (#1120)
+BILLING_FINE_NOTICE = "billing.fine_notice"  # you were fined: what happened, the amount and the 48 hours (#1676)
+BILLING_FINE_NEEDS_APPROVAL = "billing.fine_needs_approval"  # a fine waits for an admin before its notice (#1676)
+BILLING_FINE_CONTESTED = "billing.fine_contested"  # a member contested a fine you decide (#1676)
+BILLING_FINE_DECIDED = "billing.fine_decided"  # the fine you contested was upheld, reduced or voided (#1676)
 BILLING_PAYOUT_FAILED_ADMIN = "billing.payout_failed_admin"  # Stripe rejected a payout transfer (#662)
 BILLING_PAYOUTS_INVITE = "billing.payouts_invite"  # a payee's first owed share: set up payouts (#662)
 BILLING_PAYOUT_REVERSAL_FAILED_ADMIN = "billing.payout_reversal_failed_admin"  # a share take back failed (#662)
@@ -1311,6 +1315,46 @@ _NEW_EVENTS: list[EventType] = [
         description="An orientor sent you a bill for an orientation you took.",
         category="Billing",
         recipient=Recipients.SINGLE_USER,
+        channels=(_IN_APP_ON, _EMAIL_FORCED),
+        activity_kind=None,
+    ),
+    # Fines (#1676). The notice is email only: billing.fines stamps the fine sent only when that email went
+    # out, so no bell may claim a fine whose notice failed. No activity rows: the fine records every move.
+    EventType(
+        key=BILLING_FINE_NOTICE,
+        label="Fine notice",
+        description="You were fined: what happened, the amount and how to contest it.",
+        category="Billing",
+        recipient=Recipients.SINGLE_USER,
+        channels=(_EMAIL_FORCED,),
+        activity_kind=None,
+    ),
+    EventType(
+        key=BILLING_FINE_DECIDED,
+        label="Contested fine decided",
+        description="A fine you contested was upheld, reduced or voided.",
+        category="Billing",
+        recipient=Recipients.SINGLE_USER,
+        channels=(_IN_APP_ON, _EMAIL_FORCED),
+        activity_kind=None,
+    ),
+    # Both go to exactly the people billing.fines names through ``recipient_user_ids``: the admins who may
+    # approve that fine, and the Guild Executor (the admins when nobody holds the title).
+    EventType(
+        key=BILLING_FINE_NEEDS_APPROVAL,
+        label="Fine waiting for approval",
+        description="A fine needs an admin's approval before its notice goes out.",
+        category="Billing",
+        recipient=Recipients.FOG_ADMINS,
+        channels=(_IN_APP_ON, _EMAIL_FORCED),
+        activity_kind=None,
+    ),
+    EventType(
+        key=BILLING_FINE_CONTESTED,
+        label="Fine contested",
+        description="A member contested a fine. Goes to the Guild Executor, or to admins when nobody holds that title.",
+        category="Billing",
+        recipient=Recipients.FOG_ADMINS,
         channels=(_IN_APP_ON, _EMAIL_FORCED),
         activity_kind=None,
     ),

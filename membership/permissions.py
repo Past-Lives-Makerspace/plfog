@@ -117,6 +117,52 @@ def can_manage_cubbies(request: HttpRequest, guild: Guild) -> bool:
     return member is not None and (guild.guild_lead_id == member.pk or guild.is_staffed_by(member))
 
 
+def fining_officers(guild: Guild) -> QuerySet[Member]:
+    """The guild's officers under the fines policy (#1676): its lead, Co-Leads, Secretary and Treasurer.
+
+    Narrower than :func:`can_manage_cubbies`: an Orientor, or staff with a custom title, is not one.
+    """
+    from membership.models import GuildStaffMembership, Member
+
+    rows = GuildStaffMembership.objects.filter(guild=guild, role__in=_fining_roles())
+    return Member.objects.filter(Q(pk=guild.guild_lead_id) | Q(pk__in=rows.values("member")))
+
+
+def _fining_roles() -> tuple[str, ...]:
+    from membership.models import GuildStaffMembership
+
+    role = GuildStaffMembership.Role
+    return (role.CO_LEAD, role.SECRETARY, role.TREASURER)
+
+
+def fining_guilds(request: HttpRequest) -> QuerySet[Guild]:
+    """The guilds this request may fine a member for (#1676), name-ordered.
+
+    An admin gets every active guild; anyone else the guilds they lead or hold an officer role on
+    (:func:`fining_officers`). ``view_as`` aware, like every helper here.
+    """
+    from membership.models import Guild, GuildStaffMembership
+
+    if is_effective_staff(request):
+        return Guild.objects.filter(is_active=True).order_by("name")
+    member = _editing_member(request)
+    if member is None:
+        return Guild.objects.none()
+    rows = GuildStaffMembership.objects.filter(member=member, role__in=_fining_roles())
+    return Guild.objects.filter(Q(guild_lead=member) | Q(pk__in=rows.values("guild"))).order_by("name")
+
+
+def can_fine(request: HttpRequest, guild: Guild | None) -> bool:
+    """True when this request may fine a member for ``guild`` (#1676): one of its officers, or an admin.
+
+    With no guild space involved (``None``) no guild's officers have standing, so only an admin may.
+    """
+    if is_effective_staff(request):
+        return True
+    member = _editing_member(request)
+    return guild is not None and member is not None and fining_officers(guild).filter(pk=member.pk).exists()
+
+
 def can_invite_to_guild(request: HttpRequest, guild: Guild) -> bool:
     """True when this request may invite members to join ``guild`` (#1137).
 

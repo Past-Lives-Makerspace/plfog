@@ -1638,6 +1638,36 @@ def cubby_rental_refunded_context(data: SampleData) -> dict[str, Any]:
     return _cubby_context(data, "You've been refunded for B3", refunded="$22")
 
 
+def fine_notice_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``billing.fines.submit``'s notice: parts at cost and two hours of labor, written by the guild's lead."""
+    from decimal import Decimal
+
+    from billing import fines
+    from billing.models import Fine
+
+    now = timezone.now()
+    fine = fines.save_draft(
+        Fine(
+            member=data.member,
+            guild=data.guild,
+            issued_by=data.lead,
+            source_of_authority=data.lead,
+            incident_date=timezone.localdate(),
+            description="The band saw was run with the guard up and the blade broke.",
+            tier=Fine.Tier.DAMAGE,
+            parts_cost=Decimal("40"),
+            parts_payee=data.lead,
+            labor_hours=Decimal("2"),
+            labor_payee=data.lead,
+        )
+    )
+    fine.sent_at, fine.contest_deadline = now, now + fines.CONTEST_WINDOW
+    return {
+        "subject": f"You've been fined {fine.amount_display}",
+        "template_context": fines.notice_context(fine),
+    }
+
+
 def guild_staff_welcome_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``membership.staff_onboarding.send_welcome``: the sample member now runs the sample guild."""
     from membership import staff_onboarding

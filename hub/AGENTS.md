@@ -18,6 +18,7 @@ Gates to reuse rather than re-derive:
 | `_require_can_edit_guild` | `hub/views.py` | Guild Settings, the guild flyer, QR and donate flyer |
 | `_require_can_run_orientation_type`, `_require_can_manage_booking` | `hub/views.py` | orientation QR sheets, bills, bookings and their messages |
 | `can_manage_cubbies`, `can_invite_to_guild`, `can_manage_equipment`, `runs_bookings`, `manageable_guilds` | `membership/permissions.py` | cubbies (guild lead, staff, admins), invites, equipment, Manage Bookings |
+| `can_fine`, `fining_guilds`, `fining_officers` | `membership/permissions.py` | fines (#1676): the guild's lead, Co-Leads, Secretary and Treasurer, and admins; never Orientors or custom titles, and admins alone with no guild |
 | `manageable_orientation_bookings`, `manageable_reservations` | `membership/permissions.py` | queryset forms of the booking gates |
 | `runs_member_actions`, `actionable_members` | `membership/permissions.py` | who gets the member Actions menu, and which members they may open it for |
 | `runs_hq`, `may_run` | `hq/access.py` | Guild Officers tab and council notes: render by the effective role, act by the actual one |
@@ -56,6 +57,7 @@ Rules:
 | `calendar_service.py` | nightly `sync_all_sources` |
 | `discord_calendar_posts.py`, `discord_class_posts.py`, `discord_info_post.py`, `discord_commands.py`, `discord_views.py` | Discord posts, slash commands, account linking |
 | `event_admin_views.py`, `event_lifecycle.py`, `event_exports.py`, `event_media_views.py` | Manage Events, its chips, guest CSV, event composer media |
+| `fine_views.py`, `fine_forms.py` | fines (#1676): the form, its live amount and history fragments, the fine's page and photo, and each move; rules in `billing/fines.py`. Nothing links to the form until part 2 |
 | `feedback_views.py` | admin Feedback inbox |
 | `thread_views.py` | edit and delete a thread message |
 | `growth.py`, `growth_views.py`, `usage_views.py` | Growth and Usage dashboards |
