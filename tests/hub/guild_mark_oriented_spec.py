@@ -136,7 +136,7 @@ def describe_the_selection():
         pane = _pane(client, guild)
         assert 'data-testid="guild-members-selection"' in pane
         assert 'data-testid="guild-members-mark-oriented"' not in pane
-        assert 'data-testid="guild-member-mark-oriented"' not in pane
+        assert 'data-testid="member-action-mark-oriented"' not in pane
         assert "guild-mark-oriented-title" not in pane
 
 
@@ -209,13 +209,13 @@ def describe_the_row_menu():
         pane = _pane(client, guild)
         menu = pane.split('aria-label="Actions for Olive"', 1)[1].split("</tr>", 1)[0]
         order = [
-            'data-testid="guild-member-email"',
-            'data-testid="guild-member-mark-oriented"',
-            'data-testid="guild-member-book"',
-            'class="pl-row-menu__sep"',
-            'data-testid="guild-member-cubby"',
-            'data-testid="guild-member-staff"',
-            'data-testid="guild-member-teach"',
+            'data-testid="member-action-email"',
+            'data-testid="member-action-mark-oriented"',
+            'data-testid="member-action-book"',
+            'class="pl-row-menu__divider"',
+            'data-testid="member-action-cubby"',
+            'data-testid="member-action-staff"',
+            'data-testid="member-action-teach"',
         ]
         assert [menu.index(marker) for marker in order] == sorted(menu.index(marker) for marker in order)
         assert f"{reverse('hub_orientations')}?view=bookings&amp;guild={guild.pk}&amp;member={olive.pk}" in menu
@@ -223,7 +223,7 @@ def describe_the_row_menu():
         assert f"{reverse('hub_guild_edit', args=[guild.pk])}?tab=staff&amp;member={olive.pk}" in menu
         assert f"{reverse('hub_guild_edit', args=[guild.pk])}?tab=teachers&amp;member={olive.pk}" in menu
         assert ">Approve to Teach</a>" in menu
-        assert "Edit Member" not in menu and 'data-testid="guild-member-manage"' not in menu
+        assert "Edit Member" not in menu and 'data-testid="member-action-edit"' not in menu
 
     def it_offers_remove_from_teachers_behind_a_confirm_once_approved(client: Client):
         lead = _login(client, "mo_unteach_lead")
@@ -231,9 +231,11 @@ def describe_the_row_menu():
         teacher = _follower(guild, "Teacher")
         guild.approved_teachers.add(teacher)
         pane = _pane(client, guild)
-        assert f"$dispatch('open-confirm', 'gm-unteach-{teacher.pk}')\">Remove from Teachers</button>" in pane
+        assert (
+            f"$dispatch('open-confirm', 'gm-unteach-{guild.pk}-{teacher.pk}')\">Remove from Teachers</button>" in pane
+        )
         assert f'action="{reverse("hub_guild_approved_teacher_remove", args=[guild.pk, teacher.pk])}"' in pane
-        assert 'data-testid="guild-member-teach"' not in pane
+        assert 'data-testid="member-action-teach"' not in pane
 
     def it_ends_with_edit_member_for_an_admin_only(client: Client):
         guild = GuildFactory()
@@ -242,7 +244,7 @@ def describe_the_row_menu():
         menu = _pane(client, guild).split('aria-label="Actions for Olive"', 1)[1].split("</tr>", 1)[0]
         edit = f'href="{reverse("hub_admin_member_edit", args=[olive.pk])}"'
         assert edit in menu
-        assert menu.index('data-testid="guild-member-staff"') < menu.index(edit)
+        assert menu.index('data-testid="member-action-staff"') < menu.index(edit)
         assert ">Edit Member</a>" in menu
 
 
@@ -303,13 +305,22 @@ def describe_marking():
         assert _toasts(response) == ["Pick an orientation from the list."]
         assert not OrientationRecord.objects.exists()
 
-    def it_refuses_a_member_who_does_not_follow_the_guild(client: Client):
+    def it_marks_a_listed_member_who_does_not_follow_the_guild(client: Client):
         lead = _login(client, "mo_member_lead")
         guild = GuildFactory(guild_lead=lead)
         bed = OrientationTypeFactory(guild=guild)
-        outsider = MemberFactory()
+        outsider = MemberFactory(show_in_directory=True)
         response = _mark(client, guild, [_follower(guild, "Olive"), outsider], bed)
-        assert _toasts(response) == ["Pick members who follow this guild."]
+        assert _toasts(response) == ["2 marked oriented"]
+        assert OrientationRecord.objects.filter(member=outsider, orientation_type=bed).exists()
+
+    def it_refuses_a_lead_a_member_hidden_from_the_directory_who_does_not_follow(client: Client):
+        lead = _login(client, "mo_hidden_lead")
+        guild = GuildFactory(guild_lead=lead)
+        bed = OrientationTypeFactory(guild=guild)
+        hidden = MemberFactory(show_in_directory=False)
+        response = _mark(client, guild, [_follower(guild, "Olive"), hidden], bed)
+        assert _toasts(response) == ["Pick members from the Member Directory or your guild."]
         assert not OrientationRecord.objects.exists()
 
     def it_refuses_nobody_ticked_and_a_future_date(client: Client):
@@ -335,7 +346,7 @@ def describe_remove_orientation():
         OrientationRecordFactory(member=twice, orientation_type=compost)
         _completed_booking(_follower(guild, "Booked"), bed)
         pane = _pane(client, guild)
-        assert pane.count('data-testid="guild-member-remove-orientation"') == 3
+        assert pane.count('data-testid="member-action-remove-orientation"') == 3
         assert f"$dispatch('open-confirm', 'gm-remove-record-{record.pk}')\">Remove Orientation</button>" in pane
         assert ">Remove Orientation: Compost Care</button>" in pane
         assert f'action="{reverse("hub_guild_orientation_record_remove", args=[guild.pk, record.pk])}"' in pane
@@ -356,17 +367,21 @@ def describe_remove_orientation():
         booking.refresh_from_db()
         assert booking.is_completed
 
-    def it_404s_a_record_on_another_guilds_type_or_for_a_non_follower(client: Client):
+    def it_404s_a_record_on_another_guilds_type(client: Client):
         lead = _login(client, "mo_rm_scope_lead")
         guild = GuildFactory(guild_lead=lead)
         foreign = OrientationRecordFactory(member=_follower(guild, "Olive"), orientation_type=OrientationTypeFactory())
-        outsider = OrientationRecordFactory(
-            member=MemberFactory(), orientation_type=OrientationTypeFactory(guild=guild)
-        )
-        for record in (foreign, outsider):
-            response = client.post(reverse("hub_guild_orientation_record_remove", args=[guild.pk, record.pk]))
-            assert response.status_code == 404
-        assert OrientationRecord.objects.count() == 2
+        response = client.post(reverse("hub_guild_orientation_record_remove", args=[guild.pk, foreign.pk]))
+        assert response.status_code == 404
+        assert OrientationRecord.objects.count() == 1
+
+    def it_removes_the_record_of_a_member_who_does_not_follow_the_guild(client: Client):
+        lead = _login(client, "mo_rm_outsider_lead")
+        guild = GuildFactory(guild_lead=lead)
+        record = OrientationRecordFactory(member=MemberFactory(), orientation_type=OrientationTypeFactory(guild=guild))
+        response = client.post(reverse("hub_guild_orientation_record_remove", args=[guild.pk, record.pk]))
+        assert response.status_code == 302
+        assert not OrientationRecord.objects.exists()
 
 
 def describe_who_may_post():

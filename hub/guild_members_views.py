@@ -22,7 +22,7 @@ from django.views.decorators.http import require_POST
 from hub.forms import MarkOrientedForm
 from membership.guild_roster import guild_orientation_types
 from membership.models import Guild, OrientationRecord
-from membership.permissions import can_manage_cubbies
+from membership.permissions import actionable_members, can_manage_cubbies
 
 
 def _members_tab(guild: Guild) -> str:
@@ -33,16 +33,16 @@ def _members_tab(guild: Guild) -> str:
 @login_required
 @require_POST
 def hub_guild_mark_oriented(request: HttpRequest, pk: int) -> HttpResponse:
-    """POST only: mark the ticked followers oriented on one of the guild's types, at no charge.
+    """POST only: mark the chosen members oriented on one of the guild's types, at no charge.
 
-    A follower who already holds the type is skipped and named in the toast; the rest save.
-    A refused form (nobody ticked, a non follower, another guild's type, a future date) writes
+    A member who already holds the type is skipped and named in the toast; the rest save.
+    A refused form (nobody ticked, a member the viewer cannot act on, another guild's type, a future date) writes
     nothing and lands back with the reasons.
     """
     guild = get_object_or_404(Guild, pk=pk)
     if not can_manage_cubbies(request, guild):
         return HttpResponse("Forbidden", status=403)
-    form = MarkOrientedForm(guild, request.POST)
+    form = MarkOrientedForm(guild, request.POST, members=actionable_members(request))
     if not form.is_valid():
         for error in dict.fromkeys(str(message) for field_errors in form.errors.values() for message in field_errors):
             messages.error(request, error)
@@ -58,10 +58,10 @@ def hub_guild_mark_oriented(request: HttpRequest, pk: int) -> HttpResponse:
 @login_required
 @require_POST
 def hub_guild_orientation_record_remove(request: HttpRequest, pk: int, record_pk: int) -> HttpResponse:
-    """POST only: remove one hand recorded orientation from the Members tab's row menu.
+    """POST only: remove one hand recorded orientation from the member Actions menu.
 
-    Only a record on one of the guild's types for one of its followers (404 otherwise), and
-    only that record: a completed booking is never touched.
+    Only a record on one of the guild's types (404 otherwise), whether or not the member
+    follows the guild (#1889), and only that record: a completed booking is never touched.
     """
     guild = get_object_or_404(Guild, pk=pk)
     if not can_manage_cubbies(request, guild):
@@ -70,7 +70,6 @@ def hub_guild_orientation_record_remove(request: HttpRequest, pk: int, record_pk
         OrientationRecord.objects.select_related("member", "orientation_type"),
         pk=record_pk,
         orientation_type__in=guild_orientation_types(guild),
-        member__guild_memberships__guild=guild,
     )
     name, member_name = record.orientation_type.name, record.member.staff_label
     record.remove(removed_by=cast(User, request.user))

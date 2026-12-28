@@ -1,0 +1,78 @@
+{# The script behind components/row_actions.html: defines plRowMenu once per document. #}
+<script>
+if (!window.__plLazyRowMenuDefined) {
+  window.__plLazyRowMenuDefined = true;
+  window.plRowMenu = function (src) {
+    return {
+      open: false,
+      state: src ? 'empty' : 'ready',
+      toggle() {
+        if (this.open) { this.open = false; return; }
+        this.open = true;
+        if (this.state === 'empty' || this.state === 'failed') { this.load(); }
+        this.settle();
+      },
+      settle() {
+        this.$nextTick(() => { this.position(); this.focusFirst(); });
+      },
+      load() {
+        this.state = 'loading';
+        window.htmx.ajax('GET', src, {source: this.$refs.lazy, target: this.$refs.lazy, swap: 'innerHTML'});
+      },
+      loaded() { this.state = 'ready'; if (this.open) { this.settle(); } },
+      failed() { this.state = 'failed'; if (this.open) { this.settle(); } },
+      retry() { this.$refs.trigger.focus(); this.load(); this.settle(); },
+      position() {
+        var rect = this.$refs.trigger.getBoundingClientRect();
+        var menu = this.$refs.menu;
+        var edge = 8;
+        var gap = 4;
+        menu.style.maxHeight = '';
+        var w = menu.offsetWidth;
+        var h = menu.offsetHeight;
+        var below = window.innerHeight - edge - rect.bottom - gap;
+        var above = rect.top - gap - edge;
+        var top;
+        if (h <= below) {
+          top = rect.bottom + gap;
+        } else if (h <= above) {
+          top = rect.top - gap - h;
+        } else if (below >= above) {
+          menu.style.maxHeight = Math.max(below, 0) + 'px';
+          top = rect.bottom + gap;
+        } else {
+          menu.style.maxHeight = above + 'px';
+          top = edge;
+        }
+        var left = Math.max(edge, Math.min(rect.right - w, window.innerWidth - edge - w));
+        menu.style.left = left + 'px';
+        menu.style.top = Math.max(edge, top) + 'px';
+      },
+      closeAndRefocus() {
+        if (!this.open) { return; }
+        this.open = false;
+        this.$refs.trigger.focus();
+      },
+      items() {
+        return Array.from(this.$refs.menu.querySelectorAll('[role="menuitem"]'));
+      },
+      focusFirst() {
+        var items = this.items();
+        if (items.length) { items[0].focus(); }
+      },
+      focusNext() {
+        var items = this.items();
+        if (!items.length) { return; }
+        var i = items.indexOf(document.activeElement);
+        items[(i + 1) % items.length].focus();
+      },
+      focusPrev() {
+        var items = this.items();
+        if (!items.length) { return; }
+        var i = items.indexOf(document.activeElement);
+        items[i <= 0 ? items.length - 1 : i - 1].focus();
+      },
+    };
+  };
+}
+</script>

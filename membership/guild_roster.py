@@ -31,16 +31,18 @@ def guild_orientation_types(guild: Guild) -> QuerySet[OrientationType]:
     return OrientationType.objects.filter(Q(guild=guild) | Q(equipment__guild=guild)).order_by("name", "pk")
 
 
-def preselected_follower(guild: Guild, raw: str | None) -> int | None:
-    """The member pk a Members tab link passed as ``?member=`` (#1735), when it names one of ``guild``'s followers.
+def preselected_member(choices: QuerySet[Member], raw: str | None) -> int | None:
+    """The member pk a member Actions menu link passed as ``?member=`` (#1735, #1889), when ``choices`` holds them.
 
-    Anything else (missing, not a number, someone who does not follow the guild) is ``None``,
-    so the page opens as it always does: a stray link is ignored, never an error.
+    ``choices`` are the members the viewer may act on (:func:`membership.permissions.actionable_members`);
+    they need not follow the guild. Anything else (missing, not a number, someone out of reach) is ``None``, so the
+    page opens as it always does: a stray link is ignored, never an error.
     """
-    if not raw or not raw.isdigit():
+    try:
+        pk = int(raw or "")
+    except ValueError:
         return None
-    pk = int(raw)
-    return pk if GuildMembership.objects.filter(guild=guild, member_id=pk).exists() else None
+    return pk if choices.filter(pk=pk).exists() else None
 
 
 @dataclass(frozen=True)
@@ -162,5 +164,5 @@ class GuildRoster:
 
     @property
     def can_mark(self) -> bool:
-        """True when Mark Oriented has something to offer: a follower and a type to mark them on."""
-        return bool(self.rows and self.types)
+        """True when Mark Oriented has something to offer: a type to mark a member on, follower or not (#1889)."""
+        return bool(self.types)

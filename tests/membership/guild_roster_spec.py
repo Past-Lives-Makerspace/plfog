@@ -13,7 +13,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from membership.guild_roster import GuildRoster, preselected_follower
+from membership.guild_roster import GuildRoster, preselected_member
 from membership.models import GuildMembership, Member
 from tests.membership.factories import (
     CubbyFactory,
@@ -127,7 +127,7 @@ def describe_mark_oriented_reads():
         assert row.records == [on_bed, on_tiller]
         assert row.records[0].orientation_type is roster.types[0]
 
-    def it_cannot_mark_without_a_type_or_a_follower():
+    def it_can_mark_once_there_is_a_type_followers_or_not():
         guild = GuildFactory()
         _follow(guild, MemberFactory())
         assert GuildRoster.load(guild).can_mark is False
@@ -135,7 +135,7 @@ def describe_mark_oriented_reads():
         assert GuildRoster.load(guild).can_mark is True
         empty = GuildFactory()
         OrientationTypeFactory(guild=empty)
-        assert GuildRoster.load(empty).can_mark is False
+        assert GuildRoster.load(empty).can_mark is True
 
 
 def describe_role_pills():
@@ -164,13 +164,11 @@ def describe_role_pills():
         }
 
 
-def describe_preselected_follower():
-    def it_returns_a_followers_pk_and_ignores_anything_else():
-        guild = GuildFactory()
-        follower = MemberFactory()
-        _follow(guild, follower)
-        stranger = MemberFactory()
-        assert preselected_follower(guild, str(follower.pk)) == follower.pk
-        assert preselected_follower(guild, str(stranger.pk)) is None
-        assert preselected_follower(guild, "abc") is None
-        assert preselected_follower(guild, None) is None
+def describe_preselected_member():
+    def it_returns_a_pk_the_form_offers_and_ignores_anything_else():
+        offered, refused = MemberFactory(), MemberFactory(status=Member.Status.FORMER)
+        choices = Member.objects.active()
+        assert preselected_member(choices, str(offered.pk)) == offered.pk
+        assert preselected_member(choices, str(refused.pk)) is None
+        assert preselected_member(choices, "abc") is None
+        assert preselected_member(choices, None) is None

@@ -3,7 +3,8 @@
 Book an Orientation opens the Orientations page's Bookings tab with Add Member open and the member
 picked; Assign Cubby opens the Cubbies Rentals tab with Assign a Cubby open and the member typed in;
 Add to Staff and Approve to Teach open Guild Settings with the member picked in the Staff and Teachers
-add forms. Every one takes ``?member=<pk>`` and ignores a pk that does not follow the guild.
+add forms. Every one takes ``?member=<pk>`` and takes a listed member who does not
+follow the guild (#1889), and ignores one the lead cannot find.
 """
 
 from __future__ import annotations
@@ -48,7 +49,8 @@ def _setup(client: Client, username: str):
     guild = GuildFactory(guild_lead=lead)
     follower = MemberFactory(preferred_name="Followme", full_legal_name="Followme Person", status=Member.Status.ACTIVE)
     GuildMembershipFactory(guild=guild, member=follower)
-    stranger = MemberFactory(preferred_name="Stranger", status=Member.Status.ACTIVE)
+    # Hidden from the directory and following no guild the lead runs, so out of the lead's reach.
+    stranger = MemberFactory(preferred_name="Stranger", status=Member.Status.ACTIVE, show_in_directory=False)
     return guild, follower, stranger
 
 

@@ -171,12 +171,6 @@
     display: inline-block;
 }
 
-.pl-row-menu__sep {
-    height: 1px;
-    margin: 0.25rem 0;
-    background: var(--hub-border);
-}
-
 /* Mark Oriented's modal: the names line, then Orientation, then Date beside Note. */
 .pl-mark-oriented__who {
     margin: 0 0 1rem;

@@ -2,13 +2,18 @@
 Reusable overflow ("kebab") actions menu for a table row.
 
 Parameters (pass via {% include ... with %}):
-  menu_include — required, template path rendered inside the menu. It inherits the
+  menu_include — required unless menu_src, template path rendered inside the menu. It inherits the
                  caller's context, so reg / can_manage / viewer_has_refund_authority
                  are available to the menu items.
   menu_label   — required, accessible name for the trigger (e.g. "Actions for Jane Doe").
   menu_trigger_text  — optional. A labelled button in place of the kebab (the Orientations
                        page's "+ Add an Orientation", #637); menu_label should contain it.
   menu_trigger_class — optional with menu_trigger_text. The button's classes (default: "hub-btn hub-btn--sm").
+  menu_src     — optional, in place of menu_include (#1889): a URL whose fragment fills the menu the
+                 first time it opens, for a page with too many rows to render every menu. The menu
+                 says Loading while it waits and offers Try Again when it fails.
+  menu_script_off — optional. Leaves out this component's script, for a page of hundreds of menus that
+                 includes components/row_actions_script.html once itself.
 
 The menu is position:fixed and placed from the trigger's bounding rect on open, so
 it escapes the roster table wrapper's overflow:hidden clip; near the viewport bottom
@@ -17,7 +22,7 @@ the space left and scrolling inside (overscroll-behavior: contain, so the page n
 scrolls under it); it always stays 8px inside the viewport (#637). Any window scroll
 or resize dismisses it (a fixed element does not track scroll).
 {% endcomment %}
-<div class="pl-row-menu" x-data="plRowMenu()"
+<div class="pl-row-menu" x-data="plRowMenu({% if menu_src %}'{{ menu_src }}'{% endif %})"
      @keydown.escape.window="closeAndRefocus()"
      @keydown.tab="open = false">
     <button type="button" class="{% if menu_trigger_text %}{{ menu_trigger_class|default:'hub-btn hub-btn--sm' }}{% else %}pl-row-menu__trigger{% endif %}" x-ref="trigger"
@@ -34,71 +39,11 @@ or resize dismisses it (a fixed element does not track scroll).
          @click.away="open = false"
          @scroll.window.passive="open = false" @resize.window="open = false"
          @keydown.down.prevent="focusNext()" @keydown.up.prevent="focusPrev()">
-        {% include menu_include %}
+        {% if menu_src %}
+        <div x-ref="lazy" @htmx:after-swap.self="loaded()" @htmx:after-request.self="if (!$event.detail.successful) failed()"></div>
+        <template x-if="state === 'loading'"><p class="pl-row-menu__note hub-text-muted" role="status">Loading...</p></template>
+        <template x-if="state === 'failed'"><div><p class="pl-row-menu__note" role="alert">These actions didn't load.</p><button type="button" class="pl-row-menu__item" role="menuitem" @click="retry()">Try Again</button></div></template>
+        {% else %}{% include menu_include %}{% endif %}
     </div>
 </div>
-<script>
-if (!window.__plRowMenuDefined) {
-  window.__plRowMenuDefined = true;
-  window.plRowMenu = function () {
-    return {
-      open: false,
-      toggle() {
-        if (this.open) { this.open = false; return; }
-        this.open = true;
-        this.$nextTick(() => { this.position(); this.focusFirst(); });
-      },
-      position() {
-        var rect = this.$refs.trigger.getBoundingClientRect();
-        var menu = this.$refs.menu;
-        var edge = 8;
-        var gap = 4;
-        menu.style.maxHeight = '';
-        var w = menu.offsetWidth;
-        var h = menu.offsetHeight;
-        var below = window.innerHeight - edge - rect.bottom - gap;
-        var above = rect.top - gap - edge;
-        var top;
-        if (h <= below) {
-          top = rect.bottom + gap;
-        } else if (h <= above) {
-          top = rect.top - gap - h;
-        } else if (below >= above) {
-          menu.style.maxHeight = Math.max(below, 0) + 'px';
-          top = rect.bottom + gap;
-        } else {
-          menu.style.maxHeight = above + 'px';
-          top = edge;
-        }
-        var left = Math.max(edge, Math.min(rect.right - w, window.innerWidth - edge - w));
-        menu.style.left = left + 'px';
-        menu.style.top = Math.max(edge, top) + 'px';
-      },
-      closeAndRefocus() {
-        if (!this.open) { return; }
-        this.open = false;
-        this.$refs.trigger.focus();
-      },
-      items() {
-        return Array.from(this.$refs.menu.querySelectorAll('[role="menuitem"]'));
-      },
-      focusFirst() {
-        var items = this.items();
-        if (items.length) { items[0].focus(); }
-      },
-      focusNext() {
-        var items = this.items();
-        if (!items.length) { return; }
-        var i = items.indexOf(document.activeElement);
-        items[(i + 1) % items.length].focus();
-      },
-      focusPrev() {
-        var items = this.items();
-        if (!items.length) { return; }
-        var i = items.indexOf(document.activeElement);
-        items[i <= 0 ? items.length - 1 : i - 1].focus();
-      },
-    };
-  };
-}
-</script>
+{% if not menu_script_off %}{% include "components/row_actions_script.html" %}{% endif %}

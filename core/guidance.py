@@ -1351,7 +1351,7 @@ _GUIDANCE_LIST = (
         summary="Find, edit and invite members.",
         url_name="hub_admin_members",
         steps=(
-            "Open Members from Admin Tools and pick a member.",
+            "Open Members from Admin Tools, press ... beside a member and press Edit Member.",
             "The Permissions tab lists every guild they lead or help run, with a Class Reviewer switch for each, and the Can create events switch.",
             "Add them to a guild's staff, change a title or make them a guild lead from the same tab.",
         ),

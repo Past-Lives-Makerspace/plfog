@@ -177,7 +177,7 @@ def describe_the_list():
         pane = _pane(_page(client, guild))
         assert 'href="mailto:follower@example.com"' in pane
         assert "No email on file" in pane
-        assert 'data-testid="guild-member-manage"' not in pane
+        assert 'data-testid="member-action-edit"' not in pane
         client.logout()
         _login(client, "gm_menu_admin", fog_role=Member.FogRole.ADMIN)
         pane = _pane(_page(client, guild))
