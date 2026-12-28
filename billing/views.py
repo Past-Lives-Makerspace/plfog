@@ -1361,12 +1361,21 @@ def _posted_payee(request: HttpRequest) -> int | None:
     return int(raw) if raw.isdigit() else None
 
 
+def _posted_paid_as(request: HttpRequest) -> Payout.PaidAs | None:
+    """How a mark paid posts it was settled (``paid_as``, #1774): cash when not posted, None when not a known value."""
+    try:
+        return Payout.PaidAs(request.POST.get("paid_as", Payout.PaidAs.CASH))
+    except ValueError:
+        return None
+
+
 @fog_admin_required
 @require_POST
 def reconciliation_mark_paid(request: HttpRequest, source_kind: str, source_pk: int) -> HttpResponse:
     """Mark one Owed now share of a Transaction Detail line paid by hand (#1249) -> 204 + toast + refresh.
 
-    The posted ``payee`` names whose share: a class's instructors each have one (#780).
+    The posted ``payee`` names whose share: a class's instructors each have one (#780). A posted ``paid_as`` of
+    ``credit`` marks a tour or referral credit paid by credit instead (#1896); on any other kind it is a 404.
     """
     from billing.payouts import ShareNotOwedError, mark_paid_by_hand
 
@@ -1375,10 +1384,17 @@ def reconciliation_mark_paid(request: HttpRequest, source_kind: str, source_pk: 
     payee_pk = _posted_payee(request)
     if payee_pk is None:
         return HttpResponse("Malformed payee.", status=400)
+    paid_as = _posted_paid_as(request)
+    if paid_as is None:
+        return HttpResponse("Malformed paid_as.", status=400)
+    if paid_as == Payout.PaidAs.CREDIT and source_kind != "tour_credit":
+        raise Http404
     try:
-        mark_paid_by_hand([(source_kind, source_pk, payee_pk)], by=request.user)
+        mark_paid_by_hand([(source_kind, source_pk, payee_pk)], by=request.user, paid_as=paid_as)
     except ShareNotOwedError:
         return _reconciliation_refresh("This share is no longer in Owed now, so nothing was marked.", "error")
+    if paid_as == Payout.PaidAs.CREDIT:
+        return _reconciliation_refresh("Marked paid by credit.", "success")
     return _reconciliation_refresh("Marked paid by hand.", "success")
 
 
@@ -1400,9 +1416,8 @@ def reconciliation_mark_row_paid(request: HttpRequest, recipient_kind: str, memb
         raise Http404 from None
     if not kind.is_producer:
         raise Http404
-    try:
-        paid_as = Payout.PaidAs(request.POST.get("paid_as", Payout.PaidAs.CASH))
-    except ValueError:
+    paid_as = _posted_paid_as(request)
+    if paid_as is None:
         return HttpResponse("Malformed paid_as.", status=400)
     if paid_as == Payout.PaidAs.CREDIT and kind != RecipientKind.TOUR_CREDIT:
         raise Http404
@@ -1418,6 +1433,30 @@ def reconciliation_mark_row_paid(request: HttpRequest, recipient_kind: str, memb
     if paid_as == Payout.PaidAs.CREDIT:
         return _reconciliation_refresh(f"Marked {count} credit{'' if count == 1 else 's'} paid by credit.", "success")
     return _reconciliation_refresh(f"Marked {count} share{'' if count == 1 else 's'} paid by hand.", "success")
+
+
+@fog_admin_required
+@require_POST
+def reconciliation_send_credits(request: HttpRequest, member_pk: int) -> HttpResponse:
+    """Choose Send through Stripe for one earner's posted tour and referral credits (#1896) -> 204 + toast + refresh.
+
+    ``lines`` holds the credits the confirm named ("tour_credit:3,tour_credit:5"). The payout job sends them.
+    """
+    from billing.payouts import CreditNotSendableError, ShareNotOwedError, send_credits_through_stripe
+    from billing.reconciliation import parse_line_keys
+
+    try:
+        confirmed = parse_line_keys(request.POST.get("lines", ""))
+    except ValueError:
+        return HttpResponse("Malformed lines.", status=400)
+    if any(kind != "tour_credit" for kind, _pk in confirmed):
+        raise Http404
+    try:
+        count = send_credits_through_stripe({pk for _kind, pk in confirmed}, payee_pk=member_pk, by=request.user)
+    except (CreditNotSendableError, ShareNotOwedError) as exc:
+        return _reconciliation_refresh(str(exc), "error")
+    credits = "1 credit" if count == 1 else f"{count} credits"
+    return _reconciliation_refresh(f"Stripe sends {credits} within 15 minutes.", "success")
 
 
 @fog_admin_required

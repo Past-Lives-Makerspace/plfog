@@ -981,7 +981,7 @@ _OPEN_CHECKS: dict[str, OpenCheckFn] = {
     "cubbies.rental_past_due": _open_by_request(_past_due_cubby_rentals),
     # #1299: dropped once the request is confirmed, declined, cancelled or its time has passed.
     "orientation.waiting_to_lead": _open_by_request(_waiting_orientation_requests),
-    # #1311: dropped once the credit is marked paid by hand.
+    # #1311: dropped once the credit is marked paid, or an admin chose to send it through Stripe (#1896).
     "billing.tour_credit_owed_admin": _open_by_request(_owed_tour_credits),
     # #894 part 4: FYI notices (a signup, a booking); nothing decides them.
     "new_member_joined": always_open,

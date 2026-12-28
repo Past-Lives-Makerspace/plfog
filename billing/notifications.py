@@ -16,6 +16,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from billing.models import Payout, PaymentRefund, TabCharge, TourCredit
 
 logger = logging.getLogger(__name__)
@@ -207,11 +209,12 @@ def tour_credit_owed_url(credit_pk: int) -> str:
     return f"{reverse('billing_admin_dashboard')}?tab=reconciliation#tour-credit-{credit_pk}"
 
 
-def notify_admins_tour_credit_owed(payout: Payout) -> None:
-    """Put a tour or referral credit owed by hand in the Billing Administrators' 8 AM digest (#1311).
+def notify_admins_tour_credit_owed(payout: Payout, *, again: datetime | None = None) -> None:
+    """Put a tour or referral credit waiting for an admin's choice in the Billing Administrators' 8 AM digest (#1311).
 
-    Once per credit (``period``); the line goes out every morning until the credit is marked paid
-    (``core.events.resolvers``).
+    Once per credit (``period``); the line goes out every morning until the credit is settled or sent
+    (``core.events.resolvers``), and is then dropped. A credit that comes back to Owed now (Stripe gave up on it, or
+    its mark was undone, #1896) passes ``again``, when that began, so it is told anew.
     """
     from core.events.emit import emit
 
@@ -228,7 +231,7 @@ def notify_admins_tour_credit_owed(payout: Payout) -> None:
             "admin_url": _member_url(url),
         },
         url=url,
-        period=f"tour_credit_owed:{credit.pk}",
+        period=f"tour_credit_owed:{credit.pk}{'' if again is None else f':{again:%Y%m%d%H%M%S}'}",
     )
 
 
@@ -254,6 +257,11 @@ def send_payouts_invite(payout: Payout) -> None:
             "item_title": _payout_item(payout),
             "amount": f"${payout.amount_cents / 100:.2f}",
             "setup_url": _member_url(settings_url),
+            "this_share": (
+                "It is paid at the end of the month, as usual."
+                if payout.tour_credit_id is None
+                else "Past Lives pays it as money or as credit on your membership."
+            ),
             **_invite_timing(payout),
         },
         url=settings_url,

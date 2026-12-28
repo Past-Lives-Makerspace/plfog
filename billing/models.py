@@ -2550,8 +2550,15 @@ class PayoutQuerySet(models.QuerySet["Payout"]):
         )
 
     def stale(self, now: datetime) -> PayoutQuerySet:
-        """PENDING rows more than ``PAYOUT_SEND_WINDOW`` past due, for any reason: they are given up."""
-        return self.filter(status=Payout.Status.PENDING, due_at__lt=now - PAYOUT_SEND_WINDOW)
+        """PENDING rows more than ``PAYOUT_SEND_WINDOW`` past due, for any reason: they are given up.
+
+        A tour or referral credit an admin chose to send (#1896) counts from the choice: it may have been due for weeks.
+        """
+        cutoff = now - PAYOUT_SEND_WINDOW
+        return self.filter(
+            Q(stripe_chosen_at__isnull=True, due_at__lt=cutoff) | Q(stripe_chosen_at__lt=cutoff),
+            status=Payout.Status.PENDING,
+        )
 
     def in_current_mode(self) -> PayoutQuerySet:
         """Rows never attempted, or attempted in the Stripe mode Testing Mode selects now.
@@ -2611,6 +2618,7 @@ class Payout(models.Model):
         NOT_CONNECTED = "not_connected", "Payouts were not on when this was paid for"
         NOT_THROUGH_STRIPE = "not_through_stripe", "Not paid through Stripe"
         TRANSFER_FAILED = "transfer_failed", "Stripe kept rejecting the transfer"
+        AWAITING_CHOICE = "awaiting_choice", "Waiting for an admin to choose how it is paid"
 
     class PaidAs(models.TextChoices):
         """How a share owed by hand was settled once marked (#1774): cash paid out, or credit on a membership."""
@@ -2781,6 +2789,22 @@ class Payout(models.Model):
             "while the share is unmarked."
         ),
     )
+    stripe_chosen_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When an admin last chose Send through Stripe for this tour or referral credit (#1896). Stripe never sends "
+            "one without it. The send window and the retries count from here, not from when the credit fell due."
+        ),
+    )
+    stripe_chosen_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="payouts_chosen_for_stripe",
+        help_text="The admin who last chose Send through Stripe for this credit (#1896).",
+    )
     created_at = models.DateTimeField(
         auto_now_add=True, help_text="When this row was made: the share fell due, or a snapshot froze it."
     )
@@ -2833,15 +2857,43 @@ class Payout(models.Model):
     def undo_paid_by_hand(self) -> None:
         """Put a share marked paid by hand, or paid by credit (#1774), back in Owed now (#1249).
 
+        A tour or referral credit goes back in the Billing Administrators' 8 AM digest too (#1896).
+
         Raises:
             ValueError: the share is not marked paid by hand.
         """
+        from billing.notifications import notify_admins_tour_credit_owed
+
         if not self.is_paid_by_hand:
             raise ValueError(f"Payout {self.pk} is not marked paid by hand.")
         self.paid_by_hand_at = None
         self.paid_by_hand_by = None
         self.paid_as = self.PaidAs.CASH
         self.save(update_fields=["paid_by_hand_at", "paid_by_hand_by", "paid_as"])
+        if self.tour_credit_id is not None:
+            notify_admins_tour_credit_owed(self, again=timezone.now())
+
+    def choose_stripe(self, *, by: Any, at: datetime) -> None:
+        """Hand this owed tour or referral credit to the send job (#1896); the caller holds the row lock and saves.
+
+        One Stripe gave up on before starts a new attempt, and counts as tried, so ``send`` first looks for a transfer
+        an earlier attempt may have made: it is never paid twice.
+
+        Raises:
+            ValueError: the row is not an unpaid tour or referral credit owed by hand.
+        """
+        if self.tour_credit_id is None or self.status != self.Status.OWED_MANUALLY or self.is_paid_by_hand:
+            raise ValueError(f"Payout {self.pk} is not a tour or referral credit in Owed now.")
+        if self.owed_reason == self.OwedReason.TRANSFER_FAILED:
+            self.attempt += 1
+            self.attempted_at = self.attempted_at or at
+        self.status = self.Status.PENDING
+        self.owed_reason = self.OwedReason.NOT_APPLICABLE
+        self.failure_reason = ""
+        self.livemode = None
+        self.counted_as_stripe_in = None
+        self.stripe_chosen_at = at
+        self.stripe_chosen_by = by
 
     class Meta:
         ordering = ["-due_at"]
@@ -3345,7 +3397,8 @@ class Payout(models.Model):
         if self.tour_credit_id is not None:
             from billing.notifications import notify_admins_tour_credit_owed
 
-            notify_admins_tour_credit_owed(self)  # and in the 8 AM digest until it is paid (#1311)
+            # And in the 8 AM digest until it is paid (#1311), again if an admin had chosen Stripe for it (#1896).
+            notify_admins_tour_credit_owed(self, again=self.stripe_chosen_at)
         return True
 
 

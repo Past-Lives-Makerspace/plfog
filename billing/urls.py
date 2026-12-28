@@ -100,6 +100,11 @@ urlpatterns = [
         name="billing_reconciliation_mark_row_paid",
     ),
     path(
+        "admin/reconciliation/send-through-stripe/<int:member_pk>/",
+        views.reconciliation_send_credits,
+        name="billing_reconciliation_send_credits",
+    ),
+    path(
         "admin/reconciliation/snapshots/take/",
         views.reconciliation_snapshot_take,
         name="billing_reconciliation_snapshot_take",

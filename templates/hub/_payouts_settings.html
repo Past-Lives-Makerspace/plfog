@@ -30,7 +30,7 @@ request would follow the redirect over XHR and fail on Stripe's origin.{% endcom
       <h2 class="hub-detail-label">Payouts</h2>
       <span class="pl-status-badge pl-status-badge--warn">Stripe needs more info</span>
     </div>
-    <p class="pl-payouts__lead">You started setting up payouts but Stripe still needs a few details before it can send money to your bank. Your earnings are safe: anything you earn meanwhile is paid at month end.</p>
+    <p class="pl-payouts__lead">You started setting up payouts but Stripe still needs a few details before it can send money to your bank. Your earnings are safe: your share of anything you teach or run meanwhile is paid at month end.</p>
     <form method="post" action="{% url 'billing_payouts_start' %}" hx-boost="false" class="pl-payouts__actions">
       {% csrf_token %}
       <button type="submit" class="hub-btn hub-btn--primary">Finish setup</button>
@@ -51,7 +51,7 @@ request would follow the redirect over XHR and fail on Stripe's origin.{% endcom
       <h2 class="hub-detail-label">Payouts</h2>
       <span class="pl-status-badge pl-status-badge--fail">Paused by Stripe</span>
     </div>
-    <p class="pl-payouts__lead">Stripe paused payouts to your bank and needs something from you before it can start them again. Anything you earn meanwhile is paid at month end.</p>
+    <p class="pl-payouts__lead">Stripe paused payouts to your bank and needs something from you before it can start them again. Your share of anything you teach or run meanwhile is paid at month end.</p>
     <form method="post" action="{% url 'billing_payouts_start' %}" hx-boost="false" class="pl-payouts__actions">
       {% csrf_token %}
       <button type="submit" class="hub-btn hub-btn--primary">Fix in Stripe</button>
@@ -70,6 +70,7 @@ request would follow the redirect over XHR and fail on Stripe's origin.{% endcom
     <div><strong>{{ earnings.sent_this_month_cents|cents_as_dollars }}</strong><span>Sent this month</span></div>
     {% endif %}
     <div><strong>{{ earnings.owed_cents|cents_as_dollars }}</strong><span>Owed at month end</span></div>
+    {% if earnings.waiting_cents %}<div data-payouts-waiting><strong>{{ earnings.waiting_cents|cents_as_dollars }}</strong><span>Credits not paid yet</span></div>{% endif %}
   </div>
   <div class="admin-table-wrap">
     <table>

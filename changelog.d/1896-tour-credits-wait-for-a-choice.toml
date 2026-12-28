@@ -1,0 +1,12 @@
+bump = "minor"
+date = "2026-12-28"
+audience = ["admins"]
+feature = "admin.reconciliation"
+target = "reconciliation.tour-credits"
+guidance = "link"
+title = "Tour and referral credits wait for you to pick money or credit"
+changes = [
+  "Stripe no longer sends a $50 tour or referral credit by itself. Two days after it is earned it shows in Owed now and stays there until an admin picks how it is paid.",
+  "The menu on a Tour and Referral Credits row, and on the credit's line in Transaction Detail, has Send through Stripe for anyone with automatic payouts on, beside Paid by hand and Paid by credit.",
+  "Every credit still waiting is listed in the Billing Administrators' morning email.",
+]

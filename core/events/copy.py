@@ -3191,8 +3191,8 @@ _CURATED: dict[str, EventCopy] = {
             ),
         },
     ),
-    # billing.tour_credit_owed_admin — a tour or referral credit is owed by hand (#1311). In the 8 AM digest
-    # each morning until it is marked paid on Reconciliation.
+    # billing.tour_credit_owed_admin — a tour or referral credit waits for an admin to pick money or credit (#1311,
+    # #1896). In the 8 AM digest each morning until it is settled on Reconciliation.
     "billing.tour_credit_owed_admin": EventCopy(
         placeholders=("earner_name", "line_text", "amount", "admin_url"),
         sample_context={
@@ -3203,18 +3203,18 @@ _CURATED: dict[str, EventCopy] = {
         },
         channels={
             Channel.IN_APP: ChannelCopy(
-                subject="A {{ amount }} credit is owed by hand",
-                body_text="Pay {{ earner_name }} {{ amount }} by hand. {{ line_text }}.",
+                subject="A {{ amount }} credit is waiting for your choice",
+                body_text="Choose how {{ earner_name }} gets {{ amount }}: money or credit. {{ line_text }}.",
             ),
             Channel.EMAIL: ChannelCopy(
-                subject="A {{ amount }} credit is owed by hand",
+                subject="A {{ amount }} credit is waiting for your choice",
                 body_text=(
-                    "Pay {{ earner_name }} {{ amount }} by hand, then mark it paid on Reconciliation.\n\n"
+                    "Choose how {{ earner_name }} gets {{ amount }} on Reconciliation: money or credit.\n\n"
                     "{{ line_text }}.\n\n"
                     "Reconciliation: {{ admin_url }}\n\nPast Lives Makerspace"
                 ),
                 body_html=(
-                    "<p>Pay {{ earner_name }} {{ amount }} by hand, then mark it paid on Reconciliation.</p>"
+                    "<p>Choose how {{ earner_name }} gets {{ amount }} on Reconciliation: money or credit.</p>"
                     "<p>{{ line_text }}.</p>"
                     '<p><a href="{{ admin_url }}">Open Reconciliation</a></p>'
                     "<p>Past Lives Makerspace</p>"
@@ -3225,12 +3225,13 @@ _CURATED: dict[str, EventCopy] = {
     # billing.payouts_invite — the first share a payee earns while not set up for payouts
     # (#662). Once per member; the call to action is Settings, Payouts.
     "billing.payouts_invite": EventCopy(
-        placeholders=("member_name", "item_title", "amount", "setup_url", "earned_when", "each_share"),
+        placeholders=("member_name", "item_title", "amount", "setup_url", "this_share", "earned_when", "each_share"),
         sample_context={
             "member_name": "Dana Okafor",
             "item_title": "Intro to Wheel Throwing",
             "amount": "$42.00",
             "setup_url": "https://pastlives.example/settings/?tab=payouts",
+            "this_share": "It is paid at the end of the month, as usual.",
             "earned_when": "you teach",
             "each_share": "your share of each paid class or orientation reaches your bank 48 hours after it starts",
         },
@@ -3246,14 +3247,14 @@ _CURATED: dict[str, EventCopy] = {
                 subject="Get paid a few days after {{ earned_when }}",
                 body_text=(
                     "Hi {{ member_name }},\n\n"
-                    "You earned {{ amount }} for {{ item_title }}. It is paid at the end of the month, as usual.\n\n"
+                    "You earned {{ amount }} for {{ item_title }}. {{ this_share }}\n\n"
                     "Set up payouts once, in about five minutes on Stripe's page, and from then on {{ each_share }}.\n\n"
                     "Set up payouts: {{ setup_url }}\n\nPast Lives Makerspace"
                 ),
                 body_html=(
                     "<p>Hi {{ member_name }},</p>"
                     "<p>You earned <strong>{{ amount }}</strong> for {{ item_title }}. "
-                    "It is paid at the end of the month, as usual.</p>"
+                    "{{ this_share }}</p>"
                     "<p>Set up payouts once, in about five minutes on Stripe's page, and from then on "
                     "{{ each_share }}.</p>"
                     '<p style="text-align:center;margin:24px 0 8px;"><a href="{{ setup_url }}" '

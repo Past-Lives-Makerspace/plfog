@@ -1,0 +1,14 @@
+{# #1896: an owed tour or referral credit line's "..." menu and its confirms; needs line and part. JS mode, as Mark paid in _reconciliation_line_row.html. #}
+{% with pk_str=line.source_pk|stringformat:"s" payee_str=part.payee_pk|stringformat:"s" can_send=part.payout.can_send %}{% with send_id="credit-line-send-"|add:pk_str mark_id="credit-line-paid-"|add:pk_str credit_id="credit-line-credit-"|add:pk_str %}
+{% include "components/row_actions.html" with menu_include="billing/partials/_reconciliation_tour_credit_menu.html" menu_label="Actions for "|add:line.item %}
+{% if can_send %}
+{% url 'billing_reconciliation_send_credits' part.payee_pk as send_url %}
+{% with send_js="htmx.ajax('POST', '"|add:send_url|add:"', {swap: 'none', values: {lines: 'tour_credit:"|add:pk_str|add:"'}})" %}
+{% include "components/confirm_modal.html" with confirm_id=send_id confirm_title="Send this credit through Stripe?" confirm_body_include="billing/partials/_reconciliation_credit_line_send_confirm.html" confirm_js=send_js confirm_button_text="Send through Stripe" confirm_button_style="primary" %}
+{% endwith %}
+{% endif %}
+{% url 'billing_reconciliation_mark_paid' line.source_kind line.source_pk as mark_url %}
+{% with mark_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: {payee: '"|add:payee_str|add:"'}})" credit_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: {payee: '"|add:payee_str|add:"', paid_as: 'credit'}})" %}
+{% include "components/confirm_modal.html" with confirm_id=mark_id confirm_title="Mark this credit paid by hand?" confirm_message="It leaves Owed now and counts in Paid by hand. Nobody is told, and nothing is sent." confirm_js=mark_js confirm_button_text="Paid by hand" confirm_button_style="primary" %}
+{% include "components/confirm_modal.html" with confirm_id=credit_id confirm_title="Mark this credit paid by credit?" confirm_message="It leaves Owed now and counts in Paid by credit, not in Paid by hand, since no money leaves Past Lives. Nobody is told, and nothing is sent." confirm_js=credit_js confirm_button_text="Paid by credit" confirm_button_style="primary" %}
+{% endwith %}{% endwith %}{% endwith %}
