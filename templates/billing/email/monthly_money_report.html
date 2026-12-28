@@ -1,4 +1,4 @@
-{% extends "membership/emails/notification_shell.html" %}{% load classes_tags %}{# billing.money_report (#1830): the month end snapshot's money report to the admins; context from billing.money_report.MoneyReport.email_context. #}{% block content %}
+{% extends "membership/emails/notification_shell.html" %}{% load classes_tags %}{# billing.money_report (#1830): the month end snapshot's money report to the holders of Financials; context from billing.money_report.MoneyReport.email_context. #}{% block content %}
 <div style="display: none; max-height: 0; overflow: hidden; mso-hide: all;">{{ report.month_name }} is closed: {{ report.net_cents|cents_as_dollars }} net, {{ report.owed_to_payees_cents|cents_as_dollars }} owed to payees.{% if pdf_attached %} The PDF and CSV are attached.{% else %} The CSV is attached.{% endif %}</div>
 <p style="margin: 0 0 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #5B6B77;">Money Report</p>
 <h1 style="margin: 0 0 14px; font-size: 24px; line-height: 1.25; color: #092E4C;">{{ report.month_label }} is closed</h1>

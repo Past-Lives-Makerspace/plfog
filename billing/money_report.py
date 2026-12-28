@@ -1,10 +1,10 @@
-"""The monthly money report email (#1830): the month end Reconciliation snapshot, sent to the admins.
+"""The monthly money report email (#1830): the month end Reconciliation snapshot, sent to the holders of Financials.
 
 When ``take_reconciliation_snapshot`` takes a month's automatic snapshot, :meth:`ReconciliationSnapshot.take`
 enqueues :func:`send_money_report` on commit. The task runs in the ``db_worker`` process (the Docker
 background worker on Render, so WeasyPrint's Pango and HarfBuzz are there; the 15 minute cron is a native
-Python service without them). It claims the month (``MoneyReportSend``) and then emails every admin
-once: the headline numbers, a button to the snapshot page, the print page as a PDF and
+Python service without them). It claims the month (``MoneyReportSend``) and then emails every holder of
+Financials (#1892) once: the headline numbers, a button to the snapshot page, the print page as a PDF and
 the snapshot's CSV. A PDF that fails to render is logged and the email still goes, with the CSV and a line
 that the PDF is on the snapshot page. A snapshot taken by hand sends nothing.
 """
@@ -35,26 +35,15 @@ class MoneyReportNotDeliveredError(Exception):
 
 
 def report_recipients() -> list[str]:
-    """Every admin's email address, each person once (#1830).
+    """The email address of every holder of Financials (#1892), each person once, in one query.
 
-    An admin is an Active member with the Admin FOG role, as ``hub.view_as`` grants the role; Felix narrowed
-    the report to admins on 2026-12-21, so a Billing Administrator who is not an admin gets none. One query.
-    An admin with no account, an account without an address, or a deactivated account has nowhere to deliver to.
+    A holder is :func:`membership.financials.holders`' own: Active, with an account that can sign in. The
+    Admin role alone gets none. An account without an address has nowhere to deliver to.
     """
-    from django.contrib.auth.models import User
+    from membership import financials
 
-    from membership.models import Member
-
-    users = (
-        User.objects.filter(
-            member__fog_role=Member.FogRole.ADMIN,
-            member__status=Member.Status.ACTIVE,
-            is_active=True,
-        )
-        .exclude(email="")
-        .order_by("pk")
-    )
-    return list(users.values_list("email", flat=True))
+    holders = financials.holders().exclude(user__email="").order_by("user_id")
+    return list(holders.values_list("user__email", flat=True))
 
 
 @dataclass(frozen=True)
@@ -191,7 +180,7 @@ class MoneyReport:
 
 @task
 def send_money_report(snapshot_id: int) -> None:
-    """Email ``snapshot_id``'s money report to every admin, once per month.
+    """Email ``snapshot_id``'s money report to every holder of Financials, once per month.
 
     Claimed first (:meth:`MoneyReportSend.claim`, by the month), so a second enqueue, a rerun, or the month's
     automatic snapshot deleted and taken again sends nothing. Each copy sends on its own: one address failing still sends the rest, and then the task fails so

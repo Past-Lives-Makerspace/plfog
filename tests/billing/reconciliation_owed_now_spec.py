@@ -36,6 +36,7 @@ from billing.reconciliation import (
     result_from_snapshot,
     stream_reconciliation_csv,
 )
+from billing.spec.financials import give_financials
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from classes.models import Registration
 from membership.models import Equipment, EquipmentReservation, Member, OrientationBooking
@@ -137,7 +138,7 @@ def _csv_rows(result: ReconciliationResult) -> list[dict[str, str]]:
 
 
 def _login_admin(client: Client) -> None:
-    User.objects.create_superuser(username="treasurer", password="pass", email="treasurer@example.com")
+    give_financials(User.objects.create_superuser(username="treasurer", password="pass", email="treasurer@example.com"))
     client.login(username="treasurer", password="pass")
 
 

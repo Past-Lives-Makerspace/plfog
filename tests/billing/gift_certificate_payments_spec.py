@@ -20,6 +20,7 @@ from django.utils import timezone
 from billing.models import GiftCertificate, PaymentRefund, TabCharge, TabEntrySplit
 from billing.payments_panel import PanelWindow, build_payments_ledger, stream_payments_csv
 from billing.scope import PaymentsScope
+from billing.spec.financials import give_financials
 from classes.factories import RegistrationFactory
 from classes.models import Registration
 from membership.models import AdminCapability, EquipmentReservation, Member
@@ -89,7 +90,7 @@ def _paid_registration(**fields: object) -> Registration:
 
 
 def _admin(client: Client) -> None:
-    User.objects.create_superuser(username="cert-boss", password="pass", email="cert-boss@example.com")
+    give_financials(User.objects.create_superuser(username="cert-boss", password="pass", email="cert-boss@example.com"))
     client.login(username="cert-boss", password="pass")
 
 

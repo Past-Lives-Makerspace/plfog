@@ -44,6 +44,7 @@ from billing.reconciliation import (
 )
 from billing.scope import PaymentsScope
 from billing import stripe_fees
+from billing.spec.financials import give_financials
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from classes.models import Registration
 from membership.models import Member
@@ -983,7 +984,7 @@ DECEMBER_QUERY = {"start": "2026-12-01", "end": "2026-12-31"}
 
 
 def _login_admin(client: Client) -> None:
-    User.objects.create_superuser(username="treasurer", password="pass", email="treasurer@example.com")
+    give_financials(User.objects.create_superuser(username="treasurer", password="pass", email="treasurer@example.com"))
     client.login(username="treasurer", password="pass")
 
 

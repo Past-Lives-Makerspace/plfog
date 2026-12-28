@@ -15,6 +15,7 @@ from django.test import Client
 
 from billing.forms import ReconciliationSettingsForm, TransactionAdjustmentForm
 from billing.models import BillingSettings, ReconciliationSnapshot, TransactionAdjustment
+from billing.spec.financials import give_financials
 from core.models import SiteActivity, TransactionalEmailLog
 from membership.models import AdminCapability
 
@@ -30,7 +31,7 @@ def _login_member(client: Client, username: str) -> User:
 
 
 def _login_admin(client: Client, username: str = "recadmin") -> User:
-    User.objects.create_superuser(username=username, password="pass", email=f"{username}@example.com")
+    give_financials(User.objects.create_superuser(username=username, password="pass", email=f"{username}@example.com"))
     client.login(username=username, password="pass")
     return User.objects.get(username=username)
 

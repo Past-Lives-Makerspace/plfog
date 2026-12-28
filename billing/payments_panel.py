@@ -10,9 +10,9 @@ and a per-source status badge, then sorts and caps the merged list.
 from __future__ import annotations
 
 import csv
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
-from typing import TYPE_CHECKING, Any, Iterator, cast
+from typing import TYPE_CHECKING, Any, Iterable, Iterator, cast
 
 from django.http import StreamingHttpResponse
 from django.utils import timezone
@@ -22,6 +22,11 @@ if TYPE_CHECKING:
     from billing.scope import PaymentsScope
 
 MAX_ROWS = 500
+
+#: What an amount reads for a viewer whose scope hides it (#1892), on the page and in the CSV.
+HIDDEN = "Hidden"
+
+STRIPE_DASHBOARD = "https://dashboard.stripe.com/"
 
 SOURCE_LABELS = {
     "tab": "Tab",
@@ -70,14 +75,18 @@ CSV_HEADERS = [
 
 @dataclass(frozen=True)
 class PaymentRow:
-    """One ledger row with a source-neutral identity (per the cross-spec contract)."""
+    """One ledger row with a source-neutral identity (per the cross-spec contract).
+
+    ``amount_cents`` is None once :meth:`with_amounts_hidden` took the money off (#1892), and so is every other
+    figure the row had; nothing that draws a row can then show one.
+    """
 
     source_kind: str  # a key of SOURCE_LABELS
     source_pk: int
     payer_name: str
     payer_url: str | None  # set only for fog-admin viewers (§5.5 linking rule)
     item: str
-    amount_cents: int
+    amount_cents: int | None
     status: str  # key into STATUS_LABELS
     date: datetime
     refund_rows: tuple[PaymentRefund, ...] = ()
@@ -88,11 +97,31 @@ class PaymentRow:
     item_url: str = ""  # orientation, reservation and late fee rows: the owner page the item text links to
     booking_url: str = ""  # orientation rows: the linked booking's respond page
     # Cubby rows (#1294): a cubby refund is a Stripe refund id on the payment, not a PaymentRefund row.
-    direct_refunded_cents: int = 0
+    # None when hidden: there was one, and its amount is not this viewer's to see.
+    direct_refunded_cents: int | None = 0
     # A class signup the old class site took (#1003): badged Drupal / pre-CMS, outside the header stats.
     pre_cms: bool = False
     # The part of ``amount_cents`` paid with dollar credit (#1826): a certificate's dollars, counted when it was bought.
-    credit_cents: int = 0
+    credit_cents: int | None = 0
+
+    @property
+    def amount_hidden(self) -> bool:
+        return self.amount_cents is None
+
+    def with_amounts_hidden(self) -> PaymentRow:
+        """This row without its money: who paid, for what, when and its status stay (#1892).
+
+        A tab charge's receipt goes too, because Stripe's receipt page is open to anyone with its link and prints
+        the amount; the Stripe dashboard link needs a Stripe sign in, so it stays.
+        """
+        in_dashboard = self.stripe_url.startswith(STRIPE_DASHBOARD)
+        return replace(
+            self,
+            amount_cents=None,
+            credit_cents=None,
+            direct_refunded_cents=None if self.direct_refunded_cents else 0,
+            stripe_url=self.stripe_url if in_dashboard else "",
+        )
 
     @property
     def status_label(self) -> str:
@@ -104,38 +133,48 @@ class PaymentRow:
 
     @property
     def succeeded_refunds(self) -> list[PaymentRefund]:
-        """Succeeded refunds, for the muted amount lines beneath the row's amount."""
+        """Succeeded refunds, for the muted amount lines beneath the row's amount; none once the money is hidden."""
         from billing.models import PaymentRefund as PaymentRefundModel
 
+        if self.amount_hidden:
+            return []
         return [r for r in self.refund_rows if r.status == PaymentRefundModel.Status.SUCCEEDED]
 
     @property
     def collected_cents(self) -> int:
         """What this row took by card or by hand, for Collected: none for a failed charge, never its credit part (#1826)."""
-        return 0 if self.status == "charge_failed" else self.amount_cents - self.credit_cents
+        if self.status == "charge_failed":
+            return 0
+        return (self.amount_cents or 0) - (self.credit_cents or 0)
 
     @property
     def refunded_cents(self) -> int:
         """What went back to the card, for Refunded: a refund's credit part went back to the credit, not to money (#1826)."""
         sent_back = sum(refund.card_cents for refund in self.succeeded_refunds)
-        return sent_back + self.direct_refunded_cents
+        return sent_back + (self.direct_refunded_cents or 0)
 
 
 @dataclass(frozen=True)
 class PaymentsLedger:
-    """The built panel: capped rows plus the header stats for the active filters."""
+    """The built panel: capped rows plus the header stats for the active filters, None when hidden (#1892)."""
 
     rows: tuple[PaymentRow, ...]
     total_count: int
-    collected_cents: int
-    refunded_cents: int
+    collected_cents: int | None
+    refunded_cents: int | None
 
     @property
     def capped(self) -> bool:
         return self.total_count > len(self.rows)
 
     @property
-    def net_cents(self) -> int:
+    def totals_hidden(self) -> bool:
+        return self.collected_cents is None
+
+    @property
+    def net_cents(self) -> int | None:
+        if self.collected_cents is None or self.refunded_cents is None:
+            return None
         return self.collected_cents - self.refunded_cents
 
 
@@ -219,7 +258,7 @@ def _tab_rows(window: PanelWindow) -> list[PaymentRow]:
         status = "paid" if charge.status == TabCharge.Status.SUCCEEDED else "charge_failed"
         stripe_url = charge.stripe_receipt_url
         if not stripe_url and charge.stripe_payment_intent_id:
-            stripe_url = f"https://dashboard.stripe.com/payments/{charge.stripe_payment_intent_id}"
+            stripe_url = f"{STRIPE_DASHBOARD}payments/{charge.stripe_payment_intent_id}"
         rows.append(
             PaymentRow(
                 source_kind="tab",
@@ -573,11 +612,21 @@ def _certificate_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[Paym
                 status=status,
                 # issued_at is non-null here: the queryset filters on it above.
                 date=cast(datetime, certificate.issued_at),
-                stripe_url=f"https://dashboard.stripe.com/payments/{certificate.stripe_payment_id}",
+                stripe_url=f"{STRIPE_DASHBOARD}payments/{certificate.stripe_payment_id}",
                 direct_refunded_cents=certificate.refunded_cents,
             )
         )
     return rows
+
+
+def _hide_amounts(rows: Iterable[PaymentRow], scope: PaymentsScope) -> tuple[PaymentRow, ...]:
+    """``rows`` with the money taken off every one that is not the viewer's own (#1892), one query set per source."""
+    rows = tuple(rows)
+    pks: dict[str, set[int]] = {}
+    for row in rows:
+        pks.setdefault(row.source_kind, set()).add(row.source_pk)
+    own = {kind: scope.own_pks(kind, found) for kind, found in pks.items()}
+    return tuple(row if row.source_pk in own[row.source_kind] else row.with_amounts_hidden() for row in rows)
 
 
 def build_payments_ledger(
@@ -593,7 +642,8 @@ def build_payments_ledger(
     Unknown ``source``/``status`` values behave like ``"all"`` — filter chips are
     URL parameters, and a stale link should show everything rather than nothing.
     ``scope`` (#1294) narrows every source to what the viewer may see; None is everything.
-    A scoped viewer's tab rows are purchases, not charges (:func:`_tab_entry_rows`).
+    A scoped viewer's tab rows are purchases, not charges (:func:`_tab_entry_rows`). When the scope hides amounts
+    (#1892) the totals are None and only the viewer's own rows keep theirs; the order is by date either way.
     """
     from billing.scope import PaymentsScope
 
@@ -621,6 +671,18 @@ def build_payments_ledger(
         rows = [row for row in rows if row.status in wanted]
 
     rows.sort(key=lambda row: row.date, reverse=True)
+    return _ledger(rows, scope)
+
+
+def _ledger(rows: list[PaymentRow], scope: PaymentsScope) -> PaymentsLedger:
+    """The sorted ``rows`` capped, with the header stats, or with the money hidden where the scope says so (#1892)."""
+    if scope.hides_amounts:
+        return PaymentsLedger(
+            rows=_hide_amounts(rows[:MAX_ROWS], scope),
+            total_count=len(rows),
+            collected_cents=None,
+            refunded_cents=None,
+        )
     # The old class site's signups are listed but were not collected by plfog (#1003).
     counted = [row for row in rows if not row.pre_cms]
     # Credit is counted once, when its certificate was bought, so a row's credit part is in neither (#1826).
@@ -641,6 +703,11 @@ class _Echo:
         return value
 
 
+def _csv_dollars(cents: int | None) -> str:
+    """Cents as the CSV's plain dollars, or :data:`HIDDEN`."""
+    return HIDDEN if cents is None else f"{cents / 100:.2f}"
+
+
 def _csv_lines(ledger: PaymentsLedger, writer: Any) -> Iterator[str]:
     yield writer.writerow(CSV_HEADERS)
     for row in ledger.rows:
@@ -649,14 +716,15 @@ def _csv_lines(ledger: PaymentsLedger, writer: Any) -> Iterator[str]:
             row.source_label,
             row.payer_name,
             row.item,
-            f"{row.amount_cents / 100:.2f}",
-            f"{row.credit_cents / 100:.2f}",
+            _csv_dollars(row.amount_cents),
+            _csv_dollars(row.credit_cents),
             row.status_label,
         ]
-        if row.direct_refunded_cents:
+        if row.direct_refunded_cents != 0:
             # A cubby refund (#1294) or a certificate's (#1826) is on the payment itself, not a PaymentRefund row.
             made_in = "Stripe" if row.source_kind == "certificate" else "Cubbies"
-            yield writer.writerow([*base, "Succeeded", f"{row.direct_refunded_cents / 100:.2f}", "", made_in, "", ""])
+            refunded = _csv_dollars(row.direct_refunded_cents)
+            yield writer.writerow([*base, "Succeeded", refunded, "", made_in, "", ""])
             continue
         if not row.refund_rows:
             yield writer.writerow([*base, "", "", "", "", "", ""])
@@ -666,11 +734,11 @@ def _csv_lines(ledger: PaymentsLedger, writer: Any) -> Iterator[str]:
                 [
                     *base,
                     refund.get_status_display(),
-                    f"{refund.amount_cents / 100:.2f}",
+                    _csv_dollars(None if row.amount_hidden else refund.amount_cents),
                     str(refund.attempt),
                     refund.get_source_display(),
                     timezone.localtime(refund.settled_at).date().isoformat() if refund.settled_at else "",
-                    f"{refund.credit_cents / 100:.2f}",
+                    _csv_dollars(None if row.amount_hidden else refund.credit_cents),
                 ]
             )
 

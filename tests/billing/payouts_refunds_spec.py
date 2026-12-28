@@ -17,6 +17,7 @@ from billing.models import BillingSettings, PaymentRefund, Payout, PayoutAccount
 from billing.payments_panel import PanelWindow
 from billing.reconciliation import build_reconciliation
 from billing.refunds import issue_refund
+from billing.spec.financials import give_financials
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from classes.models import Registration
 from membership.models import Member, OrientationBooking
@@ -98,6 +99,7 @@ def _login_admin(client) -> None:
     admin = Member.objects.get(user=user)
     admin.fog_role = Member.FogRole.ADMIN
     admin.save()
+    give_financials(user)
     client.force_login(user)
 
 

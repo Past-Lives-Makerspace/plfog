@@ -25,6 +25,7 @@ from billing.notifications import _payout_item
 from billing.payments_panel import PanelWindow
 from billing.payouts import LineState
 from billing.reconciliation import TransactionLine
+from billing.spec.financials import give_financials
 from membership.models import Member
 from sell.models import Sale
 from tests.membership.factories import MemberFactory
@@ -170,7 +171,9 @@ def describe_the_piece_split_setting():
         assert form.errors["piece_pl_percent"] == ["Piece sale percentages must add up to 100 (currently 105)."]
 
     def it_shows_the_pair_on_the_settings_tab(client: Client):
-        User.objects.create_superuser(username="piecesplit", password="pass", email="piecesplit@example.com")
+        give_financials(
+            User.objects.create_superuser(username="piecesplit", password="pass", email="piecesplit@example.com")
+        )
         client.login(username="piecesplit", password="pass")
         content = client.get("/billing/admin/dashboard/?tab=settings").content.decode()
         assert "Piece Sale Splits (= 100%)" in content
@@ -264,6 +267,7 @@ def describe_payouts():
         sale = _sale([(artist, 100)])
         _fee(sale)
         admin = User.objects.create_superuser(username="piecehand", password="pass", email="piecehand@example.com")
+        give_financials(admin)
         assert payouts.mark_paid_by_hand([("piece", sale.pk, artist.pk)], by=admin) == 1
         payout = Payout.objects.get()
         assert (payout.sale, payout.is_paid_by_hand, payout.amount_cents) == (sale, True, 2151)
@@ -292,7 +296,9 @@ def describe_payouts():
         assert _payout_item(payout) == "Brindlewick Lantern sale"
 
     def it_labels_a_piece_payout_needing_attention_on_reconciliation(client: Client):
-        User.objects.create_superuser(username="pieceattn", password="pass", email="pieceattn@example.com")
+        give_financials(
+            User.objects.create_superuser(username="pieceattn", password="pass", email="pieceattn@example.com")
+        )
         client.login(username="pieceattn", password="pass")
         artist = _artist("Dace Hollinger")
         Payout.objects.create(

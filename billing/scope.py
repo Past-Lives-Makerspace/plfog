@@ -1,18 +1,21 @@
 """Whose money a viewer of Payments and Reports may see (#1294).
 
-Billing Administrators and admins see every payment, as before. Guild leads and staff see their
-guilds' money: class registrations in the guild's classes, orientation bookings, equipment
+Holders of Financials (#1892) see every payment and every amount. Admins and Billing Administrators
+without it still see every row on Payments, with the amounts hidden (:attr:`PaymentsScope.hides_amounts`)
+but for the guilds they run and the classes they teach, and on Reports only their own share.
+Guild leads and staff see their guilds' money: class registrations in the guild's classes, orientation bookings, equipment
 reservations, the late fees on those bookings and reservations, cubby rent and My Tab purchases of
 the guild's products. Instructors see the registrations of every class they teach, whether or not
-they are its payee. Someone who is both sees both. Piece sales (#1484) are for admins and Billing
-Administrators alone, on Reports too; their artists see their own on Sell Your Work. Gift certificate
-sales (#1826) are for admins and Billing Administrators alone.
+they are its payee. Someone who is both sees both. Piece sales (#1484) and gift certificate sales
+(#1826) are nobody's guild or class, so their amounts are for holders alone; a piece's artist sees
+their own on Sell Your Work.
 
 :class:`PaymentsScope` is the one place that rule lives. The Payments ledger
 (:func:`billing.payments_panel.build_payments_ledger`) narrows each source's queryset through
 :meth:`PaymentsScope.restrict`, and the Reports tab narrows a built reconciliation through
 :meth:`PaymentsScope.scope_reconciliation`. Nothing is hidden in a template: a row outside the
-scope is never read into the page, the table refresh or the CSV.
+scope is never read into the page, the table refresh or the CSV, and a hidden amount is taken off
+its row before any of them sees it.
 """
 
 from __future__ import annotations
@@ -41,7 +44,7 @@ _M = TypeVar("_M", bound=Model)
 #: The sources :meth:`PaymentsScope.restrict` knows, as ``TransactionLine.source_kind`` and
 #: ``PaymentRow.source_kind`` spell them. ``tab`` is a :class:`~billing.models.TabEntry`, ``piece`` a
 #: :class:`~sell.models.Sale`, ``tour_credit`` a :class:`~billing.models.TourCredit` (#1311), the viewer's own,
-#: ``certificate`` a :class:`~billing.models.GiftCertificate` (#1826), for admins and Billing Administrators only.
+#: ``certificate`` a :class:`~billing.models.GiftCertificate` (#1826), nobody's guild or class.
 SOURCE_KINDS = frozenset(
     {"tab", "class", "orientation", "reservation", "late_fee", "cubby", "piece", "tour_credit", "certificate"}
 )
@@ -52,34 +55,38 @@ class PaymentsScope:
     """What one viewer may see on Payments and Reports.
 
     Attributes:
-        everything: True for an admin or a Billing Administrator; the other fields are then unused.
+        everything: True when every row is theirs to see: a holder of Financials, and on Payments an admin or a
+            Billing Administrator too.
+        hides_amounts: True for an admin or a Billing Administrator without Financials (#1892), on Payments: they
+            see every row, and an amount only on the rows :meth:`own_pks` finds. The fields below say which.
         guild_ids: the guilds the viewer leads or staffs.
         instructor_id: the viewer's member pk when they teach any class, else None.
         member_id: the viewer's member pk, whose own orientor and equipment manager shares are theirs
             (Felix, #1297); it opens nothing on its own.
-        piece_sales: True for a Billing Administrator on Reports once any piece has sold: they see every piece
-            sale there (#1484). Until then Reports holds nothing of theirs, so it stays closed to one who runs nothing.
         tour_credits: True on Reports when the viewer earned a tour or referral credit (#1311): Reports then shows
             them their own credits, even if they neither lead, staff nor teach. Payments stays closed to them.
+        admin: True on Reports for an admin without Financials: the page opens for them even while it holds nothing
+            of theirs, so the links admins have to it still work.
     """
 
     everything: bool
+    hides_amounts: bool = False
     guild_ids: frozenset[int] = frozenset()
     instructor_id: int | None = None
     member_id: int | None = None
-    piece_sales: bool = False
     tour_credits: bool = False
+    admin: bool = False
 
     @classmethod
     def for_request(cls, request: HttpRequest, *, reports: bool = False) -> PaymentsScope:
         """The scope of the signed in viewer.
 
-        Payments shows everything to admins and Billing Administrators (``has_billing_admin_access``).
-        Reports (the Reconciliation tab, ``reports=True``) shows everything to admins only, as it
-        always has; a Billing Administrator who leads, staffs or teaches sees their own share there
-        like anyone else. Admin standing is the actual role, like every billing gate, so a View as
-        preview neither grants nor narrows it. The guilds are
-        :func:`~membership.permissions.manageable_guilds`; teaching is an instructors row on any
+        A holder of Financials (:func:`membership.financials.is_holder`) sees everything on both. Payments
+        shows every row to admins and Billing Administrators (``has_billing_admin_access``) with the
+        amounts hidden; Reports (the Reconciliation tab, ``reports=True``) shows them their own share
+        like anyone else. Both standings are the actual ones, so a View as preview neither grants nor
+        narrows them. The guilds are the ones an admin leads or staffs, never every guild the role
+        lets them edit; for anyone else, :func:`~membership.permissions.manageable_guilds`. Teaching is an instructors row on any
         class, any status (``ClassOffering.objects.for_instructor``). Built once per request and kind
         (``reports``), since the decorator, the dashboard's tab set and the panel all ask.
         """
@@ -94,26 +101,33 @@ class PaymentsScope:
         from billing.models import TourCredit
         from classes.models import ClassOffering
         from hub.view_as import ROLE_ADMIN, has_billing_admin_access
+        from membership import financials
+        from membership.models import Guild
         from membership.permissions import manageable_guilds
 
-        view_as = getattr(request, "view_as", None)
-        billing_admin = has_billing_admin_access(request)
-        sees_everything = view_as is not None and view_as.has_actual(ROLE_ADMIN) if reports else billing_admin
-        if sees_everything:
+        if financials.is_holder(request.user):
             return cls(everything=True)
-        guild_ids = frozenset(manageable_guilds(request).values_list("pk", flat=True))
+        view_as = getattr(request, "view_as", None)
+        is_admin = view_as is not None and view_as.has_actual(ROLE_ADMIN)
+        every_row = not reports and has_billing_admin_access(request)
         member = getattr(request.user, "member", None)
+        if is_admin:
+            guilds = member.staffed_guilds if member is not None else Guild.objects.none()
+        else:
+            guilds = manageable_guilds(request)
+        guild_ids = frozenset(guilds.values_list("pk", flat=True))
         instructor_id = (
             member.pk if member is not None and ClassOffering.objects.for_instructor(member).exists() else None
         )
         return cls(
-            everything=False,
+            everything=every_row,
+            hides_amounts=every_row,
             guild_ids=guild_ids,
             instructor_id=instructor_id,
             member_id=member.pk if member is not None else None,
-            piece_sales=billing_admin and _any_piece_sold(),
             # Reports only: a credit is no payment, so it never opens Payments (#1311).
             tour_credits=reports and member is not None and TourCredit.objects.filter(earner=member).exists(),
+            admin=reports and is_admin,
         )
 
     @property
@@ -123,13 +137,13 @@ class PaymentsScope:
 
     @property
     def is_empty(self) -> bool:
-        """True when the viewer may see no money at all: no guild, no class, no billing role, no credit of their own."""
+        """True when these pages are not for the viewer: no guild, no class, no billing role, no credit of their own."""
         return (
             self.is_scoped
             and not self.guild_ids
             and self.instructor_id is None
-            and not self.piece_sales
             and not self.tour_credits
+            and not self.admin
         )
 
     @property
@@ -152,10 +166,8 @@ class PaymentsScope:
         """The filter for one source's model, or None when this scope matches none of its rows."""
         if kind == "class":
             return self._class_filter()
-        if kind == "piece":
-            return Q() if self.piece_sales else None
-        if kind == "certificate":
-            # No guild, class or member owns a gift certificate's sale (#1826).
+        if kind in ("piece", "certificate"):
+            # No guild or class owns a piece's sale (#1484) or a gift certificate's (#1826).
             return None
         if kind == "tour_credit":
             # A viewer sees only the credits they earned (#1311).
@@ -199,8 +211,31 @@ class PaymentsScope:
             raise ValueError(f"Unknown payment source {kind!r}.")
         if self.everything:
             return queryset
+        return self._own(kind, queryset)
+
+    def _own(self, kind: str, queryset: QuerySet[_M]) -> QuerySet[_M]:
+        """``queryset``'s rows in the viewer's own guilds and classes, whatever else they may see."""
         q = self._filter(kind)
         return queryset.none() if q is None else queryset.filter(q)
+
+    def own_pks(self, kind: str, pks: Iterable[int]) -> set[int]:
+        """Which of the Payments rows ``pks`` of ``kind`` are the viewer's guilds' or classes', amounts and all.
+
+        A ``tab`` row here is a whole charge, which bundles everything a member bought: it is theirs only when
+        every purchase on it is their guilds', since its total would otherwise give away the rest.
+        """
+        from billing.models import LateCancellationFee, TabEntry
+
+        if kind == "tab":
+            entries = TabEntry.objects.filter(tab_charge_id__in=list(pks), voided_at__isnull=True)
+            own_entries = self._own("tab", entries)
+            others = entries.exclude(pk__in=own_entries.values("pk")).values_list("tab_charge_id", flat=True)
+            charges = own_entries.values_list("tab_charge_id", flat=True)
+            return {pk for pk in charges if pk is not None} - {pk for pk in others if pk is not None}
+        if self._filter(kind) is None:
+            return set()
+        model = {**_line_models(), "late_fee": LateCancellationFee}[kind]
+        return set(self._own(kind, model.objects.filter(pk__in=list(pks))).values_list("pk", flat=True))
 
     def scope_reconciliation(self, result: ReconciliationResult) -> ReconciliationResult:
         """``result`` as this viewer may see it: their payments, their recipient rows, their share.
@@ -227,14 +262,13 @@ class PaymentsScope:
         }
         # A producer row counts every payment of that person's, in scope or not, so every producer row the
         # viewer sees is rebuilt from the lines shown and the scoped lines paid earlier that fell due in these
-        # dates, with every money column from those lines' payout state. Any guild's cubby payee is its guild's,
-        # and every artist of a piece sale shown is the Billing Administrator's to see (#1484).
+        # dates, with every money column from those lines' payout state. Any guild's cubby payee is its guild's.
         payees = {
             key
             for line in [*lines, *due_earlier]
-            if line.source_kind in ("cubby", "piece")
+            if line.source_kind == "cubby"
             for key in line.shares
-            if key[0] in ("cubby_payee", "artist")
+            if key[0] == "cubby_payee"
         }
         # A tour credit in scope is the viewer's own (#1311), whichever row holds it.
         payees |= {key for line in [*lines, *due_earlier] if line.source_kind == "tour_credit" for key in line.shares}
@@ -267,19 +301,7 @@ class PaymentsScope:
 
     def _scoped_lines(self, lines: Iterable[TransactionLine], keys: frozenset[RecipientKey]) -> list[TransactionLine]:
         """The non tab ``lines`` in scope, each with the viewer's share; one query per source kind."""
-        from billing.models import TourCredit
-        from classes.models import Registration
-        from membership.models import CubbyPayment, EquipmentReservation, OrientationBooking
-        from sell.models import Sale
-
-        models: dict[str, Any] = {
-            "class": Registration,
-            "orientation": OrientationBooking,
-            "reservation": EquipmentReservation,
-            "cubby": CubbyPayment,
-            "piece": Sale,
-            "tour_credit": TourCredit,
-        }
+        models = _line_models()
         listed = [line for line in lines if line.source_kind in models]
         wanted: dict[str, set[int]] = {}
         for kind, model in models.items():
@@ -344,11 +366,21 @@ class PaymentsScope:
         return lines
 
 
-def _any_piece_sold() -> bool:
-    """True once any piece has sold (#1484), in one query."""
+def _line_models() -> dict[str, Any]:
+    """The model behind each source a Reports line can name, but for a tab charge (:meth:`PaymentsScope._tab_entry_lines`)."""
+    from billing.models import TourCredit
+    from classes.models import Registration
+    from membership.models import CubbyPayment, EquipmentReservation, OrientationBooking
     from sell.models import Sale
 
-    return Sale.objects.exists()
+    return {
+        "class": Registration,
+        "orientation": OrientationBooking,
+        "reservation": EquipmentReservation,
+        "cubby": CubbyPayment,
+        "piece": Sale,
+        "tour_credit": TourCredit,
+    }
 
 
 def _guild_filter(kind: str, guilds: frozenset[int]) -> Q:
@@ -380,7 +412,7 @@ def _scoped_producer_groups(
     due_earlier: list[TransactionLine],
     wanted: frozenset[RecipientKey] | set[RecipientKey],
 ) -> dict[RecipientKind, list[RecipientAllocation]]:
-    """The viewer's producer rows (instructor, orientor, manager, a guild's cubby payee, a piece's artist), built from
+    """The viewer's producer rows (instructor, orientor, manager, a guild's cubby payee), built from
     scoped lines only.
 
     The reconciliation's own aggregation (``_aggregate_lines``, ``_build_groups``) runs over the

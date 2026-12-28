@@ -89,6 +89,7 @@ from membership.forms import (
     setup_location_field,
     tidy_name,
 )
+from membership.financials import LOCKED_MESSAGE
 from membership.markdown import sanitize_page_submission, sanitize_wiki_submission
 from membership.names import member_label, user_display_name, user_label, user_name_or_email
 from membership.orientation_pricing import DiscountKind, FirstDiscountScope, OrientationPrice, PriceKind, PriceTerms
@@ -1878,6 +1879,10 @@ class MemberCapabilitiesForm(forms.Form):
     Build for GET with ``MemberCapabilitiesForm(initial=MemberCapabilitiesForm.initial_for(member))``;
     on POST, ``form.selected()`` returns the checked capability values for
     :meth:`membership.models.Member.sync_admin_capabilities`.
+
+    ``financials_locked`` (#1892) is for a viewer who may not change who holds Financials
+    (:func:`membership.financials.may_change`): its toggle is disabled, so what they post for it is
+    ignored and ``initial`` stands. The model refuses the change too.
     """
 
     cap_class_approver = forms.BooleanField(
@@ -1904,6 +1909,11 @@ class MemberCapabilitiesForm(forms.Form):
         required=False,
         label=AdminCapability.Capability.BILLING_APPROVER.label,
         help_text=AdminCapability.DESCRIPTIONS[AdminCapability.Capability.BILLING_APPROVER],
+    )
+    cap_financials = forms.BooleanField(
+        required=False,
+        label=AdminCapability.Capability.FINANCIALS.label,
+        help_text=AdminCapability.DESCRIPTIONS[AdminCapability.Capability.FINANCIALS],
     )
     cap_refunds = forms.BooleanField(
         required=False,
@@ -1964,6 +1974,7 @@ class MemberCapabilitiesForm(forms.Form):
         "cap_discount_approver": AdminCapability.Capability.DISCOUNT_APPROVER,
         "cap_events_approver": AdminCapability.Capability.EVENTS_APPROVER,
         "cap_billing_approver": AdminCapability.Capability.BILLING_APPROVER,
+        "cap_financials": AdminCapability.Capability.FINANCIALS,
         "cap_refunds": AdminCapability.Capability.REFUNDS,
         "cap_equipment": AdminCapability.Capability.EQUIPMENT,
         "cap_space_manager": AdminCapability.Capability.SPACE_MANAGER,
@@ -1975,6 +1986,13 @@ class MemberCapabilitiesForm(forms.Form):
         "cap_social_archive_viewer": AdminCapability.Capability.SOCIAL_ARCHIVE_VIEWER,
         "cap_council_secretary": AdminCapability.Capability.COUNCIL_SECRETARY,
     }
+
+    def __init__(self, *args: Any, financials_locked: bool = False, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if financials_locked:
+            field = self.fields["cap_financials"]
+            field.disabled = True
+            field.help_text = f"{field.help_text} {LOCKED_MESSAGE}"
 
     @classmethod
     def initial_for(cls, member: Member) -> dict[str, bool]:

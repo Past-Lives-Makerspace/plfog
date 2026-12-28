@@ -553,6 +553,11 @@
                     } else if (el) {
                         // Revert the toggle so it never lies about the real grant state.
                         el.checked = !enabled;
+                        // Say why, e.g. the last person with Financials (#1892).
+                        const refusal = await response.json().catch(() => ({}));
+                        if (refusal.error) {
+                            window.dispatchEvent(new CustomEvent("show-toast", { detail: { message: refusal.error, type: "error" } }));
+                        }
                     }
                 },
                 async setInstructor(enabled, el) {

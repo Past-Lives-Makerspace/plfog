@@ -106,7 +106,7 @@ def _refund_authority(request: HttpRequest) -> bool:
 
 
 def _reconciliation(request: HttpRequest) -> bool:
-    """Reconciliation's own table (``not reconciliation_scoped``): the unscoped Reports, an actual admin's alone."""
+    """Reconciliation's own table (``not reconciliation_scoped``): the unscoped Reports, a Financials holder's (#1892)."""
     from billing.scope import PaymentsScope
 
     return PaymentsScope.for_request(request, reports=True).everything
@@ -145,8 +145,9 @@ GATES: dict[str, Callable[[HttpRequest], bool]] = {
 }
 
 #: Gates the admin role does not pass by itself: Payouts follows the viewer's own earnings (an admin who earns
-#: nothing has no Payouts tab), and an admin opening Events Awaiting Review is sent to Manage Events instead.
-OWN_GATES = frozenset({"payee", "event-reviewer"})
+#: nothing has no Payouts tab), an admin opening Events Awaiting Review is sent to Manage Events instead, and
+#: Reconciliation needs Financials (#1892).
+OWN_GATES = frozenset({"payee", "event-reviewer", "reconciliation"})
 
 
 def _held(request: HttpRequest) -> frozenset[str]:

@@ -35,6 +35,7 @@ from hub.view_as import (
     billing_admin_access_required,
     fog_admin_required,
     billing_dashboard_access_required,
+    financials_required,
     payments_access_required,
     refund_authority_required,
     refund_retry_authority_required,
@@ -378,7 +379,8 @@ def _payments_panel_context(request: HttpRequest) -> dict[str, object]:
     The same filters feed the page render, the ``refund-done`` HTMX refresh, and
     the CSV export, so all three always agree on what "the current view" means. A guild lead,
     staffer or instructor sees only their own rows (#1294, :class:`billing.scope.PaymentsScope`)
-    and no refund control.
+    and no refund control; an admin or Billing Administrator without Financials sees every row with
+    the amounts hidden (#1892).
     """
     from urllib.parse import urlencode
 
@@ -437,7 +439,7 @@ class _DashboardTabs:
 
     ``allowed`` renders; ``refused`` answers 403 (Settings and Stripe to a non-admin, Reconciliation to
     someone with no share in it); anything else falls back to ``default``. ``row`` is the tab row in
-    page order, with Reconciliation called Reports for anyone but an admin (#1294).
+    page order, with Reconciliation called Reports for anyone but a holder of Financials (#1294, #1892).
     """
 
     allowed: frozenset[str]
@@ -486,6 +488,21 @@ class _DashboardTabs:
         )
 
 
+def _splits_context(request: HttpRequest, settings_obj: BillingSettings) -> dict[str, object]:
+    """The Settings tab's Reconciliation Splits form, read only without Financials (#1892).
+
+    The splits decide who is paid what, so only a holder changes them; every admin still reads them.
+    """
+    from billing.forms import ReconciliationSettingsForm
+    from membership import financials
+
+    form = ReconciliationSettingsForm(instance=settings_obj)
+    may_change = financials.is_holder(request.user)
+    for field in form.fields.values():
+        field.disabled = not may_change
+    return {"reconciliation_settings_form": form, "may_change_splits": may_change}
+
+
 @billing_dashboard_access_required
 def admin_tab_dashboard(request: HttpRequest) -> HttpResponse:
     """Admin payments dashboard — tabbed view of billing data.
@@ -499,7 +516,9 @@ def admin_tab_dashboard(request: HttpRequest) -> HttpResponse:
     A guild lead, staffer or instructor (#1294) gets two tabs, Payments and Reports (the
     Reconciliation tab, read only), each narrowed to their own money; the tab ledger tabs show
     the whole makerspace's tabs, so they stay with Billing Administrators and admins. A Billing
-    Administrator who is not an admin gets Reports too when they lead, staff or teach.
+    Administrator who is not an admin gets Reports too when they lead, staff or teach. Without
+    Financials (#1892) the amounts on Overview and Open Tabs are hidden, and Reports is the
+    viewer's own share.
     """
     from django.contrib import admin as django_admin
 
@@ -507,13 +526,14 @@ def admin_tab_dashboard(request: HttpRequest) -> HttpResponse:
         BillingSettingsForm,
         ConnectPlatformSettingsForm,
         NewStripeAccountForm,
-        ReconciliationSettingsForm,
     )
     from billing.models import BillingSettings, Product
+    from billing.scope import PaymentsScope
     from core.features import is_on
     from membership.models import Guild
 
     view_as = request.view_as  # type: ignore[attr-defined]
+    amounts_hidden = PaymentsScope.for_request(request).hides_amounts
     viewer_is_fog_admin = view_as.has_actual("admin")
     tabs = _DashboardTabs.for_request(request, my_tab_on=is_on("my_tab"))
     active_tab = request.GET.get("tab", tabs.default)
@@ -532,6 +552,7 @@ def admin_tab_dashboard(request: HttpRequest) -> HttpResponse:
         "active_tab": active_tab,
         "viewer_is_fog_admin": viewer_is_fog_admin,
         "payments_scoped": scoped,
+        "amounts_hidden": amounts_hidden,
         # The tab row, in page order; a single tab draws no row.
         "dashboard_tabs": tabs.row,
     }
@@ -543,14 +564,15 @@ def admin_tab_dashboard(request: HttpRequest) -> HttpResponse:
         now = timezone.now()
         month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
-        total_outstanding = TabEntry.objects.pending().aggregate(
-            total=Coalesce(Sum("amount"), Value(Decimal("0.00")), output_field=DecimalField())
-        )["total"]
-
-        collected_this_month = TabCharge.objects.filter(
-            status=TabCharge.Status.SUCCEEDED,
-            charged_at__gte=month_start,
-        ).aggregate(total=Coalesce(Sum("amount"), Value(Decimal("0.00")), output_field=DecimalField()))["total"]
+        total_outstanding = collected_this_month = None
+        if not amounts_hidden:
+            total_outstanding = TabEntry.objects.pending().aggregate(
+                total=Coalesce(Sum("amount"), Value(Decimal("0.00")), output_field=DecimalField())
+            )["total"]
+            collected_this_month = TabCharge.objects.filter(
+                status=TabCharge.Status.SUCCEEDED,
+                charged_at__gte=month_start,
+            ).aggregate(total=Coalesce(Sum("amount"), Value(Decimal("0.00")), output_field=DecimalField()))["total"]
 
         failed_count = TabCharge.objects.filter(status=TabCharge.Status.FAILED).count()
         locked_count = Tab.objects.filter(is_locked=True).count()
@@ -620,10 +642,10 @@ def admin_tab_dashboard(request: HttpRequest) -> HttpResponse:
     settings_obj = BillingSettings.load()
     context.update(
         {
+            **_splits_context(request, settings_obj),
             "settings_form": BillingSettingsForm(instance=settings_obj),
             "connect_platform_form": ConnectPlatformSettingsForm(instance=settings_obj),
             "new_stripe_account_form": NewStripeAccountForm(),
-            "reconciliation_settings_form": ReconciliationSettingsForm(instance=settings_obj),
             "billing_settings": settings_obj,
             "products": Product.objects.select_related("guild").order_by("guild__name", "name"),
             "guilds": Guild.objects.filter(is_active=True).order_by("name"),
@@ -634,7 +656,7 @@ def admin_tab_dashboard(request: HttpRequest) -> HttpResponse:
     if active_tab == "payments":
         context.update(_payments_panel_context(request))
 
-    # --- Reconciliation tab (admin-only; walks all three streams + voting) ---
+    # --- Reconciliation tab (walks all three streams + voting) ---
     if active_tab == "reconciliation":
         context.update(_reconciliation_context(request))
 
@@ -647,7 +669,7 @@ def admin_tab_dashboard(request: HttpRequest) -> HttpResponse:
 def _reconciliation_context(request: HttpRequest) -> dict[str, object]:
     """Shared context for the Reconciliation tab, its table partial, and the print/CSV exports.
 
-    For anyone but an admin it is Reports (#1294): :meth:`billing.scope.PaymentsScope.scope_reconciliation`
+    For anyone but a holder of Financials (#1892) it is Reports (#1294): :meth:`billing.scope.PaymentsScope.scope_reconciliation`
     narrows the result to the viewer's payments and recipient rows, the tab payout summary to
     their guilds, and leaves out the snapshots and the payouts needing attention, which are the
     treasurer's.
@@ -704,13 +726,13 @@ def _reconciliation_context(request: HttpRequest) -> dict[str, object]:
 
 @reports_access_required
 def reconciliation_table(request: HttpRequest) -> HttpResponse:
-    """The reconciliation allocation table alone — the HTMX refresh target; scoped for non-admins (#1294)."""
+    """The reconciliation allocation table alone — the HTMX refresh target; scoped for anyone without Financials (#1294)."""
     return render(request, "billing/partials/reconciliation_table.html", _reconciliation_context(request))
 
 
 @reports_access_required
 def admin_reconciliation_csv(request: HttpRequest) -> StreamingHttpResponse:
-    """Streaming CSV of the per-recipient allocation for the current window; a non-admin's own rows only (#1294)."""
+    """Streaming CSV of the per-recipient allocation for the current window; without Financials, the viewer's own rows only (#1294)."""
     from billing.payments_panel import parse_window
     from billing.reconciliation import build_reconciliation, stream_reconciliation_csv
     from billing.scope import PaymentsScope
@@ -724,9 +746,10 @@ def admin_reconciliation_csv(request: HttpRequest) -> StreamingHttpResponse:
 
 @reports_access_required
 def reconciliation_print(request: HttpRequest) -> HttpResponse:
-    """Print-optimized allocation table (Print -> Save as PDF from the browser); scoped for non-admins (#1294).
+    """Print-optimized allocation table (Print -> Save as PDF from the browser); scoped without Financials (#1294).
 
-    For an admin it is the audit report (#986); ``?snapshot=<pk>`` prints a frozen month, admins only.
+    For a holder of Financials (#1892) it is the audit report (#986); ``?snapshot=<pk>`` prints a frozen month,
+    for holders only.
     """
     from django.core.exceptions import PermissionDenied
     from django.shortcuts import get_object_or_404
@@ -1074,6 +1097,7 @@ def admin_add_tab_entry(request: HttpRequest) -> HttpResponse:
     from django.contrib import admin
 
     from billing.forms import CustomSplitFormSet
+    from billing.scope import PaymentsScope
     from core.features import is_on
     from membership.models import Guild
 
@@ -1113,7 +1137,11 @@ def admin_add_tab_entry(request: HttpRequest) -> HttpResponse:
                         return _render(form, splits_formset)
                     form.save(tab=tab, splits=splits_formset.to_split_dicts())  # type: ignore[attr-defined]  # formset_factory loses _BaseCustomSplitFormSet methods
             except (TabLockedError, TabLimitExceededError) as exc:
-                django_messages.error(request, str(exc))
+                refusal = str(exc)
+                if isinstance(exc, TabLimitExceededError) and PaymentsScope.for_request(request).hides_amounts:
+                    # The full message names the tab's balance and limit, which this viewer may not see (#1892).
+                    refusal = "This entry would take the tab over its limit."
+                django_messages.error(request, refusal)
                 return _render(form, splits_formset)
             django_messages.success(request, f"Added ${form.cleaned_data['amount']} to {member.staff_label}'s tab.")
             return redirect("billing_admin_dashboard")
@@ -1126,7 +1154,18 @@ def admin_add_tab_entry(request: HttpRequest) -> HttpResponse:
 
 @billing_admin_access_required
 def billing_admin_tab_detail_api(request: HttpRequest, tab_pk: int) -> JsonResponse:
-    """Return JSON tab detail for the tab detail modal."""
+    """Return JSON tab detail for the tab detail modal; without Financials every amount reads Hidden (#1892).
+
+    The receipt links go too: Stripe's receipt page prints the amount to anyone who has its link.
+    """
+    from billing.payments_panel import HIDDEN
+    from billing.scope import PaymentsScope
+
+    hidden = PaymentsScope.for_request(request).hides_amounts
+
+    def dollars(amount: Decimal) -> str:
+        return HIDDEN if hidden else f"{amount:.2f}"
+
     try:
         tab = Tab.objects.select_related("member").get(pk=tab_pk)
     except Tab.DoesNotExist:
@@ -1154,8 +1193,9 @@ def billing_admin_tab_detail_api(request: HttpRequest, tab_pk: int) -> JsonRespo
     return JsonResponse(
         {
             "member_name": tab.member.staff_label,
-            "balance": f"{tab.current_balance:.2f}",
-            "limit": f"{tab.effective_tab_limit:.2f}",
+            "amounts_hidden": hidden,
+            "balance": dollars(tab.current_balance),
+            "limit": dollars(tab.effective_tab_limit),
             "payment_method": payment_method,
             "is_locked": tab.is_locked,
             "locked_reason": tab.locked_reason,
@@ -1163,17 +1203,17 @@ def billing_admin_tab_detail_api(request: HttpRequest, tab_pk: int) -> JsonRespo
             "pending_entries": [
                 {
                     "description": e["description"],
-                    "amount": f"{e['amount']:.2f}",
+                    "amount": dollars(e["amount"]),
                     "date": e["created_at"].strftime("%-d %b") if e["created_at"] else "",
                 }
                 for e in pending_entries
             ],
             "charge_history": [
                 {
-                    "amount": f"{c['amount']:.2f}",
+                    "amount": dollars(c["amount"]),
                     "status": c["status"],
                     "date": c["charged_at"].strftime("%-d %b %Y") if c["charged_at"] else "—",
-                    "receipt_url": c["stripe_receipt_url"] or "",
+                    "receipt_url": "" if hidden else c["stripe_receipt_url"] or "",
                 }
                 for c in charge_history
             ],
@@ -1224,7 +1264,7 @@ def admin_reports(request: HttpRequest) -> HttpResponse:
 
     The per-guild payout summary now renders as a section of the Reconciliation tab. Old links /
     bookmarks land there instead of 404ing. The Tools page's Reports cards open this URL, for
-    admins and, scoped to their own money, for guild leads, staff and instructors (#1294).
+    admins, holders of Financials and, scoped to their own money, for guild leads, staff and instructors (#1294).
     """
     from urllib.parse import urlencode
 
@@ -1248,6 +1288,7 @@ def admin_reports_csv(request: HttpRequest) -> HttpResponse:
 
 
 @fog_admin_required
+@financials_required
 @require_POST
 def billing_admin_save_reconciliation_settings(request: HttpRequest) -> HttpResponse:
     """Save the reconciliation split percentages from the Settings tab."""
@@ -1295,7 +1336,7 @@ def _reconciliation_adjustment_context(source_kind: str, source_pk: int) -> dict
     return {"form": form, "source_kind": source_kind, "source_pk": source_pk, "has_existing": existing is not None}
 
 
-@fog_admin_required
+@financials_required
 def reconciliation_adjust_form(request: HttpRequest, source_kind: str, source_pk: int) -> HttpResponse:
     """GET the adjust-modal body for one transaction."""
     from django.http import Http404
@@ -1306,7 +1347,7 @@ def reconciliation_adjust_form(request: HttpRequest, source_kind: str, source_pk
     return render(request, "billing/partials/reconciliation_adjust_form.html", context)
 
 
-@fog_admin_required
+@financials_required
 @require_POST
 def reconciliation_adjust(request: HttpRequest, source_kind: str, source_pk: int) -> HttpResponse:
     """Save (create or update) a transaction adjustment -> 204 + toast + refresh trigger."""
@@ -1328,7 +1369,7 @@ def reconciliation_adjust(request: HttpRequest, source_kind: str, source_pk: int
     return response
 
 
-@fog_admin_required
+@financials_required
 @require_POST
 def reconciliation_clear(request: HttpRequest, source_kind: str, source_pk: int) -> HttpResponse:
     """Remove a transaction adjustment (back to the standard split) -> 204 + toast + refresh."""
@@ -1361,7 +1402,7 @@ def _posted_payee(request: HttpRequest) -> int | None:
     return int(raw) if raw.isdigit() else None
 
 
-@fog_admin_required
+@financials_required
 @require_POST
 def reconciliation_mark_paid(request: HttpRequest, source_kind: str, source_pk: int) -> HttpResponse:
     """Mark one Owed now share of a Transaction Detail line paid by hand (#1249) -> 204 + toast + refresh.
@@ -1382,7 +1423,7 @@ def reconciliation_mark_paid(request: HttpRequest, source_kind: str, source_pk: 
     return _reconciliation_refresh("Marked paid by hand.", "success")
 
 
-@fog_admin_required
+@financials_required
 @require_POST
 def reconciliation_mark_row_paid(request: HttpRequest, recipient_kind: str, member_pk: int) -> HttpResponse:
     """Mark every share a producer row counts in Owed now for the posted dates paid by hand (#1249).
@@ -1420,7 +1461,7 @@ def reconciliation_mark_row_paid(request: HttpRequest, recipient_kind: str, memb
     return _reconciliation_refresh(f"Marked {count} share{'' if count == 1 else 's'} paid by hand.", "success")
 
 
-@fog_admin_required
+@financials_required
 @require_POST
 def reconciliation_undo_paid(request: HttpRequest, source_kind: str, source_pk: int) -> HttpResponse:
     """Put one share marked paid by hand back in Owed now (#1249) -> 204 + toast + refresh; the posted ``payee``
@@ -1443,7 +1484,7 @@ def reconciliation_undo_paid(request: HttpRequest, source_kind: str, source_pk: 
     return _reconciliation_refresh("Back in Owed now.", "success")
 
 
-@fog_admin_required
+@financials_required
 @require_POST
 def reconciliation_snapshot_take(request: HttpRequest) -> HttpResponse:
     """Freeze the current window's reconciliation into a snapshot."""
@@ -1467,7 +1508,7 @@ def reconciliation_snapshot_take(request: HttpRequest) -> HttpResponse:
     return redirect(f"/billing/admin/dashboard/?{query}")
 
 
-@fog_admin_required
+@financials_required
 def reconciliation_snapshot_detail(request: HttpRequest, pk: int) -> HttpResponse:
     """Read-only render of a frozen snapshot's allocation."""
     from django.contrib import admin as django_admin
@@ -1485,7 +1526,7 @@ def reconciliation_snapshot_detail(request: HttpRequest, pk: int) -> HttpRespons
     return render(request, "billing/reconciliation_snapshot_detail.html", context)
 
 
-@fog_admin_required
+@financials_required
 @require_POST
 def reconciliation_snapshot_delete(request: HttpRequest, pk: int) -> HttpResponse:
     """Delete a frozen snapshot (the record only; no payments change)."""

@@ -31,6 +31,7 @@ from billing.reconciliation import (
     result_from_snapshot,
     stream_reconciliation_csv,
 )
+from billing.spec.financials import give_financials
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from classes.models import Registration
 from membership.models import Member
@@ -86,6 +87,7 @@ def _row(result: ReconciliationResult, kind: RecipientKind, member: Member) -> A
 
 def _admin(client: Client) -> User:
     user = User.objects.create_superuser(username="credit-boss", password="pass", email="credit-boss@example.com")
+    give_financials(user)
     client.login(username="credit-boss", password="pass")
     return user
 

@@ -13,6 +13,7 @@ from unfold.admin import ModelAdmin, TabularInline
 
 from .forms import MemberAdminForm
 from .models import (
+    AdminCapability,
     CommunityEvent,
     FundingSnapshot,
     Member,
@@ -472,6 +473,40 @@ class CommunityEventAdmin(ModelAdmin):
     def save_model(self, request: HttpRequest, obj: CommunityEvent, form: Any, change: bool) -> None:
         """Write the Eventbrite id alone, so a sync that saved meanwhile is never overwritten."""
         obj.save(update_fields=["eventbrite_event_id"])
+
+
+# ---------------------------------------------------------------------------
+# AdminCapabilityAdmin: every permission but Financials (#1892)
+# ---------------------------------------------------------------------------
+
+
+@admin.register(AdminCapability)
+class AdminCapabilityAdmin(ModelAdmin):
+    """The permission rows, with Financials read only.
+
+    A save here skips :mod:`membership.financials`, which decides who may give Financials or take it away, so a
+    Financials row can be neither made, edited nor deleted on this page. The member's Permissions tab does it.
+    """
+
+    list_display = ("id", "member", "capability", "granted_by", "created_at")
+    list_filter = ("member", "capability", "granted_by", "created_at")
+
+    def formfield_for_choice_field(self, db_field: Any, request: HttpRequest, **kwargs: Any) -> Any:
+        # ``capability`` is the only choice field here.
+        kwargs["choices"] = [
+            choice for choice in db_field.get_choices() if choice[0] != AdminCapability.Capability.FINANCIALS
+        ]
+        return super().formfield_for_choice_field(db_field, request, **kwargs)
+
+    def has_change_permission(self, request: HttpRequest, obj: AdminCapability | None = None) -> bool:
+        return not _is_financials(obj) and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request: HttpRequest, obj: AdminCapability | None = None) -> bool:
+        return not _is_financials(obj) and super().has_delete_permission(request, obj)
+
+
+def _is_financials(grant: AdminCapability | None) -> bool:
+    return grant is not None and grant.capability == AdminCapability.Capability.FINANCIALS
 
 
 # ---------------------------------------------------------------------------
