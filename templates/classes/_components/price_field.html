@@ -12,11 +12,11 @@ Parameters: form, a class form.
      x-init="read($el.querySelector('[name=price_cents]'))"
      @input="if ($event.target.name === 'price_cents') read($event.target)">
     {% include "components/form_field.html" with field=form.price_cents %}
-    <p class="pl-field-hint">This price is for this date only. The other upcoming dates:</p>
+    <p class="pl-field-hint">Each date has its own price. The other upcoming dates:</p>
     <ul class="pl-price-list pl-price-dates">
         {% for run in form.price_dates %}<li>{{ run.short_dates }}: <strong>{{ run.price_cents|cents_as_price }}</strong></li>{% endfor %}
     </ul>
-    <div x-show="cents !== saved" x-cloak data-price-scope>
+    <div x-show="cents !== saved" x-cloak class="pl-price-scope" data-price-scope>
         {% include "components/radio_group.html" with field=form.price_scope %}
     </div>
 </div>

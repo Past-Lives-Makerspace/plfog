@@ -2911,14 +2911,14 @@ class ClassOffering(HeroCropMixin, models.Model):
 
         return "Flexible" if self.is_flexible else session_dates(self.sessions.all())
 
-    def carry_price_to_upcoming_runs(self) -> None:
-        """Give this run's price to every other upcoming date of the class (#1898).
+    def carry_price_to(self, runs: "Iterable[ClassOffering]") -> None:
+        """Give this run's price to ``runs``, other dates of its class (#1898).
 
         One UPDATE, and a date listed on Eventbrite goes back to the retry set so its ticket gets the
-        new price. What anyone already paid is on their own signup and never moves.
+        new price. What anyone already paid is on their own signup and never moves. The caller says
+        which dates, because it knows which ones the person saving may edit.
         """
-        # The pks first: ``bookable`` joins the sessions, which an UPDATE cannot.
-        pks = [run.pk for run in self.other_upcoming_runs()]
+        pks = [run.pk for run in runs]
         others = type(self).objects.filter(pk__in=pks).exclude(price_cents=self.price_cents)
         with transaction.atomic():
             others.mark_eventbrite_edit_saved()

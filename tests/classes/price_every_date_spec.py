@@ -34,7 +34,12 @@ def _another_date(offering: ClassOffering, *, days: int = 21, **fields: Any) -> 
 
 
 def _form(offering: ClassOffering, **posted: str) -> TeachPublishedClassForm:
-    return TeachPublishedClassForm(live_facts(offering, **posted), instance=ClassOffering.objects.get(pk=offering.pk))
+    """The live edit form as the class's own instructor posts it."""
+    return TeachPublishedClassForm(
+        live_facts(offering, **posted),
+        instance=ClassOffering.objects.get(pk=offering.pk),
+        teaching_member=offering.instructor_list[0],
+    )
 
 
 def _price(offering: ClassOffering) -> int:
@@ -118,6 +123,24 @@ def describe_the_answer():
         kept = _another_date(offering, days=days, **fields)
         _saved(offering, price_cents="235.00", price_scope=ALL)
         assert _price(kept) == 18500
+
+    def it_leaves_a_date_someone_else_teaches_alone():
+        offering = paid_class(price_cents=18500)
+        mine, theirs = _another_date(offering), _another_date(offering, days=30)
+        theirs.instructor_rows.all().delete()
+        theirs.instructor_rows.create(member=InstructorFactory())
+        form = _form(offering, price_cents="235.00", price_scope=ALL)
+        assert [run.pk for run in form.price_dates] == [mine.pk]
+        assert form.fields["price_scope"].choices[1] == (ALL, "All upcoming dates listed above")
+        assert form.is_valid(), form.errors
+        form.save()
+        assert (_price(mine), _price(theirs)) == (23500, 18500)
+
+    def it_asks_nothing_when_someone_else_teaches_every_other_date():
+        offering = paid_class(price_cents=18500)
+        theirs = _another_date(offering)
+        theirs.instructor_rows.all().delete()
+        assert "price_scope" not in _form(offering).fields
 
     def it_leaves_another_class_alone():
         offering, stranger = paid_class(price_cents=18500), paid_class(title="Raku Firing", price_cents=18500)

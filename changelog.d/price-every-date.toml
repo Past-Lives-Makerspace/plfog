@@ -1,0 +1,10 @@
+bump = "minor"
+audience = ["members", "instructors", "admins"]
+feature = "classes.teach"
+guidance = "link"
+date = "2026-12-28"
+title = "Change a class's price on one date or all of them"
+changes = [
+  "When you change the price of a live class that has other upcoming dates, the page shows what each date costs and asks whether the new price is for just this date or all upcoming dates.",
+  "When a class's dates cost different amounts, its page shows the price beside each date.",
+]

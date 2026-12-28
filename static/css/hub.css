@@ -5605,7 +5605,8 @@ p.pl-qr-discount__note[data-qr-discount-empty] {
 .pl-price-options__add { margin-top: 1rem; }
 .pl-price-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.35rem; }
 /* The other upcoming dates under a live class's Price box (#1898), clear of the question below them. */
-.pl-price-dates { margin: 0.35rem 0 1rem; font-size: 0.9rem; }
+.pl-price-list.pl-price-dates { margin: 0.35rem 0 1rem; font-size: 0.9rem; }
+.pl-price-scope { margin-bottom: 1.25rem; }
 .pl-roster-option { min-width: 11rem; margin-top: 0.25rem; font-size: 0.8rem; color: var(--hub-text-muted); }
 .pl-date-window__hint { margin: 0 0 1rem; }
 /* "When registration closes" (#1827): one choice tying the cutoff and the minimum together, on the

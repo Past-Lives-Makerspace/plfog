@@ -112,7 +112,7 @@ if TYPE_CHECKING:
     from django.utils.safestring import SafeString
 
     from billing.models import GiftCertificate
-    from classes.models import GuildMoveOptions, RegistrationQuerySet
+    from classes.models import ClassOfferingQuerySet, GuildMoveOptions, RegistrationQuerySet
     from membership.models import Guild, Member
 
 
@@ -433,16 +433,24 @@ class _PriceScopeMixin:
     ONE_DATE = "one"
     ALL_DATES = "all"
 
-    def setup_price_scope_field(self) -> None:
+    def setup_price_scope_field(self, may_edit: ClassOfferingQuerySet) -> None:
+        """Ask about the other upcoming dates in ``may_edit``, the classes whoever is saving may edit.
+
+        One class's dates can have different instructors, and a price is what each of them is paid
+        from, so an instructor re-prices only the dates they could open themselves.
+        """
         instance: ClassOffering = self.instance  # type: ignore[attr-defined]
         if instance.pk is None or instance.status != ClassOffering.Status.PUBLISHED:
             return
-        #: Named under the Price box with what each costs.
-        self.price_dates = list(instance.other_upcoming_runs().prefetch_related("sessions"))
+        upcoming = list(instance.other_upcoming_runs().prefetch_related("sessions"))
+        editable = set(may_edit.filter(pk__in=[run.pk for run in upcoming]).values_list("pk", flat=True))
+        #: Named under the Price box with what each costs, and the dates "all" means.
+        self.price_dates = [run for run in upcoming if run.pk in editable]
         if self.price_dates:
+            every = "All upcoming dates" if len(editable) == len(upcoming) else "All upcoming dates listed above"
             self.fields["price_scope"] = forms.ChoiceField(  # type: ignore[attr-defined]
                 label="Which dates get this price?",
-                choices=[(self.ONE_DATE, "Just this date"), (self.ALL_DATES, "All upcoming dates")],
+                choices=[(self.ONE_DATE, "Just this date"), (self.ALL_DATES, every)],
                 widget=forms.RadioSelect,
                 required=False,
                 help_text="What people already paid stays the same.",
@@ -469,7 +477,7 @@ class _PriceScopeMixin:
         super()._save_m2m()  # type: ignore[misc]
         data = self.cleaned_data  # type: ignore[attr-defined]
         if data.get("price_scope") == self.ALL_DATES and data["price_cents"] != self.initial["price_cents"]:  # type: ignore[attr-defined]
-            self.instance.carry_price_to_upcoming_runs()  # type: ignore[attr-defined]
+            self.instance.carry_price_to(self.price_dates)  # type: ignore[attr-defined]
 
 
 class _SchedulingTypeMixin:
@@ -1705,7 +1713,7 @@ class ClassOfferingForm(
         self.setup_flexible_window_fields()
         self.setup_registration_cutoff_fields()
         self.setup_people_per_signup_field()
-        self.setup_price_scope_field()
+        self.setup_price_scope_field(ClassOffering.objects.all())
         self.setup_price_options_field()
         self.setup_minimum_signups_field()
         self.setup_eventbrite_fields()
@@ -2298,7 +2306,10 @@ class TeachPublishedClassForm(
         self.setup_also_listed_under_field()
         setup_location_field(self, hint=CLASS_LOCATION_HINT)
         self.setup_people_per_signup_field()
-        self.setup_price_scope_field()
+        classes = ClassOffering.objects
+        self.setup_price_scope_field(
+            classes.none() if teaching_member is None else classes.editable_by(teaching_member)
+        )
         self.setup_price_options_field()
         # The booking line exists only on a flexible class's page, and a flexible class has no
         # seat cap, so each class gets only the box that means something for it.
