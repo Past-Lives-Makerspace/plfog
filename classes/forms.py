@@ -3345,7 +3345,8 @@ class RegistrationForm(forms.ModelForm):
         # Remove Discount and Use My Discount say what the code box becomes, so they leave the box itself out
         # and redraw it with the summary (templates/classes/public/_member_discount.html).
         self.member_discount_include = self.refresh_include.replace("[name=discount_code],", "")
-        self.member_discount_oob = f"{select_oob},#reg-discount-field"
+        # They send no answers either, so like the gift code's controls they never redraw the questions.
+        self.member_discount_oob = f"{self.refresh_oob},#reg-discount-field"
         # One refresh at a time, the newest kept: an email blur and a gift code press must not swap out of order.
         self.refresh_sync = "closest .detail-body:replace"
         refresh_attrs = {
