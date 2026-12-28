@@ -2895,6 +2895,35 @@ class ClassOffering(HeroCropMixin, models.Model):
             for run in others.filter(status=self.Status.PENDING).select_related("category"):
                 run._repoint_open_guild_lead_gate()
 
+    def other_upcoming_runs(self) -> "ClassOfferingQuerySet":
+        """This class's other public dates that have not started, soonest first (#1898).
+
+        Each date is its own run with its own price, so a price edit here reaches none of these
+        unless whoever edits it says so.
+        """
+        runs = type(self).objects.bookable().exclude(pk=self.pk)
+        return runs.filter(class_record_id=self.class_record_id, class_record__isnull=False)
+
+    @property
+    def short_dates(self) -> str:
+        """This run's dates in a few words ("Feb 7", "Oct 2, Oct 9"), or "Flexible" when it has none set (#1898)."""
+        from classes.templatetags.classes_tags import session_dates
+
+        return "Flexible" if self.is_flexible else session_dates(self.sessions.all())
+
+    def carry_price_to_upcoming_runs(self) -> None:
+        """Give this run's price to every other upcoming date of the class (#1898).
+
+        One UPDATE, and a date listed on Eventbrite goes back to the retry set so its ticket gets the
+        new price. What anyone already paid is on their own signup and never moves.
+        """
+        # The pks first: ``bookable`` joins the sessions, which an UPDATE cannot.
+        pks = [run.pk for run in self.other_upcoming_runs()]
+        others = type(self).objects.filter(pk__in=pks).exclude(price_cents=self.price_cents)
+        with transaction.atomic():
+            others.mark_eventbrite_edit_saved()
+            others.update(price_cents=self.price_cents, updated_at=timezone.now())
+
     def clean(self) -> None:
         """A run may not take a title another class in its Class Type already holds (#1260)."""
         super().clean()

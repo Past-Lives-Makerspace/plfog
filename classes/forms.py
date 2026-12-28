@@ -118,6 +118,7 @@ if TYPE_CHECKING:
 
 MIN_PAID_PRICE_CENTS = 100  # Floor for every class ($1.00). There is no free option (#368 item 5).
 PRICE_FLOOR_MESSAGE = "Classes cost at least $1.00."
+PRICE_SCOPE_REQUIRED = "Choose which dates get the new price."
 CLASS_LOCATION_HINT = (
     "The area of the building it meets in. Its guild page shows the area in use during class. Optional."
 )
@@ -419,6 +420,56 @@ class _LiveSaleGuardMixin:
                 f"This class is on sale for {savings}. Turn the sale off or change it from the manage page "
                 "before setting a price this low.",
             )
+
+
+class _PriceScopeMixin:
+    """Asks which dates a live class's new price is for (#1898).
+
+    Each date of a class is its own run with its own price. ``price_scope`` exists only on a live class
+    with other upcoming dates, and a save that changes the price must answer it: nothing is picked in
+    advance, so nobody re-prices one date believing they re-priced the class.
+    """
+
+    ONE_DATE = "one"
+    ALL_DATES = "all"
+
+    def setup_price_scope_field(self) -> None:
+        instance: ClassOffering = self.instance  # type: ignore[attr-defined]
+        if instance.pk is None or instance.status != ClassOffering.Status.PUBLISHED:
+            return
+        #: Named under the Price box with what each costs.
+        self.price_dates = list(instance.other_upcoming_runs().prefetch_related("sessions"))
+        if self.price_dates:
+            self.fields["price_scope"] = forms.ChoiceField(  # type: ignore[attr-defined]
+                label="Which dates get this price?",
+                choices=[(self.ONE_DATE, "Just this date"), (self.ALL_DATES, "All upcoming dates")],
+                widget=forms.RadioSelect,
+                required=False,
+                help_text="What people already paid stays the same.",
+            )
+
+    def clean_price_scope_answer(self) -> None:
+        """A changed price needs the answer, and a price for every date must suit each one's sale."""
+        data = self.cleaned_data  # type: ignore[attr-defined]
+        # ``initial`` is the saved price: ``_post_clean`` has not run yet, but a refused form's instance changes.
+        if "price_scope" not in data or data.get("price_cents") in (None, self.initial["price_cents"]):  # type: ignore[attr-defined]
+            return
+        if not data["price_scope"]:
+            self.add_error("price_scope", PRICE_SCOPE_REQUIRED)  # type: ignore[attr-defined]
+        elif data["price_scope"] == self.ALL_DATES:
+            for run in self.price_dates:
+                if run.sale_goes_too_low(data["price_cents"]):
+                    self.add_error(  # type: ignore[attr-defined]
+                        "price_scope",
+                        f"The {run.short_dates} date is on sale for {run.sale_savings_display}. Turn that sale off "
+                        "or change it before setting a price this low.",
+                    )
+
+    def _save_m2m(self) -> None:
+        super()._save_m2m()  # type: ignore[misc]
+        data = self.cleaned_data  # type: ignore[attr-defined]
+        if data.get("price_scope") == self.ALL_DATES and data["price_cents"] != self.initial["price_cents"]:  # type: ignore[attr-defined]
+            self.instance.carry_price_to_upcoming_runs()  # type: ignore[attr-defined]
 
 
 class _SchedulingTypeMixin:
@@ -1575,6 +1626,7 @@ class ClassOfferingForm(
     _SchedulingTypeMixin,
     _FlexibleWindowMixin,
     _RegistrationCutoffMixin,
+    _PriceScopeMixin,
     _PriceOptionsMixin,
     _PeoplePerSignupMixin,
     _MinimumSignupsMixin,
@@ -1653,6 +1705,7 @@ class ClassOfferingForm(
         self.setup_flexible_window_fields()
         self.setup_registration_cutoff_fields()
         self.setup_people_per_signup_field()
+        self.setup_price_scope_field()
         self.setup_price_options_field()
         self.setup_minimum_signups_field()
         self.setup_eventbrite_fields()
@@ -1664,6 +1717,7 @@ class ClassOfferingForm(
     def clean(self) -> dict:
         data = super().clean() or {}
         self.clean_price_against_live_sale()
+        self.clean_price_scope_answer()
         self.clean_flexible_window()
         self.clean_registration_cutoff()
         self.clean_minimum_signups_on_composer()
@@ -2153,6 +2207,7 @@ class TeachPublishedClassForm(
     _HeroCropMixin,
     _PricingRulesMixin,
     _LiveSaleGuardMixin,
+    _PriceScopeMixin,
     _PriceOptionsMixin,
     _PeoplePerSignupMixin,
     _MinimumSignupsMixin,
@@ -2243,6 +2298,7 @@ class TeachPublishedClassForm(
         self.setup_also_listed_under_field()
         setup_location_field(self, hint=CLASS_LOCATION_HINT)
         self.setup_people_per_signup_field()
+        self.setup_price_scope_field()
         self.setup_price_options_field()
         # The booking line exists only on a flexible class's page, and a flexible class has no
         # seat cap, so each class gets only the box that means something for it.
@@ -2295,6 +2351,7 @@ class TeachPublishedClassForm(
     def clean(self) -> dict:
         data = super().clean() or {}
         self.clean_price_against_live_sale()
+        self.clean_price_scope_answer()
         # The class's own instructors post the cutoff and the minimum together (#1827).
         if "registration_cutoff_hours" in self.fields:
             self.clean_registration_cutoff()

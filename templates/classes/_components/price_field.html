@@ -1,0 +1,25 @@
+{% comment %}
+The class's Price box and, on a live class with other upcoming dates, what each of those costs and the
+question of which dates a new price is for (#1898, forms._PriceScopeMixin). The question opens once the
+box holds a different price from the saved one.
+
+Parameters: form, a class form.
+{% endcomment %}
+{% load classes_tags %}
+{% if form.price_scope %}
+<div data-price-dates
+     x-data="{ saved: {{ form.initial.price_cents|stringformat:'d' }}, cents: {{ form.initial.price_cents|stringformat:'d' }}, read(box) { this.cents = Math.round(parseFloat(box.value) * 100) } }"
+     x-init="read($el.querySelector('[name=price_cents]'))"
+     @input="if ($event.target.name === 'price_cents') read($event.target)">
+    {% include "components/form_field.html" with field=form.price_cents %}
+    <p class="pl-field-hint">This price is for this date only. The other upcoming dates:</p>
+    <ul class="pl-price-list pl-price-dates">
+        {% for run in form.price_dates %}<li>{{ run.short_dates }}: <strong>{{ run.price_cents|cents_as_price }}</strong></li>{% endfor %}
+    </ul>
+    <div x-show="cents !== saved" x-cloak data-price-scope>
+        {% include "components/radio_group.html" with field=form.price_scope %}
+    </div>
+</div>
+{% else %}
+{% include "components/form_field.html" with field=form.price_cents %}
+{% endif %}
