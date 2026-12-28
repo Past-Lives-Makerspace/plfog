@@ -3,6 +3,7 @@
 import importlib
 from unittest.mock import patch
 
+import pytest
 from django.test import RequestFactory
 
 
@@ -742,3 +743,16 @@ def describe_healthchecks_ping_url():
                 monkeypatch, {"HEALTHCHECKS_PING_URL": f" {url} ", "ENVIRONMENT": None, "SENTRY_DSN": None}
             )
         assert settings_module.HEALTHCHECKS_PING_URL == url
+
+
+def describe_portal_token_user_ids():
+    @pytest.mark.parametrize(
+        ("value", "ids"),
+        [(None, frozenset()), ("", frozenset()), (" , ", frozenset()), ("7", frozenset({7})), (" 7, 12,", {7, 12})],
+    )
+    def it_names_nobody_unless_ids_are_given(monkeypatch, value, ids):
+        assert _reload_settings(monkeypatch, {"PORTAL_TOKEN_USER_IDS": value}).PORTAL_TOKEN_USER_IDS == ids
+
+    def it_refuses_to_boot_on_anything_but_numbers(monkeypatch):
+        with pytest.raises(ValueError, match="invalid literal"):
+            _reload_settings(monkeypatch, {"PORTAL_TOKEN_USER_IDS": "*"})
