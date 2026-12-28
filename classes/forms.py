@@ -2982,8 +2982,8 @@ class RegistrationForm(forms.ModelForm):
 
     One price engine (:meth:`_price_cents`) serves the quote on the page and the charge at
     checkout: sale price, then the code. ``member`` is the buyer, defaulting to the signed in
-    ``user``'s member; it decides one thing only, whether a Members only code works (#1072),
-    never the email typed and never a member price (#557). The saved row links itself to the
+    ``user``'s member; it decides one thing only, whether a Members only code works (#1072) and so
+    whether MEMBER10 applies itself, never the email typed and never a member price (#557). The saved row links itself to the
     Member by email. On save, creates the Registration plus signed Waiver records.
     """
 
@@ -3141,11 +3141,11 @@ class RegistrationForm(forms.ModelForm):
         if offers_seats:
             self._wire_me_only_fields()
         self._wire_price_refresh()
-        # On the first GET render, pre-fill the discount field with the best
-        # class-scoped auto-apply code (if one exists). The registrant can
-        # still clear it before submitting. Skipped when a non-stacking sale
-        # blocks codes — there is no field to prefill.
-        if not self.is_bound and not self.sale_blocks_codes:
+        # On the first GET render, pre-fill the discount field with the best auto-apply
+        # code for this class and buyer (if one exists). A price refresh carries the box as
+        # it stands, blank included, and that wins, so a code taken off stays off. Skipped
+        # when there is no field to prefill: a non-stacking sale, or the waitlist.
+        if not self.is_bound and "discount_code" in self.fields:
             applied = self._find_auto_apply_discount()
             if applied is not None:
                 self.fields["discount_code"].initial = applied.code
@@ -3342,6 +3342,11 @@ class RegistrationForm(forms.ModelForm):
             url += "?" + urlencode(self._refresh_params)
         # The gift code's toggle, Apply and Remove code refresh the same way (templates/classes/public/_gift_code.html).
         self.refresh_url = url
+        # Remove Discount and Use My Discount say what the code box becomes, so they leave the box itself out
+        # and redraw it with the summary (templates/classes/public/_member_discount.html).
+        self.member_discount_include = self.refresh_include.replace("[name=discount_code],", "")
+        # They send no answers either, so like the gift code's controls they never redraw the questions.
+        self.member_discount_oob = f"{self.refresh_oob},#reg-discount-field"
         # One refresh at a time, the newest kept: an email blur and a gift code press must not swap out of order.
         self.refresh_sync = "closest .detail-body:replace"
         refresh_attrs = {
@@ -3372,13 +3377,15 @@ class RegistrationForm(forms.ModelForm):
         return profile is not None and profile.subscribed_to_mailchimp_at is not None
 
     def _find_auto_apply_discount(self) -> DiscountCode | None:
-        """Pick the class-scoped auto-apply code that yields the lowest final price.
+        """Pick the auto-apply code that yields the lowest final price for this class and buyer.
 
         The base is the price before any code, so the cheapest code is chosen against the
         price actually paid. Defers the choice to the DiscountCode manager; ``None`` when no
-        qualifying auto-apply code exists.
+        qualifying auto-apply code exists, or when there is nothing to take it off.
         """
         base = self._price_cents(code=None)
+        if base == 0:
+            return None
         return DiscountCode.objects.best_auto_apply_for(self.offering, base, member=self.member)
 
     def _code_for(self, raw: str) -> DiscountCode | None:
@@ -3777,6 +3784,31 @@ class RegistrationForm(forms.ModelForm):
         quotes no code, which is what a submit with it would charge.
         """
         return self._price_cents(code=self._code_as_shown())
+
+    def undiscounted_total_cents(self) -> int:
+        """The order's quote with no code on it: what the buyer pays once the member discount is off."""
+        return self._price_cents(code=None) * self.seat_count
+
+    @cached_property
+    def member_discount(self) -> DiscountCode | None:
+        """The Members only code this page applies by itself, while it is on: the page says so and offers to remove it."""
+        code = self._code_as_shown()
+        if code is None or not (code.members_only and code.auto_apply):
+            return None
+        return code if self.quoted_total_cents() < self.undiscounted_total_cents() else None
+
+    @property
+    def member_discount_savings_cents(self) -> int:
+        """What :attr:`member_discount` takes off the order."""
+        return self.undiscounted_total_cents() - self.quoted_total_cents()
+
+    @cached_property
+    def removed_member_discount(self) -> DiscountCode | None:
+        """The Members only code this buyer took off: the code box is there and empty, so the page offers it back."""
+        if "discount_code" not in self.fields or str(self["discount_code"].value() or "").strip():
+            return None
+        code = self._find_auto_apply_discount()
+        return code if code is not None and code.members_only else None
 
     def save(self, commit: bool = True) -> Registration:
         registration: Registration = super().save(commit=False)

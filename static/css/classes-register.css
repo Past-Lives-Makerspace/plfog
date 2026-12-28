@@ -232,3 +232,13 @@
 .cp-page .pl-seats-next { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r); font-size: 13px; color: var(--text2); }
 .cp-page .pl-seats-next b { color: var(--text); }
 .cp-page .pl-seats-next ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+
+/* The member discount applied by itself (MEMBER10, #1901): what it did and the button that takes it off, above the price. */
+.cp-page .pl-member-discount { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin: 12px 0; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--color-tuscan-yellow) 45%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--color-tuscan-yellow) 12%, transparent); font-size: 14px; line-height: 1.45; color: var(--text); }
+.cp-page .pl-member-discount--off { border-color: var(--border2); background: transparent; }
+.cp-page .pl-member-discount__text { flex: 1 1 16rem; min-width: 0; }
+.cp-page .pl-member-discount__text b { display: block; font-weight: 700; }
+.cp-page .pl-member-discount .pl-btn { flex: none; }
+@media (max-width: 640px) {
+    .cp-page .pl-member-discount .pl-btn { width: 100%; min-height: 44px; }
+}
