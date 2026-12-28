@@ -1054,26 +1054,27 @@ def freeze_split(snapshot: ReconciliationSnapshot, window: Any) -> None:
     recorded = [earning for earning in paid_in if earning.payout is not None]
     for parts in by_payment(paid_in):
         record_together([earning for earning in parts if earning.payout is None], accounts, since, snapshot)
-    for earning in recorded:
-        payout = cast(Payout, earning.payout)
+    unsent = Q(status__in=[Payout.Status.FAILED, Payout.Status.PENDING])
+    for payout in _locked(unsent & Q(pk__in=[cast(Payout, earning.payout).pk for earning in recorded])):
         if payout.status == Payout.Status.FAILED:
             # No lookup: its last attempt was refused outright and every earlier one was refused
             # or replayed after a lookup, so no transfer exists; the snapshot counts it as owed.
             payout.give_up(lookup=False, by_snapshot=True)
-        elif payout.status == Payout.Status.PENDING:
+        else:
             payout.counted_as_stripe_in = snapshot
             payout.save(update_fields=["counted_as_stripe_in"])
     for parts in by_payment(earlier):
         record_together([earning for earning in parts if earning.payout is None], accounts, since)
-    for earning in earlier:
-        row = earning.payout
-        if row is not None and row.status == Payout.Status.FAILED:
-            row.give_up(lookup=False, by_snapshot=True)
-    chosen_in = Payout.objects.filter(
-        status=Payout.Status.FAILED, stripe_chosen_at__gte=window.start_dt, stripe_chosen_at__lt=window.end_dt
-    )
-    for row in chosen_in:
-        row.give_up(lookup=False, by_snapshot=True)
+    fell_due = Q(pk__in=[earning.payout.pk for earning in earlier if earning.payout is not None])
+    chosen = Q(stripe_chosen_at__gte=window.start_dt, stripe_chosen_at__lt=window.end_dt)
+    for payout in _locked(Q(status=Payout.Status.FAILED) & (fell_due | chosen)):
+        payout.give_up(lookup=False, by_snapshot=True)
+
+
+def _locked(rows: Q) -> QuerySet[Payout]:
+    """The payouts matching ``rows``, locked. The send job may be retrying one as a snapshot is taken: this waits for it
+    and matches the row again, so one just sent is left alone and never owed by hand as well."""
+    return Payout.objects.select_for_update(of=("self",)).filter(rows).order_by("pk")
 
 
 def _fell_due_in(window: Any) -> list[Earning]:

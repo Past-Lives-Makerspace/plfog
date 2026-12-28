@@ -592,6 +592,44 @@ def describe_snapshots():
         owed = [result_from_snapshot(snapshot).owed_now_total_cents for snapshot in (november, december, january)]
         assert owed == [0, 5000, 0]
 
+    @pytest.mark.parametrize(
+        ("recorded", "taken_for"),
+        [
+            pytest.param(datetime(2026, 11, 20, 20, tzinfo=UTC), NOVEMBER, id="recorded in the month"),
+            pytest.param(datetime(2026, 11, 29, 20, tzinfo=UTC), DECEMBER, id="fell due in the month"),
+        ],
+    )
+    def it_never_owes_a_credit_the_job_sent_while_the_snapshot_was_being_taken(
+        clock: _Clock, recorded: datetime, taken_for: PanelWindow
+    ):
+        credit = _credit(_connected(), recorded=recorded)
+        _run()
+        _send(credit)
+        _run(error=SHORT)
+        assert _payout(credit).status == Payout.Status.FAILED
+        clock.at(datetime(2027, 1, 2, 20, tzinfo=UTC))
+        read_accounts = payouts._accounts
+
+        def sent_meanwhile(earnings: Any) -> Any:
+            """The job's retry lands after the snapshot read the rows and before it changes them."""
+            Payout.objects.update(status=Payout.Status.SENT, stripe_transfer_id="tr_meanwhile", sent_at=clock.now)
+            return read_accounts(earnings)
+
+        with patch("billing.payouts._accounts", side_effect=sent_meanwhile):
+            snapshot = ReconciliationSnapshot.take(period_start=taken_for.start, period_end=taken_for.end)
+        assert _payout(credit).status == Payout.Status.SENT
+        assert result_from_snapshot(snapshot).owed_now_total_cents == 0
+
+    @pytest.mark.postgres_only
+    def it_locks_the_rows_a_snapshot_gives_up():
+        credit = _credit(_connected(), recorded=datetime(2026, 11, 20, 20, tzinfo=UTC))
+        _run()
+        _send(credit)
+        _run(error=SHORT)
+        with CaptureQueriesContext(connection) as captured:
+            ReconciliationSnapshot.take(period_start=NOVEMBER.start, period_end=NOVEMBER.end)
+        assert any('FOR UPDATE OF "billing_payout"' in query["sql"] for query in captured.captured_queries)
+
 
 def describe_the_digest():
     def it_lists_a_connected_earners_waiting_credit_and_asks_for_the_choice():
