@@ -52,6 +52,7 @@ from core.models import (
     QueuedDiscordMessage,
     SiteConfiguration,
 )
+from hub.member_actions import MemberMenu
 from hub.permission_setup_views import page_setups
 from hours.links import to_my_hours
 from hub.view_as import (
@@ -146,6 +147,7 @@ from membership.models import (
 from membership.ical import ical_timezone_lines
 from membership.permissions import (
     EventCreateMode,
+    actionable_members,
     can_administer_events,
     can_create_events,
     can_edit_event,
@@ -153,6 +155,7 @@ from membership.permissions import (
     event_create_mode,
     is_own_open_proposal,
     manageable_guilds,
+    runs_member_actions,
 )
 from membership.permissions import can_edit_category as _can_edit_category
 from membership.permissions import can_edit_class as _can_edit_offering
@@ -499,6 +502,8 @@ def member_directory(request: HttpRequest) -> HttpResponse:
             "members": members,
             "current_member": current_member,
             "is_admin": is_admin,
+            # The Actions menu (#1889): admins, and whoever leads or staffs a guild.
+            "shows_member_actions": runs_member_actions(request),
             # The Shop link (#1609) follows the Piece sales switch, like every Sell Your Work page.
             "shops_on": BillingSettings.piece_sales_on(),
             "skill_categories": _skill_categories_with_approved(),
@@ -809,6 +814,33 @@ def _custom_request_forms(orientation_type: OrientationType) -> tuple[Any, Any]:
     return OrientationCustomRequestForm(auto_id=auto_id), amount_form
 
 
+def _members_tab_context(request: HttpRequest, guild: Guild) -> dict[str, Any]:
+    """The Members tab (#1723): every follower with their Actions menu, and the Mark Oriented modal (#1735).
+
+    For the guild's lead, its staff and admins (the Cubbies rule, ``view_as`` aware); nothing, and
+    no query, for anyone else. The modal needs only a type to mark: the Actions menu on the Member
+    Directory and Manage Members (#1889) links here with ``?member=<pk>``, follower or not, and the
+    modal opens for that member.
+    """
+    from membership.guild_roster import GuildRoster, preselected_member
+
+    if not can_manage_cubbies(request, guild):
+        return {}
+    roster = GuildRoster.load(guild)
+    context: dict[str, Any] = {
+        "guild_roster": roster,
+        "roster_rows": [
+            (row, MemberMenu.for_roster_row(request, guild, row, has_types=roster.can_mark)) for row in roster.rows
+        ],
+    }
+    if roster.can_mark:
+        choices = actionable_members(request)
+        context["mark_oriented_form"] = MarkOrientedForm(guild, members=choices)
+        picked = preselected_member(choices, request.GET.get("member"))
+        context["mark_oriented_member"] = choices.get(pk=picked) if picked is not None else None
+    return context
+
+
 @login_required
 def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
     """Guild detail page, members only (#1616): about text, active products, and cart interface."""
@@ -1011,14 +1043,6 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
 
     cubby_tab = CubbyTab.for_page(guild, member) if member is not None else None
 
-    # The Members tab (#1723): every follower, when they joined and what they are oriented on, for
-    # the guild's lead, its staff and admins (the Cubbies rule, view_as aware). No query for anyone else.
-    from membership.guild_roster import GuildRoster
-
-    guild_roster = GuildRoster.load(guild) if can_manage_cubbies_here else None
-    # Mark Oriented (#1735): the tab's modal form, while there is a follower and a type to mark.
-    mark_oriented_form = MarkOrientedForm(guild) if guild_roster is not None and guild_roster.can_mark else None
-
     # The Kiln Tickets tab (#691): the kiln guild's page only; None (no query) on every other guild.
     from kiln.services import guild_kiln_home
 
@@ -1055,7 +1079,6 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "eyop_form": eyop_form,
             "can_edit_this_guild": can_edit_this_guild,
             "can_manage_cubbies": can_manage_cubbies_here,
-            "mark_oriented_form": mark_oriented_form,
             "product_form": product_form,
             "product_splits_formset": product_splits_formset,
             "all_guilds": all_guilds,
@@ -1091,7 +1114,7 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "show_reservations": bool(guild_reservation_cards),
             "reservation_cards": guild_reservation_cards,
             "cubby_tab": cubby_tab,
-            "guild_roster": guild_roster,
+            **_members_tab_context(request, guild),
             "orientation_sections": orientation_sections,
             "orientation_going_slot": orientation_going_slot,
             "orientation_has_posted_times": orientation_has_posted_times,
@@ -1565,11 +1588,11 @@ def _guild_edit_context(
     settings_obj, _ = GuildOrientationSettings.objects.get_or_create(guild=guild)
     ctx = _get_hub_context(request)
     recipients = guild.announcement_recipients()
-    # The Members tab's Add to Staff and Approve to Teach (#1735) link here with ?member=<pk>: a
-    # follower of this guild starts picked in both add forms; any other pk is ignored.
-    from membership.guild_roster import preselected_follower
+    # The member Actions menu's Add to Staff and Approve to Teach (#1735, #1889) link here with
+    # ?member=<pk>: anyone the viewer may act on starts picked in both add forms that offer them.
+    from membership.guild_roster import preselected_member
 
-    preselect = preselected_follower(guild, request.GET.get("member"))
+    preselect = preselected_member(actionable_members(request), request.GET.get("member"))
     member_initial = {"member": preselect} if preselect is not None else None
 
     # The Reservations tab's item list (#502): every item the guild owns, active first, with a
@@ -10477,11 +10500,12 @@ class PersonRow:
     role_display: str  # "" for non-member users
     class_count: int  # 0 for non-member users
     classes_url: str  # "" when there are no classes
-    edit_url: str
+    actions_url: str  # a member's Actions menu, fetched when it opens; "" for non-member users
     is_member: bool
     badge_label: str  # "" = no pill (a signed-in member)
     badge_modifier: str  # "neutral" / "danger"
     email_gap_label: str = ""  # only populated for the Missing-email report
+    menu: MemberMenu | None = None  # a non-member user's Email and Edit, built with the row
 
 
 def _person_status_badge(*, is_member: bool, has_signed_in: bool) -> tuple[str, str]:
@@ -10521,7 +10545,7 @@ def _member_person_row(member: Member) -> PersonRow:
         role_display=member.role_label,
         class_count=getattr(member, "class_count", 0),
         classes_url=classes_url,
-        edit_url=reverse("hub_admin_member_edit", args=[member.pk]),
+        actions_url=reverse("hub_member_actions", args=[member.pk]),
         is_member=True,
         badge_label=badge_label,
         badge_modifier=badge_modifier,
@@ -10531,17 +10555,19 @@ def _member_person_row(member: Member) -> PersonRow:
 
 def _nonmember_person_row(user: User) -> PersonRow:
     """Build the uniform list row for a User with no Member ("Non-member user")."""
+    email = _user_primary_email(user)
     return PersonRow(
         name=user.get_full_name() or user.username or "—",
-        email=_user_primary_email(user) or "—",
+        email=email or "—",
         status_display="",
         role_display="",
         class_count=0,
         classes_url="",
-        edit_url=reverse("hub_admin_user_edit", args=[user.pk]),
+        actions_url="",
         is_member=False,
         badge_label="Non-member user",
         badge_modifier="danger",
+        menu=MemberMenu.for_user(user, email=email),
     )
 
 
@@ -10677,6 +10703,8 @@ def admin_members(request: HttpRequest) -> HttpResponse:
         {
             **ctx,
             "page": page,
+            # An admin previewing a lower role sees no Actions menu here (#1889): that role has no such page.
+            "shows_member_actions": _viewing_as_admin(request),
             "status_filter": status_filter,
             "role_filter": role_filter,
             "type_filter": type_filter,

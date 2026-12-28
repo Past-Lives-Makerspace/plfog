@@ -1825,6 +1825,31 @@ a:hover { color: var(--hub-link-hover); }
     }
 }
 
+/* Manage Members' Actions "..." (#1889): last on desktop, pinned to the card's top right on a phone. */
+.pl-people-table .pl-people-table__actions {
+    width: 1%;
+    text-align: right;
+    white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+    .pl-people-table tr {
+        position: relative;
+    }
+
+    .pl-people-table td[data-label="Name"] {
+        padding-right: 3rem;
+    }
+
+    .pl-people-table td.pl-people-table__actions {
+        position: absolute;
+        top: 0.25rem;
+        right: 0.25rem;
+        width: auto;
+        padding: 0;
+    }
+}
+
 /* ========================================
    Mobile Sidebar Backdrop
    ======================================== */

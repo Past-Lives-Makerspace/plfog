@@ -19,6 +19,7 @@ Gates to reuse rather than re-derive:
 | `_require_can_run_orientation_type`, `_require_can_manage_booking` | `hub/views.py` | orientation QR sheets, bills, bookings and their messages |
 | `can_manage_cubbies`, `can_invite_to_guild`, `can_manage_equipment`, `runs_bookings`, `manageable_guilds` | `membership/permissions.py` | cubbies (guild lead, staff, admins), invites, equipment, Manage Bookings |
 | `manageable_orientation_bookings`, `manageable_reservations` | `membership/permissions.py` | queryset forms of the booking gates |
+| `runs_member_actions`, `actionable_members` | `membership/permissions.py` | who gets the member Actions menu, and which members they may open it for |
 | `runs_hq`, `may_run` | `hq/access.py` | Guild Officers tab and council notes: render by the effective role, act by the actual one |
 
 Rules:
@@ -45,6 +46,7 @@ Rules:
 | `search_views.py` | top bar search index JSON (`core.search.index_for`) |
 | `guild_tools.py` | Guild Tools (the tools page for guild lead and staff) |
 | `guild_invite_views.py` | guild Invite panel and invite banner Join |
+| `member_actions.py` | the standard member Actions menu (#1889) on the Member Directory, Manage Members and the guild page's Members tab: `MemberMenu`, its fragment and the guild choice |
 | `guild_membership.py` | My Guilds settings tab grid |
 | `cubby_views.py`, `cubby_forms.py`, `cubby_staff_views.py`, `cubby_rental_views.py`, `cubby_rental_forms.py`, `cubby_waitlist_views.py` | cubbies: staff manager, Rentals tab, member renting, waitlist |
 | `orientations_views.py`, `orientation_bookings.py`, `orientation_discounts.py` | Orientations page, Bookings tab, Discounts tab (the report, its CSV and print page; scope is the Bookings tab's, a preview honoured), QR sheets, orientation bills |

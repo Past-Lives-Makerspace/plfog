@@ -1,0 +1,10 @@
+bump = "minor"
+date = "2026-12-28"
+audience = ["guild-staff", "admins"]
+title = "One Actions menu for a member, wherever you find them"
+changes = [
+  "Guild leads and staff: every card on the Member Directory now has a \"...\" menu to email a member, mark them oriented, book an orientation, assign a cubby, add them to staff or approve them to teach.",
+  "It is the same menu on your guild's Members tab, and it works for someone who has not joined your guild yet.",
+  "If you run more than one guild, it asks which one.",
+  "Admins get the same menu on Manage Members, with Edit Member in it.",
+]

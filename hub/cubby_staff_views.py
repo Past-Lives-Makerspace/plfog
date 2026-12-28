@@ -33,9 +33,9 @@ from hub.cubby_views import manage_context
 from hub.views import _get_hub_context, _get_member
 from membership import cubbies, cubby_rentals, cubby_waitlist
 from membership.cubby_exports import stream_rentals_csv
-from membership.guild_roster import preselected_follower
+from membership.guild_roster import preselected_member
 from membership.models import Cubby, CubbyRental, Guild
-from membership.permissions import can_manage_cubbies
+from membership.permissions import actionable_members, can_manage_cubbies
 
 logger = logging.getLogger(__name__)
 
@@ -60,9 +60,12 @@ def _staff_guild(request: HttpRequest, pk: int) -> Guild:
 
 
 def _render_rentals(request: HttpRequest, guild: Guild, *, assign_form: CubbyAssignForm | None = None) -> HttpResponse:
-    # The Members tab's Assign Cubby (#1735) links here with ?member=<pk>: a follower of this guild
-    # opens Assign a Cubby with them picked; any other pk is ignored.
-    preselect = preselected_follower(guild, request.GET.get("member")) if assign_form is None else None
+    # The member Actions menu's Assign Cubby (#1735, #1889) links here with ?member=<pk>: anyone the
+    # viewer may act on opens Assign a Cubby with them picked (an empty box when the picker leaves
+    # them out); any other pk is ignored.
+    preselect = (
+        preselected_member(actionable_members(request), request.GET.get("member")) if assign_form is None else None
+    )
     context: dict[str, Any] = {
         **manage_context(request, guild, "rentals"),
         "summary": cubbies.RentalsSummary.load(guild),

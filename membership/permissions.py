@@ -201,6 +201,34 @@ def manageable_guilds(request: HttpRequest) -> QuerySet[Guild]:
     return member.staffed_guilds.order_by("name")
 
 
+def runs_member_actions(request: HttpRequest) -> bool:
+    """True when this request gets the member Actions menu (#1889): an admin, or anyone who leads or staffs a guild.
+
+    ``view_as`` aware, so an admin previewing as a member with no guild sees no menu. One query, none for an admin.
+    """
+    return is_effective_staff(request) or manageable_guilds(request).exists()
+
+
+def actionable_members(request: HttpRequest) -> QuerySet[Member]:
+    """The members this request may act on from the member Actions menu (#1889): the ones it can already find.
+
+    An admin (``view_as`` aware) gets everyone. A guild's lead or staff get the members listed on
+    the Member Directory plus every follower of a guild they run, so a member hidden from the
+    directory stays out of reach of a lead whose guild they never joined. Anyone else gets nobody.
+    """
+    from membership.models import GuildMembership, Member
+
+    if is_effective_staff(request):
+        return Member.objects.all()
+    guild_ids = [guild.pk for guild in manageable_guilds(request)]
+    if not guild_ids:
+        return Member.objects.none()
+    return Member.objects.filter(
+        Q(pk__in=Member.objects.directory_visible().values("pk"))
+        | Q(pk__in=GuildMembership.objects.filter(guild__in=guild_ids).values("member"))
+    )
+
+
 def cubby_guilds(request: HttpRequest) -> QuerySet[Guild]:
     """The guilds whose cubbies this request may run, name-ordered, as a queryset (one query when read).
 

@@ -387,20 +387,20 @@ def _qr_sheet_types(request: HttpRequest) -> list[OrientationType]:
 
 
 def _add_member_preselect(request: HttpRequest) -> int | None:
-    """The member a guild's Members tab Book an Orientation (#1735) names: ``?guild=<pk>&member=<pk>``.
+    """The member the Actions menu's Book an Orientation (#1735, #1889) names: ``?guild=<pk>&member=<pk>``.
 
     Add Member opens with them picked only when the guild exists, the viewer runs its members
-    (:func:`membership.permissions.can_manage_cubbies`, the Members tab's gate) and they follow
-    it; anything else is ignored and the tab opens as it always does.
+    (:func:`membership.permissions.can_manage_cubbies`, the Members tab's gate) and they
+    are someone the viewer may act on; anything else is ignored and the tab opens as it always does.
     """
-    from membership.guild_roster import preselected_follower
-    from membership.permissions import can_manage_cubbies
+    from membership.guild_roster import preselected_member
+    from membership.permissions import actionable_members, can_manage_cubbies
 
     raw_guild = request.GET.get("guild", "")
     guild = Guild.objects.filter(pk=int(raw_guild)).first() if raw_guild.isdigit() else None
     if guild is None or not can_manage_cubbies(request, guild):
         return None
-    return preselected_follower(guild, request.GET.get("member"))
+    return preselected_member(actionable_members(request), request.GET.get("member"))
 
 
 def _staff_extras(request: HttpRequest, member: Member | None) -> dict[str, Any]:

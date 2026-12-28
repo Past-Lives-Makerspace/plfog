@@ -9,8 +9,9 @@ sees every follower's photo, pronouns and Discord handle (the Member Directory k
 The tab is the lead's starting point for one person (#1735): a checkbox per row and one in the head
 for every row the filter shows; ticking any shows the selection bar (N selected, Mark Oriented,
 Email in BCC, Clear). Mark Oriented sends the chosen members with pl-mark-oriented to the
-guild-mark-oriented modal. Lead, Staff, Teacher and Cubby pills sit beside the name. Each hand
-record and each approved teacher gets its confirm here, opened from the row menu.
+guild-mark-oriented modal, which also opens on arrival for mark_oriented_member (Mark Oriented on the
+Member Directory or Manage Members, #1889). Lead, Staff, Teacher and Cubby pills sit beside the name.
+roster_rows pairs each row with its standard Actions menu (hub.member_actions.MemberMenu).
 {% endcomment %}
 <section class="hub-card pl-guild-members" aria-label="Guild members" data-guild-members
          x-data="{ show: 'all', picked: [],
@@ -54,7 +55,7 @@ record and each approved teacher gets its confirm here, opened from the row menu
         </tr>
       </thead>
       <tbody>
-        {% for row in roster.rows %}
+        {% for row, menu in roster_rows %}
         {% with person=row.member %}
         {% concat "Actions for " person.display_name as gm_menu_label %}
         <tr data-testid="guild-member-row" data-member="{{ person.pk }}" data-oriented="{% if row.is_oriented %}yes{% else %}no{% endif %}" x-show="show === 'all' || show === '{% if row.is_oriented %}oriented{% else %}not{% endif %}'">
@@ -86,7 +87,7 @@ record and each approved teacher gets its confirm here, opened from the row menu
             {% endif %}
           </td>
           <td class="pl-guild-members-table__actions">
-            <span class="pl-guild-members-table__menu"{% if forloop.first %} data-guidance-target="guild.members-actions"{% endif %}>{% include "components/row_actions.html" with menu_include="hub/partials/_guild_members_menu.html" menu_label=gm_menu_label %}</span>
+            <span class="pl-guild-members-table__menu"{% if forloop.first %} data-guidance-target="guild.members-actions"{% endif %}>{% include "components/row_actions.html" with menu_include="hub/partials/_member_actions_menu.html" menu_label=gm_menu_label %}</span>
           </td>
         </tr>
         {% endwith %}
@@ -96,18 +97,9 @@ record and each approved teacher gets its confirm here, opened from the row menu
     {% if not roster.oriented_count %}<p class="hub-text-muted pl-guild-members__empty" x-show="show === 'oriented'" x-cloak data-testid="guild-members-filter-empty">Nobody who follows this guild is oriented yet.</p>{% endif %}
     {% if not roster.not_oriented_count %}<p class="hub-text-muted pl-guild-members__empty" x-show="show === 'not'" x-cloak data-testid="guild-members-filter-empty">Everyone who follows this guild is oriented.</p>{% endif %}
   </div>
-  {% for row in roster.rows %}{% for record in row.records %}
-  {% url "hub_guild_orientation_record_remove" guild.pk record.pk as gm_remove_url %}
-  {% concat "gm-remove-record-" record.pk as gm_remove_id %}
-  {% concat "Remove " row.member.display_name "'s " record.orientation_type.name " orientation? A booking they completed still counts." as gm_remove_message %}
-  {% include "components/confirm_modal.html" with confirm_id=gm_remove_id confirm_title="Remove Orientation" confirm_message=gm_remove_message confirm_action_url=gm_remove_url confirm_button_text="Remove Orientation" %}
-  {% endfor %}{% if row.is_teacher %}
-  {% url "hub_guild_approved_teacher_remove" guild.pk row.member.pk as gm_unteach_url %}
-  {% concat "gm-unteach-" row.member.pk as gm_unteach_id %}
-  {% include "components/confirm_modal.html" with confirm_id=gm_unteach_id confirm_title="Remove from Teachers?" confirm_message="They will no longer be able to file new classes for this guild while only approved teachers can teach. Their classes stay as they are." confirm_action_url=gm_unteach_url confirm_button_text="Remove Teacher" %}
-  {% endif %}{% endfor %}
-  {% if mark_oriented_form %}{% include "components/modal.html" with modal_id="guild-mark-oriented" modal_title="Mark Members Oriented" modal_dynamic_title=True modal_body_include="hub/partials/_guild_mark_oriented_form.html" form=mark_oriented_form %}{% endif %}
   {% else %}
   <p class="hub-text-muted pl-guild-members__empty" data-testid="guild-members-empty">Nobody follows this guild yet. Members join from the guild page or by reacting in Discord.</p>
   {% endif %}
+  {% if mark_oriented_form %}{% include "components/modal.html" with modal_id="guild-mark-oriented" modal_title="Mark Members Oriented" modal_dynamic_title=True modal_body_include="hub/partials/_guild_mark_oriented_form.html" form=mark_oriented_form %}{% endif %}
+  {% if mark_oriented_member %}<div x-init="$nextTick(() => { $dispatch('pl-mark-oriented', {members: [{pk: '{{ mark_oriented_member.pk }}', name: '{{ mark_oriented_member.display_name|escapejs }}'}]}); $dispatch('open-modal', 'guild-mark-oriented'); })" data-mark-oriented-preselected></div>{% endif %}
 </section>

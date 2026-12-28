@@ -1898,6 +1898,9 @@ select[multiple] option:checked {
     padding: 0.625rem 1rem;
     font-size: 0.875rem;
     font-family: var(--font-body);
+    /* Set, not inherited, so a link and a button in one menu match (#1889). */
+    font-weight: 400;
+    line-height: 1.4;
     color: var(--hub-text);
     background: none;
     border: none;
