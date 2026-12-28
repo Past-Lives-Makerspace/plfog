@@ -1,7 +1,7 @@
 {# The script behind components/row_actions.html: defines plRowMenu once per document. #}
 <script>
-if (!window.__plRowMenuDefined) {
-  window.__plRowMenuDefined = true;
+if (!window.__plLazyRowMenuDefined) {
+  window.__plLazyRowMenuDefined = true;
   window.plRowMenu = function (src) {
     return {
       open: false,

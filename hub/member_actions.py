@@ -144,7 +144,8 @@ class MemberMenu:
                     label=_record_label(guild, record, several=len(records) > 1, several_guilds=several_guilds),
                     confirm_id=f"gm-remove-record-{record.pk}",
                     message=(
-                        f"Remove {member.display_name}'s {record.orientation_type.name} orientation? "
+                        f"Remove {member.display_name}'s {record.orientation_type.name} orientation"
+                        f"{f' for {guild.name}' if several_guilds else ''}? "
                         "A booking they completed still counts."
                     ),
                     url=reverse("hub_guild_orientation_record_remove", args=[guild.pk, record.pk]),
@@ -263,10 +264,13 @@ def hub_member_actions(request: HttpRequest, pk: int) -> HttpResponse:
 def hub_member_action_guild(request: HttpRequest, pk: int, action: str) -> HttpResponse:
     """Pick a Guild's answer: that guild's screen with the member picked, 403 for a guild the viewer does not run."""
     member = _actionable_member(request, pk)
-    raw_guild = request.GET.get("guild", "")
-    if action not in GUILD_SCREENS or not raw_guild.isdecimal():
+    try:
+        guild_pk = int(request.GET.get("guild", ""))
+    except ValueError:
+        raise Http404("No such guild.") from None
+    if action not in GUILD_SCREENS:
         raise Http404("No such action.")
-    guild = get_object_or_404(Guild, pk=int(raw_guild))
+    guild = get_object_or_404(Guild, pk=guild_pk)
     if not can_edit_guild(request, guild):
         raise PermissionDenied
     return redirect(GUILD_SCREENS[action](guild, member.pk))

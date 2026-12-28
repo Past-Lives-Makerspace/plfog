@@ -290,6 +290,11 @@ def describe_tab_email():
         assert _emails_to("tabholder@example.com") == []
 
 
+def _lease_emails_to(address: str) -> list[mail.EmailMessage]:
+    """The space agreement notices only: near a month's end the same run emails the vote reminder too (#1890)."""
+    return [message for message in _emails_to(address) if "agreement ends" in message.subject]
+
+
 def describe_lease_expiring_email():
     @pytest.fixture(autouse=True)
     def _mid_morning() -> Iterator[None]:
@@ -305,9 +310,8 @@ def describe_lease_expiring_email():
 
         call_command("send_daily_reminders")
 
-        sent = _emails_to("tenant@example.com")
+        sent = _lease_emails_to("tenant@example.com")
         assert len(sent) == 1
-        assert "agreement ends" in sent[0].subject
         assert "[missing:" not in sent[0].body
 
     def it_sends_only_once_across_reruns():
@@ -318,4 +322,4 @@ def describe_lease_expiring_email():
         call_command("send_daily_reminders")
         call_command("send_daily_reminders")
 
-        assert len(_emails_to("oncetenant@example.com")) == 1
+        assert len(_lease_emails_to("oncetenant@example.com")) == 1

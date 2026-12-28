@@ -1,6 +1,9 @@
 bump = "minor"
 date = "2026-12-28"
 audience = ["guild-staff", "admins"]
+feature = "guild.members"
+target = "guild.members-actions"
+guidance = "shots"
 title = "One Actions menu for a member, wherever you find them"
 changes = [
   "Guild leads and staff: every card on the Member Directory now has a \"...\" menu to email a member, mark them oriented, book an orientation, assign a cubby, add them to staff or approve them to teach.",
@@ -8,3 +11,12 @@ changes = [
   "If you run more than one guild, it asks which one.",
   "Admins get the same menu on Manage Members, with Edit Member in it.",
 ]
+
+[[shots]]
+caption = "On the Member Directory, press the three dots on a member's card."
+
+[[shots]]
+caption = "Pick what you want to do. The same options are on your guild's Members tab."
+
+[[shots]]
+caption = "If you run more than one guild, pick the guild, then press Continue."

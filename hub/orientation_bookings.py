@@ -397,7 +397,7 @@ def _add_member_preselect(request: HttpRequest) -> int | None:
     from membership.permissions import actionable_members, can_manage_cubbies
 
     raw_guild = request.GET.get("guild", "")
-    guild = Guild.objects.filter(pk=int(raw_guild)).first() if raw_guild.isdigit() else None
+    guild = Guild.objects.filter(pk=int(raw_guild)).first() if raw_guild.isdecimal() else None
     if guild is None or not can_manage_cubbies(request, guild):
         return None
     return preselected_member(actionable_members(request), request.GET.get("member"))

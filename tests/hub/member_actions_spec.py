@@ -302,6 +302,8 @@ def describe_the_guild_choice():
         assert client.get(url).status_code == 404
         unknown = reverse("hub_member_action_guild", args=[olive.pk, "fire"])
         assert client.get(unknown, {"guild": guild.pk}).status_code == 404
+        for bad in ("²", "9" * 5000, "x"):
+            assert client.get(url, {"guild": bad}).status_code == 404
         _login(client, "ma_pick_plain")
         assert client.get(url, {"guild": guild.pk}).status_code == 403
 
@@ -396,3 +398,26 @@ def describe_the_directorys_queries():
             tool = OrientationTypeFactory(guild=None, equipment=EquipmentFactory(guild=GuildFactory()))
             OrientationRecordFactory(member=olive, orientation_type=tool)
         assert queries() == few
+
+    def it_costs_manage_members_the_same_for_3_members_and_30(client: Client):
+        _admin(client)
+
+        def queries() -> int:
+            client.get(reverse("hub_admin_members"))
+            with CaptureQueriesContext(connection) as captured:
+                assert b"plRowMenu(" in client.get(reverse("hub_admin_members")).content
+            return len(captured)
+
+        MemberFactory.create_batch(3)
+        few = queries()
+        MemberFactory.create_batch(27)
+        assert queries() == few
+
+
+def describe_a_member_link_that_is_not_a_number():
+    @pytest.mark.parametrize("raw", ["²", "9" * 5000, "x", ""])
+    def it_opens_the_screen_with_nobody_picked(client: Client, raw: str):
+        guild = GuildFactory(guild_lead=_login(client, "ma_bad_link"))
+        OrientationTypeFactory(guild=guild)
+        for url in (reverse("hub_guild_detail", args=[guild.slug]), reverse("hub_guild_edit", args=[guild.pk])):
+            assert client.get(url, {"tab": "members", "member": raw}).status_code == 200

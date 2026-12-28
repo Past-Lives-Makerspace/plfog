@@ -38,9 +38,10 @@ def preselected_member(choices: QuerySet[Member], raw: str | None) -> int | None
     they need not follow the guild. Anything else (missing, not a number, someone out of reach) is ``None``, so the
     page opens as it always does: a stray link is ignored, never an error.
     """
-    if not raw or not raw.isdigit():
+    try:
+        pk = int(raw or "")
+    except ValueError:
         return None
-    pk = int(raw)
     return pk if choices.filter(pk=pk).exists() else None
 
 
