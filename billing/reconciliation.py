@@ -224,6 +224,19 @@ class TransactionLine:
     # The percents it was split by, producer first (a tab charge's purchases each have their own, so none; a tour credit
     # is no split). A percent with nobody to go to stays with Past Lives. The transaction's page names them (#1897).
     percents: dict[str, Decimal] = field(default_factory=dict)
+    # An adjustment is on file whose percents could not be used, so the standard split is.
+    override_ignored: bool = False
+    # Why its payee kept a share already sent, the last part of ``note`` (``kept_share_notes``, #662).
+    kept_note: str = ""
+    # One transaction read for its own page only (``transaction_line``): what each payee was paid and still holds, which
+    # a refund or an adjustment since can leave above their share. No month reads it, so no month total counts it.
+    paid_out: dict[RecipientKey, int] = field(default_factory=dict)
+
+    @property
+    def paid_over(self) -> dict[RecipientKey, int]:
+        """What each payee holds above their share, which came out of Past Lives' part: nobody else pays for it."""
+        due = {} if self.omitted else self.shares
+        return {key: cents - due.get(key, 0) for key, cents in self.paid_out.items() if cents > due.get(key, 0)}
 
     @property
     def source_label(self) -> str:
@@ -735,6 +748,7 @@ def _member_share_line(
     """
     net_cents = gross_cents - refunded_cents
     effective, overridden, notes = _effective_percents(percents, adjustment, (producer_role, "guild", "pl"))
+    override_ignored = bool(notes)
     shares_by_role = split_cents(net_cents, effective)
 
     shares: dict[RecipientKey, int] = {}
@@ -781,6 +795,7 @@ def _member_share_line(
         note="; ".join(notes),
         stripe_payment_intent_id=stripe_payment_intent_id,
         percents=effective,
+        override_ignored=override_ignored,
     )
 
 
@@ -1023,6 +1038,7 @@ def _cubby_line(
     net_cents = gross_cents - refunded
     adjustment = adjustments.get(("cubby", payment.pk))
     effective, overridden, notes = _effective_percents(percents, adjustment, ("cubby_payee", "pl"))
+    override_ignored = bool(notes)
     shares_by_role = split_cents(net_cents, effective)
     pl_key: RecipientKey = ("pl", None)
     shares: dict[RecipientKey, int] = {pl_key: shares_by_role["pl"]}
@@ -1053,6 +1069,7 @@ def _cubby_line(
         note="; ".join(notes),
         stripe_payment_intent_id=payment.stripe_payment_intent_id,
         percents=effective,
+        override_ignored=override_ignored,
     )
 
 
@@ -1724,6 +1741,7 @@ def _with_kept_shares(lines: list[TransactionLine]) -> list[TransactionLine]:
         replace(
             line,
             payee_kept_share=True,
+            kept_note=kept[(line.source_kind, line.source_pk)],
             note="; ".join(filter(None, [line.note, kept[(line.source_kind, line.source_pk)]])),
         )
         if (line.source_kind, line.source_pk) in kept
@@ -1765,7 +1783,42 @@ def transaction_line(source_kind: str, source_pk: int, *, now: datetime | None =
     }[source_kind]()
     mine = [line for line in attach_stripe_fees(lines) if line.source_pk == source_pk]
     attached, _accounts = _attach_payouts(_with_kept_shares(mine), timezone.now() if now is None else now)
-    return attached[0] if attached else None
+    return _with_paid_out(attached[0]) if attached else None
+
+
+#: Who a kind's producer share goes to, for a payee its line no longer names (rent refunded after it was paid out).
+_PRODUCER_OF = {
+    "class": "instructor",
+    "orientation": "orientator",
+    "reservation": "manager",
+    "cubby": "cubby_payee",
+    "piece": "artist",
+    "tour_credit": "tour_credit",
+}
+
+
+def _with_paid_out(line: TransactionLine) -> TransactionLine:
+    """``line`` with what its payees were paid and still hold (``billing.payouts.paid_out``).
+
+    A share recorded for someone the line no longer names (its Orientor was corrected, say) stands against the one it
+    names now, since the engine reads that share as paid; with nobody named, it stands under its own payee.
+    """
+    from billing.payouts import paid_out
+
+    if line.source_kind not in _PRODUCER_OF or line.pre_cms:
+        return line
+    producers = {key[1]: key for key in line.shares if key[0] in _PRODUCER_KINDS}
+    held: dict[RecipientKey, int] = {}
+    labels = dict(line.labels)
+    for payee, cents in paid_out(line.source_kind, line.source_pk).items():
+        key = producers.get(payee.pk)
+        if key is None and len(producers) == 1:
+            key = next(iter(producers.values()))
+        if key is None:
+            key = (_PRODUCER_OF[line.source_kind], payee.pk)
+            labels[key] = payee.finance_name
+        held[key] = held.get(key, 0) + cents
+    return replace(line, paid_out=held, labels=labels) if held else line
 
 
 def _due_earlier_lines(

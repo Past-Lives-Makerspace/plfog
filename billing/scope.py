@@ -350,6 +350,7 @@ class PaymentsScope:
             theirs,
             shares={key: cents for key, cents in line.shares.items() if key in keys},
             labels={key: label for key, label in line.labels.items() if key in keys},
+            paid_out={key: cents for key, cents in line.paid_out.items() if key in keys},
             stripe_payment_intent_id="",
             stripe_balance_payment_intent_id="",
             stripe_fee_cents=None,
@@ -508,6 +509,7 @@ def _as_theirs(line: TransactionLine, keys: frozenset[RecipientKey]) -> Transact
         viewer_share_cents=_share_of(line.shares, theirs, omitted=line.omitted or line.pre_cms),
         payouts={key: state for key, state in line.payouts.items() if key in theirs},
         payee_kept_share=False,
+        kept_note="",
         note="",
     )
 

@@ -4219,6 +4219,16 @@ class CreditQuerySet(models.QuerySet["Credit"]):
             return int(totals["total"])
         return int(totals["total"]) - self.refund_hidden([certificate.pk]).get((certificate.pk, None), 0)
 
+    def certificate_balance(self, certificate: GiftCertificate) -> int:
+        """What is left to spend of a certificate's money, in cents, whoever holds it: its code and every redeemer.
+
+        The balances' own rules (:meth:`spendable`, :meth:`refund_hidden`): 0 once it is frozen, and less what a partial
+        refund could not freeze.
+        """
+        lines = self.dollars().spendable().filter(certificate=certificate)
+        total = int(lines.aggregate(total=Coalesce(Sum("amount"), 0))["total"])
+        return max(0, total - sum(self.refund_hidden([certificate.pk]).values()))
+
     def hours_by_item(self, member: Member) -> list[HoursBalance]:
         """A member's hours credit above zero on each item, by item name. Two queries for any number of items."""
         from membership.models import Equipment

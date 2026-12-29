@@ -2184,6 +2184,48 @@ def _reverse_part(refund: Any, payout: Payout, part: ReversiblePart, cents: int,
         return None
 
 
+def paid_out(source_kind: str, source_pk: int) -> dict[Member, int]:
+    """What each payee of one payment was really paid and still holds, in cents (#1897): sent or paid by hand, less what
+    refunds took back. A payee with nothing paid yet is left out.
+
+    A row paid by hand records its share as it stood when the row was made. A refund between then and the day it was
+    paid lowered what was asked for, so that share is read again as the split had it that day. A fixed number of queries
+    for any number of payees.
+    """
+    from billing.models import PaymentRefund
+    from billing.reconciliation import ShareSource
+
+    field = _SOURCE_FIELDS[source_kind]
+    held: dict[Member, int] = {}
+    by_hand: list[Payout] = []
+    for payout in Payout.objects.filter(**{field: source_pk}).select_related("payee").order_by("pk"):
+        if payout.status in _SENT_STATUSES:
+            held[payout.payee] = payout.amount_cents - payout.reversed_cents
+        elif payout.is_paid_by_hand:
+            held[payout.payee] = payout.amount_cents
+            by_hand.append(payout)
+    rows = {"class": _registrations, "orientation": _bookings, "reservation": _reservations, "piece": _sales}
+    if not by_hand or source_kind not in rows:
+        return held  # rent is refunded whole or not at all, and a tour credit has no payment to refund
+    refunds = list(PaymentRefund.objects.filter(**{field: source_pk}, status=PaymentRefund.Status.SUCCEEDED))
+
+    def refunded_by(when: datetime) -> int:
+        return sum(refund.amount_cents for refund in refunds if (refund.settled_at or refund.created_at) <= when)
+
+    lowered: dict[Payout, int] = {}
+    for payout in by_hand:
+        refunded = refunded_by(cast(datetime, payout.paid_by_hand_at))
+        if refunded > refunded_by(payout.created_at):
+            lowered[payout] = refunded
+    source = rows[source_kind]().filter(pk=source_pk).first() if lowered else None
+    if source is not None:
+        shares = ShareSource()
+        for payout, refunded in lowered.items():
+            setattr(payout, field, source)
+            held[payout.payee] = shares.for_payout(payout, refunded)
+    return held
+
+
 def kept_share_notes(lines: Iterable[TransactionLine]) -> dict[tuple[str, int], str]:
     """Reconciliation flags: refunded payments whose producer kept a share already sent through Stripe."""
     from django.db.models import Q

@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
+from operator import itemgetter
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlencode
 
@@ -45,7 +46,7 @@ from billing.payments_panel import (
     detail_url,
     payment_row,
 )
-from billing.payouts import _SOURCE_FIELDS, PAYOUT_DELAY, LineState, PayoutBadge
+from billing.payouts import _SOURCE_FIELDS, PAYOUT_DELAY, LineState, PayoutBadge, producer_accounts
 from billing.reconciliation import PL_LABEL, PieceFee, RecipientKind, piece_sales, transaction_line
 from billing.scope import PaymentsScope
 from billing.stripe_fees import FEE_READING_STARTS
@@ -56,6 +57,7 @@ from membership.names import user_name_or_email
 if TYPE_CHECKING:
     from django.http import HttpRequest
 
+    from billing.models import PayoutAccount
     from billing.payouts import LinePayout
     from billing.reconciliation import RecipientKey, TransactionLine
 
@@ -338,9 +340,8 @@ class _Source:
 
     paid_words: str = ""  # how it was paid when the parts do not say: "by card"
     happens_at: datetime | None = None
-    happened: str = ""  # "The class met"
-    happens: str = ""  # "The class meets"
-    after: str = ""  # what a share falls due two days after: "the class"
+    after: str = ""  # what ``happens_at`` is, for a share that falls due two days after it: "the class"
+    on_hold: str = ""  # why the send job sends no share of it yet, or ever: "approval" or "ended" (a reservation's)
     guild: str = ""
     payment_ids: list[tuple[str, str]] = field(default_factory=list)  # (PaymentIntent, what it paid)
     own_account: bool = False  # the guild's own Stripe account took it (#1533)
@@ -367,9 +368,7 @@ def _class_source(found: _Found) -> _Source:
     source = _Source(
         paid_words="by card" if registration.stripe_payment_id else "outside Stripe",
         happens_at=sessions[0] if sessions else None,
-        happened="The class met" if len(sessions) == 1 else "The class started",
-        happens="The class meets" if len(sessions) == 1 else "The class starts",
-        after="the class",
+        after="the class" if _went_ahead(registration) else "the day the class was set for",
         guild=guild.name if guild is not None else "",
         payment_ids=[
             (registration.stripe_payment_id, "the first payment" if registration.balance_payment_id else ""),
@@ -378,6 +377,7 @@ def _class_source(found: _Found) -> _Source:
     )
     if registration.is_eventbrite:
         source.paid_words = "through Eventbrite"
+    source.events += _class_events(found, registration, sessions)
     opens = class_access(found.request, offering)
     class_url = reverse("classes:teach_class_detail", args=[offering.pk]) if opens is not None else ""
     source.facts.append(Fact("class", "Class", [Link(offering.title, class_url)]))
@@ -409,6 +409,53 @@ def _class_source(found: _Found) -> _Source:
     return source
 
 
+def _went_ahead(registration: Any) -> bool:
+    """Whether the signup held its seat in a class that was on: only then can the page say its class met."""
+    offering = registration.class_offering
+    on = offering.status in (offering.Status.PUBLISHED, offering.Status.ARCHIVED)
+    return on and registration.status == registration.Status.CONFIRMED
+
+
+def _class_events(found: _Found, registration: Any, sessions: list[datetime]) -> list[Event]:
+    """The class's day for a signup that went ahead, else what was cancelled and when, if the database holds when."""
+    offering, status = registration.class_offering, registration.status
+    if _went_ahead(registration) and sessions:
+        one = len(sessions) == 1
+        past, ahead = ("The class met", "The class meets") if one else ("The class started", "The class starts")
+        return [_on_the_day(found, sessions[0], past, ahead)]
+    events: list[Event] = []
+    if offering.status == offering.Status.CANCELLED:
+        events.append(Event("The class was cancelled", offering.cancelled_at))
+    if status == registration.Status.CANCELLED or (
+        status == registration.Status.REFUNDED and registration.cancelled_at is not None
+    ):
+        events.append(Event("The signup was cancelled", registration.cancelled_at))
+    return events
+
+
+def _on_the_day(found: _Found, day: datetime, past: str, ahead: str) -> Event:
+    return Event(ahead if day > found.now else past, day)
+
+
+def _orientation_event(found: _Found, booking: Any) -> Event:
+    """What is true of the booking's day. Nothing records that an orientation was held, only that it was booked."""
+    status, day = booking.Status, booking.slot.starts_at
+    if booking.status == status.DECLINED:
+        return Event("The orientation was declined", booking.declined_at)
+    if booking.status == status.CANCELLED:
+        return Event("The orientation was cancelled", booking.cancelled_at)
+    if booking.status == status.NO_SHOW:
+        return Event("The orientation was booked for this day, and the member did not come", day)
+    if booking.status == status.REQUESTED:
+        return _on_the_day(
+            found,
+            day,
+            "The orientation was asked for this day, and nobody confirmed it",
+            "The orientation is asked for this day, and nobody has confirmed it",
+        )
+    return _on_the_day(found, day, "The orientation was booked for this day", "The orientation is booked for this day")
+
+
 def _orientation_source(found: _Found) -> _Source:
     from membership.models import OrientationBooking
 
@@ -417,9 +464,8 @@ def _orientation_source(found: _Found) -> _Source:
     return _Source(
         paid_words="by card" if booking.stripe_payment_id else "outside Stripe",
         happens_at=booking.slot.starts_at,
-        happened="The orientation was held",
-        happens="The orientation is held",
-        after="the orientation",
+        after="the orientation" if booking.status == booking.Status.CONFIRMED else "the day it was set for",
+        events=[_orientation_event(found, booking)],
         guild=booking.guild.name if booking.guild is not None else "",
         payment_ids=[(booking.stripe_payment_id, "")],
         facts=[
@@ -427,6 +473,36 @@ def _orientation_source(found: _Found) -> _Source:
             Fact("item", "Orientation page", [Link(row.item.partition(" — ")[2] or row.item, row.item_url)]),
         ],
     )
+
+
+def _reservation_events(found: _Found, reservation: Any) -> list[Event]:
+    """The reservation's start, for one that was on, and how it ended for one that was not."""
+    status = reservation.Status
+    started = _on_the_day(found, reservation.starts_at, "The reservation started", "The reservation starts")
+    if reservation.kept_payment:  # a season cancelled once it had started (#1095)
+        return [started, Event("The reservation was cancelled, and its payment was kept", reservation.cancelled_at)]
+    if reservation.status == status.CANCELLED:
+        return [Event("The reservation was cancelled", reservation.cancelled_at)]
+    if reservation.status == status.DECLINED:
+        return [Event("The reservation was declined", reservation.cancelled_at)]
+    if reservation.status == status.PENDING_APPROVAL:
+        return [
+            _on_the_day(
+                found,
+                reservation.starts_at,
+                "The reservation was asked for this day, and nobody approved it",
+                "The reservation is asked for this day, and nobody has approved it",
+            )
+        ]
+    return [started]
+
+
+def _reservation_hold(reservation: Any) -> str:
+    """Why the send job sends no share of it (``billing.payouts._refresh_amount``); "" when it does."""
+    if reservation.status == reservation.Status.PENDING_APPROVAL:
+        return "approval"
+    on = reservation.status == reservation.Status.CONFIRMED or reservation.kept_payment
+    return "" if on else "ended"
 
 
 def _reservation_source(found: _Found) -> _Source:
@@ -438,9 +514,9 @@ def _reservation_source(found: _Found) -> _Source:
     return _Source(
         paid_words="by card" if reservation.stripe_payment_id else "outside Stripe",
         happens_at=reservation.starts_at,
-        happened="The reservation started",
-        happens="The reservation starts",
-        after="the reservation",
+        after="the day it was set for" if _reservation_hold(reservation) else "the reservation",
+        on_hold=_reservation_hold(reservation),
+        events=_reservation_events(found, reservation),
         guild=equipment.guild.name if equipment.guild is not None else "",
         payment_ids=[(reservation.stripe_payment_id, "")],
         facts=[Fact("item", "Equipment", [Link(equipment.name, row.item_url)])],
@@ -465,7 +541,8 @@ def _cubby_source(found: _Found) -> _Source:
         paid_for = f"{_long_day(payment.period_start)} to {_long_day(payment.period_end)}"
         source.facts.append(Fact("period", "Rent for", [Link(paid_for)]))
     if payment.refunded_cents:
-        source.events.append(Event(_with_money(found, "The rent was refunded", payment.refunded_cents)))
+        amount = "" if found.sight is Sight.NO_AMOUNTS else f", {dollars(payment.refunded_cents)}"
+        source.events.append(Event(f"The rent was refunded{amount}"))
         source.refund_id = payment.stripe_refund_id
     return source
 
@@ -557,7 +634,8 @@ def _tab_source(found: _Found) -> _Source:
     if failed:
         reason = charge.failure_reason or "Stripe gave no reason."
         source.facts.append(Fact("failure", "Why it failed", [Link(reason)]))
-        source.facts.append(Fact("retries", "Tried again", [Link(_times(charge.retry_count))]))
+        tried = {0: "Not yet", 1: "Once"}.get(charge.retry_count, f"{charge.retry_count} times")
+        source.facts.append(Fact("retries", "Tried again", [Link(tried)]))
     return source
 
 
@@ -638,18 +716,9 @@ def _sentence(words: str) -> str:
     return words[:1].upper() + words[1:]
 
 
-def _times(count: int) -> str:
-    return "Not yet" if not count else "Once" if count == 1 else f"{count} times"
-
-
 def _long_day(when: datetime) -> str:
     local = timezone.localtime(when)
     return f"{local:%B} {local.day}, {local.year}"
-
-
-def _with_money(found: _Found, words: str, cents: int) -> str:
-    """``words`` with the amount after them, for a viewer who may see it."""
-    return words if found.sight is Sight.NO_AMOUNTS else f"{words}, {dollars(cents)}"
 
 
 def _percent(value: Decimal) -> str:
@@ -684,7 +753,9 @@ def _stripe_fee(found: _Found, source: _Source, records: dict[str, StripeFeeReco
     ids = [payment_id for payment_id, _paid in source.payment_ids if payment_id]
     line = found.line
     if not ids:
-        return _Fee(0, "None", "No card was charged, so there is no Stripe fee")
+        elsewhere = any(words == source.paid_words for _cents, words in _paid_parts(found, source))
+        why = "Stripe did not take this payment" if elsewhere else "No card was charged"
+        return _Fee(0, "None", f"{why}, so there is no Stripe fee")
     cents = records[ids[0]].fee_after_refunds_cents if line is None and ids[0] in records else None
     if line is not None:
         cents = line.stripe_fee_cents
@@ -702,12 +773,14 @@ def _stripe_fee(found: _Found, source: _Source, records: dict[str, StripeFeeReco
 
 
 def _fee_notes(found: _Found, source: _Source, records: dict[str, StripeFeeRecord]) -> list[str]:
+    line = found.line
+    split = line is not None and not line.omitted and not line.pre_cms
+    refunded = line.refunded_cents if line is not None else cast(PaymentRow, found.row).refunded_cents
     return [
-        ""
-        if source.piece is not None
-        else "Paid by Past Lives" + (", out of its part" if found.line is not None else ""),
+        "" if source.piece is not None else "Paid by Past Lives" + (", out of its part" if split else ""),
         "It is this signup's part of the fee on one card charge" if source.seats > 1 else "",
-        _fee_after_refund(source, records),
+        # Another signup's refund on the same card charge is that signup's to tell.
+        _fee_after_refund(source, records) if refunded else "",
     ]
 
 
@@ -732,15 +805,10 @@ def _paid_amounts(found: _Found, source: _Source) -> list[Amount]:
     if len(parts) > 1:
         label, note = f"{found.payer} paid", " and ".join(f"{dollars(cents)} {words}" for cents, words in parts)
     amounts = [Amount("paid", label, dollars(row.amount_cents), note)]
-    refunded = found.line.refunded_cents if found.line is not None else _refunded_cents(row)
+    refunded = found.line.refunded_cents if found.line is not None else row.refunded_cents
     if refunded:
         amounts.append(Amount("refunded", "Refunded", dollars(-refunded)))
     return amounts
-
-
-def _refunded_cents(row: PaymentRow) -> int:
-    """What went back on a payment with no split: a late fee, a certificate, rent on a guild's own account."""
-    return sum(refund.amount_cents for refund in row.succeeded_refunds) + (row.direct_refunded_cents or 0)
 
 
 def _share_notes(found: _Found, source: _Source) -> dict[RecipientKey, str]:
@@ -762,6 +830,9 @@ def _share_notes(found: _Found, source: _Source) -> dict[RecipientKey, str]:
     for key in line.shares:
         if key[0] == RecipientKind.PL.value:
             notes[key] = _past_lives_note(found, line, base)
+        elif RecipientKind(key[0]).is_producer and found.payees > 1 and not found.everything:
+            # The whole percent beside their own share would tell them everyone else's.
+            notes[key] = f"Your part of the {_ROLES[key[0]][2]}' share"
         elif RecipientKind(key[0]).is_producer and found.payees > 1:
             everyone = f"the {_ROLES[key[0]][2]}' {_percent(line.percents[key[0]])} of {base}"
             notes[key] = f"{weights[key[1]]}% of {everyone}" if weights else f"An even part of {everyone}"
@@ -887,17 +958,16 @@ def _unsplit_money(found: _Found, source: _Source, records: dict[str, StripeFeeR
         return _Money(amounts, notices=[why])
     row = cast(PaymentRow, found.row)
     fee = _stripe_fee(found, source, records)
-    held = cast(int, row.amount_cents) - _refunded_cents(row)
     amounts.append(_fee_amount(fee))
     if source.certificate is not None:
-        unspent = sum(credit.amount for credit in source.credits)
+        unspent = Credit.objects.certificate_balance(source.certificate)
         amounts.append(Amount("unspent", "Still to spend", dollars(unspent), strong=True))
         why = (
             "A gift certificate is not split when it is sold. Guilds and people are paid their shares from it when the "
             "code is spent, by whatever it is spent on."
         )
         return _Money(amounts, notices=[why, *_who_pays(found, fee)])
-    amounts.append(_keeps(held, fee))
+    amounts.append(_keeps(cast(int, row.amount_cents) - row.refunded_cents, fee))
     why = "A late fee is not split. Past Lives keeps it, and it is not in Reconciliation."
     return _Money(amounts, notices=[why, *_who_pays(found, fee)])
 
@@ -913,6 +983,15 @@ def _keeps(cents: int, fee: _Fee) -> Amount:
     return Amount("keeps", "Past Lives keeps", dollars(cents - fee.cents), strong=True)
 
 
+def _kept_amounts(line: TransactionLine) -> list[Amount]:
+    """What each payee holds above their share, which Past Lives covered: paid before a refund or a new split."""
+    why = " after the refund" if line.refunded_cents and not line.omitted else ""
+    return [
+        Amount("kept", f"Kept by {line.labels[key]}{why}, covered by Past Lives", dollars(-cents))
+        for key, cents in line.paid_over.items()
+    ]
+
+
 def _whole_money(found: _Found, source: _Source, records: dict[str, StripeFeeRecord]) -> _Money:
     """Every share of a split payment, what Stripe took, and what Past Lives is left with."""
     line = cast("TransactionLine", found.line)
@@ -925,7 +1004,10 @@ def _whole_money(found: _Found, source: _Source, records: dict[str, StripeFeeRec
             else "It is left out of Reconciliation, so nobody is owed a share"
         )
         not_split = Amount("not_split", "Not split", dollars(line.net_cents), why, strong=True)
-        return _Money([*amounts, not_split, _fee_amount(fee)], notices=_who_pays(found, fee))
+        amounts += [not_split, _fee_amount(fee), *_kept_amounts(line)]
+        if line.paid_over:
+            amounts.append(_keeps(line.net_cents - sum(line.paid_over.values()), fee))
+        return _Money(amounts, notices=_who_pays(found, fee))
     if source.piece is not None:
         return _piece_money(found, source, amounts, fee)
     notes = _share_notes(found, source)
@@ -934,7 +1016,7 @@ def _whole_money(found: _Found, source: _Source, records: dict[str, StripeFeeRec
         Amount("share", _share_label(found, source, key), dollars(line.shares[key]), notes[key]) for key in keys
     ]
     past_lives = next((line.shares[key] for key in keys if key[0] == RecipientKind.PL.value), 0)
-    amounts += [_fee_amount(fee), _keeps(past_lives, fee)]
+    amounts += [_fee_amount(fee), *_kept_amounts(line), _keeps(past_lives - sum(line.paid_over.values()), fee)]
     return _Money(amounts, _segments(line, keys), _who_pays(found, fee))
 
 
@@ -957,7 +1039,8 @@ def _piece_money(found: _Found, source: _Source, amounts: list[Amount], fee: _Fe
         if key[0] != RecipientKind.PL.value
     ]
     (past_lives,) = (key for key in keys if key[0] == RecipientKind.PL.value)
-    keeps = Amount("keeps", "Past Lives keeps", dollars(line.shares[past_lives]), notes[past_lives], strong=True)
+    left = line.shares[past_lives] - sum(line.paid_over.values())
+    keeps = Amount("keeps", "Past Lives keeps", dollars(left), notes[past_lives], strong=True)
     why = (
         f"A piece sale takes a fixed card fee off before the split: 2.9% plus 30 cents, {dollars(taken.fixed_cents)} "
         "here. So the artists and Past Lives each pay their part of it."
@@ -965,7 +1048,9 @@ def _piece_money(found: _Found, source: _Source, amounts: list[Amount], fee: _Fe
     notices = [why]
     if taken.difference:
         notices.append(f"{_sentence(taken.difference)}.")
-    return _Money([*amounts, first, *shares, keeps], _segments(line, keys), [*notices, _PAYOUTS_BILL])
+    return _Money(
+        [*amounts, first, *shares, *_kept_amounts(line), keeps], _segments(line, keys), [*notices, _PAYOUTS_BILL]
+    )
 
 
 def _who_pays(found: _Found, fee: _Fee) -> list[str]:
@@ -1011,22 +1096,52 @@ _SENT = (Payout.Status.SENT, Payout.Status.TAKEN_BACK)
 _ON_ITS_WAY = PayoutBadge("On its way through Stripe", "muted")
 
 
-def _people(found: _Found, payouts: dict[int, Payout]) -> list[PersonPaid]:
+def _people(found: _Found, source: _Source, payouts: dict[int, Payout]) -> list[PersonPaid]:
     """One row for each person with a share. A line that counts nothing owes nobody, so it lists only what was paid."""
     line = found.line
     if line is None or line.pre_cms:
         return []
     people: list[PersonPaid] = []
+    accounts = producer_accounts(payouts) if found.everything else {}
     for key in found.people:
         payout = payouts.get(cast(int, key[1]))
         paid = payout is not None and (payout.status in _SENT or payout.is_paid_by_hand)
         if line.omitted and not paid:
             continue
-        people.append(_person(found, line, key, payout))
+        people.append(_person(found, source, line, key, payout, accounts))
     return people
 
 
-def _person(found: _Found, line: TransactionLine, key: RecipientKey, payout: Payout | None) -> PersonPaid:
+def _still_due(found: _Found, source: _Source) -> dict[RecipientKey, LinePayout]:
+    """The states whose day, and what follows it, are worth telling: a share with nothing left in it is due nobody, and
+    one the send job holds falls due only when that ends."""
+    line = found.line
+    if line is None or line.pre_cms:
+        return {}
+    return {
+        key: state
+        for key in found.people
+        if (state := line.payouts.get(key)) is not None and line.shares[key] > 0 and not _held_words(source, state)
+    }
+
+
+def _held_words(source: _Source, state: LinePayout) -> str:
+    """What a reservation's share waits for, said in place of its day and its next step; "" when it waits for nothing."""
+    if source.on_hold == "approval" and (state.owed or state.not_due or state.state == LineState.SENDING):
+        return "The share waits until the reservation is approved"
+    if source.on_hold == "ended" and state.state in (LineState.SENDING, LineState.STRIPE_NOT_DUE):
+        return "Stripe sends nothing for a reservation that did not go ahead"
+    return ""
+
+
+def _person(
+    found: _Found,
+    source: _Source,
+    line: TransactionLine,
+    key: RecipientKey,
+    payout: Payout | None,
+    accounts: dict[int, PayoutAccount],
+) -> PersonPaid:
     state = line.payouts.get(key)
     badge = _badge(state, payout)
     reads = "" if state is None else state.state.value
@@ -1035,13 +1150,16 @@ def _person(found: _Found, line: TransactionLine, key: RecipientKey, payout: Pay
     notes: list[str] = []
     if payout is not None and payout.status in _SENT and payout.amount_cents != line.shares[key]:
         notes.append(f"{dollars(payout.amount_cents)} was sent")
+    if payout is not None and payout.is_paid_by_hand and line.paid_out[key] != line.shares[key]:
+        notes.append(f"{dollars(line.paid_out[key])} was paid")
     if payout is not None and payout.reversed_cents:
         notes.append(f"{dollars(payout.reversed_cents)} was taken back after a refund")
-    if found.everything and payout is not None and _still_failing(payout):
+    if found.everything and payout is not None and payout.failure_reason and payout.status not in _SENT:
         lookup = payout.failure_reason == PAYOUT_LOOKUP_UNREACHABLE  # the portal's own words, not Stripe's
         notes.append(payout.failure_reason if lookup else f"Stripe said: {payout.failure_reason}")
-    due = None if state is None else state.due_at
-    waits = state is not None and (state.owed or state.not_due)
+    still_due = _still_due(found, source).get(key)
+    due = None if still_due is None else still_due.due_at
+    waits = still_due is not None and (still_due.owed or still_due.not_due)
     return PersonPaid(
         pk=cast(int, key[1]),
         name=line.labels[key],
@@ -1050,14 +1168,10 @@ def _person(found: _Found, line: TransactionLine, key: RecipientKey, payout: Pay
         due=_short_day(due, found.now) if due is not None else "No date yet" if waits else "Nothing due",
         badge=badge,
         state=reads,
-        why=_why(found, payout),
+        why=_why(found, line, payout, accounts),
         notes=notes,
         transfers=_transfers(payout) if found.everything and payout is not None else [],
     )
-
-
-def _still_failing(payout: Payout) -> bool:
-    return bool(payout.failure_reason) and payout.status not in _SENT
 
 
 def _badge(state: LinePayout | None, payout: Payout | None) -> PayoutBadge:
@@ -1085,13 +1199,18 @@ def _how(found: _Found, state: LinePayout | None, payout: Payout | None) -> str:
     return "By hand" if state is not None or payout is not None else "Nothing to pay"
 
 
-def _why(found: _Found, payout: Payout | None) -> str:
+def _why(found: _Found, line: TransactionLine, payout: Payout | None, accounts: dict[int, PayoutAccount]) -> str:
     """Why a share is paid by hand, once it is recorded; the treasurer's to read."""
     if not found.everything or payout is None or payout.status != Payout.Status.OWED_MANUALLY:
         return ""
     if payout.tour_credit_id is not None and payout.owed_reason != Payout.OwedReason.TRANSFER_FAILED:
         return ""  # nobody paid for it: "An admin chooses" says it all
-    return payout.get_owed_reason_display()
+    if payout.owed_reason != Payout.OwedReason.NOT_CONNECTED:
+        return payout.get_owed_reason_display()
+    account = accounts.get(payout.payee_id)
+    if account is not None and account.active_since is not None and account.active_since <= line.date:
+        return "Automatic payouts were off when this fell due"
+    return "They had not set up payouts when this was paid for"
 
 
 def _transfers(payout: Payout) -> list[Link]:
@@ -1193,7 +1312,8 @@ def _payout_events(found: _Found, payouts: dict[int, Payout]) -> list[Event]:
         if payout.paid_by_hand_at is not None:
             how = "paid by credit" if payout.is_paid_by_credit else "paid by hand"
             by = _by(payout.paid_by_hand_by) if named else ""
-            events.append(Event(f"{name}'s share was marked {how}{by}", payout.paid_by_hand_at))
+            paid = dollars(_paid_by_hand_cents(found, payout))
+            events.append(Event(f"{paid} to {name} was marked {how}{by}", payout.paid_by_hand_at))
         events += [
             Event(f"{dollars(reversal.amount_cents)} was taken back from {name}", reversal.created_at)
             for reversal in payout.reversals.all()
@@ -1201,12 +1321,19 @@ def _payout_events(found: _Found, payouts: dict[int, Payout]) -> list[Event]:
     return events
 
 
+def _paid_by_hand_cents(found: _Found, payout: Payout) -> int:
+    """What was handed over, as the engine read it that day; the row's own amount for a payee the line lost."""
+    line = found.line
+    held = {} if line is None else {key[1]: cents for key, cents in line.paid_out.items()}
+    return held.get(payout.payee_id, payout.amount_cents)
+
+
 def _due_events(found: _Found, source: _Source) -> list[Event]:
     """When the shares fall due: one line, or one for each person when their dates differ."""
     line = found.line
-    if line is None or line.pre_cms:
+    due = {key: state.due_at for key, state in _still_due(found, source).items() if state.due_at is not None}
+    if line is None or not due:
         return []
-    due = {key: state.due_at for key in found.people if (state := line.payouts.get(key)) and state.due_at is not None}
     days = set(due.values())
     events: list[Event] = []
     for day in sorted(days):
@@ -1229,20 +1356,24 @@ def _due_after(found: _Found, source: _Source, day: datetime) -> str:
 
 
 def _bank_events(found: _Found, source: _Source, records: dict[str, StripeFeeRecord]) -> list[Event]:
-    """When Stripe had the money ready, and that it went to the bank. Stripe's payout date is not one the portal keeps."""
+    """When Stripe had each charge's money ready. When it reached the bank is not a date the portal keeps, so Records
+    says that it did."""
     events: list[Event] = []
     for record in records.values():
         if record.status != StripeFeeRecord.Status.RECORDED or record.available_on is None:
             continue
-        amount = f"{dollars(record.net_cents)}{_whole_charge(source)}"
+        amount = f"{dollars(record.net_cents)}{_which_charge(source, record)}"
         verb = "has" if record.available_on > found.now else "had"
         events.append(Event(f"Stripe {verb} {amount} ready for Past Lives' bank", record.available_on))
-        if record.stripe_payout_id:
-            events.append(Event("It reached the bank in a Stripe payout"))
     return events
 
 
-def _whole_charge(source: _Source) -> str:
+def _which_charge(source: _Source, record: StripeFeeRecord) -> str:
+    """Which charge a sum is of, when that is not plainly this payment's one: a first payment or a balance (#1583), or a
+    charge that paid for several signups."""
+    paid = dict(source.payment_ids).get(record.stripe_payment_intent_id, "")
+    if paid:
+        return f" from {paid}"
     if source.seats == 1:
         return ""
     return " for both signups" if source.seats == 2 else f" for all {source.seats} signups"
@@ -1275,15 +1406,17 @@ _NEXT_CREDIT = (
 )
 
 
-def _next_events(found: _Found) -> list[Event]:
+def _next_events(found: _Found, source: _Source) -> list[Event]:
     """What happens next, once for each different answer."""
     line = found.line
     if line is None:
         return []
-    said: list[str] = []
-    for key in found.people:
-        state = line.payouts.get(key)
-        if state is None or state.state not in _NEXT:
+    held = [
+        _held_words(source, state) for key in found.people if (state := line.payouts.get(key)) and line.shares[key] > 0
+    ]
+    said: list[str] = list(dict.fromkeys(filter(None, held)))
+    for key, state in _still_due(found, source).items():
+        if state.state not in _NEXT:
             continue
         acts, waits = _NEXT[state.state]
         if found.kind == "tour_credit" and state.owed:
@@ -1298,34 +1431,22 @@ def _next_events(found: _Found) -> list[Event]:
     return [Event(text, ahead=True, day="Next") for text in said]
 
 
-def _log(found: _Found, events: list[Event]) -> list[Event]:
+def _log(found: _Found, source: _Source, events: list[Event]) -> list[Event]:
     """``events`` in order: what happened, what happened on no recorded date, what is still to come."""
-    dated = sorted((event for event in events if event.when is not None), key=lambda event: cast(datetime, event.when))
+    dated = sorted(((event.when, event) for event in events if event.when is not None), key=itemgetter(0))
     undated = [
         Event(event.text, ahead=event.ahead, day=event.day or "No date") for event in events if event.when is None
     ]
-    past = [Event(e.text, e.when, day=_short_day(e.when, found.now)) for e in dated if _is_past(e, found)]
-    ahead = [
-        Event(e.text, e.when, ahead=True, day=_short_day(e.when, found.now)) for e in dated if not _is_past(e, found)
-    ]
-    return [*past, *undated, *ahead, *_next_events(found)]
+    days = [Event(e.text, when, ahead=when > found.now, day=_short_day(when, found.now)) for when, e in dated]
+    past, ahead = [day for day in days if not day.ahead], [day for day in days if day.ahead]
+    return [*past, *undated, *ahead, *_next_events(found, source)]
 
 
-def _is_past(event: Event, found: _Found) -> bool:
-    return cast(datetime, event.when) <= found.now
-
-
-def _short_day(when: datetime | None, now: datetime) -> str:
+def _short_day(when: datetime, now: datetime) -> str:
     """ "Dec 14", with its year when that is not this one."""
     local = timezone.localtime(when)
     day = f"{local:%b} {local.day}"
     return day if local.year == timezone.localtime(now).year else f"{day}, {local.year}"
-
-
-def _held_event(found: _Found, source: _Source) -> list[Event]:
-    if source.happens_at is None:
-        return []
-    return [Event(source.happens if source.happens_at > found.now else source.happened, source.happens_at)]
 
 
 # ---------------------------------------------------------------------------
@@ -1387,7 +1508,7 @@ def _bank_links(source: _Source, records: dict[str, StripeFeeRecord]) -> list[Li
     for record in records.values():
         if record.status != StripeFeeRecord.Status.RECORDED:
             continue
-        amount = f"{dollars(record.net_cents)}{_whole_charge(source)}"
+        amount = f"{dollars(record.net_cents)}{_which_charge(source, record)}"
         if record.stripe_payout_id:
             url = f"{STRIPE_DASHBOARD}payouts/{record.stripe_payout_id}"
             links.append(Link(f"{amount} in {record.stripe_payout_id}", url, external=True))
@@ -1415,22 +1536,20 @@ def _credit_links(credits: list[Credit]) -> list[Link]:
     used: dict[int | None, int] = {}
     for credit in credits:
         used[credit.certificate_id] = used.get(credit.certificate_id, 0) - credit.amount
-    return [
-        Link(f"{dollars(cents)} with no gift certificate behind it")
-        if pk is None
-        else Link(f"{dollars(cents)} from gift certificate #{pk}", detail_url("certificate", pk))
-        for pk, cents in used.items()
-    ]
+    links: list[Link] = []
+    for pk, cents in used.items():
+        if pk is None:
+            links.append(Link(f"{dollars(cents)} with no gift certificate behind it" if cents else "All given back"))
+        else:
+            words = f"{dollars(cents)} from gift certificate" if cents else "All given back to gift certificate"
+            links.append(Link(f"{words} #{pk}", detail_url("certificate", pk)))
+    return links
 
 
 def _note(line: TransactionLine) -> str:
-    """The engine's note, less what the split above already says in words."""
-    if line.source_kind == "tour_credit":
-        return ""
-    if line.source_kind == "piece":
-        kept = [line.note.find(words) for words in ("Payee kept", "Taken back")]
-        return line.note[max(kept) :] if max(kept) >= 0 else ""
-    return "; ".join(part for part in line.note.split("; ") if " unset -> " not in part)
+    """What the engine noted that the split above does not already say in words."""
+    ignored = "The adjusted split on file does not add up, so the standard one is used" if line.override_ignored else ""
+    return ". ".join(filter(None, [ignored, line.kept_note]))
 
 
 # ---------------------------------------------------------------------------
@@ -1492,11 +1611,10 @@ def build_transaction_page(
     held = _held(found, ids)
     payouts = _payouts(found)
     money = _money(found, source, held.fees)
-    people = _people(found, payouts)
+    people = _people(found, source, payouts)
     events = [
         _paid_event(found, source),
         *source.events,
-        *_held_event(found, source),
         *_refund_events(found, held.refunds),
         *_due_events(found, source),
         *_payout_events(found, payouts),
@@ -1517,7 +1635,7 @@ def build_transaction_page(
         split=money.split,
         notices=money.notices,
         people=people,
-        events=_log(found, events),
+        events=_log(found, source, events),
         facts=_records(found, source, held),
         purchases=source.purchases,
         parent_url=_parent_url(found),

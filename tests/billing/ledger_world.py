@@ -143,7 +143,10 @@ class _Builder:
         registration = RegistrationFactory(
             class_offering=offering, amount_paid_cents=cents, first_name=first, last_name=last, **fields
         )
-        Registration.objects.filter(pk=registration.pk).update(confirmed_at=self.ago(paid))
+        Registration.objects.filter(pk=registration.pk).update(
+            confirmed_at=self.ago(paid), status=Registration.Status.CONFIRMED
+        )
+        type(offering).objects.filter(pk=offering.pk).update(status=offering.Status.PUBLISHED)
         registration.refresh_from_db()
         return registration
 
@@ -356,7 +359,10 @@ def build_world(now: datetime | None = None, *, again: str = "") -> World:
 
 
 def _payout(payee: Member, cents: int, due_at: datetime, **fields: Any) -> Payout:
-    return Payout.objects.create(payee=payee, amount_cents=cents, due_at=due_at, **fields)
+    """A share's row, made the day it fell due as the send job makes it."""
+    payout = Payout.objects.create(payee=payee, amount_cents=cents, due_at=due_at, **fields)
+    Payout.objects.filter(pk=payout.pk).update(created_at=due_at)
+    return payout
 
 
 def add_settled_states(world: World, treasurer: Any) -> dict[str, Any]:

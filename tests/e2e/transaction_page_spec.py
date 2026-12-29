@@ -41,9 +41,11 @@ def describe_a_transaction_s_page():
         page.get_by_role("menuitem", name="Paid by Hand", exact=True).click()
         page.get_by_role("dialog").get_by_role("button", name="Paid by Hand").click()
         expect(badges).to_contain_text("Paid by hand")
-        expect(log).to_contain_text("share was marked paid by hand by")
+        expect(log).to_contain_text("$70.00 to Casey Montgomery-Lundqvist was marked paid by hand by")
         expect(log).not_to_contain_text("Pay it by hand, then mark it here")
         assert Payout.objects.get(registration=world.rows["owed"]).is_paid_by_hand
+        # The button that had focus was swapped out with the pane; the keyboard lands on the one that replaced it.
+        expect(page.get_by_role("button", name="Actions for Class")).to_be_focused()
 
         # The menu that came back with the pane works: Adjust Split opens, saves, closes and redraws the shares.
         actions.click()
@@ -65,7 +67,9 @@ def describe_a_transaction_s_page():
         with page.context.expect_page() as opened:
             page.get_by_role("link", name="Print / Save as PDF").click()
         sheet = opened.value
-        expect(sheet.locator("[data-transaction-print-page]")).to_contain_text("share was marked paid by hand by")
+        expect(sheet.locator("[data-transaction-print-page]")).to_contain_text(
+            "$70.00 to Casey Montgomery-Lundqvist was marked paid by hand by"
+        )
         expect(sheet.get_by_role("button")).to_have_count(0)
         sheet.close()
 

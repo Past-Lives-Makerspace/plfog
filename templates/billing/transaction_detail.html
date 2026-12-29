@@ -14,6 +14,7 @@ included, is fetched again after any action in its menu.
      @refund-done.window="$dispatch('close-modal', 'refund-modal')" @reconciliation-changed.window="$dispatch('close-modal', 'txn-adjust')">
   <div class="pl-tx-pane" data-pane-refresh
        hx-get="{% url 'billing_transaction_pane' page.kind page.pk %}"
+       @htmx:after-swap.self="($el.querySelector('.pl-tx-top__actions .pl-row-menu button') || $el.querySelector('.pl-tx-top__actions a')).focus({preventScroll: true})"
        hx-trigger="refund-done from:body, reconciliation-changed from:body" hx-swap="innerHTML" hx-disinherit="hx-select hx-swap">
     {% include "billing/partials/transaction_pane.html" %}
   </div>
