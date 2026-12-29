@@ -401,11 +401,11 @@ def describe_review_round_1():
         bs = BillingSettings.load()
         bs.connect_enabled = True
         bs.save()
-        with _Stripe() as stripe_fake:
+        with _Stripe(existing="tr_landed") as stripe_fake:
             payouts.run_payouts()
         payout.refresh_from_db()
-        assert payout.status == Payout.Status.SENT
-        assert [t["amount_cents"] for t in stripe_fake.transfers] == [7000]  # the pinned replay
+        assert (payout.status, payout.amount_cents) == (Payout.Status.SENT, 7000)  # what Stripe sent
+        assert stripe_fake.transfers == []
         assert fake.created == []  # nothing reversed automatically
         assert PaymentRefund.objects.get().share_decision == PaymentRefund.ShareDecision.NOT_ASKED
         today = timezone.localdate()

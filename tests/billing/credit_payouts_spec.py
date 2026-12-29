@@ -43,12 +43,14 @@ from billing.reconciliation import (
     stream_reconciliation_csv,
 )
 from billing.scope import PaymentsScope
+from billing.stripe_utils import SentTransfer
 from billing import stripe_fees
 from billing.spec.financials import give_financials
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from classes.models import Registration
 from membership.models import Member
 from tests.billing.factories import PaymentRefundFactory
+from tests.billing.payout_fakes import sent_transfer
 from tests.membership.factories import MemberFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
@@ -166,16 +168,16 @@ def _class_paid(
 
 class _Stripe:
     """The Stripe calls a share's send makes, mocked. ``refuse`` names the certificate (or "card") whose transfer is
-    refused; ``unanswered`` makes every transfer time out; ``found`` is what the lookup returns, by certificate pk."""
+    refused; ``unanswered`` makes every transfer time out; ``found`` is what the lookup returns."""
 
     def __init__(
-        self, *, refuse: Any = None, unanswered: bool = False, found: dict[int | None, str] | None = None
+        self, *, refuse: Any = None, unanswered: bool = False, found: list[SentTransfer] | None = None
     ) -> None:
         self.refuse = refuse
         self.unanswered = unanswered
-        self.found = found or {}
+        self.found = found or []
         self.transfers: list[dict[str, Any]] = []
-        self.lookups: list[int | None] = []
+        self.lookups: list[int] = []
 
     def __enter__(self) -> _Stripe:
         def transfer(**kwargs: Any) -> str:
@@ -187,18 +189,12 @@ class _Stripe:
                 raise stripe.InvalidRequestError("Insufficient funds in your Stripe balance.", param=None)
             return f"tr_{len(self.transfers)}"
 
-        def lookup(
-            *,
-            payout_pk: int,
-            created_after: Any,
-            certificate_pk: int | None = None,
-            payment_intent_id: str | None = None,
-        ) -> str | None:
-            self.lookups.append(certificate_pk)
-            return self.found.get(certificate_pk)
+        def lookup(*, payout_pk: int, created_after: Any) -> list[SentTransfer]:
+            self.lookups.append(payout_pk)
+            return self.found
 
         self._patches = [
-            patch("billing.stripe_utils.find_payout_transfer", side_effect=lookup),
+            patch("billing.stripe_utils.find_payout_transfers", side_effect=lookup),
             patch(
                 "billing.stripe_utils.charge_for_payment_intent",
                 side_effect=lambda payment_intent_id: f"ch_{payment_intent_id}",
@@ -448,13 +444,15 @@ def describe_sending_a_credit_paid_share():
         payout = Payout.objects.get(registration=reg)
         assert payout.status == Payout.Status.PENDING
 
-        with _Stripe(found={None: "tr_card", certificate.pk: "tr_gift"}) as fake:
+        with _Stripe(
+            found=[sent_transfer("tr_card", 4200), sent_transfer("tr_gift", 2800, certificate_pk=certificate.pk)]
+        ) as fake:
             payouts.run_payouts(NOW)
 
         payout.refresh_from_db()
         assert (payout.status, payout.stripe_transfer_id) == (Payout.Status.SENT, "tr_card")
         assert PayoutTransfer.objects.get().stripe_transfer_id == "tr_gift"
-        assert fake.lookups == [None, certificate.pk]
+        assert fake.lookups == [payout.pk]
         assert fake.transfers == []
 
     def it_never_owes_by_hand_a_share_part_of_which_was_sent():
@@ -480,7 +478,7 @@ def describe_sending_a_credit_paid_share():
             payouts.run_payouts(NOW)
         payout = Payout.objects.get(registration=reg)
 
-        with _Stripe(found={certificate.pk: "tr_late"}):
+        with _Stripe(found=[sent_transfer("tr_late", 2800, certificate_pk=certificate.pk)]):
             gave_up = payout.give_up("Not sent within 3 days.")
 
         assert gave_up is False
@@ -619,6 +617,7 @@ def describe_two_shares_sent_from_one_certificate_at_once():
                 connection.close()
 
         with (
+            patch("billing.stripe_utils.find_payout_transfers", return_value=[]),
             patch("billing.stripe_utils.charge_for_payment_intent", return_value="ch_gift"),
             patch("billing.stripe_utils.create_transfer", side_effect=slow_transfer),
             patch("billing.notifications.notify_admins_payout_failed"),
@@ -635,18 +634,20 @@ def describe_two_shares_sent_from_one_certificate_at_once():
 
 
 def describe_the_stripe_calls_for_a_part():
-    def it_finds_only_the_part_it_was_asked_for():
+    def it_finds_each_part_with_its_certificate():
         from unittest.mock import MagicMock
 
         from billing import stripe_utils
 
-        card = MagicMock(id="tr_card", metadata={"payout_pk": "7"})
-        gift = MagicMock(id="tr_gift", metadata={"payout_pk": "7", "certificate_pk": "3"})
+        card = MagicMock(id="tr_card", metadata={"payout_pk": "7"}, amount=4200, created=2)
+        gift = MagicMock(id="tr_gift", metadata={"payout_pk": "7", "certificate_pk": "3"}, amount=2800, created=1)
         with patch("billing.stripe_utils._get_stripe_client") as client:
             client.return_value.v1.transfers.list.return_value.auto_paging_iter.side_effect = lambda: iter([card, gift])
-            assert stripe_utils.find_payout_transfer(payout_pk=7, created_after=NOW, certificate_pk=3) == "tr_gift"
-            assert stripe_utils.find_payout_transfer(payout_pk=7, created_after=NOW) == "tr_card"
-            assert stripe_utils.find_payout_transfer(payout_pk=7, created_after=NOW, certificate_pk=4) is None
+            found = stripe_utils.find_payout_transfers(payout_pk=7, created_after=NOW)
+        assert [(t.id, t.part, t.amount_cents) for t in found] == [
+            ("tr_gift", (3, ""), 2800),
+            ("tr_card", (None, ""), 4200),
+        ]
 
     def it_keys_a_credit_parts_reversal_by_its_certificate():
         from billing import stripe_utils

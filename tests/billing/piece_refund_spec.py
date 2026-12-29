@@ -213,7 +213,8 @@ def describe_the_artist_s_earnings():
             sale=sale, payee=artist, amount_cents=_share(sale), due_at=_now(), status=Payout.Status.PENDING
         )
         _refund(sale)
-        assert payouts._refresh_amount(payout) is False
+        with patch("billing.stripe_utils.find_payout_transfers", return_value=[]):
+            assert payouts._refresh_amount(payout) is False
         payout.refresh_from_db()
         assert payout.status == Payout.Status.NOTHING_DUE
 

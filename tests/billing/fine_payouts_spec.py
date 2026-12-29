@@ -39,6 +39,7 @@ from membership.models import AdminCapability, Guild, Member
 from tests.billing.factories import FineFactory
 from tests.billing.fine_payments_spec import FakeStripe
 from tests.billing.fines_spec import _executor, _person
+from tests.billing.payout_fakes import sent_transfer
 from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory
 
 pytestmark = pytest.mark.django_db
@@ -88,7 +89,7 @@ def bank() -> Iterator[Transfers]:
         bank.patched(),
         patch.multiple(
             "billing.stripe_utils",
-            find_payout_transfer=lambda **_asked: None,
+            find_payout_transfers=lambda **_asked: [],
             charge_for_payment_intent=bank.charge,
             create_transfer=bank.transfer,
             find_transfer_reversal=lambda **_asked: None,
@@ -469,13 +470,20 @@ def describe_a_change_after_someone_was_paid():
         assert len(bank.refunds) == 1 and _shares(fine) == {**KEPT, "Wood": 1175, "Past Lives": -6175}
 
     def it_covers_a_transfer_that_was_on_its_way_when_the_fine_changed(wood, executor, bank):
-        """The replay of an unanswered transfer keeps its amount: it may already have gone."""
+        """The answers were lost, but the transfers went: they are found at what Stripe sent."""
         fine = _fine(wood)
         bank.send_error = stripe.APIConnectionError("Timed out.")
         run_payouts()
         _change(fine, executor, "85")
         bank.send_error = None
-        run_payouts()
+        went = {asked["metadata"]["payout_pk"]: asked["amount_cents"] for asked in bank.sent}
+
+        def _find(*, payout_pk: int, **_asked: Any) -> list[Any]:
+            return [sent_transfer("tr_went", went[str(payout_pk)])]
+
+        with patch("billing.stripe_utils.find_payout_transfers", side_effect=_find):
+            run_payouts()
+        assert len(bank.sent) == len(went)
         assert _held() == KEPT and _shares(fine) == {**KEPT, "Wood": 1175, "Past Lives": -6175}
 
     def it_keeps_a_share_paid_by_hand_on_the_books(wood, executor, bank):

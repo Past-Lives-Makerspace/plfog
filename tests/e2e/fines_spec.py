@@ -524,6 +524,7 @@ def describe_a_fine_paid_out_and_on_the_register():
         Fine.objects.filter(pk=fine.pk).update(paid_at=now - timedelta(days=3))
         with (
             patch("billing.stripe_utils.charge_for_payment_intent", return_value="ch_out"),
+            patch("billing.stripe_utils.find_payout_transfers", return_value=[]),
             patch("billing.stripe_utils.create_transfer", return_value="tr_out") as transfer,
         ):
             assert run_payouts().sent == 1

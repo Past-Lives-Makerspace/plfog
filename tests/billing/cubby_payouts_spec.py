@@ -117,7 +117,7 @@ class _Stripe:
             return f"tr_{len(self.transfers)}"
 
         self._patches = [
-            patch("billing.stripe_utils.find_payout_transfer", return_value=None),
+            patch("billing.stripe_utils.find_payout_transfers", return_value=[]),
             patch("billing.stripe_utils.charge_for_payment_intent", return_value="ch_cub"),
             patch("billing.stripe_utils.create_transfer", side_effect=transfer),
         ]
