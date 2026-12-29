@@ -130,17 +130,17 @@ def _registration_cells(reg: Registration, parts: list[PayoutPart]) -> list[str]
     """
     return [
         reg.order_number,
-        reg.class_offering.title,
+        neutralise_formula(reg.class_offering.title),
         _class_date(reg.class_offering, reg.class_first_session, reg.class_last_session),  # type: ignore[attr-defined]
         neutralise_formula(reg.class_offering.staff_instructor_names),
         _payout_cell(parts),
-        reg.first_name,
-        reg.last_name,
-        reg.email,
+        neutralise_formula(reg.first_name),
+        neutralise_formula(reg.last_name),
+        neutralise_formula(reg.email),
         reg.registered_at.date().isoformat(),
         # A Gift a Class seat (#1703) paid nothing and is listed as Gifted, never as a sale.
         "Gifted" if reg.is_gifted else reg.get_status_display(),
-        reg.phone,
+        neutralise_formula(reg.phone),
         f"{reg.net_paid_cents / 100:.2f}",
     ]
 
