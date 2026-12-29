@@ -10,6 +10,7 @@ from django.apps import apps
 from django.contrib import admin
 from django.contrib.sites.models import Site
 from django.db import models
+from django.http import HttpRequest
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
 
 # Models intentionally NOT registered in the Django admin. Guild was moved out
@@ -125,7 +126,7 @@ OPEN_PAYMENTS_APP_MODELS = {("billing", "billingsettings"), ("billing", "product
 PAYMENT_MODELS_ELSEWHERE = {("membership", "cubbypayment"), ("sell", "sale"), ("sell", "saleartist")}
 
 
-def needs_financials(model) -> bool:
+def needs_financials(model: type[models.Model]) -> bool:
     """True when only a holder of Financials may open ``model`` in the Django admin (#1892)."""
     key = (model._meta.app_label, model._meta.model_name)
     if key[0] == PAYMENTS_APP:
@@ -133,13 +134,14 @@ def needs_financials(model) -> bool:
     return key in PAYMENT_MODELS_ELSEWHERE
 
 
-def _holds_financials(request) -> bool:
+def _holds_financials(request: HttpRequest) -> bool:
     """:func:`membership.financials.is_holder`, read once per request: the index asks it for every model."""
     from membership import financials
 
-    if not hasattr(request, "_holds_financials"):
-        request._holds_financials = financials.is_holder(request.user)
-    return request._holds_financials
+    cache: dict[str, bool] = request.__dict__
+    if "_holds_financials" not in cache:
+        cache["_holds_financials"] = financials.is_holder(request.user)
+    return cache["_holds_financials"]
 
 
 class FinancialsOnlyAdmin(UnfoldModelAdmin):
@@ -150,19 +152,19 @@ class FinancialsOnlyAdmin(UnfoldModelAdmin):
     model's own admin, whose answer still stands for a holder.
     """
 
-    def has_module_permission(self, request) -> bool:
+    def has_module_permission(self, request: HttpRequest) -> bool:
         return _holds_financials(request) and super().has_module_permission(request)
 
-    def has_view_permission(self, request, obj=None) -> bool:
+    def has_view_permission(self, request: HttpRequest, obj: models.Model | None = None) -> bool:
         return _holds_financials(request) and super().has_view_permission(request, obj)
 
-    def has_add_permission(self, request) -> bool:
+    def has_add_permission(self, request: HttpRequest) -> bool:
         return _holds_financials(request) and super().has_add_permission(request)
 
-    def has_change_permission(self, request, obj=None) -> bool:
+    def has_change_permission(self, request: HttpRequest, obj: models.Model | None = None) -> bool:
         return _holds_financials(request) and super().has_change_permission(request, obj)
 
-    def has_delete_permission(self, request, obj=None) -> bool:
+    def has_delete_permission(self, request: HttpRequest, obj: models.Model | None = None) -> bool:
         return _holds_financials(request) and super().has_delete_permission(request, obj)
 
 

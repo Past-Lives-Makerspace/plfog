@@ -1,2 +1,8 @@
 bump = "minor"
-audience = "internal"
+audience = ["admins"]
+date = "2026-12-28"
+title = "Payment amounts now need the Financials permission"
+changes = [
+  "The Payments Dashboard still shows admins who paid, for what, when and the status. Amounts and totals show to people with the new Financials permission.",
+  "Guild leads, guild staff and instructors still see the amounts for their own guild and classes.",
+]
