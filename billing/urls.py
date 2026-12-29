@@ -59,6 +59,9 @@ urlpatterns = [
     # --- Reconciliation (admin-only) ---
     path("admin/transactions/table/", views.transactions_table, name="billing_admin_transactions_table"),
     path("admin/transactions/export/csv/", views.admin_transactions_csv, name="billing_admin_transactions_csv"),
+    path("admin/transactions/<str:kind>/<int:pk>/", views.transaction_detail, name="billing_transaction"),
+    path("admin/transactions/<str:kind>/<int:pk>/pane/", views.transaction_pane, name="billing_transaction_pane"),
+    path("admin/transactions/<str:kind>/<int:pk>/print/", views.transaction_print, name="billing_transaction_print"),
     path("admin/credits/table/", views.credits_table, name="billing_admin_credits_table"),
     path("admin/reconciliation/table/", views.reconciliation_table, name="billing_admin_reconciliation_table"),
     path(

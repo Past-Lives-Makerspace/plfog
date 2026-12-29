@@ -24,6 +24,7 @@ from django.http import StreamingHttpResponse
 from django.utils import timezone
 
 from billing.ledger_search import LedgerSearch
+from billing.payments_panel import PURCHASE, detail_url
 from billing.reconciliation import (
     ADJUSTABLE_KINDS,
     GROUP_LABELS,
@@ -135,6 +136,12 @@ class TransactionRow:
     earlier: bool
     key: RecipientKey | None  # the chosen recipient's share of it
     visible: frozenset[RecipientKey] | None  # the shares a scoped viewer may see; None is every one
+
+    @property
+    def detail_url(self) -> str:
+        """The transaction's own page (#1897). A scoped viewer's tab row is their guild's purchase, not the charge."""
+        purchase = self.line.source_kind == "tab" and self.visible is not None
+        return detail_url(PURCHASE if purchase else self.line.source_kind, self.line.source_pk)
 
     @property
     def shares(self) -> list[tuple[str, int]]:

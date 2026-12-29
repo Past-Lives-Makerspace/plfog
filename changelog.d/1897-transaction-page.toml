@@ -1,0 +1,23 @@
+bump = "minor"
+date = "2026-12-29"
+audience = ["admins", "treasurers", "guild-staff", "instructors"]
+feature = "admin.reconciliation"
+target = "billing.transaction-page"
+guidance = "shots"
+title = "Every payment has its own page"
+changes = [
+  "Click any payment or transaction on the Payments Dashboard to open its page: who paid, how much, your share of it, and what happened when.",
+  "Print any page or save it as a PDF.",
+  "With Financials: the page shows who gets what and why, who pays Stripe's fee and how much it was, where each payout is now, and what to do next.",
+  "With Financials: everything you can do with a payment is in the page's Actions menu.",
+  "With Financials: marking a share paid by hand now records the amount, so a later refund or a new split never changes what the page says was paid.",
+]
+
+[[shots]]
+caption = "On Transactions or Payments, click the name of a payment."
+
+[[shots]]
+caption = "Its page shows where the money goes, who pays Stripe's fee and what happened when."
+
+[[shots]]
+caption = "Print it, or save it as a PDF."

@@ -1,0 +1,13 @@
+{# The items a tab charge paid for (#1897); needs page and table_class. #}
+<table class="{{ table_class }}">
+  <thead><tr><th scope="col">Item</th><th scope="col" class="pl-tx-num">Price</th><th scope="col">Goes to</th></tr></thead>
+  <tbody>
+    {% for purchase in page.purchases %}
+    <tr data-purchase>
+      <td class="pl-tx-table__name" data-label="Item">{{ purchase.item }}</td>
+      <td class="pl-tx-num" data-label="Price">{{ purchase.amount }}</td>
+      <td data-label="Goes to">{% for name, amount in purchase.goes_to %}<span class="pl-tx-goes">{{ name }}{% if purchase.goes_to|length > 1 %} <span class="pl-tx-quiet">{{ amount }}</span>{% endif %}</span>{% endfor %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>

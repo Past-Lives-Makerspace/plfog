@@ -440,7 +440,8 @@ def describe_fines_on_the_books():
                 page.goto(f"{dashboard}?tab=payments")
                 page.wait_for_function(NO_SIDEWAYS_SCROLL)
                 _open_menu(page, trigger, page.get_by_role("menuitem", name="Retry Refund"))
-                assert page.get_by_role("menuitem").count() == 1  # no Refund, only the refused one again
+                # Its page (#1897), and no Refund: only the refused one again.
+                assert page.get_by_role("menuitem").all_inner_texts() == ["View Details", "Retry Refund"]
                 _shoot_menu(page, trigger, f"payments-refund-failed-menu-{width}")
 
             page.get_by_label("Source", exact=True).select_option("fine")
@@ -449,7 +450,7 @@ def describe_fines_on_the_books():
             _open_menu(page, trigger, retry)
             retry.click()
             page.get_by_text("$74.00 refunded").wait_for()
-            assert page.locator("[data-payments-fine-retry]").count() == 0 and trigger.count() == 0
+            assert page.locator("[data-payments-fine-retry]").count() == 0
             assert stripe.refunds == [("pi_books", 7400)]
             _each_width("payments", "tab=payments")
 
@@ -465,7 +466,8 @@ def describe_fines_on_the_books():
             line = page.locator(f'[data-transaction="fine:{fine.pk}"]')
             line.get_by_text("Not yet due, falls due").wait_for()
             assert line.locator("[data-recon-viewer-share]").inner_text() == "$35.00"
-            assert line.get_by_role("button").count() == 0
+            _open_menu(page, line.get_by_role("button"), page.get_by_role("menuitem", name="View Details"))
+            assert page.get_by_role("menuitem").count() == 1  # nothing to pay yet, and never adjusted
 
 
 def describe_a_fine_paid_out_and_on_the_register():

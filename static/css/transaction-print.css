@@ -1,0 +1,19 @@
+/* A transaction's print sheet (#1897), over reports.css and payments-dashboard.css: the page's own pieces at the sheet's
+   sizes. It may run past one Letter page, so the margin moves from the sheet to the page and each page has one. */
+.pl-report-sheet.pl-tx-sheet { display: block; }
+.pl-tx-sheet .pl-tx-split { margin: 0.1in 0 0.08in; }
+.pl-tx-sheet .pl-tx-sum, .pl-tx-sheet .pl-tx-log li, .pl-tx-sheet .pl-tx-ids dd { font-size: 9pt; }
+.pl-tx-sheet .pl-tx-sum th, .pl-tx-sheet .pl-tx-sum td { padding-top: 0.045in; padding-bottom: 0.045in; }
+.pl-tx-sheet .pl-tx-sub, .pl-tx-sheet .pl-tx-ids dt, .pl-tx-sheet .pl-tx-notice { margin-top: 0; font-size: 8pt; }
+.pl-tx-sheet .pl-tx-notice--spaced { margin-top: 0.06in; }
+.pl-tx-sheet .pl-tx-log, .pl-tx-sheet .pl-tx-ids { gap: 0.06in; margin-top: 0.08in; }
+.pl-tx-sheet .pl-tx-ids dd { margin-top: 0; }
+.pl-tx-sheet__table { width: 100%; margin-top: 0.08in; border-collapse: collapse; font-size: 9pt; }
+.pl-tx-sheet__table th, .pl-tx-sheet__table td { padding: 0.05in 0.12in 0.05in 0; border-bottom: 1px solid var(--hub-border); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.pl-tx-sheet__table th { font-size: 7.5pt; font-weight: 500; color: var(--hub-text-muted); }
+.pl-tx-sheet__table .pl-tx-num { white-space: nowrap; }
+.pl-tx-sheet__table tr { break-inside: avoid; }
+@page { size: letter; margin: 0.5in; }
+@media print {
+    .pl-report-sheet.pl-tx-sheet { width: auto; min-height: 0; padding: 0; }
+}

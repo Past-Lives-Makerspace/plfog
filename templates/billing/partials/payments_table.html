@@ -2,8 +2,8 @@
 {% comment %}
 The Payments tab ledger table. Included by the dashboard page AND served
 standalone by billing_admin_payments_table — the same markup powers the
-initial render and the post-refund HTMX refresh (refund-done). A scoped viewer has no action on any row, so no
-Actions column.
+initial render and the post-refund HTMX refresh (refund-done). An item opens the payment's own page (#1897), which holds
+the links to its booking and to the page of what was bought. A scoped viewer has no action on any row, so no Actions column.
 {% endcomment %}
 {% if ledger.rows %}
 {% include "components/row_actions_script.html" %}
@@ -25,8 +25,8 @@ Actions column.
     <tr data-payment="{{ row.source_kind }}:{{ row.source_pk }}">
       <td class="pl-tx-table__date" data-label="Date">{{ row.date|date:"M j, Y" }}</td>
       <td class="pl-tx-table__wide" data-label="Payment">
-        {% if row.item_url %}<a href="{{ row.item_url }}" class="pl-payer-link pl-tx-item">{{ row.item }}</a>{% else %}<span class="pl-tx-item">{{ row.item }}</span>{% endif %}
-        <span class="pl-tx-sub">{{ row.source_label }} #{{ row.source_pk }}{% if row.booking_url %} · <a href="{{ row.booking_url }}" class="pl-payer-link">Booking</a>{% endif %}
+        <a href="{{ row.detail_url }}" class="pl-tx-item pl-tx-open"{% if forloop.first %} data-guidance-target="billing.transaction-page"{% endif %}>{{ row.item }}</a>
+        <span class="pl-tx-sub">{{ row.source_label }} #{{ row.source_pk }}
           {% if row.source_kind == "tab" %}<span class="pl-help"><span class="pl-help__icon" tabindex="0" role="img" aria-label="Tab refunds: Tab charges are refunded in Stripe for now.">?</span><span class="pl-help__bubble">Tab charges are refunded in Stripe for now. Refunds made there will appear here once tab reconciliation ships.</span></span>{% endif %}
         </span>
         {% if row.pre_cms %}<span class="pl-tx-mark"><span class="pl-status-badge pl-status-badge--muted" data-payments-pre-cms>Drupal / pre-CMS</span></span>{% endif %}
@@ -53,7 +53,7 @@ Actions column.
         {% if row.source_kind == "piece" %}<span class="pl-tx-sub" data-payments-final>All sales are final</span>{% endif %}
       </td>
       {% if not payments_scoped %}
-      <td class="pl-tx-actions">{% if row.tab_pk or row.stripe_url or viewer_has_refund_authority and row.refund_form_url or viewer_has_refund_authority and row.retry_refund_pks %}{% include "components/row_actions.html" with menu_include="billing/partials/_payment_menu.html" menu_label="Actions for "|add:row.item menu_script_off=True %}{% endif %}</td>
+      <td class="pl-tx-actions">{% include "components/row_actions.html" with menu_include="billing/partials/_payment_menu.html" menu_label="Actions for "|add:row.item menu_script_off=True %}</td>
       {% endif %}
     </tr>
     {% endfor %}

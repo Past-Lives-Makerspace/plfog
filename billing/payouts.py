@@ -1909,8 +1909,10 @@ def mark_paid_by_hand(
             # first, and a row Stripe found nothing left to send on is not owed by hand.
             if payout.status != Payout.Status.OWED_MANUALLY or payout.is_paid_by_hand:
                 raise ShareNotOwedError("Only a share in Owed now can be marked paid by hand.")
-            payout.mark_paid_by_hand(by=by, at=now, due_at=recorded[payout.pk].due_at, paid_as=paid_as)
-            payout.amount_cents = recorded[payout.pk].share_cents  # what is owed now, not when the row was made
+            earning = recorded[payout.pk]
+            payout.mark_paid_by_hand(
+                by=by, at=now, due_at=earning.due_at, amount_cents=earning.share_cents, paid_as=paid_as
+            )
         Payout.objects.bulk_update(locked, ["paid_by_hand_at", "paid_by_hand_by", "paid_as", "due_at", "amount_cents"])
         new_rows, siblings = _rows_to_make(earnings, owed, accounts, since, by=by, now=now, paid_as=paid_as)
         try:
@@ -1956,7 +1958,9 @@ def _rows_to_make(
                     status=Payout.Status.OWED_MANUALLY,
                     owed_reason=_owed_reason(earning, accounts.get(earning.payee.pk)),
                 )
-                payout.mark_paid_by_hand(by=by, at=now, due_at=earning.due_at, paid_as=paid_as)
+                payout.mark_paid_by_hand(
+                    by=by, at=now, due_at=earning.due_at, amount_cents=earning.share_cents, paid_as=paid_as
+                )
             else:
                 payout = Payout(**source, **_row_fields(earning, accounts.get(earning.payee.pk), since))
                 siblings.append(payout)
@@ -2299,6 +2303,21 @@ def _reverse_part(refund: Any, payout: Payout, part: ReversiblePart, cents: int,
         refund.save(update_fields=["share_reversal_error"])
         notify_admins_reversal_failed(refund, refund.share_reversal_error, payout)
         return None
+
+
+def paid_out(source_kind: str, source_pk: int) -> dict[Member, int]:
+    """What each payee of one payment was paid and still holds, in cents (#1897): sent or paid by hand, less what refunds
+    took back. Of a share sent in parts (#1490 part 5) that is not all sent, the parts that landed, but only while each
+    has an amount on record: the first charge's has none until the share is SENT, so that payee is left out.
+    """
+    held: dict[Member, int] = {}
+    rows = Payout.objects.filter(**{_SOURCE_FIELDS[source_kind]: source_pk}).select_related("payee")
+    for payout in rows.prefetch_related("credit_transfers").order_by("pk"):
+        if payout.status in _SENT_STATUSES or payout.is_paid_by_hand:
+            held[payout.payee] = payout.amount_cents - payout.reversed_cents
+        elif not payout.stripe_transfer_id:
+            held[payout.payee] = sum(part.amount_cents for part in payout.credit_transfers.all())
+    return held
 
 
 def kept_share_notes(lines: Iterable[TransactionLine]) -> dict[tuple[str, int], str]:

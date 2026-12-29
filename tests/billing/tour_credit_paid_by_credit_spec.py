@@ -155,7 +155,7 @@ def describe_refusals():
             status=Payout.Status.OWED_MANUALLY,
         )
         with pytest.raises(ValueError, match="cannot be paid by credit"):
-            payout.mark_paid_by_hand(by=None, at=NOW, due_at=NOW, paid_as=CREDIT)
+            payout.mark_paid_by_hand(by=None, at=NOW, due_at=NOW, amount_cents=5000, paid_as=CREDIT)
 
     def it_answers_404_for_credit_on_another_row_kind_and_400_for_a_bad_value(client: Client):
         _admin(client)
