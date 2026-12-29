@@ -513,7 +513,10 @@ def describe_a_transfer_stripe_is_retrying():
         assert "data-recon-retrying" not in page
 
     def it_is_given_up_and_owed_by_hand_when_the_month_is_snapshotted(failed: Registration):
-        snapshot = ReconciliationSnapshot.take(period_start=OCT_1_TO_19.start, period_end=OCT_1_TO_19.end, title="Oct")
+        with patch("billing.stripe_utils.find_payout_transfers", return_value=[]):
+            snapshot = ReconciliationSnapshot.take(
+                period_start=OCT_1_TO_19.start, period_end=OCT_1_TO_19.end, title="Oct"
+            )
         instructor = failed.class_offering.instructor
         frozen = _row(result_from_snapshot(snapshot), RecipientKind.INSTRUCTOR, instructor)
         assert (frozen.owed_now_cents, frozen.retrying_cents) == (7000, 0)
@@ -592,7 +595,8 @@ def describe_review_round_1():
                 status=Payout.Status.FAILED,
                 failure_reason="Test refusal",
             )
-            snapshot = _october_snapshot()
+            with patch("billing.stripe_utils.find_payout_transfers", return_value=[]):
+                snapshot = _october_snapshot()
             payout.refresh_from_db()
             assert (payout.status, payout.owed_since, payout.counted_owed_in) == (
                 Payout.Status.OWED_MANUALLY,

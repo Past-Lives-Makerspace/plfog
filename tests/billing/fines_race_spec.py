@@ -275,7 +275,7 @@ def sent() -> Iterator[list[int]]:
 
     with patch.multiple(
         "billing.stripe_utils",
-        find_payout_transfer=lambda **_asked: None,
+        find_payout_transfers=lambda **_asked: [],
         charge_for_payment_intent=lambda **_asked: "ch_w",
         create_transfer=_transfer,
         find_transfer_reversal=lambda **_asked: None,

@@ -84,7 +84,7 @@ def bank() -> Iterator[SlowStripe]:
         bank.patched(),
         patch.multiple(
             "billing.stripe_utils",
-            find_payout_transfer=lambda **_asked: None,
+            find_payout_transfers=lambda **_asked: [],
             charge_for_payment_intent=lambda **_asked: "ch_1",
             create_transfer=bank.transfer,
             find_transfer_reversal=lambda **_asked: None,

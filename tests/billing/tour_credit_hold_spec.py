@@ -38,6 +38,7 @@ from core.events.channels import DigestAdapter
 from core.events.resolvers import open_request_urls
 from core.models import EventDelivery, Notification
 from membership.models import AdminCapability, Member
+from tests.billing.payout_fakes import sent_transfer
 from tests.membership.factories import MemberFactory
 
 pytestmark = pytest.mark.django_db
@@ -137,12 +138,12 @@ class _Stripe:
             self.transfers.append(kwargs)
             return f"tr_{len(self.transfers)}"
 
-        def find(**_kwargs: Any) -> str | None:
+        def find(**_kwargs: Any) -> list[Any]:
             self.lookups += 1
-            return self.found
+            return [sent_transfer(self.found, 5000)] if self.found else []
 
         self._patches = [
-            patch("billing.stripe_utils.find_payout_transfer", side_effect=find),
+            patch("billing.stripe_utils.find_payout_transfers", side_effect=find),
             patch("billing.stripe_utils.create_transfer", side_effect=transfer),
         ]
         for p in self._patches:
@@ -439,7 +440,8 @@ def describe_a_rejected_transfer():
         _send(credit)
         _run(error=SHORT)
         january = clock.at(datetime(2027, 1, 2, 20, tzinfo=UTC))
-        ReconciliationSnapshot.take(period_start=DECEMBER.start, period_end=DECEMBER.end)
+        with _Stripe():
+            ReconciliationSnapshot.take(period_start=DECEMBER.start, period_end=DECEMBER.end)
         assert _run(january).transfers == []
         assert _payout(credit).status == Payout.Status.OWED_MANUALLY
         # November counted it, so it is owed there only.
@@ -547,7 +549,7 @@ def describe_a_rejected_credit_while_payouts_are_off():
 
     def it_waits_while_stripe_cannot_say(clock: _Clock):
         credit = _rejected(clock)
-        with patch("billing.stripe_utils.find_payout_transfer", side_effect=stripe.APIConnectionError("timeout")):
+        with patch("billing.stripe_utils.find_payout_transfers", side_effect=stripe.APIConnectionError("timeout")):
             payouts.run_payouts(clock.at(NOW + timedelta(days=4)))
         assert _payout(credit).status == Payout.Status.FAILED
 
@@ -561,7 +563,8 @@ def describe_a_rejected_credit_while_payouts_are_off():
     def it_is_owed_at_the_snapshot_of_the_month_it_was_chosen_in(clock: _Clock):
         credit = _rejected(clock)
         clock.at(datetime(2027, 1, 2, 20, tzinfo=UTC))
-        december = ReconciliationSnapshot.take(period_start=DECEMBER.start, period_end=DECEMBER.end)
+        with _Stripe():
+            december = ReconciliationSnapshot.take(period_start=DECEMBER.start, period_end=DECEMBER.end)
         assert _payout(credit).status == Payout.Status.OWED_MANUALLY
         assert result_from_snapshot(december).owed_now_total_cents == 0
         assert _owed_cents(NOVEMBER) == 5000
@@ -868,8 +871,8 @@ def describe_the_page():
         earner = _connected()
         by_hand, by_credit = _credit(earner), _credit(earner)
         urls = [reverse("billing_reconciliation_mark_paid", args=["tour_credit", c.pk]) for c in (by_hand, by_credit)]
-        assert "Marked paid by hand." in client.post(urls[0], {"payee": earner.pk}).headers["HX-Trigger"]
-        posted = client.post(urls[1], {"payee": earner.pk, "paid_as": "credit"})
+        assert "Marked paid by hand." in client.post(urls[0], {"payee": earner.pk, "cents": 5000}).headers["HX-Trigger"]
+        posted = client.post(urls[1], {"payee": earner.pk, "cents": 5000, "paid_as": "credit"})
         assert "Marked paid by credit." in posted.headers["HX-Trigger"]
         assert (_payout(by_hand).paid_as, _payout(by_credit).paid_as) == (Payout.PaidAs.CASH, CREDIT)
 

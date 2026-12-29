@@ -136,7 +136,7 @@ class _Transfers:
             return f"tr_{len(self.sent)}"
 
         self._patches = [
-            patch("billing.stripe_utils.find_payout_transfer", return_value=None),
+            patch("billing.stripe_utils.find_payout_transfers", return_value=[]),
             patch("billing.stripe_utils.charge_for_payment_intent", return_value="ch_780"),
             patch("billing.stripe_utils.create_transfer", side_effect=transfer),
         ]
@@ -382,13 +382,13 @@ def describe_marking_paid_by_hand() -> None:
             )
             assert f">{member.full_legal_name} Paid by Hand</button>" in content
             assert f"'tx-paid-class-{reg.pk}-{member.pk}'" in content
-            assert f"values: {{payee: &#x27;{member.pk}&#x27;}}" in content
+            assert f"values: {{payee: &#x27;{member.pk}&#x27;, cents: &#x27;3500&#x27;}}" in content
 
     def it_marks_and_undoes_one_part_from_the_line(client: Client, admin: User) -> None:
         ada, bo = _member("Ada Split"), _member("Bo Split")
         reg = _paid(_class(ada, bo))
         mark = reverse("billing_reconciliation_mark_paid", args=["class", reg.pk])
-        assert client.post(mark, {"payee": bo.pk}).status_code == 204
+        assert client.post(mark, {"payee": bo.pk, "cents": 3500}).status_code == 204
         assert reg.payouts.get(payee=bo).paid_by_hand_by == admin
         assert reg.payouts.get(payee=ada).paid_by_hand_at is None
         content = client.get(reverse("billing_admin_transactions_table"), OCTOBER_POST).content.decode()

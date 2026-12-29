@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, cast
@@ -3061,73 +3061,41 @@ class Payout(models.Model):
         # A bill's paid_at (#1111), else requested_at: OrientationBooking.money_at.
         return cast("Any", self.orientation_booking).money_at
 
-    def send(self) -> None:
+    def send(self, *, retry: bool = False) -> None:
         """Transfer the share to the payee's Stripe account, linked to the original charge.
+
+        First asks Stripe what it already sent for this share (#1920): a crash can roll back every trace of an
+        earlier try, so the row alone never proves there was none. If Stripe cannot be asked, nothing is sent and
+        the next run asks again.
 
         Records SENT with the transfer id, or, on a definite rejection, FAILED with Stripe's
         reason (and alerts the billing admins once per share). A connection error, timeout,
         rate limit or 5xx gives no definite answer, so the row stays PENDING on the same
-        attempt: the idempotency key ``payout-<pk>-a<attempt>`` then makes the next run's
-        replay return the transfer that may already have landed instead of sending again.
+        attempt, and the next run looks before it sends again. The idempotency key ``payout-<pk>-a<attempt>``
+        covers a request still on its way when that lookup ran: Stripe replays it, or refuses the key if
+        the amount has changed since (``_send_parts``). ``retry`` starts a fresh attempt, for one Stripe rejected.
         """
         import stripe
 
-        from billing import stripe_utils
-
-        replay = self.attempt_was_unanswered  # read before this attempt stamps attempted_at
+        try:
+            landed = self._ask_stripe(self.amount_cents)
+        except _stripe_unanswered():
+            return
+        except stripe.StripeError:
+            self.alert_unsendable()  # a refusal (a rotated key, a revoked permission) will not fix itself
+            return
+        if self.status == self.Status.SENT:
+            return
+        if retry:
+            self.attempt += 1
         self.attempted_at = timezone.now()
         self.livemode = not BillingSettings.load().test_mode
-        self.save(update_fields=["livemode"])
+        self.save(update_fields=["attempt", "livemode"])
         account = PayoutAccount.for_member(self.payee)
         if account is None:
             self._fail("The payee has no payout account in the current Stripe mode.")
             return
-        parts = self.transfer_parts()
-        if not _card_only(parts):
-            self._send_parts(parts, account.stripe_account_id, replay=replay)
-            return
-        if replay:
-            # Stripe forgets an idempotency key after 24 hours; a replay later than that would send
-            # again, so first find the transfer the unanswered attempt may have made. If Stripe
-            # cannot be asked, decide nothing: the row stays PENDING on the same attempt.
-            try:
-                existing = self.existing_transfer_id()
-            except _stripe_unanswered():
-                self.save(update_fields=["attempted_at"])
-                return
-            except stripe.StripeError as exc:
-                # A refusal (a rotated key, a revoked permission) will not fix itself: owe it by hand.
-                self.give_up(f"Stripe refused the check for an earlier transfer: {exc}", lookup=False)
-                return
-            if existing:
-                self.mark_sent(existing)
-                return
-        try:
-            # A tour credit (#1311) has no charge behind it, so it is sent from the platform's available balance; a
-            # short balance is a definite refusal (balance_insufficient), FAILED and retried like any other.
-            charge_id = (
-                None
-                if self.tour_credit_id is not None
-                else stripe_utils.charge_for_payment_intent(payment_intent_id=self.source.stripe_payment_id)
-            )
-            self.stripe_transfer_id = stripe_utils.create_transfer(
-                amount_cents=self.amount_cents,
-                destination=account.stripe_account_id,
-                source_transaction=charge_id,
-                idempotency_key=f"payout-{self.pk}-a{self.attempt}",
-                metadata={"payout_pk": str(self.pk)},
-            )
-        except _stripe_unanswered() as exc:
-            # No definite answer: the transfer may have landed. Stay PENDING on the same attempt so
-            # the next run replays the same idempotency key and Stripe returns that transfer.
-            self.status = self.Status.PENDING
-            self.failure_reason = getattr(exc, "user_message", None) or str(exc)
-            self.save(update_fields=["status", "failure_reason", "attempted_at"])
-            return
-        except stripe.StripeError as exc:
-            self._fail(getattr(exc, "user_message", None) or str(exc))
-            return
-        self.mark_sent(self.stripe_transfer_id)
+        self._send_parts(landed, account.stripe_account_id)
 
     def transfer_parts(self) -> list[TransferPart]:
         """The transfers this share is sent in (#1490 part 5): the card parts first, then each certificate's, by pk.
@@ -3198,46 +3166,44 @@ class Payout(models.Model):
         by_row = [ReversiblePart(row, row.stripe_transfer_id, row.amount_cents - row.reversed_cents) for row in rows]
         return [part for part in by_row if part.is_card] + first + [part for part in by_row if not part.is_card]
 
-    def _send_parts(self, parts: list[TransferPart], destination: str, *, replay: bool) -> None:
+    def _send_parts(self, landed: dict[tuple[int | None, str], int], destination: str) -> None:
         """Send each part Stripe has not accepted yet, then record the share SENT (#1490 part 5).
 
+        ``landed`` is what each part already sent, from Stripe; the rest never takes the share past what is owed now.
         Each part has its own idempotency key and metadata, and lands as soon as Stripe answers, so
         a retry sends only the rest. A credit part is sent from its certificate's charge, under the
         certificate's row lock, and only while the certificate's transfers stay within what it was
         paid (``GiftCertificate.transfer_room_cents``). No answer leaves the row PENDING on the same
-        attempt, as a card share's; a refusal is FAILED, retried with only the missing parts.
+        attempt; a refusal is FAILED, retried with only the missing parts.
         """
         import stripe
 
-        from billing import stripe_utils
-
-        landed = self.landed_parts()
+        unsure: tuple[type[Exception], ...] = (*_stripe_unanswered(), stripe.IdempotencyError)
+        sent = dict(landed)
         # No savepoint around the loop: a part that landed stays recorded when a later one is refused, so a
         # retry never sends it again. Called inside ``_send_one``'s transaction, which the certificate lock needs.
         try:
-            for part in parts:
-                if part.key in landed:
+            for part in self.transfer_parts():
+                cents = min(part.cents, self.amount_cents - sum(sent.values()))
+                if part.key in sent or cents <= 0:
                     continue
-                found = (
-                    stripe_utils.find_payout_transfer(
-                        payout_pk=self.pk,
-                        created_after=self.created_at,
-                        certificate_pk=part.certificate_id,
-                        payment_intent_id=part.payment_intent_id or None,
-                    )
-                    if replay
-                    else None
-                )
-                transfer_id, from_charge = (found, True) if found else self._transfer_part(part, destination)
+                part = replace(part, cents=cents)
+                transfer_id, from_charge = self._transfer_part(part, destination)
                 self._record_part(part, transfer_id, from_charge=from_charge)
-        except _stripe_unanswered() as exc:
+                sent[part.key] = cents
+        except unsure as exc:
+            if isinstance(exc, stripe.IdempotencyError):
+                # An earlier try used this key for another amount, and the lookup found no transfer from it. It may
+                # still be on its way, so nothing more is sent now: the next run looks again, then uses a new key.
+                self.attempt += 1
             self.status = self.Status.PENDING
             self.failure_reason = getattr(exc, "user_message", None) or str(exc)
-            self.save(update_fields=["status", "failure_reason", "attempted_at"])
+            self.save(update_fields=["status", "failure_reason", "attempted_at", "attempt"])
             return
         except (stripe.StripeError, CertificateOverdrawnError) as exc:
             self._fail(getattr(exc, "user_message", None) or str(exc))
             return
+        self.amount_cents = sum(sent.values())
         self.mark_sent(self.stripe_transfer_id)
 
     def _transfer_part(self, part: TransferPart, destination: str) -> tuple[str, bool]:
@@ -3261,10 +3227,12 @@ class Payout(models.Model):
             metadata = {"payout_pk": str(self.pk), "payment_intent": part.payment_intent_id}
             from_charge = True
         elif part.certificate_id is None:
-            payment_intent_id = self.source.stripe_payment_id
+            # A tour credit (#1311) has no charge behind it, so it is sent from the platform's available balance; a
+            # short balance is a definite refusal (balance_insufficient), FAILED and retried like any other.
+            from_charge = self.tour_credit_id is None
+            payment_intent_id = self.source.stripe_payment_id if from_charge else ""
             key = f"payout-{self.pk}-a{self.attempt}"
             metadata = {"payout_pk": str(self.pk)}
-            from_charge = True
         else:
             certificate = GiftCertificate.objects.select_for_update().get(pk=part.certificate_id)
             if part.cents > certificate.transfer_room_cents():
@@ -3304,37 +3272,39 @@ class Payout(models.Model):
             from_charge=from_charge,
         )
 
-    def _find_landed(self) -> bool:
-        """Ask Stripe for every part an earlier attempt may have sent; True, with the share SENT, once all have.
+    def _ask_stripe(self, owed_cents: int) -> dict[tuple[int | None, str], int]:
+        """Record every transfer Stripe already made for this share (#1920); returns what each part sent, by its key.
+
+        Asked before the share is sent, retried, given up or recorded as nothing due, whatever the row says. The row is
+        SENT, at what Stripe sent and when, once every part landed or they come to the ``owed_cents`` owed now:
+        a refund since is flagged as one after a payout (``mark_sent``). Stripe answers in full or raises, and
+        nothing is written before it has.
 
         Raises:
-            stripe.StripeError: Stripe could not be asked; the caller decides.
+            stripe.StripeError: Stripe could not be asked; nothing changed, and the caller sends and writes off nothing.
         """
         from billing import stripe_utils
 
-        parts = self.transfer_parts()
-        if _card_only(parts):
-            existing = self.existing_transfer_id()
-            if existing:
-                self.mark_sent(existing)
-            return bool(existing)
-        landed = self.landed_parts()
-        for part in parts:
-            if part.key in landed:
-                continue
-            found = stripe_utils.find_payout_transfer(
-                payout_pk=self.pk,
-                created_after=self.created_at,
-                certificate_pk=part.certificate_id,
-                payment_intent_id=part.payment_intent_id or None,
-            )
-            if found:
-                self._record_part(part, found)
-                landed[part.key] = found
-        if all(part.key in landed for part in parts):
-            self.mark_sent(self.stripe_transfer_id)
-            return True
-        return False
+        found = stripe_utils.find_payout_transfers(payout_pk=self.pk, created_after=self.created_at)
+        parts = {part.key: part.cents for part in self.transfer_parts()}
+        recorded = self.landed_parts()
+        # What the row holds stands even if the lookup did not list it.
+        landed = {(row.certificate_id, row.payment_intent_id): row.amount_cents for row in self.credit_transfers.all()}
+        if self.stripe_transfer_id:
+            landed[(None, "")] = parts.get((None, ""), 0)
+        for transfer in found:
+            if transfer.part not in recorded:
+                part = TransferPart(transfer.certificate_pk, transfer.amount_cents, transfer.payment_intent_id)
+                self._record_part(part, transfer.id)
+                recorded[transfer.part] = transfer.id
+            if recorded[transfer.part] == transfer.id:
+                landed[transfer.part] = transfer.amount_cents
+        if landed and (parts.keys() <= landed.keys() or sum(landed.values()) >= owed_cents):
+            self.amount_cents = sum(landed.values())
+            self.livemode = not BillingSettings.load().test_mode
+            made = [transfer.sent_at for transfer in found if recorded[transfer.part] == transfer.id]
+            self.mark_sent(self.stripe_transfer_id, max(made, default=None))
+        return landed
 
     def _keep_retrying(self, reason: str) -> None:
         """A share part of which Stripe already sent is never owed by hand: it stays FAILED and Stripe retries the rest.
@@ -3345,34 +3315,35 @@ class Payout(models.Model):
         from billing.notifications import notify_admins_payout_failed
 
         self.status = self.Status.FAILED
+        self.attempted_at = (
+            self.attempted_at or timezone.now()
+        )  # a cut off try left none (#1920); retries count from it
         self.failure_reason = (
             f"{reason} Part of this share was already sent, so Stripe keeps retrying the rest.".strip()
         )
         self.save(update_fields=["status", "failure_reason", "attempted_at"])
         notify_admins_payout_failed(self)
 
-    @property
-    def attempt_was_unanswered(self) -> bool:
-        """True when this attempt was already made and Stripe gave no definite answer (still PENDING)."""
-        return self.status == self.Status.PENDING and self.attempted_at is not None
+    def mark_sent(self, transfer_id: str, sent_at: datetime | None = None) -> None:
+        """Record the share as sent with Stripe's transfer id, and flag any refund that landed while it was in flight.
 
-    def existing_transfer_id(self) -> str | None:
-        """The transfer an earlier attempt made for this share, found by its ``payout_pk`` metadata.
-
-        Raises:
-            stripe.StripeError: Stripe could not be asked; the caller decides nothing this run.
+        ``sent_at`` is when Stripe made a transfer found later (#1920); None is now.
         """
-        from billing import stripe_utils
-
-        return stripe_utils.find_payout_transfer(payout_pk=self.pk, created_after=self.created_at)
-
-    def mark_sent(self, transfer_id: str) -> None:
-        """Record the share as sent with Stripe's transfer id, and flag any refund that landed while it was in flight."""
         self.status = self.Status.SENT
         self.stripe_transfer_id = transfer_id  # blank on a share credit paid in full (#1490 part 5)
-        self.sent_at = timezone.now()
+        self.sent_at = sent_at or timezone.now()
         self.failure_reason = ""
-        self.save(update_fields=["status", "stripe_transfer_id", "sent_at", "failure_reason", "attempted_at"])
+        self.save(
+            update_fields=[
+                "status",
+                "amount_cents",
+                "livemode",
+                "stripe_transfer_id",
+                "sent_at",
+                "failure_reason",
+                "attempted_at",
+            ]
+        )
         from billing.payouts import flag_refunds_past_a_send
 
         flag_refunds_past_a_send(self)
@@ -3387,8 +3358,7 @@ class Payout(models.Model):
         from billing.notifications import notify_admins_payout_failed
 
         if self.counted_as_stripe_in_id is not None:
-            # No lookup needed: this attempt was refused outright, and every earlier one was either
-            # refused too or replayed after a lookup, so no transfer for this share exists.
+            # No lookup needed: ``send`` asked Stripe under this same lock, and this attempt was refused outright.
             self.give_up(reason, lookup=False)
             return
         self.failure_reason = reason
@@ -3397,14 +3367,15 @@ class Payout(models.Model):
         notify_admins_payout_failed(self)
 
     def alert_unsendable(self) -> None:
-        """A stale share whose lookup cannot reach Stripe: flag it and alert the admins, once.
+        """A waiting share Stripe refuses a lookup for, or a stale one it cannot be asked about: flag it and alert
+        the admins, once.
 
         It stays PENDING (a transfer may have landed, so it cannot be owed by hand yet) and
-        shows on the Reconciliation tab until a lookup gets an answer.
+        shows on the Reconciliation tab until a lookup gets an answer. A FAILED one is flagged already.
         """
         from billing.notifications import notify_admins_payout_failed
 
-        if self.failure_reason == PAYOUT_LOOKUP_UNREACHABLE:
+        if self.status != self.Status.PENDING or self.failure_reason == PAYOUT_LOOKUP_UNREACHABLE:
             return
         self.failure_reason = PAYOUT_LOOKUP_UNREACHABLE
         self.save(update_fields=["failure_reason"])
@@ -3412,9 +3383,7 @@ class Payout(models.Model):
 
     def retry(self) -> None:
         """Try a rejected transfer again under a fresh attempt number (a new idempotency key)."""
-        self.attempt += 1
-        self.save(update_fields=["attempt"])
-        self.send()
+        self.send(retry=True)
 
     def hold_unsent(self, due_at: datetime | None) -> None:
         """Hold back a share whose class moved later or has nothing left to pay (#993), unless it landed.
@@ -3422,31 +3391,19 @@ class Payout(models.Model):
         First asks Stripe whether an earlier attempt landed after all: ``send`` runs inside the
         caller's row lock, so a crash rolls back ``attempted_at`` though the transfer may exist. If it
         landed, the row is SENT. Only a definite "no transfer" holds it back: ``due_at`` re-dates it to
-        its class's new date, or None records NOTHING_DUE. A share part of which landed is never
-        NOTHING_DUE: it stays FAILED and the admins are alerted, as ``give_up`` does.
+        its class's new date, or None records NOTHING_DUE, the one way a row becomes that. A share part of which
+        landed is never NOTHING_DUE: with nothing left to pay it is SENT at that part (#1920).
 
         Raises:
-            stripe.StripeError: the lookup got no answer or was refused; nothing changed. A refusal
-                never re-dates: Stripe forgets the idempotency key after 24 hours, so a later send
-                under the same key could pay twice.
+            stripe.StripeError: the lookup got no answer or was refused; nothing changed.
         """
-        if self._find_landed():
+        self._ask_stripe(0 if due_at is None else self.amount_cents)
+        if self.status == self.Status.SENT:
             return
         if due_at is not None:
             self.due_at = due_at
             self.failure_reason = ""  # a lookup that could not reach Stripe flagged it; this one answered
             self.save(update_fields=["due_at", "failure_reason"])
-            return
-        self.record_nothing_due()
-
-    def record_nothing_due(self) -> None:
-        """Nothing is left to send for this share (a refund, a declined reservation, no session left), so it is NOTHING_DUE.
-
-        The one way a row becomes NOTHING_DUE (#993): a share part of which Stripe already sent never does,
-        since the payee holds that money. It stays FAILED and the admins are alerted once (``_keep_retrying``).
-        """
-        if self.landed_parts():
-            self._keep_retrying("Nothing is left to pay for this share.")
             return
         self.status = self.Status.NOTHING_DUE
         self.save(update_fields=["status"])
@@ -3459,32 +3416,25 @@ class Payout(models.Model):
         keeps ``reason`` as what went wrong, and the billing admins are alerted once (the alert
         and the Reconciliation row name the snapshot that counted it as Stripe, if one did).
 
-        A lookup Stripe refuses outright (a rotated key) counts as no transfer found, and its
-        error joins the reason; only an unanswered lookup stops the give up.
+        A lookup that gets no answer, or that Stripe refuses (a rotated key), stops the give up: the share may
+        have been sent (#1920). ``lookup`` is False only for a caller that asked under this same lock.
 
         ``owed_since`` records when it became owed by hand, so Owed now counts it in the dates of
         the give up rather than in dates that may already be snapshotted (#985). A give up by a
         month-end snapshot (``by_snapshot``) leaves it empty: that snapshot counts it itself.
 
         Raises:
-            stripe.APIConnectionError, stripe.APIError, stripe.RateLimitError: the lookup got no
-                answer; nothing changed.
+            stripe.StripeError: the lookup got no answer or was refused; nothing changed.
         """
-        import stripe
-
         from billing.notifications import notify_admins_payout_failed
 
         # Look up even a row with no recorded attempt: ``send`` runs inside the caller's row lock,
         # so a crash during the transfer call rolls back ``attempted_at`` though the transfer may
         # have landed (#662, carried into part 3).
         if lookup:
-            try:
-                if self._find_landed():
-                    return False
-            except _stripe_unanswered():
-                raise
-            except stripe.StripeError as exc:
-                reason = f"{reason} Stripe refused the check for an earlier transfer: {exc}".strip()
+            self._ask_stripe(self.amount_cents)
+            if self.status == self.Status.SENT:
+                return False
         if self.landed_parts():
             # Only a share sent in parts gets here (a card only share that landed is SENT already): #1490 part 5.
             self._keep_retrying(reason)
@@ -3589,11 +3539,6 @@ class TourCredit(models.Model):
 
 class CertificateOverdrawnError(Exception):
     """A credit part would take its certificate's transfers past what the certificate was paid (#1490 part 5)."""
-
-
-def _card_only(parts: list[TransferPart]) -> bool:
-    """True when a share goes in one transfer from its own charge, as every share did before credit."""
-    return len(parts) == 1 and parts[0].key == (None, "")
 
 
 class ShareReversal(models.Model):

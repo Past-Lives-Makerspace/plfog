@@ -24,6 +24,9 @@ from core import seo
 
 register = template.Library()
 
+#: The longest page number a canonical address keeps; a longer one is no page of anything here.
+_PAGE_DIGITS = 6
+
 #: What would let JSON close or open a tag inside the script element, as Django's ``json_script`` escapes it.
 _JSON_ESCAPES = {ord(">"): "\\u003E", ord("<"): "\\u003C", ord("&"): "\\u0026"}
 
@@ -40,11 +43,11 @@ def page_title(rendered: str, brand: str) -> SafeString:
 @register.simple_tag(takes_context=True)
 def canonical_url(context: template.Context, path: str = "") -> str:
     """This page's one address on the host it was served from: ``path`` (default the request's own)
-    with no query string, except ``?page=N`` for a page past the first."""
+    with no query string, except ``?page=N`` for a page past the first. Anything else in ``page`` is the first."""
     request: HttpRequest = context["request"]
     url = request.build_absolute_uri(path or request.path)
     page = request.GET.get("page", "")
-    if not path and page.isdigit() and int(page) > 1:
+    if not path and page.isdecimal() and len(page) <= _PAGE_DIGITS and int(page) > 1:
         url += f"?page={int(page)}"
     return url
 

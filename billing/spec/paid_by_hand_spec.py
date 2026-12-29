@@ -100,8 +100,8 @@ def _share(reg: Registration) -> ShareKey:
 
 
 def _payee(reg: Registration) -> dict[str, str]:
-    """What a line's Mark paid or Undo posts: whose share (#780)."""
-    return {"payee": str(_share(reg)[2])}
+    """What a line's Mark paid or Undo posts: whose share (#780), and the amount the confirm named (#1897)."""
+    return {"payee": str(_share(reg)[2]), "cents": "7000"}
 
 
 def _row(result: ReconciliationResult, member: Member) -> Any:
@@ -118,7 +118,8 @@ def _line(result: ReconciliationResult, reg: Registration) -> Any:
 
 def _confirmed(window: PanelWindow, member: Member, query: dict[str, str]) -> dict[str, str]:
     """``query`` plus the lines Mark all paid's confirm carries for ``member``'s row, as the page renders them."""
-    return {**query, "lines": _row(build_reconciliation(window=window), member).owed_keys_param}
+    row = _row(build_reconciliation(window=window), member)
+    return {**query, "lines": row.owed_keys_param, "cents": str(row.owed_now_cents)}
 
 
 def _triggers(response: Any) -> dict[str, Any]:
@@ -239,7 +240,7 @@ def describe_marking_a_producer_row() -> None:
         instructor = _instructor()
         _registration(instructor, class_at=NOW + timedelta(days=5))
         url = reverse("billing_reconciliation_mark_row_paid", args=["instructor", instructor.pk])
-        response = client.post(url, OCTOBER_POST)
+        response = client.post(url, {**OCTOBER_POST, "cents": "0"})
         assert _triggers(response)["showToast"]["type"] == "error"
         assert not Payout.objects.exists()
 
@@ -252,7 +253,7 @@ def describe_marking_a_producer_row() -> None:
     def it_refuses_when_owed_now_changed_since_the_confirm(shares: dict[str, Any], client: Client, admin: User) -> None:
         url = reverse("billing_reconciliation_mark_row_paid", args=["instructor", shares["instructor"].pk])
         # The page was loaded before the September payment's share fell due: it named one line only.
-        response = client.post(url, {**OCTOBER_POST, "lines": f"class:{shares['owed'].pk}"})
+        response = client.post(url, {**OCTOBER_POST, "lines": f"class:{shares['owed'].pk}", "cents": "7000"})
         assert response.status_code == 204
         assert _triggers(response)["showToast"] == {
             "message": "Owed now changed since the page loaded, so nothing was marked. Check the new total.",
@@ -460,7 +461,7 @@ def describe_only_a_share_in_owed_now() -> None:
         assert not Payout.objects.stale(later).exists()
         with (
             patch("billing.stripe_utils.create_transfer") as transfer,
-            patch("billing.stripe_utils.find_payout_transfer") as lookup,
+            patch("billing.stripe_utils.find_payout_transfers") as lookup,
         ):
             run_payouts(NOW)
             run_payouts(later)

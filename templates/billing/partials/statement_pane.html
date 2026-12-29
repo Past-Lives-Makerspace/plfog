@@ -1,0 +1,57 @@
+{% comment %}
+A guild's or person's statement under the layout's Back (#1897): the heading with its Actions, the period bar, How It Adds
+Up, Where It Is Now, Who Pays Stripe and Every Transaction. Needs statement (billing.statement_page.Statement), its rows a
+page at a time, its period bar and the Reconciliation context. Nothing here decides who sees what: statement is built from
+what this viewer may see.
+{% endcomment %}
+{% with alloc=statement.alloc transactions_url=statement.transactions_url pk_str=statement.alloc.recipient_id|stringformat:"s" %}
+{% with mark_id="mark-row-paid-"|add:alloc.kind.value|add:"-"|add:pk_str credits_mark_id="mark-credits-paid-"|add:pk_str credit_id="mark-credits-credit-"|add:pk_str send_id="send-credits-"|add:pk_str can_send=statement.credits.can_send row=statement.credits %}
+<header class="pl-tx-top">
+  <div class="pl-tx-top__what">
+    <h1 class="pl-tx-top__title">{{ statement.name }}</h1>
+    <p class="pl-tx-top__sub" data-statement-sub>{{ statement.role }}. {{ statement.dates }}{% if statement.setup %}. {{ statement.setup }}{% endif %}</p>
+    {% if statement.others %}<p class="pl-tx-top__sub" data-statement-others>Also in these dates: {% for other in statement.others %}<a href="{{ other.url }}" class="pl-tx-open">{{ other.text }}</a>{% if not forloop.last %}; {% endif %}{% endfor %}</p>{% endif %}
+  </div>
+  <div class="pl-tx-top__actions">
+    <a href="{% url 'billing_statement_print' statement_recipient %}?{{ reconciliation_query }}" target="_blank" rel="noopener" data-pl-new-window class="pl-btn pl-btn--secondary" data-statement-print>Print / Save as PDF</a>
+    {% if not statement.is_empty %}
+    {% include "components/row_actions.html" with menu_include="billing/partials/_statement_menu.html" menu_label="Actions for "|add:statement.name menu_trigger_text="Actions ▾" menu_trigger_class="pl-btn pl-btn--primary" %}
+    {% if alloc.owed_now_cents and not reconciliation_scoped and not statement.settles_credits_alone %}{% include "billing/partials/_recipient_confirm.html" %}{% endif %}
+    {% if statement.credits.owed_cents %}{% include "billing/partials/_tour_credit_confirms.html" with mark_id=credits_mark_id %}{% endif %}
+    {% endif %}
+  </div>
+</header>
+
+{% include "billing/partials/_dashboard_period_bar.html" with bar=statement_bar %}
+
+{% if statement_covers %}<p class="pl-tx-notice" data-statement-covers>{{ statement_covers.words }}{% for link in statement_covers.links %} <a href="{{ link.url }}" class="pl-tx-open">{{ link.text }}</a>{% endfor %}</p>{% endif %}
+
+{% if statement.is_empty %}
+<div class="hub-card pl-tx-card pl-tx-empty" data-statement-empty><p>{% if reconciliation_scoped %}Reports holds nothing{% else %}There is nothing{% endif %} for {{ statement.name }} in these dates. Pick a different month.</p>{% if statement.left_out %}{% include "billing/partials/_statement_left_out.html" %}{% endif %}</div>
+{% else %}
+<div class="pl-tx-two">
+  <section class="hub-card pl-tx-card" data-statement-adds-up>
+    <h2 class="pl-tx-title">{{ statement.adds_up.title }}</h2>
+    {% include "billing/partials/_transaction_money.html" with page=statement.adds_up %}
+  </section>
+  <section class="hub-card pl-tx-card" data-statement-where>
+    <h2 class="pl-tx-title">{{ statement.where.title }}</h2>
+    <div class="pl-report pl-tx-says">{% include "billing/partials/_transaction_money.html" with page=statement.where keyed=True %}</div>
+  </section>
+</div>
+<section class="hub-card pl-tx-card pl-tx-says" data-statement-who-pays>
+  <h2 class="pl-tx-title">{{ statement.who_pays.title }}</h2>
+  {% include "billing/partials/_transaction_money.html" with page=statement.who_pays %}
+</section>
+{% if statement.rows or statement.left_out %}
+<section class="hub-card pl-tx-card" data-statement-transactions>
+  <h2 class="pl-tx-title">Every Transaction</h2>
+  {% if statement.left_out %}{% include "billing/partials/_statement_left_out.html" %}{% endif %}
+  {% if statement.rows %}
+  {% include "billing/partials/_statement_rows.html" with rows=statement_rows.object_list table_class="pl-members-table pl-tx-table pl-tx-table--rows" %}
+  {% include "components/table_pagination.html" with page=statement_rows base_params=reconciliation_query %}
+  {% endif %}
+</section>
+{% endif %}
+{% endif %}
+{% endwith %}{% endwith %}

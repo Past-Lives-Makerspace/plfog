@@ -21,7 +21,7 @@
     {% if line.paid_parts %}<span class="pl-tx-sub" data-recon-credit-parts>{% if line.paid_parts|length == 1 %}all {{ line.paid_parts.0.1 }}{% else %}{% for cents, word in line.paid_parts %}{% if not forloop.first %} · {% endif %}<span class="pl-recon-part">{{ cents|cents_as_dollars }} {{ word }}</span>{% endfor %}{% endif %}</span>{% endif %}
     {% if line.refunded_cents %}<span class="pl-tx-sub pl-tx-short" data-recon-refunded>{{ line.refunded_cents|cents_as_dollars }} refunded</span>{% endif %}
     {% if line.net_cents != line.gross_cents %}<span class="pl-tx-sub" data-recon-net>{{ line.net_cents|signed_dollars }} net</span>{% endif %}
-    {% if not transactions.scoped %}<span class="pl-tx-sub{% if not line.paid_parts %} pl-tx-short{% endif %}" data-recon-stripe-fee>{% if line.stripe_fee_cents is None %}{% if line.stripe_payment_intent_ids %}Stripe fee not read yet{% else %}No Stripe charge{% endif %}{% elif line.paid_parts and not line.card_cents %}No card charge{% else %}Stripe fee {{ line.stripe_fee_cents|cents_as_dollars }}{% if line.paid_parts %} on the card part{% endif %}{% endif %}</span>{% endif %}
+    {% if not transactions.scoped %}<span class="pl-tx-sub{% if not line.paid_parts %} pl-tx-short{% endif %}" data-recon-stripe-fee>{% if line.stripe_fee_cents is None %}{% if line.stripe_payment_intent_ids %}Stripe fee {{ line.unread_fee.value|lower }}{% else %}No Stripe charge{% endif %}{% elif line.paid_parts and not line.card_cents %}No card charge{% else %}Stripe fee {{ line.stripe_fee_cents|cents_as_dollars }}{% if line.paid_parts %} on the card part{% endif %}{% endif %}</span>{% endif %}
     {% endif %}
   </td>
   <td class="pl-tx-num" data-label="{{ transactions.share_heading }}">

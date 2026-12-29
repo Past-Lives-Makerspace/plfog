@@ -5,7 +5,7 @@
   <tbody>
     {% for person in page.people %}
     <tr data-payout="{{ person.pk }}" data-payout-state="{{ person.state }}">
-      {% if several > 1 %}<td class="pl-tx-table__name" data-label="Person">{{ person.name }}</td>{% endif %}
+      {% if several > 1 %}<td class="pl-tx-table__name" data-label="Person">{% include "billing/partials/_transaction_value.html" with value=person text=person.name %}</td>{% endif %}
       <td class="pl-tx-num" data-label="Share">{{ person.share }}</td>
       <td data-label="How">{{ person.how }}{% if person.why %}<span class="pl-tx-sub">{{ person.why }}</span>{% endif %}</td>
       <td class="pl-tx-table__when" data-label="Due">{{ person.due }}</td>

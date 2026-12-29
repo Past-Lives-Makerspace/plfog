@@ -393,6 +393,17 @@ def describe_where_the_money_goes():
         assert "An estimate until Stripe's fee is read" in page.amount("fee")
         assert "so Past Lives covers" not in page.text
 
+    def it_never_promises_a_piece_fee_that_will_not_be_read(client: Client, world: World):
+        sale = world.rows["piece"]
+        record = StripeFeeRecord.objects.filter(stripe_payment_intent_id=sale.stripe_payment_intent_id)
+        record.update(status=StripeFeeRecord.Status.NOT_FOUND, fee_cents=None, net_cents=None)
+        said = Page(client, sale).amount("fee")
+        assert "An estimate. Neither of Past Lives' Stripe accounts has this payment" in said
+        assert "until" not in said
+        record.delete()
+        type(sale).objects.filter(pk=sale.pk).update(sold_at=datetime(2026, 9, 1, 12, tzinfo=UTC))
+        assert "An estimate. Fees are read for payments from October 1, 2026 on" in Page(client, sale).amount("fee")
+
     def it_shows_a_refunded_piece_leaving_past_lives_short_the_fee(client: Client, world: World):
         assert Page(client, world.rows["piece_refunded"]).amounts[-1].endswith("−$1.40")
 
@@ -1061,7 +1072,6 @@ def describe_what_was_handed_over():
                 result.pl_total_cents,
                 result.producers_total_cents,
                 result.owed_now_total_cents + result.paid_by_hand_total_cents,
-                result.audit_report().past_lives_keeps_cents,
             )
             return totals, reconciliation_csv_text(result), result.to_snapshot_dict()
 
@@ -1418,7 +1428,8 @@ def describe_the_actions():
         client.force_login(holder)
         row = world.rows["owed"]
         response = client.post(
-            reverse("billing_reconciliation_mark_paid", args=["class", row.pk]), {"payee": world.by_hand.pk}
+            reverse("billing_reconciliation_mark_paid", args=["class", row.pk]),
+            {"payee": world.by_hand.pk, "cents": 7000},
         )
         assert "reconciliation-changed" in response["HX-Trigger"]
         page = Page(client, row)

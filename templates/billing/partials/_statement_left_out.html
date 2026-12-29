@@ -1,0 +1,2 @@
+{# What names the recipient of a statement and is not counted, and where it is listed (#1897); needs statement. #}
+<p class="pl-tx-line" data-statement-left-out>{{ statement.left_out }} {% if statement.rows %}more {% else %}transaction{{ statement.left_out|pluralize }} {% endif %}{{ statement.left_out|pluralize:"is,are" }} not counted: omitted, refunded in full, paid on the old class site or with no share for them. <a href="{{ statement.left_out_url }}">Show {{ statement.left_out|pluralize:"It,Them" }} on Transactions</a></p>

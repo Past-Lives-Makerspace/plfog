@@ -1,0 +1,2 @@
+{% load classes_tags %}{# The Paid by Hand and Paid by Credit confirm body of one share (#1897); needs part and, for credit, as_credit. The amount it names is the one recorded. #}
+<p class="pl-confirm-lead" data-share-confirm>Mark <strong>{{ part.label }}</strong>'s <strong>{{ part.cents|cents_as_dollars }}</strong> {% if as_credit %}paid by credit? It leaves Owed now and counts in Paid by credit, not in Paid by hand, since no money leaves Past Lives.{% else %}paid by hand? It leaves Owed now and counts in Paid by hand.{% endif %} Nobody is told, and nothing is sent.</p>

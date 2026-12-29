@@ -1,0 +1,37 @@
+{% load classes_tags %}{# Every Transaction on a statement and its print sheet (#1897); needs rows (billing.statement_page.StatementRow), table_class and statement. A viewer without Financials gets no card fee and no menu. in_print writes plain words with no links. #}
+<table class="{{ table_class }}">
+  <thead>
+    <tr>
+      <th scope="col">Date</th>
+      <th scope="col">Transaction</th>
+      <th scope="col" class="pl-tx-num">Paid</th>
+      <th scope="col" class="pl-tx-num">Share</th>
+      {% if not reconciliation_scoped %}<th scope="col" class="pl-tx-num">Stripe fee</th>{% endif %}
+      <th scope="col">Payout</th>
+      {% if not reconciliation_scoped and not in_print %}<th scope="col" class="pl-tx-actions">Actions</th>{% endif %}
+    </tr>
+  </thead>
+  <tbody>
+    {% for item in rows %}{% with row=item.row line=item.row.line %}
+    <tr data-statement-row="{{ line.source_kind }}:{{ line.source_pk }}">
+      <td class="pl-tx-table__date" data-label="Date">{{ line.date|date:"M j, Y" }}</td>
+      <td class="pl-tx-table__wide" data-label="Transaction">
+        {% if in_print %}{{ item.item }}{% else %}<a href="{{ row.detail_url }}" class="pl-tx-item pl-tx-open">{{ item.item }}</a>{% endif %}
+        <span class="pl-tx-sub">{{ line.source_label }} #{{ line.source_pk }}{% if line.source_kind != "tour_credit" %}, {{ line.payer_name }}{% endif %}</span>
+        {% if row.earlier %}{% if in_print %}<span class="pl-tx-sub">Paid earlier, fell due in these dates</span>{% else %}<span class="pl-tx-mark"><span class="pl-status-badge pl-status-badge--muted" data-recon-due-earlier>Paid earlier, fell due in these dates</span></span>{% endif %}{% endif %}
+        {% if line.overridden %}{% if in_print %}<span class="pl-tx-sub">Adjusted</span>{% else %}<span class="pl-tx-mark"><span class="pl-status-badge pl-status-badge--warn">Adjusted</span></span>{% endif %}{% endif %}
+      </td>
+      <td class="pl-tx-num" data-label="Paid">{% if line.source_kind == "tour_credit" %}<span class="pl-tx-quiet">No payment</span>{% else %}{{ line.gross_cents|cents_as_dollars }}{% if line.refunded_cents %}<span class="pl-tx-sub pl-tx-short">{{ line.refunded_cents|cents_as_dollars }} refunded</span>{% endif %}{% endif %}</td>
+      <td class="pl-tx-num" data-label="Share" data-statement-share>{{ row.share_cents|signed_dollars }}</td>
+      {% if not reconciliation_scoped %}<td class="pl-tx-num" data-label="Stripe fee">{{ item.fee }}{% if item.fee_paid_by %}<span class="pl-tx-sub pl-tx-short">{{ item.fee_paid_by }}</span>{% endif %}</td>{% endif %}
+      <td class="pl-tx-table__wide pl-tx-table__payout" data-label="Payout">{% if item.badge and not in_print %}<span class="pl-tx-state"><span class="pl-status-badge pl-status-badge--{{ item.badge.tone }}">{{ item.badge.label }}</span></span>{% elif item.badge %}{{ item.badge.label }}{% else %}<span class="pl-tx-quiet">{{ row.payout_words }}</span>{% endif %}</td>
+      {% if not reconciliation_scoped and not in_print %}
+      <td class="pl-tx-actions">
+        {% include "components/row_actions.html" with menu_include="billing/partials/_transaction_menu.html" menu_label="Actions for "|add:item.item menu_script_off=True %}
+        {% include "billing/partials/_transaction_confirms.html" %}
+      </td>
+      {% endif %}
+    </tr>
+    {% endwith %}{% endfor %}
+  </tbody>
+</table>

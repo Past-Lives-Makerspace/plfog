@@ -1305,7 +1305,7 @@ _GUIDANCE_LIST = (
         url_name="billing_admin_reports",
         help_key="admin.reconciliation",
         steps=(
-            "Open Reconciliation from Admin Tools. Press a Transactions number to see the payments it counts, then a payment's name to see where its money goes and who pays Stripe.",
+            "Open Reconciliation from Admin Tools. Press a guild's or person's name for a statement of how their total adds up, to print or save as a PDF. Press a Transactions number to see the payments it counts, or a payment's name to see where its money goes.",
             "Owed now is what to pay instructors, Orientors and equipment managers by hand. Not yet due lists shares whose class has not happened yet.",
             "A transfer Stripe is retrying shows in its own column. Do not pay it by hand.",
             "A tour or referral credit waits for you. On the Credits tab, open its ... menu and pick Send through Stripe, Paid by Hand or Paid by Credit.",
@@ -1331,7 +1331,7 @@ _GUIDANCE_LIST = (
         steps=(
             "Guild leads and staff open Payments or Reports from their guild's group on Guild Tools, instructors from Classes.",
             "Payments lists what members paid the guilds you run and the classes you teach, cubby rent included. Search it by payer, item, amount or number, and download it as a CSV.",
-            "Reports shows what those payments collected and your share of it, for a month or any dates, with CSV and PDF export.",
+            "Reports shows what those payments collected and your share of it, for a month or any dates, with CSV and PDF export. Press your guild's name or your own for a statement of how your share adds up.",
             "Transactions lists the payments behind Reports. Press a payment's name there or on Payments to see what happened to it, and print it.",
             "Refunds stay with the treasurer and admins, in a payment's ... menu.",
         ),

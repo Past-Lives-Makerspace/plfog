@@ -176,7 +176,9 @@ def describe_reconciliation():
         assert (row.owed_now_cents, row.owed_keys) == (2151, [("piece", sale.pk)])
         _admin(client)
         with patch("billing.notifications.send_payouts_invite"):
-            response = client.post(f"/billing/admin/reconciliation/paid-by-hand/piece/{sale.pk}/", {"payee": artist.pk})
+            response = client.post(
+                f"/billing/admin/reconciliation/paid-by-hand/piece/{sale.pk}/", {"payee": artist.pk, "cents": 2151}
+            )
         assert response.status_code == 204
         assert Payout.objects.get(sale=sale).is_paid_by_hand
 

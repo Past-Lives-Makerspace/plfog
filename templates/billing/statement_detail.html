@@ -1,0 +1,23 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/payments-dashboard.css' %}"><link rel="stylesheet" href="{% static 'css/reports.css' %}">{% endblock %}
+
+{% block title %}{{ statement.name }}, statement · Past Lives{% endblock %}
+{% block back_url %}{{ statement.parent_url }}{% endblock %}
+
+{% block content %}
+{% comment %}
+A guild's or person's statement (#1897): billing.statement_page.Statement, already narrowed to this viewer. The pane,
+heading included, is fetched again after any action on it, on the same dates and page of rows.
+{% endcomment %}
+<div class="pl-dashboard" data-statement="{{ statement_recipient }}" x-data @reconciliation-changed.window="$dispatch('close-modal', 'txn-adjust')">
+  {% include "components/report/icons.html" %}
+  <div class="pl-tx-pane" data-pane-refresh
+       hx-get="{% url 'billing_statement_pane' statement_recipient %}?{{ reconciliation_query }}&amp;page={{ statement_rows.number }}"
+       @htmx:after-swap.self="($el.querySelector('.pl-tx-top__actions .pl-row-menu button') || $el.querySelector('.pl-tx-top__actions a')).focus({preventScroll: true})"
+       hx-trigger="reconciliation-changed from:body" hx-swap="innerHTML" hx-disinherit="hx-select hx-swap">
+    {% include "billing/partials/statement_pane.html" %}
+  </div>
+  {% if not reconciliation_scoped %}{% include "components/modal.html" with modal_id="txn-adjust" modal_title="Adjust Transaction" modal_size="sm" %}{% endif %}
+</div>
+{% endblock %}

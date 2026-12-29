@@ -785,34 +785,61 @@ def create_transfer(
     return transfer.id
 
 
-def find_payout_transfer(
-    *,
-    payout_pk: int,
-    created_after: datetime,
-    certificate_pk: int | None = None,
-    payment_intent_id: str | None = None,
-) -> str | None:
-    """The transfer plfog made for payout ``payout_pk`` (its ``payout_pk`` metadata), if any.
+@dataclass(frozen=True)
+class SentTransfer:
+    """One transfer as Stripe holds it: what it really sent, when, and which part of which payout its metadata names."""
 
-    ``certificate_pk`` picks one part of a share paid with credit (#1490 part 5): that
-    certificate's transfer, or with None a card part, whose metadata names no certificate.
-    ``payment_intent_id`` picks the card part sent from a signup's second charge (#1702, its
-    ``payment_intent`` metadata); None picks the first charge's, whose metadata names none.
-    Lists the platform's transfers created since the payout row; volume is a few a day.
+    id: str
+    amount_cents: int
+    sent_at: datetime
+    payout_pk: str
+    certificate_pk: int | None = None
+    payment_intent_id: str = ""
+
+    @property
+    def part(self) -> tuple[int | None, str]:
+        """Which part of the share it is, as ``TransferPart.key``."""
+        return (self.certificate_pk, self.payment_intent_id)
+
+
+def sent_transfers(*, created_after: datetime, client: stripe.StripeClient | None = None) -> Iterator[SentTransfer]:
+    """Every transfer Past Lives' account made since a day before ``created_after``, newest first.
+
+    Stripe lists transfers by date, destination or group, never by metadata, and has no search for them. The day's
+    margin covers a server clock ahead of Stripe's. ``payout_pk`` is blank on one plfog did not make. Reads only.
     Stripe errors propagate.
     """
-    wanted = (None if certificate_pk is None else str(certificate_pk), payment_intent_id)
-    client = _get_stripe_client()
-    page = client.v1.transfers.list(params={"created": {"gte": int(created_after.timestamp())}, "limit": 100})
+    since = int((created_after - timedelta(days=1)).timestamp())
+    page = (client or _get_stripe_client()).v1.transfers.list(params={"created": {"gte": since}, "limit": 100})
     for transfer in page.auto_paging_iter():
-        metadata = transfer.metadata
-        if metadata is None or "payout_pk" not in metadata or metadata["payout_pk"] != str(payout_pk):
-            continue
-        certificate = metadata["certificate_pk"] if "certificate_pk" in metadata else None
-        charge = metadata["payment_intent"] if "payment_intent" in metadata else None
-        if (certificate, charge) == wanted:
-            return transfer.id
-    return None
+        metadata: Any = transfer.metadata or {}
+        yield SentTransfer(
+            id=transfer.id,
+            amount_cents=transfer.amount,
+            sent_at=datetime.fromtimestamp(transfer.created, tz=UTC),
+            payout_pk=metadata["payout_pk"] if "payout_pk" in metadata else "",
+            certificate_pk=int(metadata["certificate_pk"]) if "certificate_pk" in metadata else None,
+            payment_intent_id=metadata["payment_intent"] if "payment_intent" in metadata else "",
+        )
+
+
+def every_sent_transfer(*, created_after: datetime) -> Iterator[SentTransfer]:
+    """:func:`sent_transfers` of the previous account too (#702), when one is on file. Stripe errors propagate."""
+    yield from sent_transfers(created_after=created_after)
+    previous_key = _billing_settings().active_previous_secret_key
+    if previous_key:
+        yield from sent_transfers(created_after=created_after, client=stripe.StripeClient(previous_key))
+
+
+def find_payout_transfers(*, payout_pk: int, created_after: datetime) -> list[SentTransfer]:
+    """Every transfer plfog made for payout ``payout_pk``, oldest first: one per part of the share (#1490, #1702).
+
+    Stripe errors propagate.
+    """
+    found = [
+        transfer for transfer in sent_transfers(created_after=created_after) if transfer.payout_pk == str(payout_pk)
+    ]
+    return found[::-1]
 
 
 def reverse_transfer(
