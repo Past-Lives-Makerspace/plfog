@@ -73,6 +73,11 @@ class GuildOption:
         return GUILD_SCREENS[self.key](self.guilds[0], self.member_pk) if len(self.guilds) == 1 else ""
 
     @property
+    def logo_prefix(self) -> str:
+        """The one guild's logo, for the option's icon; "" when the guild has none or is picked first."""
+        return (self.guilds[0].logo_prefix or "") if len(self.guilds) == 1 else ""
+
+    @property
     def choice_url(self) -> str:
         """Where the picked guild goes: checks it, then opens its screen."""
         return reverse("hub_member_action_guild", args=[self.member_pk, self.key])
