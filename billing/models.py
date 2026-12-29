@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -19,7 +20,7 @@ from .exceptions import TabLimitExceededError, TabLockedError
 from .fields import EncryptedCharField
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
 
     from django.contrib.auth.models import User
 
@@ -767,6 +768,58 @@ class Tab(models.Model):
         """How much more can be added before hitting the tab limit."""
         return self.effective_tab_limit - self.current_balance
 
+    def _balance_with_room_for(self, amount: Decimal) -> Decimal:
+        """The current balance, once ``amount`` more is known to fit. Call it on a row locked for update.
+
+        Raises:
+            TabLockedError: The tab takes no entries.
+            TabLimitExceededError: ``amount`` would take the balance over the limit.
+        """
+        if self.is_locked:
+            raise TabLockedError(f"Tab is locked: {self.locked_reason}")
+        current = self.current_balance
+        if current + amount > self.effective_tab_limit:
+            raise TabLimitExceededError(
+                f"Entry of ${amount} would exceed tab limit (balance: ${current}, limit: ${self.effective_tab_limit})."
+            )
+        return current
+
+    @contextmanager
+    def adding_together(self, total: Decimal) -> Iterator[None]:
+        """Add several entries as one: every :meth:`add_entry` inside is kept, or none is (#1908).
+
+        ``total``, what they add up to, is checked before the first one, because each entry can send
+        its near the limit email at once and undoing the entry would not unsend it. The tab stays
+        locked until the block ends, so nothing else can take the room in between.
+
+        Raises:
+            TabLockedError, TabLimitExceededError: Nothing was added.
+        """
+        with transaction.atomic():
+            Tab.objects.select_for_update().get(pk=self.pk)._balance_with_room_for(total)
+            yield
+
+    def add_products(self, products: list[tuple[Product, int]], *, added_by: User) -> int:
+        """Add a member's own cart, each product with its quantity, one entry per unit. All of it or none.
+
+        Returns:
+            How many entries were added.
+
+        Raises:
+            TabLockedError, TabLimitExceededError: Nothing was added.
+        """
+        with self.adding_together(sum((product.price * quantity for product, quantity in products), _ZERO)):
+            for product, quantity in products:
+                for _ in range(quantity):
+                    self.add_entry(
+                        description=product.name,
+                        amount=product.price,
+                        added_by=added_by,
+                        is_self_service=True,
+                        product=product,
+                    )
+        return sum(quantity for _product, quantity in products)
+
     def add_entry(
         self,
         *,
@@ -793,14 +846,7 @@ class Tab(models.Model):
 
         with transaction.atomic():
             locked_self = Tab.objects.select_for_update().get(pk=self.pk)
-            if locked_self.is_locked:
-                raise TabLockedError(f"Tab is locked: {locked_self.locked_reason}")
-            current = locked_self.current_balance
-            if current + amount > locked_self.effective_tab_limit:
-                raise TabLimitExceededError(
-                    f"Entry of ${amount} would exceed tab limit "
-                    f"(balance: ${current}, limit: ${locked_self.effective_tab_limit})."
-                )
+            current = locked_self._balance_with_room_for(amount)
             if splits is None:
                 assert product is not None  # guarded at top of method
                 splits = [
