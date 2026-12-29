@@ -66,6 +66,8 @@ A login lasts `settings.LOGIN_SESSION_AGE` (90 days) from the last visit (#1845)
   A 4xx or 5xx is always `false`. JSON a view sends itself passes through, so its status is the answer. A view that wants a token to know it worked leaves a success message.
 - `core/form_refusals.py` wraps `full_clean` of forms and formsets, once, to know which were refused; it records only during a token request, and rows marked for deletion are skipped.
 - `core/page_data.py` reads a page's title, text, links and controls with `html.parser`. An address set by Alpine (`:action`) is null.
+- `GET /api/v1/actions/?q=` (`core/portal_actions.py`) lists every route a token can use, from the running URLconf, once per process. `IsPortalTokenAccount` and `refused` read the middleware's own rules (`refused_account`, `refused_area`, `refused_write_rule`); a new refusal goes there, never in the list. The guide for agents is `docs/api/README.md` (Portal actions).
+- `core/action_fields.py` finds a view's field names by reading its source and its forms, never by running them. `fields_complete` is false wherever it cannot follow the request (a formset, a name built from a row's id). `require_POST` and a docstring make a view's row better; nothing else is needed.
 - `PortalTokenCall` is the log, read only in Django admin: the row is written before the view runs and its status after. No values, token or query string; without the row nothing runs.
 
 ## Background work

@@ -1,4 +1,5 @@
-"""The FOG API's ``/api/v1/feedback/`` (the Feedback inbox, #1220), ``/api/v1/spotlight/`` (#1509) and ``/api/v1/features/`` (#1815), for a script or an agent."""
+"""The FOG API's ``/api/v1/feedback/`` (the Feedback inbox, #1220), ``/api/v1/spotlight/`` (#1509),
+``/api/v1/features/`` (#1815) and ``/api/v1/actions/`` (#1899), for a script or an agent."""
 
 from __future__ import annotations
 
@@ -14,7 +15,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from api.permissions import IsFogAdmin
+from api.permissions import IsFogAdmin, IsPortalTokenAccount
 from api.schema import ADMIN_TOKEN, operation
 from core import feature_access
 from core.features import FEATURES_BY_KEY, FeatureState
@@ -28,7 +29,13 @@ from core.models import (
     FeedbackRequestError,
     FeedbackRequestQuerySet,
 )
-from core.serializers import FeatureSerializer, FeedbackRequestSerializer, SpotlightSerializer
+from core.portal_actions import search
+from core.serializers import (
+    FeatureSerializer,
+    FeedbackRequestSerializer,
+    PortalActionSerializer,
+    SpotlightSerializer,
+)
 from hub.spotlight_forms import SpotlightApiForm
 from membership.models import Member
 
@@ -324,3 +331,29 @@ class FeatureViewSet(viewsets.GenericViewSet):
         if not feature_access.revoke(feature_key, chosen, by=cast("User", request.user)):
             raise NotFound(NOT_CHOSEN)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema_view(
+    list=operation(
+        "Search every portal page and button an API token can use.",
+        ADMIN_TOKEN,
+        "The account must also be one whose token works on portal pages; any other gets a `403`. The API guide's "
+        "Portal actions section says how to use a row.",
+        parameters=[
+            OpenApiParameter(
+                "q", description="Words that must all be in the name, the path or the description, in any case."
+            )
+        ],
+    ),
+)
+class PortalActionViewSet(viewsets.GenericViewSet):
+    """``/api/v1/actions/``: what a token can do on portal pages (#1899), from :mod:`core.portal_actions`."""
+
+    permission_classes: ClassVar = [IsPortalTokenAccount]
+    serializer_class = PortalActionSerializer
+    http_method_names: ClassVar = ["get", "head", "options"]
+
+    def list(self, request: Request) -> Response:
+        """The actions matching ``?q=``, or all of them, paged like every other list."""
+        page = self.paginate_queryset(search(request.query_params.get("q", "")))
+        return self.get_paginated_response(PortalActionSerializer(page, many=True).data)
