@@ -882,7 +882,7 @@ def describe_a_fee_that_will_never_be_read():
         assert "1 not read yet and 1 not known, not in this figure" in after
         assert "2 charges not read yet and 2 not known, not in it" in after
         assert "on 2 piece sales (1 fee not read yet and 1 not known)" in after
-        assert "; of the rest, 1 not read yet and 1 not known, so not in it" in after
+        assert "; 2 charges with no fee read (1 not read yet and 1 not known), so not in it" in after
         assert after.count('<span class="muted">Not read yet</span>') == 1
         assert after.count('<span class="muted">Not known</span>') == 1
 

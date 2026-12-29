@@ -153,7 +153,7 @@ Built to Fines & Remediation Charges Policy v1.0.0. Paid from an emailed invoice
 - A guild's share has no payout state: nothing sends it and nothing records it paid.
 - A fine (#1676) is a source like a tab: its shares are sums of its own lines (`_OWN_SPLITS`). `TransactionLine.covered` is already in its payee's share and out of Past Lives', so it is said beside both and never taken off again. A guild's statement leaves out the fines its viewer may not open, as their Reports row does, and never says so.
 - Someone's own statement is their Reports row, which can leave out money they are owed (every piece sale; orientations, reservations and rent of a guild they do not lead or staff, and the ones of no guild; a class they no longer teach). `not_on_reports` says so and names where the rest is, never whether there is any.
-- A fee nobody has read says why through `stripe_fees.unread_fee`, on every page and count: still to be read, or never. A snapshot froze no reason, so its print says not read yet of them all.
+- A fee nobody has read says why through `stripe_fees.unread_fee`, on every page and count: still to be read, or never. A snapshot froze no reason, so its print says not read yet of them all, but for one taken before #986, which froze no transactions and reads them live.
 - Its Actions and its rows' are the tabs' own menus (`_recipient_menu.html`, `_reconciliation_tour_credit_menu.html`, `_transaction_menu.html`) and confirms.
 
 ## Who sees Payments and Reports
