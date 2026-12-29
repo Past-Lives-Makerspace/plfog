@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 
+from core.csv_cells import neutralise_formula
 from hq.models import BarPay
 from hq.services import _plural, ledger_kind_short
 from hq.vendor_import import COLUMNS as VENDOR_IMPORT_COLUMNS
@@ -38,23 +39,12 @@ ROSTER_CSV_HEADERS = [
     "Signed up",
 ]
 
-_FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r")
-
 
 class _Echo:
     """File-like object whose ``write()`` returns the payload (for StreamingHttpResponse)."""
 
     def write(self, value: str) -> str:
         return value
-
-
-def _neutralise_formula(cell: str) -> str:
-    """Prefix an apostrophe to text a spreadsheet would run as a formula (CSV injection).
-
-    Names and notes are what volunteers typed, so ``=HYPERLINK(...)`` in a note must open
-    as text in Excel or Sheets, not as a live formula.
-    """
-    return f"'{cell}" if cell.startswith(_FORMULA_LEADS) else cell
 
 
 def stream_roster_csv(signups: QuerySet[ShiftSignup], *, filename_stem: str) -> StreamingHttpResponse:
@@ -79,7 +69,7 @@ def stream_roster_csv(signups: QuerySet[ShiftSignup], *, filename_stem: str) -> 
                 signup.note,
                 timezone.localtime(signup.created_at).strftime("%Y-%m-%d %H:%M"),
             ]
-            yield writer.writerow([_neutralise_formula(cell) for cell in row])
+            yield writer.writerow([neutralise_formula(cell) for cell in row])
 
     response = StreamingHttpResponse(iter_rows(), content_type="text/csv")
     stamp = timezone.now().strftime("%Y%m%d")
@@ -118,7 +108,7 @@ def stream_vendor_tables_csv(tables: QuerySet[VendorTable], *, filename_stem: st
                 table.created_by.staff_label if table.created_by is not None else "",
                 timezone.localtime(table.created_at).strftime("%Y-%m-%d %H:%M"),
             ]
-            yield writer.writerow([_neutralise_formula(cell) for cell in row])
+            yield writer.writerow([neutralise_formula(cell) for cell in row])
 
     response = StreamingHttpResponse(iter_rows(), content_type="text/csv")
     stamp = timezone.now().strftime("%Y%m%d")
@@ -144,11 +134,11 @@ def stream_ledger_csv(entries: QuerySet[LedgerEntry], *, approval: str, filename
                 [
                     entry.date.isoformat(),
                     ledger_kind_short(entry.kind, approval),
-                    _neutralise_formula(entry.line.name),
+                    neutralise_formula(entry.line.name),
                     entry.line.get_category_display(),
-                    _neutralise_formula(entry.source),
+                    neutralise_formula(entry.source),
                     f"{entry.signed_cents / 100:.2f}",
-                    _neutralise_formula(entry.note),
+                    neutralise_formula(entry.note),
                 ]
             )
 
@@ -177,7 +167,7 @@ def stream_bar_sales_csv(sales: QuerySet[BarSale], *, totals: BarTotals, filenam
                     str(sale.qty),
                     f"{sale.amount_cents / 100:.2f}",
                     sale.get_pay_display(),
-                    _neutralise_formula(sale.note),
+                    neutralise_formula(sale.note),
                     sale.get_source_display(),
                 ]
             )
@@ -250,10 +240,10 @@ def stream_staff_time_csv(
                 entry.note,
                 entry.created_by.staff_label if entry.created_by is not None else "",
             ]
-            yield writer.writerow([_neutralise_formula(cell) for cell in row])
+            yield writer.writerow([neutralise_formula(cell) for cell in row])
         yield writer.writerow([])
         people = " / ".join(f"{person.name}: {person.hours_display}" for person in totals.people)
-        yield writer.writerow(["Total", "", totals.hours_display, _neutralise_formula(people), "", ""])
+        yield writer.writerow(["Total", "", totals.hours_display, neutralise_formula(people), "", ""])
 
     response = StreamingHttpResponse(iter_rows(), content_type="text/csv")
     stamp = timezone.now().strftime("%Y%m%d")

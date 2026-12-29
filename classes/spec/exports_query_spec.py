@@ -128,6 +128,21 @@ def describe_class_date_and_instructor_columns():
         offering = ClassOfferingFactory(instructor=InstructorFactory(preferred_name="=HYPERLINK(1)"))
         assert _row_for(offering)["Instructor"].startswith("'=")
 
+    def it_neutralises_what_a_person_typed_on_the_public_sign_up_form():
+        offering = ClassOfferingFactory(title="@Forge")
+        RegistrationFactory(
+            class_offering=offering,
+            first_name="=HYPERLINK(1)",
+            last_name="-Lee",
+            email="+a@example.com",
+            phone="+15035550100",
+        )
+        response = stream_registrations_query_csv(offering.registrations.all(), filename_stem="registrations")
+        text = b"".join(response.streaming_content).decode()
+        (row,) = csv.DictReader(io.StringIO(text))
+        typed = ("'@Forge", "'=HYPERLINK(1)", "'-Lee", "'+a@example.com", "'+15035550100")
+        assert set(typed) <= set(row.values())
+
     def it_costs_the_same_queries_for_one_class_or_many():
         def count() -> int:
             response = stream_registrations_query_csv(Registration.objects.all(), filename_stem="registrations")

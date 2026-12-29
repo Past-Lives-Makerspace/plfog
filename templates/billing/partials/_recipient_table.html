@@ -1,0 +1,68 @@
+{% load classes_tags %}{# One kind of recipient on Reconciliation (#1897); needs kind, heading, rows and the Reconciliation context. A Transactions number opens exactly the transactions it counts. #}
+{% url 'billing_admin_dashboard' as dashboard_url %}
+<section class="hub-card pl-tx-card" data-recon-group="{{ kind.value }}">
+  <h2 class="pl-tx-title">{{ heading }}</h2>
+  <table class="pl-members-table pl-tx-table">
+    <thead>
+      <tr>
+        <th scope="col">Recipient</th>
+        <th scope="col" class="pl-tx-num">Transactions</th>
+        <th scope="col" class="pl-tx-num">Amount</th>
+        {% if kind.value == "guild" %}
+        <th scope="col" class="pl-tx-num">Voting</th>
+        <th scope="col" class="pl-tx-num">Total</th>
+        {% endif %}
+        {% if kind.is_producer %}
+        <th scope="col" class="pl-tx-num">Sent through Stripe</th>
+        <th scope="col" class="pl-tx-num">Owed now</th>
+        <th scope="col" class="pl-tx-num">Not yet due</th>
+        {% if reconciliation.retrying_total_cents %}<th scope="col" class="pl-tx-num">Stripe retrying</th>{% endif %}
+        <th scope="col" class="pl-tx-num">Paid by hand</th>
+        {% endif %}
+        <th scope="col" class="pl-tx-actions">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for alloc in rows %}
+      {% with transactions_url=dashboard_url|add:"?tab=transactions&recipient="|add:alloc.param|add:"&"|add:reconciliation_query pk_str=alloc.recipient_id|stringformat:"s" %}
+      <tr data-recon-row="{{ alloc.param }}">
+        <td class="pl-tx-table__name">
+          {{ alloc.label }}
+          {% if alloc.payout_badge %}<span class="pl-tx-sub" data-payee-payout-state>{% if alloc.payout_badge.tone == "warn" or alloc.payout_badge.tone == "fail" %}<span class="pl-status-badge pl-status-badge--{{ alloc.payout_badge.tone }}">{{ alloc.payout_badge.label }}</span>{% else %}{{ alloc.payout_badge.label }}{% endif %}</span>{% endif %}
+          {% if alloc.tour_credit_texts %}<span class="pl-tx-sub" data-recon-tour-credit>Includes {{ alloc.tour_credit_texts|length }} tour or referral credit{{ alloc.tour_credit_texts|pluralize }}</span>{% endif %}
+        </td>
+        <td class="pl-tx-num" data-label="Transactions">{% if alloc.transaction_count %}<a href="{{ transactions_url }}" class="pl-tx-count" data-recon-count{% if forloop.first %} data-guidance-target="reconciliation.transactions"{% endif %} aria-label="{{ alloc.transaction_count }} transaction{{ alloc.transaction_count|pluralize }} for {{ alloc.label }}">{{ alloc.transaction_count }}</a>{% else %}<span data-recon-count>0</span>{% endif %}</td>
+        <td class="pl-tx-num" data-label="Amount">{{ alloc.total_cents|signed_dollars }}</td>
+        {% if kind.value == "guild" %}
+        <td class="pl-tx-num" data-label="Voting">{{ alloc.voting_cents|cents_as_dollars }}{% if alloc.voting_projected %}<span class="pl-tx-sub">Projected</span>{% elif alloc.voting_cents %}<span class="pl-tx-sub">Snapshotted</span>{% endif %}</td>
+        <td class="pl-tx-num" data-label="Total">{{ alloc.combined_cents|signed_dollars }}</td>
+        {% endif %}
+        {% if kind.is_producer %}
+        <td class="pl-tx-num" data-label="Sent through Stripe">{{ alloc.stripe_cents|cents_as_dollars }}</td>
+        <td class="pl-tx-num" data-label="Owed now" data-recon-owed-now>{{ alloc.owed_now_cents|cents_as_dollars }}</td>
+        <td class="pl-tx-num" data-label="Not yet due" data-recon-not-due>{{ alloc.not_due_cents|cents_as_dollars }}{% if alloc.next_due_at %}<span class="pl-tx-sub">Next due {{ alloc.next_due_at|date:"M j" }}</span>{% endif %}</td>
+        {% if reconciliation.retrying_total_cents %}
+        <td class="pl-tx-num" data-label="Stripe retrying" data-recon-retrying>{% if alloc.retrying_cents %}<span class="pl-status-badge pl-status-badge--fail">{{ alloc.retrying_cents|cents_as_dollars }}</span><span class="pl-tx-sub">Do not pay by hand</span>{% else %}{{ alloc.retrying_cents|cents_as_dollars }}{% endif %}</td>
+        {% endif %}
+        <td class="pl-tx-num" data-label="Paid by hand" data-recon-paid-by-hand>{{ alloc.paid_by_hand_cents|cents_as_dollars }}</td>
+        {% endif %}
+        <td class="pl-tx-actions">
+          {% if alloc.transaction_count or alloc.owed_now_cents and not reconciliation_scoped %}
+          {% with mark_id="mark-row-paid-"|add:kind.value|add:"-"|add:pk_str %}
+          <span{% if forloop.first and alloc.owed_now_cents %} data-guidance-target="reconciliation.mark-paid"{% endif %}>{% include "components/row_actions.html" with menu_include="billing/partials/_recipient_menu.html" menu_label="Actions for "|add:alloc.label menu_script_off=True %}</span>
+          {% if alloc.owed_now_cents and not reconciliation_scoped %}
+          {% url 'billing_reconciliation_mark_row_paid' kind.value alloc.recipient_id as mark_url %}
+          {# JS mode: a teleported hx-post form is not wired by htmx after the table refresh swaps it in. #}
+          {% with mark_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: Object.assign("|add:reconciliation_window_vals|add:", {lines: '"|add:alloc.owed_keys_param|add:"'})})" %}
+          {% include "components/confirm_modal.html" with confirm_id=mark_id confirm_title="Mark all paid by hand?" confirm_body_include="billing/partials/_reconciliation_mark_all_confirm.html" confirm_js=mark_js confirm_button_text="All Paid by Hand" confirm_button_style="primary" %}
+          {% endwith %}
+          {% endif %}
+          {% endwith %}
+          {% endif %}
+        </td>
+      </tr>
+      {% endwith %}
+      {% endfor %}
+    </tbody>
+  </table>
+</section>

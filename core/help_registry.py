@@ -982,7 +982,7 @@ HELP_KEYS: dict[str, HelpKeyEntry] = {
     },
     "admin.refunds": {
         "title": "Payments and refunds",
-        "short_text": "Every charge is here. Open one to issue a refund; the member gets it back and a receipt.",
+        "short_text": "Every charge is here. Open its ... menu to issue a refund; the member gets it back and a receipt.",
         "article_slug": None,
         "anchor": None,
         "page": _on(

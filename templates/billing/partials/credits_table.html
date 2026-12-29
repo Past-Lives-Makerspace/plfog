@@ -1,0 +1,8 @@
+{% load classes_tags %}{# The Credits tab under its period bar (#1897), re-fetched on reconciliation-changed: the Tour and Referral Credits card and, for a holder of Financials, the Gift Credit card. #}
+{% include "components/row_actions_script.html" %}
+{% if reconciliation.tour_credit_rows %}
+{% include "billing/partials/_reconciliation_tour_credits.html" %}
+{% else %}
+<div class="hub-card pl-tx-card pl-tx-empty" data-credits-empty><p>No tour or referral credits in these dates. Pick a different month.</p></div>
+{% endif %}
+{% if reconciliation.gift_credit %}{% include "billing/partials/_reconciliation_gift_credit.html" with gift=reconciliation.gift_credit %}{% endif %}

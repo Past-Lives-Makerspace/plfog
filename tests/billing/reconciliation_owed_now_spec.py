@@ -180,9 +180,10 @@ def describe_a_share_whose_class_has_not_happened():
     def it_keeps_it_out_of_owed_now_on_the_page_and_the_print_page(setup: dict[str, Any], client: Client):
         _login_admin(client)
         page = client.get(reverse("billing_admin_reconciliation_table"), OCTOBER_QUERY).content.decode()
-        assert '<td class="text-right" data-recon-owed-now>$70.00</td>' in page
+        assert "data-recon-owed-now>$70.00</td>" in page
         assert "$140.00" in page and "Next due Nov 7" in page
-        assert 'data-line-payout-state="not_due"' in page
+        lines = client.get(reverse("billing_admin_transactions_table"), OCTOBER_QUERY).content.decode()
+        assert 'data-line-payout-state="not_due"' in lines
         printed = client.get(reverse("billing_admin_reconciliation_print"), OCTOBER_QUERY).content.decode()
         assert '<th class="r">Owed now</th><th class="r">Not yet due</th>' in printed
         assert (
@@ -335,14 +336,13 @@ def describe_owed_now_by_the_window_a_share_falls_due_in():
         ReconciliationSnapshot.objects.filter(pk=snapshot.pk).update(results=results)
         assert build_reconciliation(window=OCTOBER).due_earlier_lines == []
 
-    def it_lists_the_earlier_payments_under_transaction_detail(client: Client):
+    def it_lists_the_earlier_payments_on_transactions_marked_as_such(client: Client):
         _login_admin(client)
         _registration(
             _instructor(), paid_at=datetime(2026, 9, 20, 18, tzinfo=UTC), class_at=datetime(2026, 10, 5, 18, tzinfo=UTC)
         )
-        page = client.get(reverse("billing_admin_reconciliation_table"), OCTOBER_QUERY).content.decode()
-        assert "data-recon-due-earlier" in page
-        assert page.index("Transaction Detail") < page.index("data-recon-due-earlier")
+        page = client.get(reverse("billing_admin_transactions_table"), OCTOBER_QUERY).content.decode()
+        assert "data-recon-due-earlier>Paid earlier, fell due in these dates" in page
         section = page[page.index("data-recon-due-earlier") :]
         assert 'data-line-payout-state="by_hand"' in section
         assert "Owed now, fell due Oct 7" in section
@@ -350,7 +350,7 @@ def describe_owed_now_by_the_window_a_share_falls_due_in():
     def it_omits_the_section_when_nothing_paid_earlier_fell_due(client: Client):
         _login_admin(client)
         _registration(_instructor(), paid_at=NOW - timedelta(days=10), class_at=NOW - timedelta(days=3))
-        page = client.get(reverse("billing_admin_reconciliation_table"), OCTOBER_QUERY).content.decode()
+        page = client.get(reverse("billing_admin_transactions_table"), OCTOBER_QUERY).content.decode()
         assert "data-recon-due-earlier" not in page
 
     def it_keeps_the_query_count_flat_as_earlier_payments_grow(client: Client):
@@ -364,7 +364,7 @@ def describe_owed_now_by_the_window_a_share_falls_due_in():
         _reservation(
             first, paid_at=datetime(2026, 9, 20, 18, tzinfo=UTC), starts_at=datetime(2026, 10, 5, 18, tzinfo=UTC)
         )
-        url = reverse("billing_admin_reconciliation_table")
+        url = reverse("billing_admin_transactions_table")
         client.get(url, OCTOBER_QUERY)
         with CaptureQueriesContext(connection) as one:
             client.get(url, OCTOBER_QUERY)
@@ -413,7 +413,7 @@ def describe_snapshots():
         _registration(_instructor(), paid_at=NOW - timedelta(days=5), class_at=datetime(2026, 11, 5, 18, tzinfo=UTC))
         snapshot = ReconciliationSnapshot.take(period_start=OCT_1_TO_19.start, period_end=OCT_1_TO_19.end, title="Oct")
         page = client.get(reverse("billing_reconciliation_snapshot_detail", args=[snapshot.pk])).content.decode()
-        assert '<td class="text-right" data-recon-owed-now>$0.00</td>' in page
+        assert "data-recon-owed-now>$0.00</td>" in page
         assert "Next due Nov 7" in page
 
 
@@ -497,10 +497,10 @@ def describe_a_transfer_stripe_is_retrying():
     def it_shows_a_red_stripe_retrying_column_on_the_page_and_print_page(failed: Registration, client: Client):
         _login_admin(client)
         page = client.get(reverse("billing_admin_reconciliation_table"), OCTOBER_QUERY).content.decode()
-        assert '<th class="text-right">Stripe retrying</th>' in page
+        assert '<th scope="col" class="pl-tx-num">Stripe retrying</th>' in page
         assert '<span class="pl-status-badge pl-status-badge--fail">$70.00</span>' in page
         assert "Do not pay by hand" in page
-        assert '<td class="text-right" data-recon-owed-now>$0.00</td>' in page
+        assert "data-recon-owed-now>$0.00</td>" in page
         printed = client.get(reverse("billing_admin_reconciliation_print"), OCTOBER_QUERY).content.decode()
         assert '<th class="r">Stripe retrying</th>' in printed
         assert "do not pay by hand" in printed
@@ -561,8 +561,8 @@ def describe_review_round_1():
 
         def it_shows_the_message_on_the_button_and_takes_nothing(client: Client):
             _login_admin(client)
-            url = reverse("billing_reconciliation_snapshot_take") + "?start=2026-10-01&end=2026-10-31"
-            response = client.post(url, {"title": "Oct"}, follow=True)
+            url = reverse("billing_reconciliation_snapshot_take")
+            response = client.post(url, {"start": "2026-10-01", "end": "2026-10-31", "title": "Oct"})
             assert "can be taken from November 1, 2026" in response.content.decode()
             assert not ReconciliationSnapshot.objects.exists()
 

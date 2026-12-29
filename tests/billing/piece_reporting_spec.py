@@ -197,8 +197,9 @@ def describe_reconciliation():
         sale = _sale([(artist, 100)])
         _fee(sale)
         _admin(client)
-        content = client.get(_REPORTS_TABLE).content.decode()
-        assert "Thistledown Teapot" in content and ">Artists<" in content
+        assert ">Artists<" in client.get(_REPORTS_TABLE).content.decode()
+        content = client.get("/billing/admin/transactions/table/").content.decode()
+        assert "Thistledown Teapot" in content
         assert f"/billing/admin/reconciliation/adjust/piece/{sale.pk}/form/" not in content
 
 
@@ -315,7 +316,7 @@ def describe_a_refunded_sale_on_payments():
         assert [refund.amount_cents for refund in row.succeeded_refunds] == [2800]
         _admin(client)
         content = client.get(f"{_PAYMENTS}&source=piece").content.decode()
-        assert '<span class="pl-badge pl-badge--muted">Refunded</span>' in content
+        assert '<span class="pl-status-badge pl-status-badge--muted">Refunded</span>' in content
         assert "− $28.00 refunded" in content
         assert ">Refund<" not in content
 

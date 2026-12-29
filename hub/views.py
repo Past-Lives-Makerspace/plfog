@@ -171,7 +171,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from hub.guild_tools import GuildToolsGuilds
-    from membership.models import OrientationAvailabilityBlock, OrientationSlot
+    from membership.models import OrientationAvailabilityBlock, OrientationBooking, OrientationSlot
     from membership.orientation_pricing import OrientationPrice
 
 logger = logging.getLogger("hub")
@@ -2912,6 +2912,7 @@ def _respond_page(request: HttpRequest, booking: Any, *, message_form: Any = Non
         .first()
     )
     from hub.forms import OrientationMoveForm
+    from membership.permissions import is_effective_staff
 
     ctx = _get_hub_context(request)
     return render(
@@ -2934,6 +2935,7 @@ def _respond_page(request: HttpRequest, booking: Any, *, message_form: Any = Non
             "move_form": OrientationMoveForm(booking=booking, auto_id="id_move_%s") if booking.is_movable else None,
             "refund_state": booking.refund_state if booking.amount_paid_cents else "none",
             "viewer_has_refund_authority": has_refund_authority(request),
+            "viewer_is_admin": is_effective_staff(request),
             "late_fee": late_fee,
             "late_fee_waive_form": LateFeeWaiveForm(fee=late_fee) if late_fee is not None else None,
             "can_waive_fee": late_fee is not None and late_fees.can_waive(request, late_fee),
@@ -2959,10 +2961,10 @@ def orientation_lead_cancel(request: HttpRequest, booking_pk: int) -> HttpRespon
         return forbidden
     try:
         orientations.cancel_orientation(booking, actor_label="the guild", actor=cast(User, request.user))
-        messages.success(request, "Orientation cancelled. We let the member know.")
+        messages.success(request, f"Orientation cancelled. We let the member know.{_membership_stays(booking)}")
     except OrientationError as exc:
         messages.error(request, str(exc))
-    return redirect(_safe_next(request, reverse("hub_orientation_respond", args=[booking.pk])))
+    return _after_taking_back(request, booking, reverse("hub_orientation_respond", args=[booking.pk]))
 
 
 @login_required
@@ -3737,6 +3739,27 @@ def orientation_add_member(request: HttpRequest) -> HttpResponse:
     return redirect(landing)
 
 
+def _booked_name(request: HttpRequest, booking: OrientationBooking) -> str:
+    """Whose booking it is, for a message to this viewer: never an email kept from them (#1895)."""
+    from membership.permissions import is_effective_staff
+
+    return booking.member.label_for(sees_every_email=is_effective_staff(request))
+
+
+def _membership_stays(booking: OrientationBooking) -> str:
+    """What a message about taking back ``booking``'s orientation adds when it started a membership, else ""."""
+    return " Their membership has started and stays." if booking.keeps_started_membership else ""
+
+
+def _after_taking_back(request: HttpRequest, booking: OrientationBooking, fallback: str) -> HttpResponse:
+    """Where undoing, cancelling or a no-show lands: ``next``, or the booking's page when it started a membership.
+
+    That page says the membership stays and gives an admin the link to it (#1895).
+    """
+    page = reverse("hub_orientation_respond", args=[booking.pk])
+    return redirect(page if booking.keeps_started_membership else _safe_next(request, fallback))
+
+
 @login_required
 @require_POST
 def orientation_toggle_completed(request: HttpRequest, booking_pk: int) -> HttpResponse:
@@ -3746,10 +3769,11 @@ def orientation_toggle_completed(request: HttpRequest, booking_pk: int) -> HttpR
     flipping one means two staff clicking Mark Oriented at once both get what they asked for;
     anything else is a 400. Marking oriented sends the member the follow-up email the nightly
     sweep sends (#1813), once per booking however often it is undone and marked again; a bill
-    stays silent. Lands on ``next`` when it is a local path, else the Bookings tab.
+    stays silent. It also starts the membership an admin tied to the booking (#1895); undoing it never ends
+    that, and lands on the booking's page, which says so. Lands on ``next`` when it is a local path, else the Bookings tab.
     """
     from membership.models import OrientationBooking, OrientationError
-    from membership.orientations import send_thankyou_email
+    from membership.orientations import mark_oriented
 
     booking = get_object_or_404(
         OrientationBooking.objects.select_related("guild", "member", "orientation_type__equipment"), pk=booking_pk
@@ -3761,22 +3785,22 @@ def orientation_toggle_completed(request: HttpRequest, booking_pk: int) -> HttpR
     if wanted not in ("0", "1"):
         return HttpResponseBadRequest("Say completed=1 or completed=0.")
     completed = wanted == "1"
-    if completed and not booking.is_completed and booking.status != OrientationBooking.Status.CONFIRMED:
-        # Only a confirmed booking happened (#1128): a request may still hold an uncharged card,
-        # and the sweep would release it, orienting the member for free. A bill is confirmed.
-        messages.error(request, "Only a confirmed orientation can be marked oriented. Confirm it first.")
-    elif completed and not booking.is_completed:
+    name = _booked_name(request, booking)
+    if completed:
         try:
-            booking.mark_completed()
+            marking = mark_oriented(booking, by=cast(User, request.user))
         except OrientationError as exc:
-            # A confirmed booking still holding an uncharged card (#1128, a deploy rollover race).
             messages.error(request, str(exc))
         else:
-            send_thankyou_email(booking)
-            messages.success(request, f"Marked {booking.member.staff_label} as oriented.")
-    elif not completed and booking.is_completed:
+            if marking.is_new:
+                started = " Their membership started today." if marking.started_membership else ""
+                messages.success(request, f"Marked {name} as oriented.{started}")
+            if marking.refusal:
+                messages.error(request, f"Their membership did not start. {marking.refusal}")
+    elif booking.is_completed:
         booking.uncomplete()
-        messages.success(request, f"{booking.member.staff_label} is no longer marked oriented.")
+        messages.success(request, f"{name} is no longer marked oriented.{_membership_stays(booking)}")
+        return _after_taking_back(request, booking, _orientation_bookings_tab())
     return redirect(_safe_next(request, _orientation_bookings_tab()))
 
 
@@ -3788,7 +3812,8 @@ def orientation_no_show(request: HttpRequest, booking_pk: int) -> HttpResponse:
     ``no_show=1`` marks a started confirmed booking a no-show (charging the owner's late fee
     when one applies, and emailing the member); ``no_show=0`` puts it back to confirmed and
     waives an unpaid fee, emailing nobody. Anything else is a 400. A refusal (already marked,
-    not a no-show) is a flash message. Lands on ``next`` when it is a local path, else the Bookings tab.
+    not a no-show) is a flash message. Lands on ``next`` when it is a local path, else the Bookings tab;
+    a no-show on a booking that started a membership says it stays and lands on the booking (#1895).
     """
     from membership import orientations
     from membership.models import OrientationBooking, OrientationError
@@ -3804,12 +3829,15 @@ def orientation_no_show(request: HttpRequest, booking_pk: int) -> HttpResponse:
     if wanted not in ("0", "1"):
         return HttpResponseBadRequest("Say no_show=1 or no_show=0.")
     actor = cast(User, request.user)
-    name = booking.member.staff_label
+    name = _booked_name(request, booking)
     try:
         if wanted == "1":
             fee = orientations.mark_no_show(booking, actor=actor)
             charged = f" Their {fee.amount_display} late fee is charged." if fee is not None else ""
-            messages.success(request, f"Marked {name} as a no-show. We emailed them.{charged}")
+            messages.success(
+                request, f"Marked {name} as a no-show. We emailed them.{charged}{_membership_stays(booking)}"
+            )
+            return _after_taking_back(request, booking, _orientation_bookings_tab())
         else:
             orientations.undo_no_show(booking, actor=actor)
             messages.success(request, f"{name} is no longer marked as a no-show.")
@@ -6542,6 +6570,20 @@ ADMIN_TOOL_SECTIONS: tuple[tuple[str, tuple[ToolCard, ...]], ...] = (
                 ),
             ),
             ToolCard(
+                "memberships",
+                "Memberships",
+                "tool_memberships",
+                "Add, cancel, restart and price memberships, and set the plans.",
+                (
+                    "membership",
+                    "join",
+                    "cancel",
+                    "price",
+                    "plans",
+                    "comped",
+                ),
+            ),
+            ToolCard(
                 "orientations",
                 "Orientations",
                 "tool_orientations",
@@ -7084,6 +7126,7 @@ def tools_page(request: HttpRequest) -> ToolsPage | None:
         # Admins reach the HQ here as well as from the sidebar, which shows it to them once an HQ exists.
         "tool_holiday_bizarre": is_admin,
         "tool_manage_members": is_admin,
+        "tool_memberships": is_admin,
         # Guild Tools shows the same page as Orientation Bookings in the guild section instead.
         "tool_orientations": is_admin,
         "tool_payments": tool_payments,

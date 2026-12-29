@@ -998,11 +998,11 @@ def describe_the_reconciliation_pages():
     def it_shows_the_credit_parts_the_fee_and_the_gift_credit_card_on_the_tab(client: Client, gifts: dict[str, Any]):
         _login_admin(client)
 
-        page = client.get(reverse("billing_admin_reconciliation_table"), DECEMBER_QUERY).content.decode()
+        lines = client.get(reverse("billing_admin_transactions_table"), DECEMBER_QUERY).content.decode()
 
-        assert '$45.00 card</span> · <span class="pl-recon-part">$40.00 credit' in page
-        assert "on the card part" in page
-        assert ">Stripe Fee</th>" in page
+        assert '$45.00 card</span> · <span class="pl-recon-part">$40.00 credit' in lines
+        assert "Stripe fee $1.61 on the card part" in lines
+        page = client.get(reverse("billing_admin_credits_table"), DECEMBER_QUERY).content.decode()
         assert "data-recon-gift" in page
         assert "Outstanding on Dec 31" in page
         assert "$55.00 on members' balances, $75.00 on codes not yet redeemed" in page
@@ -1010,7 +1010,7 @@ def describe_the_reconciliation_pages():
     def it_says_the_total_is_unchanged_in_dates_with_no_gift_credit(client: Client, gifts: dict[str, Any]):
         _login_admin(client)
 
-        page = client.get(reverse("billing_admin_reconciliation_table"), {"start": "2027-01-01", "end": "2027-01-31"})
+        page = client.get(reverse("billing_admin_credits_table"), {"start": "2027-01-01", "end": "2027-01-31"})
 
         assert "No gift certificates were sold or spent in January 2027" in page.content.decode()
 

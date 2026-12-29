@@ -8,7 +8,7 @@
   </svg>
   <div>
     <h2 class="pl-report-card__title pl-report--accent">Gift Credit</h2>
-    <p class="pl-report-card__sub">Certificates are money Past Lives owes until someone spends them, so they count in no total above. A spend counts in its own line at full price, with its credit part named.</p>
+    <p class="pl-report-card__sub">Certificates are money Past Lives owes until someone spends them, so they count in no total on Reconciliation. A spend counts in its own line at full price, with its credit part named.</p>
   </div>
   <div class="pl-report-tiles">
     <div class="pl-report-tile pl-report-tile--2" data-recon-gift-sold>
@@ -41,7 +41,7 @@
       <tr><th scope="row"><span class="pl-recon-gift__sign"></span>Outstanding on {{ gift.start_day|date:"M j" }}</th><td>{{ gift.start_cents|cents_as_dollars }}</td></tr>
       <tr><th scope="row"><span class="pl-recon-gift__sign">+</span>Certificates sold ({{ gift.sold_count }})</th><td>{{ gift.sold_cents|cents_as_dollars }}</td></tr>
       <tr><th scope="row"><span class="pl-recon-gift__sign">+</span>Returned as credit by refunds ({{ gift.returned_count }})<span class="pl-recon-gift__hint">Credit given back by a cancel or refund</span></th><td>{{ gift.returned_cents|cents_as_dollars }}</td></tr>
-      <tr><th scope="row"><span class="pl-recon-gift__sign">&minus;</span>Spent on payments ({{ gift.spent_count }})<span class="pl-recon-gift__hint">The Credit part of Transaction Detail</span></th><td>{% if gift.spent_cents %}&minus;{% endif %}{{ gift.spent_cents|cents_as_dollars }}</td></tr>
+      <tr><th scope="row"><span class="pl-recon-gift__sign">&minus;</span>Spent on payments ({{ gift.spent_count }})<span class="pl-recon-gift__hint">The credit part of each line on Transactions</span></th><td>{% if gift.spent_cents %}&minus;{% endif %}{{ gift.spent_cents|cents_as_dollars }}</td></tr>
     </tbody>
     <tfoot>
       <tr><th scope="row"><span class="pl-recon-gift__sign">=</span>Outstanding on {{ gift.end_day|date:"M j" }}<span class="pl-recon-gift__hint">{{ gift.end_members_cents|cents_as_dollars }} on members' balances, {{ gift.end_codes_cents|cents_as_dollars }} on codes not yet redeemed</span></th><td>{{ gift.end_cents|cents_as_dollars }}</td></tr>

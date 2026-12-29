@@ -1,0 +1,21 @@
+bump = "minor"
+date = "2026-12-29"
+audience = ["admins", "guild-staff"]
+feature = "admin.memberships"
+target = "memberships.add-upcoming"
+guidance = "shots"
+title = "Start a membership when someone's orientation is done"
+changes = [
+  "Admins: Manage Memberships has an Upcoming Members list. Add someone by email, pick their orientation now or book it later, and their membership starts when they are marked oriented.",
+  "Nobody becomes a member just by being oriented. It only happens for someone an admin put on that list.",
+  "Guild leads and staff: upcoming members come first when you add someone to an orientation. After it, press Mark Oriented or No-Show, because nothing starts by itself.",
+]
+
+[[shots]]
+caption = "On Manage Memberships, press + Add Upcoming Member."
+
+[[shots]]
+caption = "Fill in their details and pick the orientation, or choose Book It Later."
+
+[[shots]]
+caption = "After the orientation, open the booking's three dots and press Mark Oriented."

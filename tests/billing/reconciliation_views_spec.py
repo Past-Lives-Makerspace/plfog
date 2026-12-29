@@ -57,6 +57,7 @@ _MUTATING_URLS = [
     "/billing/admin/reconciliation/adjust/class/1/form/",
     "/billing/admin/reconciliation/adjust/class/1/",
     "/billing/admin/reconciliation/clear/class/1/",
+    "/billing/admin/reconciliation/snapshots/form/",
     "/billing/admin/reconciliation/snapshots/take/",
     "/billing/admin/reconciliation/snapshots/1/delete/",
 ]
@@ -411,10 +412,10 @@ def describe_reconciliation_snapshot():
 
     def it_takes_and_deletes_via_the_views(client: Client):
         _login_admin(client)
-        take = client.post("/billing/admin/reconciliation/snapshots/take/?start=2026-07-01&end=2026-07-31")
-        assert take.status_code == 302
+        take = client.post("/billing/admin/reconciliation/snapshots/take/", {"month": "2026-07"})
+        assert take.status_code == 204
         snapshot = ReconciliationSnapshot.objects.get()
-        history = client.get("/billing/admin/dashboard/?tab=reconciliation")
+        history = client.get("/billing/admin/dashboard/?tab=snapshots")
         assert history.status_code == 200
         assert snapshot.delete_url.encode() in history.content
         detail = client.get(f"/billing/admin/reconciliation/snapshots/{snapshot.pk}/")
@@ -483,7 +484,7 @@ def describe_reconciliation_templates():
         body = client.get(
             "/billing/admin/dashboard/?tab=reconciliation&start=2026-08-31&end=2026-08-01"
         ).content.decode()
-        assert "End date must be on or after the start date." in body
+        assert "From must be on or before To." in body
 
     def it_renders_the_print_view(client: Client):
         _login_admin(client, "printadmin")

@@ -17,6 +17,9 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, cast
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 
+from billing.ledger_search import LedgerSearch
+from core.csv_cells import neutralise_formula
+
 if TYPE_CHECKING:
     from billing.models import PaymentRefund
     from billing.scope import PaymentsScope
@@ -48,6 +51,18 @@ STATUS_LABELS = {
     "charge_failed": "Charge failed",
     "refund_pending": "Refund pending",
 }
+
+# Where each source's refund is made. A tab charge, a gift certificate and a piece sale are refunded in Stripe, and a
+# cubby on its guild's Cubbies manager.
+_REFUND_FORMS = {
+    "class": "classes:admin_registration_refund_form",
+    "orientation": "billing_orientation_refund_form",
+    "reservation": "billing_reservation_refund_form",
+    "late_fee": "billing_late_fee_refund_form",
+}
+
+#: The Status select, as its value and label.
+STATUS_CHOICES = (("paid", "Paid"), ("refunded", "Refunded"), ("partial", "Partially refunded"), ("failed", "Failed"))
 
 # The Failed filter chip matches BOTH red-row meanings; the badge text disambiguates.
 _STATUS_FILTERS = {
@@ -127,6 +142,29 @@ class PaymentRow:
             stripe_url=self.stripe_url if in_dashboard else "",
         )
 
+    def matches(self, search: LedgerSearch) -> bool:
+        """Whether the search finds this row, by what it shows: a hidden amount is no part of it (#1892)."""
+        return search.matches(
+            texts=[self.payer_name, self.item],
+            source_label=self.source_label,
+            number=self.source_pk,
+            amounts=[
+                self.amount_cents,
+                self.credit_cents,
+                self.direct_refunded_cents,
+                *(cents for refund in self.succeeded_refunds for cents in (refund.card_cents, refund.credit_cents)),
+            ],
+        )
+
+    @property
+    def refund_form_url(self) -> str:
+        """The refund (or retry) form for this row, or "" when there is nothing to send back from here (#1897)."""
+        from django.urls import reverse
+
+        if self.source_kind not in _REFUND_FORMS or not (self.can_refund or self.status == "refund_failed"):
+            return ""
+        return reverse(_REFUND_FORMS[self.source_kind], args=[self.source_pk])
+
     @property
     def status_label(self) -> str:
         return STATUS_LABELS[self.status]
@@ -198,17 +236,26 @@ class PanelWindow:
 
 
 def parse_window(start_raw: str, end_raw: str) -> PanelWindow:
-    """Resolve the GET date filters — defaults to the current month (like the reports page)."""
+    """Resolve the GET date filters — defaults to the current month (like the reports page).
+
+    A year outside the ones a report takes (``ReportPeriodForm.YEARS``) reads as no date at all: a window's end is the
+    day after it, and some of those days no calendar or database has.
+    """
     today = timezone.localdate()
+    start, end = _day(start_raw), _day(end_raw)
+    return PanelWindow(start=today.replace(day=1) if start is None else start, end=today if end is None else end)
+
+
+def _day(raw: str) -> date | None:
+    """``raw`` as a day in a year a report takes, or None."""
+    from core.forms import ReportPeriodForm
+
+    first, last = ReportPeriodForm.YEARS
     try:
-        start = date.fromisoformat(start_raw)
+        day = date.fromisoformat(raw)
     except ValueError:
-        start = today.replace(day=1)
-    try:
-        end = date.fromisoformat(end_raw)
-    except ValueError:
-        end = today
-    return PanelWindow(start=start, end=end)
+        return None
+    return day if first <= day.year <= last else None
 
 
 def _age_label(since: datetime) -> str:
@@ -681,6 +728,7 @@ def build_payments_ledger(
     status: str = "all",
     viewer_is_admin: bool = False,
     scope: PaymentsScope | None = None,
+    search: str = "",
 ) -> PaymentsLedger:
     """Merge, filter, sort (date desc), and cap the ledger; compute the header stats.
 
@@ -689,11 +737,13 @@ def build_payments_ledger(
     ``scope`` (#1294) narrows every source to what the viewer may see; None is everything.
     A scoped viewer's tab rows are purchases, not charges (:func:`_tab_entry_rows`). When the scope hides amounts
     (#1892) the totals are None and only the viewer's own rows keep theirs; the order is by date either way.
+    ``search`` (#1897) is asked of the rows as this viewer sees them, so a hidden amount is taken off before it, and
+    searching for an amount finds only the rows that show it.
     """
     from billing.scope import PaymentsScope
 
     scope = PaymentsScope(everything=True) if scope is None else scope
-    readers: dict[str, Callable[[], list[PaymentRow]]] = {
+    builders: dict[str, Callable[[], list[PaymentRow]]] = {
         "tab": lambda: _tab_entry_rows(window, scope) if scope.is_scoped else _tab_rows(window),
         "class": lambda: _class_rows(window, viewer_is_admin=viewer_is_admin, scope=scope),
         "orientation": lambda: _orientation_rows(window, viewer_is_admin=viewer_is_admin, scope=scope),
@@ -704,13 +754,19 @@ def build_payments_ledger(
         "piece": lambda: _piece_rows(window, scope=scope),
         "certificate": lambda: _certificate_rows(window, scope=scope),
     }
-    rows = [row for kind, read in readers.items() if source in ("all", kind) for row in read()]
+    kinds = [source] if source in builders else list(builders)
+    rows = [row for kind in kinds for row in builders[kind]()]
 
     wanted = _STATUS_FILTERS.get(status)
     if wanted is not None:
         rows = [row for row in rows if row.status in wanted]
 
     rows.sort(key=lambda row: row.date, reverse=True)
+    wanted_words = LedgerSearch(search)
+    if wanted_words:
+        if scope.hides_amounts:
+            rows = list(_hide_amounts(rows, scope))
+        rows = [row for row in rows if row.matches(wanted_words)]
     return _ledger(rows, scope)
 
 
@@ -754,8 +810,8 @@ def _csv_lines(ledger: PaymentsLedger, writer: Any) -> Iterator[str]:
         base = [
             timezone.localtime(row.date).date().isoformat(),
             row.source_label,
-            row.payer_name,
-            row.item,
+            neutralise_formula(row.payer_name),
+            neutralise_formula(row.item),
             _csv_dollars(row.amount_cents),
             _csv_dollars(row.credit_cents),
             row.status_label,

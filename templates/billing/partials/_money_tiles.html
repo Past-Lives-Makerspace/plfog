@@ -1,0 +1,12 @@
+{# A tab's figures in the report tile style (#1897): what it is, the figure and a line under it. Needs tiles (billing.dashboard.MoneyTile) and tiles_key. #}
+<div class="pl-report">
+  <div class="pl-report-tiles" data-money-tiles="{{ tiles_key }}">
+    {% for tile in tiles %}
+    <div class="hub-card pl-report-tile pl-report-tile--{{ tile.slot }}" data-money-tile="{{ tile.key }}">
+      <span class="pl-report-tile__label pl-tx-tile__label">{{ tile.label }}</span>
+      <span class="pl-report-tile__value" data-money-value>{{ tile.value }}</span>
+      {% if tile.note %}<span class="pl-report-tile__note" data-money-note>{{ tile.note }}</span>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>

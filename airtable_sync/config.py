@@ -11,7 +11,12 @@ from __future__ import annotations
 import logging
 from datetime import date
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from membership.models import Member, MembershipPlan
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +25,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 MEMBERS_TABLE_ID = "tbllpqGB2XXuRt6lg"
+PLANS_TABLE_ID = "tblx3Mre9zM3asZxW"
 SPACES_TABLE_ID = "tblzUObU6ENi4md3H"
 LEASES_TABLE_ID = "tblFmX4O4ZoEbFINB"
 GUILD_VOTES_TABLE_ID = "tblpefgQUIMdwbLZX"
@@ -73,6 +79,26 @@ def _decimal_to_float(d: Decimal | None) -> float | None:
     return float(d)
 
 
+#: One more than the largest amount a price column holds (8 digits, 2 of them cents).
+_MONEY_LIMIT = Decimal(1_000_000)
+
+
+def _money(fields: dict[str, Any], column: str, name: str, record_id: str) -> dict[str, Decimal | None]:
+    """``{name: amount}`` for an Airtable currency column, None for an empty one.
+
+    An amount no price column can hold is left out with a warning naming the record, so one mistyped price
+    keeps its old value here and never stops the pull for everybody else.
+    """
+    value = fields.get(column)
+    if value is None:
+        return {name: None}
+    amount = Decimal(str(value))
+    if not amount.is_finite() or abs(amount) >= _MONEY_LIMIT - Decimal("0.005"):
+        logger.warning("Airtable record %s has a %s out of range; it was left unchanged.", record_id, column)
+        return {}
+    return {name: amount.quantize(Decimal("0.01"))}
+
+
 def _str_to_date(s: str | None) -> date | None:
     """Parse an ISO date string from Airtable, or None."""
     if not s:
@@ -96,7 +122,7 @@ def member_from_airtable(fields: dict[str, Any], record_id: str = "") -> dict[st
 
     Args:
         fields: The Airtable record's fields.
-        record_id: The Airtable record id, used only to name the member in that warning.
+        record_id: The Airtable record id, used only to name the member in a warning.
     """
     display_name = fields.get("Member Name", "")
     legal_name = fields.get("Legal name (if different)", "")
@@ -110,6 +136,11 @@ def member_from_airtable(fields: dict[str, Any], record_id: str = "") -> dict[st
         "emergency_contact_relationship": fields.get("Emergency Contact Relationship", ""),
         "join_date": _str_to_date(fields.get("Join Date")),
         "cancellation_date": _str_to_date(fields.get("Cancellation Date")),
+        # Airtable leaves an empty field out of the record, so a missing one means none (#1894).
+        **_money(fields, "Custom Monthly Price", "own_monthly_price", record_id),
+        "leaving_reason": fields.get("Reason for leaving", ""),
+        # Shown beside the plan only: member_type stays as "Role" below has it (guild voting counts by it).
+        "airtable_type": fields.get("Type", ""),
     }
 
     # If legal name is set, display name is preferred_name; otherwise display name is legal name
@@ -136,6 +167,94 @@ def member_from_airtable(fields: dict[str, Any], record_id: str = "") -> dict[st
         result["member_type"] = MEMBER_TYPE_FROM_AT[at_role]
 
     return result
+
+
+#: The fields Manage Memberships may write to a member's Airtable record (#1894), by Member attribute.
+MEMBERSHIP_FIELDS: dict[str, str] = {
+    "status": "Status",
+    "join_date": "Join Date",
+    "cancellation_date": "Cancellation Date",
+    "membership_plan": "PLAN",
+    "own_monthly_price": "Custom Monthly Price",
+    "notes": "Notes",
+    "leaving_reason": "Reason for leaving",
+}
+
+
+def plan_record_id_from_airtable(fields: dict[str, Any]) -> str:
+    """The record id of the plan an Airtable member links to, or "" when they have none."""
+    linked = fields.get("PLAN") or [""]
+    return str(linked[0])
+
+
+def membership_to_airtable(member: Member, names: Iterable[str]) -> dict[str, Any]:
+    """The Airtable fields holding ``member``'s current values of the attributes in ``names``.
+
+    A guest has no Airtable status, and a plan with no record there cannot be linked, so those are left out.
+
+    Raises:
+        KeyError: A name is not in :data:`MEMBERSHIP_FIELDS`, the only fields the portal writes.
+    """
+    values: dict[str, Any] = {}
+    for name in names:
+        column = MEMBERSHIP_FIELDS[name]
+        if name == "status":
+            if member.status in MEMBER_STATUS_TO_AT:
+                values[column] = MEMBER_STATUS_TO_AT[member.status]
+        elif name == "membership_plan":
+            if member.plan is None:
+                values[column] = []
+            elif member.plan.airtable_record_id:
+                values[column] = [member.plan.airtable_record_id]
+        elif name == "own_monthly_price":
+            values[column] = _decimal_to_float(member.own_monthly_price)
+        elif name in ("join_date", "cancellation_date"):
+            day = getattr(member, name)
+            values[column] = day.isoformat() if day is not None else None
+        else:
+            values[column] = getattr(member, name)
+    return values
+
+
+def new_member_to_airtable(member: Member) -> dict[str, Any]:
+    """Everything a new Airtable record needs: who they are, then every membership field that holds something.
+
+    The names mirror :func:`member_from_airtable`: Member Name is what they go by, and the legal name
+    is its own field only when it differs.
+    """
+    who = {"Member Name": member.preferred_name or member.full_legal_name, "Email": member.primary_email}
+    if member.preferred_name:
+        who["Legal name (if different)"] = member.full_legal_name
+    terms = membership_to_airtable(member, MEMBERSHIP_FIELDS)
+    return {**who, **{column: value for column, value in terms.items() if value not in (None, "", [])}}
+
+
+# ---------------------------------------------------------------------------
+# Plan mapping (PLANS table, #1894)
+# ---------------------------------------------------------------------------
+
+#: The fields the Plans tab may write to a plan's Airtable record, by MembershipPlan attribute. Never its Stripe
+#: Price ID, its deposit or its Members link.
+PLAN_FIELDS: dict[str, str] = {"name": "Plan Name", "monthly_price": "Monthly Price"}
+
+
+def plan_from_airtable(fields: dict[str, Any], record_id: str) -> dict[str, Any]:
+    """Convert Airtable plan fields to MembershipPlan field kwargs; ``name`` is "" for the table's blank rows.
+
+    ``record_id`` only names the plan in a warning about an amount that is out of range.
+    """
+    wants_deposit = bool(fields.get("Deposit Required"))
+    return {
+        "name": fields.get("Plan Name", "").strip(),
+        **_money(fields, "Monthly Price", "monthly_price", record_id),
+        **_money(fields if wants_deposit else {}, "Deposit Amount", "deposit_required", record_id),
+    }
+
+
+def plan_to_airtable(plan: MembershipPlan, names: Iterable[str]) -> dict[str, Any]:
+    """The Airtable fields holding ``plan``'s current values of the attributes in ``names``."""
+    values = {"name": plan.name, "monthly_price": _decimal_to_float(plan.monthly_price)}
+    return {PLAN_FIELDS[name]: values[name] for name in names}
 
 
 # ---------------------------------------------------------------------------

@@ -85,6 +85,8 @@ class BookingRow:
     is_own: bool
     can_manage: bool
     late_fee: LateCancellationFee | None
+    #: Whose it is, as this viewer may see it: never an email kept from them (#1895).
+    member_name: str = ""
     can_email: bool = False
     can_view_member: bool = False
     can_reply: bool = False
@@ -120,6 +122,26 @@ class BookingRow:
     def has_oriented_item(self) -> bool:
         """Whether the staff menu's Oriented group has an item (so it gets a divider)."""
         return self.can_mark or self.can_undo or self.can_mark_no_show or self.can_undo_no_show
+
+    @property
+    def mark_message(self) -> str:
+        """What Mark Oriented's confirm says it does."""
+        if self.booking.starts_membership:
+            return "This counts as their orientation and starts their membership today."
+        return "This counts as their orientation, so they can book what it unlocks."
+
+    @property
+    def undo_message(self) -> str:
+        """What Undo Oriented's confirm says it does."""
+        return (
+            f"{self.member_name} will need this orientation again before they can book what it unlocks."
+            f"{self.membership_stays}"
+        )
+
+    @property
+    def membership_stays(self) -> str:
+        """What every confirm that takes back a started membership's orientation adds, else "" (#1895)."""
+        return " The membership it started stays." if self.booking.keeps_started_membership else ""
 
     @property
     def has_money_item(self) -> bool:
@@ -242,6 +264,7 @@ def _with_related(rows: QuerySet[OrientationBooking]) -> QuerySet[OrientationBoo
         "orientation_type__guild__orientation_settings",
         "orientation_type__equipment",
         "late_fee__member",
+        "membership_start",
     ).prefetch_related("refunds", "late_fee__refunds", _primary_email_prefetch("member__user__emailaddress_set"))
 
 
@@ -270,6 +293,7 @@ def build_row(
 
     is_own = viewer is not None and booking.member_id == viewer.pk
     row = BookingRow(booking=booking, is_own=is_own, can_manage=can_manage, late_fee=late_fee_of(booking))
+    row.member_name = booking.member.label_for(sees_every_email=is_admin)
     status = booking.status
     upcoming = booking.slot.starts_at >= timezone.now()
     fee = row.late_fee

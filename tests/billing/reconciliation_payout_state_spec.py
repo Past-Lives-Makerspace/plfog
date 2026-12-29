@@ -436,11 +436,12 @@ def describe_reconciliation_tab():
         _payout(reg, Payout.Status.SENT, sent_at=datetime(2026, 10, 14, 18, tzinfo=UTC))
         content = client.get(reverse("billing_admin_reconciliation_table"), WINDOW_QUERY).content.decode()
         assert "data-recon-pay-lead" in content
-        assert "Pay by hand only the shares marked Owed now in Transaction Detail." in content
+        assert "Pay by hand only the shares marked Owed now on the Transactions tab." in content
         assert "data-payee-payout-state" in content
         assert "Automatic payouts on since Oct 1, 2026" in content
-        assert 'data-line-payout-state="sent"' in content
-        assert "Sent through Stripe Oct 14" in content
+        lines = client.get(reverse("billing_admin_transactions_table"), WINDOW_QUERY).content.decode()
+        assert 'data-line-payout-state="sent"' in lines
+        assert "Sent through Stripe Oct 14" in lines
         assert content.index("data-recon-pay-lead") < content.index("data-payee-payout-state")
 
     def it_shows_the_frozen_split_without_payout_badges_on_the_snapshot_detail_page(client: Client):
@@ -454,7 +455,14 @@ def describe_reconciliation_tab():
         for marker in ("data-recon-pay-lead", "data-payee-payout-state", "data-line-payout-state"):
             assert marker not in content
 
-    def it_keeps_the_query_count_flat_as_producers_and_lines_grow(client: Client):
+    @pytest.mark.parametrize(
+        ("name", "marker", "over"),
+        [
+            ("billing_admin_reconciliation_table", "data-payee-payout-state", 10),
+            ("billing_admin_transactions_table", "data-line-payout-state", 15),
+        ],
+    )
+    def it_keeps_the_query_count_flat_as_producers_and_lines_grow(client: Client, name: str, marker: str, over: int):
         _turn_on()
         _login_admin(client)
         # One line of every kind, so the baseline runs every stream's queries (an empty stream runs none).
@@ -462,7 +470,7 @@ def describe_reconciliation_tab():
         _payout(_registration(first), Payout.Status.SENT, sent_at=NOW - timedelta(days=2))
         _booking(first)
         _reservation(first)
-        url = reverse("billing_admin_reconciliation_table")
+        url = reverse(name)
         client.get(url, WINDOW_QUERY)  # warm the session and any per process caches
         with CaptureQueriesContext(connection) as one:
             assert client.get(url, WINDOW_QUERY).status_code == 200
@@ -478,6 +486,5 @@ def describe_reconciliation_tab():
             _reservation(member)
         with CaptureQueriesContext(connection) as many:
             content = client.get(url, WINDOW_QUERY).content.decode()
-        assert content.count("data-payee-payout-state") > 10
-        assert content.count("data-line-payout-state") > 15
+        assert content.count(marker) > over
         assert len(many) == len(one)

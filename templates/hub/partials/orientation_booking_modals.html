@@ -7,7 +7,7 @@ checkout forms are unboosted: a late cancel and a resumed checkout answer with a
 Stripe. Context: booking_rows, bookings_next.
 {% endcomment %}
 {% for row in booking_rows %}
-{% with b=row.booking pk=row.booking.pk|stringformat:"s" name=row.booking.member.staff_label %}
+{% with b=row.booking pk=row.booking.pk|stringformat:"s" name=row.member_name %}
 {% if row.can_reply %}
 {% url 'hub_orientation_respond' b.pk as respond_url %}
 {% if b.hold_state == "held" %}
@@ -39,7 +39,7 @@ Stripe. Context: booking_rows, bookings_next.
 {% endif %}
 {% endif %}
 {% if row.can_move %}
-{% with move_booking=b move_form=row.move_form move_next=bookings_next move_modal_id="booking-move-"|add:pk %}
+{% with move_booking=b move_name=name move_form=row.move_form move_next=bookings_next move_modal_id="booking-move-"|add:pk %}
 {% include "components/modal.html" with modal_id=move_modal_id modal_title="Move to Another Time" modal_size="sm" modal_body_include="hub/partials/_orientation_move_form.html" %}
 {% endwith %}
 {% endif %}
@@ -47,23 +47,21 @@ Stripe. Context: booking_rows, bookings_next.
 {% url 'hub_orientation_toggle_completed' b.pk as toggle_url %}
 {% if row.can_mark %}
 {% with mark_title="Mark "|add:name|add:" as Oriented?" %}
-{% include "components/confirm_modal.html" with confirm_id="booking-mark-"|add:pk confirm_title=mark_title confirm_message="This counts as their orientation, so they can book what it unlocks." confirm_action_url=toggle_url confirm_field_name="completed" confirm_field_value="1" confirm_next=bookings_next confirm_button_text="Mark Oriented" confirm_button_style="primary" %}
+{% include "components/confirm_modal.html" with confirm_id="booking-mark-"|add:pk confirm_title=mark_title confirm_message=row.mark_message confirm_action_url=toggle_url confirm_field_name="completed" confirm_field_value="1" confirm_next=bookings_next confirm_button_text="Mark Oriented" confirm_button_style="primary" %}
 {% endwith %}
 {% endif %}
 {% if row.can_undo %}
-{% with undo_message=name|add:" will need this orientation again before they can book what it unlocks." %}
-{% include "components/confirm_modal.html" with confirm_id="booking-undo-"|add:pk confirm_title="Undo Oriented?" confirm_message=undo_message confirm_action_url=toggle_url confirm_field_name="completed" confirm_field_value="0" confirm_next=bookings_next confirm_button_text="Undo" %}
-{% endwith %}
+{% include "components/confirm_modal.html" with confirm_id="booking-undo-"|add:pk confirm_title="Undo Oriented?" confirm_message=row.undo_message confirm_action_url=toggle_url confirm_field_name="completed" confirm_field_value="0" confirm_next=bookings_next confirm_button_text="Undo" %}
 {% endif %}
 {% url 'hub_orientation_no_show' b.pk as no_show_url %}
 {% if row.can_mark_no_show %}
 {% with no_show_title="Mark "|add:name|add:" as a No-Show?" %}
 {% if row.no_show_fee %}
-{% with no_show_message="We'll email "|add:name|add:" that they missed it. "|add:row.no_show_fee|add:" late cancel fee is charged, and they can't book again until it's paid." %}
+{% with no_show_message="We'll email "|add:name|add:" that they missed it. "|add:row.no_show_fee|add:" late cancel fee is charged, and they can't book again until it's paid."|add:row.membership_stays %}
 {% include "components/confirm_modal.html" with confirm_id="booking-no-show-"|add:pk confirm_title=no_show_title confirm_message=no_show_message confirm_action_url=no_show_url confirm_field_name="no_show" confirm_field_value="1" confirm_next=bookings_next confirm_button_text="Mark No-Show" %}
 {% endwith %}
 {% else %}
-{% with no_show_message="We'll email "|add:name|add:" that they missed it." %}
+{% with no_show_message="We'll email "|add:name|add:" that they missed it."|add:row.membership_stays %}
 {% include "components/confirm_modal.html" with confirm_id="booking-no-show-"|add:pk confirm_title=no_show_title confirm_message=no_show_message confirm_action_url=no_show_url confirm_field_name="no_show" confirm_field_value="1" confirm_next=bookings_next confirm_button_text="Mark No-Show" %}
 {% endwith %}
 {% endif %}
@@ -100,12 +98,12 @@ Stripe. Context: booking_rows, bookings_next.
 {% url 'hub_orientation_lead_cancel' b.pk as lead_cancel_url %}
 {% if b.amount_paid_cents %}
 {% with price=b.amount_paid_cents|cents_as_price %}
-{% with cancel_message="Their "|add:price|add:" is refunded automatically. We'll email "|add:name|add:" to let them know." %}
+{% with cancel_message="Their "|add:price|add:" is refunded automatically. We'll email "|add:name|add:" to let them know."|add:row.membership_stays %}
 {% include "components/confirm_modal.html" with confirm_id="booking-cancel-"|add:pk confirm_title="Cancel This Orientation?" confirm_message=cancel_message confirm_action_url=lead_cancel_url confirm_next=bookings_next confirm_button_text="Cancel Orientation" %}
 {% endwith %}
 {% endwith %}
 {% else %}
-{% with cancel_message="We'll email "|add:name|add:" to let them know." %}
+{% with cancel_message="We'll email "|add:name|add:" to let them know."|add:row.membership_stays %}
 {% include "components/confirm_modal.html" with confirm_id="booking-cancel-"|add:pk confirm_title="Cancel This Orientation?" confirm_message=cancel_message confirm_action_url=lead_cancel_url confirm_next=bookings_next confirm_button_text="Cancel Orientation" %}
 {% endwith %}
 {% endif %}

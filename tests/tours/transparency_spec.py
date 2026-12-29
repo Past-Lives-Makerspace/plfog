@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from typing import Any
+from unittest.mock import patch
 from datetime import date, datetime, time, timedelta
 import pytest
 from django.contrib.messages import get_messages
@@ -163,7 +164,9 @@ def describe_coverage():
             visitor_name="Pat Past",
             status=TourBooking.Status.ATTENDED,
         )
-        events = coverage.calendar_context(viewer=guide, is_admin=False)["week_events"]
+        # At noon, whatever the clock says: just after midnight this tour would still be on.
+        with patch("django.utils.timezone.now", return_value=local(_today(), 12)):
+            events = coverage.calendar_context(viewer=guide, is_admin=False)["week_events"]
         assert [event.url for event in events] == [f"{PAST}#tour-booking-{attended.pk}"]
 
     def it_names_a_one_word_guide_as_they_are(guide: Member):

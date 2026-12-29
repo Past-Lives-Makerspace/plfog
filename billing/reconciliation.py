@@ -27,6 +27,9 @@ from django.db.models import Q
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 
+from billing.ledger_search import fold
+from core.csv_cells import neutralise_formula
+
 if TYPE_CHECKING:
     from billing.models import BillingSettings, PayoutAccount, ReconciliationSnapshot, TabCharge, TransactionAdjustment
     from billing.payments_panel import PanelWindow
@@ -111,6 +114,10 @@ GROUP_LABELS: dict[RecipientKind, str] = {
     RecipientKind.PL: "Past Lives",
 }
 
+# The sources Adjust Split can omit or split another way (``TransactionAdjustment``): a piece sale is final and split by
+# rule (#1484), and a tour credit is a fixed $50 (#1311).
+ADJUSTABLE_KINDS = frozenset({"tab", "class", "orientation", "reservation", "cubby"})
+
 # The producer recipient kinds' values: each but "artist" has a percent key of the same name in its split; a piece
 # sale's artists split what Past Lives leaves of its net by the shares frozen on the sale (#1484), and a fine's split
 # lines name its payees (#1676).
@@ -175,6 +182,11 @@ class PayoutPart:
     label: str
     payout: LinePayout
 
+    @property
+    def payee_param(self) -> str:
+        """``payee_pk`` as a template joins it into an id or a post."""
+        return str(self.payee_pk)
+
 
 @dataclass(frozen=True)
 class TransactionLine:
@@ -221,6 +233,12 @@ class TransactionLine:
     def source_label(self) -> str:
         """The line's Source in words: "Class", "Piece", "Tour credit" (#1311)."""
         return self.source_kind.replace("_", " ").capitalize()
+
+    def counts_for(self, key: RecipientKey) -> bool:
+        """True when this line is one of the Transactions ``key``'s row counts: ``key`` has a share of it,
+        even one below zero (a piece sale refunded in full leaves Past Lives short its fee), so the lines counted add up
+        to the row's Amount; and it is neither omitted nor an old class site signup (#1003)."""
+        return not self.omitted and not self.pre_cms and self.shares.get(key, 0) != 0
 
     @property
     def stripe_payment_intent_ids(self) -> list[str]:
@@ -302,6 +320,11 @@ class RecipientAllocation:
     # A snapshot row that froze its Owed now, Not yet due and Sent through Stripe (#985 on), so the audit report can
     # check today's transactions against them (#986). Live rows and rows frozen before #985 are False.
     status_frozen: bool = False
+
+    @property
+    def param(self) -> str:
+        """The row as the Transactions tab's ``recipient`` names it (``recipient_param``, #1897)."""
+        return recipient_param((self.kind.value, self.recipient_id))
 
     @property
     def owed_keys_param(self) -> str:
@@ -531,6 +554,14 @@ class ReconciliationResult:
     def has_any(self) -> bool:
         """True when there is anything to show: a recipient row, or an old class site signup (#1003)."""
         return any(self.groups[kind] for kind in GROUP_ORDER) or self.pre_cms_count > 0
+
+    def recipients_named(self, search: str) -> ReconciliationResult:
+        """This result with only the recipient rows whose name contains ``search`` (#1897). The lines stay whole."""
+        wanted = fold(search)
+        return replace(
+            self,
+            groups={kind: [row for row in rows if wanted in fold(row.label)] for kind, rows in self.groups.items()},
+        )
 
     def ordered_groups(self) -> list[tuple[RecipientKind, str, list[RecipientAllocation]]]:
         """(kind, heading, rows) in display order — for the template to iterate. The Tour and Referral Credits rows are
@@ -1351,7 +1382,7 @@ def _tab_lines(
         )
         .annotate(eff=Coalesce("entry__tab_charge__charged_at", "entry__tab_charge__created_at"))
         .filter(eff__gte=window.start_dt, eff__lt=window.end_dt)
-        .select_related("entry__tab_charge", "entry__tab__member", "guild")
+        .select_related("entry__tab_charge__tab__member", "guild")
         .order_by("-eff", "entry__tab_charge_id")
     )
     charges: dict[int, dict[str, Any]] = {}
@@ -1899,7 +1930,7 @@ def mark_row_paid_by_hand(
     keys = {
         (line.source_kind, line.source_pk)
         for line, key in owed_shares(build_reconciliation(window=window))
-        if _on_row(line, key, recipient)
+        if on_row(line, key, recipient)
     }
     if not keys:
         raise ShareNotOwedError("Nothing on this row is in Owed now, so nothing was marked.")
@@ -1909,8 +1940,8 @@ def mark_row_paid_by_hand(
     return mark_paid_by_hand({(kind, pk, payee_pk) for kind, pk in keys}, by=by, paid_as=paid_as)
 
 
-def _on_row(line: TransactionLine, key: RecipientKey, recipient: RecipientKey) -> bool:
-    """True when ``line``'s share ``key`` is one Mark all paid on ``recipient`` pays.
+def on_row(line: TransactionLine, key: RecipientKey, recipient: RecipientKey) -> bool:
+    """True when ``line``'s share ``key`` is one the row ``recipient`` holds, so one Mark all paid on it pays.
 
     A producer row pays every share it holds. The Tour and Referral Credits card (#1311) posts ``("tour_credit", pk)``
     and pays that member's credits, whichever row holds them.
@@ -1918,6 +1949,38 @@ def _on_row(line: TransactionLine, key: RecipientKey, recipient: RecipientKey) -
     if recipient[0] == RecipientKind.TOUR_CREDIT.value:
         return line.source_kind == "tour_credit" and key[1] == recipient[1]
     return key == recipient
+
+
+def share_key(line: TransactionLine, recipient: RecipientKey) -> RecipientKey | None:
+    """The share of ``line`` the row ``recipient`` holds, or None when it holds none (``on_row``)."""
+    return next((key for key in line.shares if on_row(line, key, recipient)), None)
+
+
+def counted_on(line: TransactionLine, recipient: RecipientKey, *, earlier: bool) -> bool:
+    """True when ``line`` is one of the transactions the row ``recipient`` counts (#1897), which its number links to.
+
+    ``earlier`` is a line paid before the dates that fell due in them: a recipient table counts only what was paid in
+    the dates, while the Tour and Referral Credits card (``tour_credit_rows``) counts the credits due in them too.
+    """
+    if recipient[0] == RecipientKind.TOUR_CREDIT.value:
+        return not line.omitted and share_key(line, recipient) is not None
+    return not earlier and line.counts_for(recipient)
+
+
+def recipient_param(key: RecipientKey) -> str:
+    """A recipient as a query string names it: "instructor:12", or "pl" for Past Lives."""
+    kind, pk = key
+    return kind if pk is None else f"{kind}:{pk}"
+
+
+def parse_recipient(raw: str) -> RecipientKey | None:
+    """The recipient ``recipient_param`` wrote, or None for anything else."""
+    kind, _sep, pk = raw.partition(":")
+    if raw == RecipientKind.PL.value:
+        return (kind, None)
+    if kind not in {member.value for member in RecipientKind} - {RecipientKind.PL.value}:
+        return None
+    return (kind, int(pk)) if pk.isdecimal() else None
 
 
 def split_by_weight(total: int, weights: list[int]) -> list[int]:
@@ -2160,7 +2223,7 @@ def _aggregate_lines(
         for key, cents in line.shares.items():
             totals[key] = totals.get(key, 0) + cents
             labels[key] = line.labels[key]
-            if cents > 0:
+            if line.counts_for(key):
                 counts[key] = counts.get(key, 0) + 1
         split.add_paid(line, window)
     for line in due_earlier:
@@ -2727,6 +2790,22 @@ class AuditReport:
         )
 
     @property
+    def fee_from_past_lives_cents(self) -> int:
+        """Stripe's fees still to come out of Past Lives' part (#1897). A piece sale's came out of its net before the
+        split, so it is not taken twice."""
+        return self.fee_cents - self.fee_taken_cents
+
+    @property
+    def past_lives_keeps_cents(self) -> int:
+        """Past Lives' part less the Stripe fees it pays; a fee not read yet is not in it (``fee_unread_count``)."""
+        return self.result.pl_total_cents - self.fee_from_past_lives_cents
+
+    @property
+    def fee_unread_count(self) -> int:
+        """Stripe charges whose fee is not read yet, a piece sale standing on its fixed estimate included."""
+        return self.fee_unknown_count + self.fee_estimated_count
+
+    @property
     def deposited_cents(self) -> int:
         """What reached the bank, on the lines Stripe has reported."""
         return sum(line.stripe_net_cents for line in self.counted if line.stripe_net_cents is not None)
@@ -3139,7 +3218,7 @@ CSV_HEADERS = [
 ]
 
 
-def _csv_lines(result: ReconciliationResult, writer: Any) -> Iterator[str]:
+def _recipient_rows(result: ReconciliationResult, writer: Any) -> Iterator[str]:
     yield writer.writerow(CSV_HEADERS)
     # Every group, the Tour and Referral Credits rows too (#1311): the page shows those as its card.
     for kind, heading, rows in ((kind, GROUP_LABELS[kind], result.groups[kind]) for kind in GROUP_ORDER):
@@ -3149,7 +3228,7 @@ def _csv_lines(result: ReconciliationResult, writer: Any) -> Iterator[str]:
             yield writer.writerow(
                 [
                     heading,
-                    alloc.label,
+                    neutralise_formula(alloc.label),
                     str(alloc.transaction_count),
                     f"{alloc.total_cents / 100:.2f}",
                     voting,
@@ -3162,6 +3241,10 @@ def _csv_lines(result: ReconciliationResult, writer: Any) -> Iterator[str]:
                     f"{alloc.paid_by_hand_cents / 100:.2f}" if producer else "",
                 ]
             )
+
+
+def _csv_lines(result: ReconciliationResult, writer: Any) -> Iterator[str]:
+    yield from _recipient_rows(result, writer)
     if result.tour_credit_rows:
         yield from _tour_credit_card_rows(result, writer)
     if result.pre_cms_count:
@@ -3184,7 +3267,13 @@ def _tour_credit_card_rows(result: ReconciliationResult, writer: Any) -> Iterato
     yield writer.writerow(TOUR_CREDIT_HEADERS)
     for row in result.tour_credit_rows:
         yield writer.writerow(
-            [row.label, str(row.count), _cents(row.owed_cents), _cents(row.paid_cents), _cents(row.credit_cents)]
+            [
+                neutralise_formula(row.label),
+                str(row.count),
+                _cents(row.owed_cents),
+                _cents(row.paid_cents),
+                _cents(row.credit_cents),
+            ]
         )
 
 
@@ -3211,8 +3300,8 @@ def _credit_line_rows(result: ReconciliationResult, writer: Any) -> Iterator[str
         yield writer.writerow(
             [
                 _iso_day(line.date),
-                line.payer_name,
-                line.item,
+                neutralise_formula(line.payer_name),
+                neutralise_formula(line.item),
                 _cents(line.gross_cents),
                 _cents(line.card_cents),
                 _cents(line.credit_cents),
@@ -3270,8 +3359,8 @@ def _pre_cms_rows(result: ReconciliationResult, writer: Any) -> Iterator[str]:
                 [
                     _iso_day(line.date),
                     PRE_CMS_LABEL,
-                    line.payer_name,
-                    line.item,
+                    neutralise_formula(line.payer_name),
+                    neutralise_formula(line.item),
                     _cents(line.gross_cents),
                     _cents(line.refunded_cents),
                     _cents(line.net_cents),
@@ -3310,8 +3399,8 @@ def _scoped_line_rows(result: ReconciliationResult, writer: Any) -> Iterator[str
                 [
                     _iso_day(line.date),
                     line.source_label,
-                    line.payer_name,
-                    line.item,
+                    neutralise_formula(line.payer_name),
+                    neutralise_formula(line.item),
                     _cents(line.gross_cents),
                     _cents(line.refunded_cents),
                     _cents(line.net_cents),
@@ -3332,16 +3421,20 @@ def reconciliation_csv_text(result: ReconciliationResult) -> str:
     return "".join(_csv_lines(result, csv.writer(_Echo())))
 
 
-def stream_reconciliation_csv(result: ReconciliationResult, *, scoped: bool = False) -> StreamingHttpResponse:
+def stream_reconciliation_csv(
+    result: ReconciliationResult, *, scoped: bool = False, search: str = ""
+) -> StreamingHttpResponse:
     """Streaming CSV of the per-recipient allocation, one row per recipient.
 
-    ``scoped`` (#1294) adds the viewer's lines and their share total (:func:`_scoped_line_rows`).
+    ``scoped`` (#1294) adds the viewer's lines and their share total (:func:`_scoped_line_rows`). With a ``search``
+    (#1897) it is the recipient rows the page shows for it and nothing else, since the sections under them are
+    everyone's.
     """
     from itertools import chain
 
     writer = csv.writer(_Echo())
-    rows = _csv_lines(result, writer)
-    if scoped:
+    rows = _recipient_rows(result.recipients_named(search), writer) if search else _csv_lines(result, writer)
+    if scoped and not search:
         rows = chain(rows, _scoped_line_rows(result, writer))
     response = StreamingHttpResponse(rows, content_type="text/csv")
     stamp = timezone.now().strftime("%Y%m%d")

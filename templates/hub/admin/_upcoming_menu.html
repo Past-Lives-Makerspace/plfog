@@ -1,0 +1,4 @@
+{# The "..." menu of an upcoming member (#1894), inside components/row_actions.html. Reads member from memberships.html. #}
+<button type="button" class="pl-row-menu__item" role="menuitem" hx-get="{% url 'hub_admin_membership_edit' member.pk %}" hx-target="#membership-window-body" hx-swap="innerHTML" @click="closeAndRefocus(); $dispatch('modal-title', {id: 'membership-window', title: 'Edit Membership'}); $dispatch('open-modal', 'membership-window')" data-membership-edit>Edit Membership</button>
+<a href="{% url 'hub_admin_member_edit' member.pk %}" class="pl-row-menu__item" role="menuitem">Open in Manage Members</a>
+<button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'remove-start-{{ member.pk }}')" data-membership-remove-start>Remove</button>

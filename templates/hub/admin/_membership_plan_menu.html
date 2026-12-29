@@ -1,0 +1,7 @@
+{# A plan's "..." menu (#1894), inside components/row_actions.html. Reads window and plan from membership_plans.html. #}
+<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-modal', '{{ window.key }}')" data-plan-edit>Edit Plan</button>
+{% if plan.people %}
+<p class="pl-row-menu__note hub-text-muted" data-plan-blocked>{% if plan.people == 1 %}1 person is{% else %}{{ plan.people }} people are{% endif %} on it, former members included, so it cannot be deleted.</p>
+{% else %}
+<button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ window.key }}-delete')" data-plan-delete>Delete Plan</button>
+{% endif %}

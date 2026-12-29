@@ -1,0 +1,83 @@
+/* Manage Memberships (#1894): the Memberships and Plans tabs, Add New Member and the membership windows. The tables
+   are the house .pl-members-table with .pl-people-table's Actions column, which stack into cards on a phone. */
+.pl-memberships-card { margin-top: 1.75rem; }
+.pl-memberships-card__sub { margin: 0.5rem 0 1rem; }
+.pl-memberships-card__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 1.25rem;
+    margin-bottom: 1rem;
+}
+.pl-memberships-empty { margin: 0; padding: 1.5rem 0; }
+
+.pl-memberships-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0.75rem;
+    margin-bottom: 1.25rem;
+}
+.pl-memberships-filters .pl-form-group { margin-bottom: 0; }
+.pl-memberships-filters input,
+.pl-memberships-filters select { height: 42px; }
+.pl-memberships-filters__field--q { flex: 1 1 16rem; max-width: 24rem; }
+.pl-memberships-filters__clear { margin-bottom: 0.4rem; }
+
+.pl-memberships-table td { vertical-align: top; }
+.pl-memberships-table .hub-pill { white-space: nowrap; }
+.pl-memberships-table__date { white-space: nowrap; }
+.pl-memberships-sub {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: 0.8125rem;
+    color: var(--hub-text-muted);
+    overflow-wrap: anywhere;
+}
+[data-theme="light"] .pl-memberships-table .hub-pill--ok { color: #1f7a52; }
+[data-theme="light"] .pl-memberships-table .hub-pill--warn { color: #9a6a00; }
+
+.pl-memberships-form--page { max-width: 720px; margin-top: 1.25rem; }
+.pl-memberships-form__who { margin: 0 0 1.25rem; font-weight: 700; }
+.pl-memberships-form__errors { margin: 0 0 1.25rem; }
+.pl-memberships-form__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.25rem;
+}
+.pl-memberships-form__grid .pl-form-group { margin-bottom: 0; }
+.pl-memberships-form__block { margin-top: 1.25rem; }
+.pl-memberships-form__starts {
+    margin-top: 1.5rem;
+    padding: 1.25rem;
+    border: 1px solid var(--hub-border);
+    border-radius: 10px;
+}
+.pl-memberships-form__starts > .pl-form-label { margin: 0 0 0.5rem; }
+.pl-memberships-form__starts .pl-form-group { margin-bottom: 0; }
+.pl-memberships-form__side { margin-top: 1.25rem; }
+.pl-memberships-form__side p { margin-bottom: 0; }
+.pl-memberships-form__side > .pl-field-hint { margin-top: 0.5rem; }
+.pl-memberships-form__note { margin: 1rem 0 0; }
+.pl-memberships-form__actions { flex-wrap: wrap; justify-content: flex-end; }
+.pl-memberships .pl-row-menu__note { width: 15rem; text-align: left; white-space: normal; }
+.pl-memberships-form .pl-form-group input.pl-memberships-price { width: 7rem; }
+.pl-memberships-form .pl-form-group input.pl-memberships-date { width: 11rem; max-width: 100%; }
+
+.pl-memberships-on-file {
+    margin: 0 0 1.5rem;
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--hub-link);
+    border-radius: 8px;
+}
+.pl-memberships-on-file p { margin: 0; }
+
+@media (max-width: 768px) {
+    .pl-memberships-table td.pl-memberships-table__blank { display: none; }
+    .pl-memberships-filters__field { flex: 1 1 100%; max-width: none; }
+}
+@media (max-width: 640px) {
+    .pl-memberships-form__grid { grid-template-columns: minmax(0, 1fr); }
+    .pl-memberships-form__actions .pl-btn { flex: 1 1 auto; }
+}

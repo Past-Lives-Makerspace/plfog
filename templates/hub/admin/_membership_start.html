@@ -1,0 +1,27 @@
+{% comment %}
+Membership Starts (#1895), in Add New Member and an upcoming member's Edit window: On a Date, or After an
+Orientation with its picker. The form around it holds the Alpine values starts ("date" or "orientation") and first
+(their first name, "" until one is typed). Reads form (hub.membership_forms.StartChoiceForm); form.booked is the
+orientation already tied to them, shown instead of the picker.
+{% endcomment %}
+<div class="pl-memberships-form__starts" data-membership-starts>
+  <p class="pl-form-label">Membership Starts</p>
+  <input type="hidden" name="starts" value="{{ form.after_orientation|yesno:'orientation,date' }}" :value="starts">
+  <div class="pl-seg" role="group" aria-label="Membership Starts">
+    <button type="button" class="pl-seg__btn{% if not form.after_orientation %} pl-seg__btn--active{% endif %}" :class="{ 'pl-seg__btn--active': starts === 'date' }" :aria-pressed="(starts === 'date').toString()" @click="starts = 'date'">On a Date</button>
+    <button type="button" class="pl-seg__btn{% if form.after_orientation %} pl-seg__btn--active{% endif %}" :class="{ 'pl-seg__btn--active': starts === 'orientation' }" :aria-pressed="(starts === 'orientation').toString()" @click="starts = 'orientation'">After an Orientation</button>
+  </div>
+  {% for error in form.starts.errors %}<p class="pl-field-error" role="alert">{{ error }}</p>{% endfor %}
+  <div class="pl-memberships-form__side" x-show="starts === 'date'"{% if form.after_orientation %} x-cloak{% endif %}>
+    {% include "components/form_field.html" with field=form.starts_on field_label="Start Date" field_hint="Today makes them a member at once. A later day lists them under Upcoming Members until it comes." %}
+  </div>
+  <div class="pl-memberships-form__side" x-show="starts === 'orientation'"{% if not form.after_orientation %} x-cloak{% endif %}>
+    {% if form.booked %}
+    <p data-membership-booked>Booked on <a href="{% url 'hub_orientation_respond' form.booked.pk %}">{{ form.booked.orientation_type.name }}, {{ form.booked.slot.starts_at|date:"D M j, g:i A" }}</a>. Move or cancel it there.</p>
+    {% else %}
+    {% include "components/form_field.html" with field=form.slot field_hint_off=True %}
+    <p class="pl-field-hint"><span x-text="first ? first + ' is' : 'They are'">They are</span> emailed about the orientation. Not sure yet? Choose Book It Later, and they wait under Upcoming Members.</p>
+    {% endif %}
+  </div>
+</div>
+<p class="hub-text-muted pl-memberships-form__note" x-show="starts === 'orientation'"{% if not form.after_orientation %} x-cloak{% endif %}><span x-text="first ? first + ' becomes' : 'They become'">They become</span> a member when someone presses Mark Oriented on this orientation, and not before.</p>

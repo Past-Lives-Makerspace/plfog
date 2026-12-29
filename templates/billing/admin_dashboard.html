@@ -9,9 +9,9 @@
 <div class="pl-dashboard">
 
   <div>
-    <div style="display:flex;align-items:center;gap:0.625rem;"><h1 class="pl-card__title">Payments Dashboard</h1>{% if active_tab == "reconciliation" and viewer_is_fog_admin or active_tab == "reconciliation" and not reconciliation_scoped %}{% whats_new_button "admin.reconciliation" %}{% else %}{% whats_new_button "billing.payments" %}{% endif %}</div>
+    <div style="display:flex;align-items:center;gap:0.625rem;"><h1 class="pl-card__title">Payments Dashboard</h1>{% if treasurer_tab %}{% whats_new_button "admin.reconciliation" %}{% else %}{% whats_new_button "billing.payments" %}{% endif %}</div>
     {% if payments_scoped %}
-    <p class="pl-text-muted" data-payments-scoped>Payments for the guilds you run and the classes you teach, and your share of them under Reports.</p>
+    <p class="pl-text-muted" data-payments-scoped>Payments for the guilds you run and the classes you teach, and your share of them under Transactions and Reports.</p>
     {% elif features.my_tab.site_is_on %}
     <p class="pl-text-muted">Tab billing, charge history, and Stripe configuration.</p>
     {% elif viewer_is_fog_admin %}
@@ -23,12 +23,12 @@
 
   {% if setups %}<div>{% include "hub/partials/_permission_setups.html" %}</div>{% endif %}
 
-  {# --- Tab navigation (suppressed when only one tab would render) --- #}
+  {# --- Tab navigation (suppressed when only one tab would render). A link carries the What's New key of a control that lives on its tab (#1897), until that tab is open. --- #}
   {% if dashboard_tabs|length > 1 %}
   {% tab_picker "Payments" %}
   <nav class="pl-tabs" aria-label="Payments Dashboard">
     {% for tab_key, tab_label in dashboard_tabs %}
-    <a href="?tab={{ tab_key }}" class="vote-tab{% if active_tab == tab_key %} vote-tab--active{% endif %}"{% if active_tab == tab_key %} aria-current="page"{% endif %} data-dashboard-tab="{{ tab_key }}"{% if tab_key == "reconciliation" %} data-guidance-target="billing.reports-tab"{% endif %}>{{ tab_label }}</a>
+    <a href="?tab={{ tab_key }}" class="vote-tab{% if active_tab == tab_key %} vote-tab--active{% endif %}"{% if active_tab == tab_key %} aria-current="page"{% endif %} data-dashboard-tab="{{ tab_key }}"{% if tab_key == "reconciliation" %} data-guidance-target="billing.reports-tab"{% elif tab_key == active_tab %}{% elif tab_key == "transactions" %} data-guidance-target="reconciliation.split-mark-paid"{% elif tab_key == "credits" %} data-guidance-target="reconciliation.tour-credits"{% endif %}>{{ tab_label }}</a>
     {% endfor %}
   </nav>
   {% endtab_picker %}
@@ -170,187 +170,72 @@
   {% endif %}{# /open-tabs #}
 
   {# ================================================================ #}
-  {# PAYMENTS TAB — the unified ledger across all payment sources      #}
+  {# THE MONEY TABS (#1897): each is one pane. Its card refreshes in    #}
+  {# place after an action, with the dates, filters and page it was on.  #}
   {# ================================================================ #}
+  {% if active_tab in money_tabs %}{% include "components/report/icons.html" %}{% endif %}
+
   {% if active_tab == "payments" %}
-
-  <div class="pl-stats pl-stats--3">
-    <div class="pl-stat">
-      <div class="pl-stat__value">{% if ledger.totals_hidden %}Hidden{% else %}{{ ledger.collected_cents|cents_as_dollars }}{% endif %}</div>
-      <div class="pl-stat__label">Collected</div>
+  <div class="pl-tx-pane" x-data @refund-done.window="$dispatch('close-modal', 'refund-modal')">
+    {% include "billing/partials/_dashboard_period_bar.html" with bar=payments_bar %}
+    {% if payments_bar.page %}
+    <div class="pl-tx-pane" data-pane-refresh
+         hx-get="{% url 'billing_admin_payments_table' %}?{{ payments_query }}"
+         hx-trigger="refund-done from:body" hx-swap="innerHTML" hx-disinherit="hx-select hx-swap">
+      {% include "billing/partials/payments_pane.html" %}
     </div>
-    <div class="pl-stat">
-      <div class="pl-stat__value">{% if ledger.totals_hidden %}Hidden{% else %}{{ ledger.refunded_cents|cents_as_dollars }}{% endif %}</div>
-      <div class="pl-stat__label">Refunded</div>
-    </div>
-    <div class="pl-stat">
-      <div class="pl-stat__value">{% if ledger.totals_hidden %}Hidden{% else %}{{ ledger.net_cents|cents_as_dollars }}{% endif %}</div>
-      <div class="pl-stat__label">Net</div>
-    </div>
-  </div>
-
-  <div class="pl-toolbar">
-    <div class="pl-filters">
-      <a href="?tab=payments&source=all&status={{ payments_status }}&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_source == 'all' %}active{% endif %}">All</a>
-      <a href="?tab=payments&source=tab&status={{ payments_status }}&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_source == 'tab' %}active{% endif %}">Tabs</a>
-      <a href="?tab=payments&source=class&status={{ payments_status }}&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_source == 'class' %}active{% endif %}">Classes</a>
-      {# The Orientation chip ships hidden until that payment source exists (companion spec). #}
-      <a href="?tab=payments&source=reservation&status={{ payments_status }}&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_source == 'reservation' %}active{% endif %}">Reservations</a>
-      <a href="?tab=payments&source=late_fee&status={{ payments_status }}&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_source == 'late_fee' %}active{% endif %}">Late fees</a>
-      {% if payments_show_fines %}<a href="?tab=payments&source=fine&status={{ payments_status }}&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_source == 'fine' %}active{% endif %}" data-payments-source="fine">Fines</a>{% endif %}
-      <a href="?tab=payments&source=cubby&status={{ payments_status }}&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_source == 'cubby' %}active{% endif %}" data-payments-source="cubby">Cubbies</a>
-      {% if not payments_scoped %}<a href="?tab=payments&source=piece&status={{ payments_status }}&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_source == 'piece' %}active{% endif %}" data-payments-source="piece">Piece sales</a>{% endif %}
-      {% if not payments_scoped %}<a href="?tab=payments&source=certificate&status={{ payments_status }}&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_source == 'certificate' %}active{% endif %}" data-payments-source="certificate" data-guidance-target="billing.payments-certificates">Gift certificates</a>{% endif %}
-    </div>
-    <div class="pl-filters">
-      <a href="?tab=payments&source={{ payments_source }}&status=all&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_status == 'all' %}active{% endif %}">All</a>
-      <a href="?tab=payments&source={{ payments_source }}&status=paid&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_status == 'paid' %}active{% endif %}">Paid</a>
-      <a href="?tab=payments&source={{ payments_source }}&status=refunded&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_status == 'refunded' %}active{% endif %}">Refunded</a>
-      <a href="?tab=payments&source={{ payments_source }}&status=partial&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_status == 'partial' %}active{% endif %}">Partial</a>
-      <a href="?tab=payments&source={{ payments_source }}&status=failed&start={{ payments_start }}&end={{ payments_end }}" class="pl-filter {% if payments_status == 'failed' %}active{% endif %}">Failed</a>
-    </div>
-    <form method="get" action="" class="pl-date-form">
-      <input type="hidden" name="tab" value="payments">
-      <input type="hidden" name="source" value="{{ payments_source }}">
-      <input type="hidden" name="status" value="{{ payments_status }}">
-      <input type="date" name="start" value="{{ payments_start }}" class="pl-date-input" aria-label="Start date"
-             onclick="try { this.showPicker() } catch (e) {}">
-      <input type="date" name="end" value="{{ payments_end }}" class="pl-date-input" aria-label="End date"
-             onclick="try { this.showPicker() } catch (e) {}">
-      <button type="submit" class="pl-btn pl-btn--secondary pl-btn--sm">Apply</button>
-    </form>
-    <a href="{% url 'billing_admin_payments_csv' %}?{{ payments_query }}" class="pl-btn pl-btn--secondary pl-btn--sm" hx-boost="false" data-pl-download data-guidance-target="billing.payments-export">Export CSV</a>
-  </div>
-
-  <div class="pl-table-scroll"
-       data-help-key="admin.refunds"
-       hx-get="{% url 'billing_admin_payments_table' %}?{{ payments_query }}"
-       hx-trigger="refund-done from:body"
-       hx-swap="innerHTML">
-    {% include "billing/partials/payments_table.html" %}
-  </div>
-
-  {% include "components/modal.html" with modal_id="refund-modal" modal_title="Refund Payment" modal_size="sm" %}
-  <script>
-    document.body.addEventListener('refund-done', function () {
-      window.dispatchEvent(new CustomEvent('close-modal', { detail: 'refund-modal' }));
-    });
-  </script>
-
-  {% endif %}{# /payments #}
-
-  {# ================================================================ #}
-  {# RECONCILIATION TAB — allocation of collected money (#1892)         #}
-  {# ================================================================ #}
-  {% if active_tab == "reconciliation" %}
-
-  {% if reconciliation_scoped %}
-  <div data-reports-scoped>
-    <h2 class="pl-card__title" style="font-size:1.35rem">Reports</h2>
-    <p class="pl-text-muted">What was collected for the guilds you run and the classes you teach in these dates, and your share of it.</p>
-  </div>
-  {% else %}
-  <div data-help-key="admin.reconciliation">
-    <h2 class="pl-card__title" style="font-size:1.35rem">Reconciliation</h2>
-    <p class="pl-text-muted">How much to disburse to each guild, instructor, orientor, equipment manager and Past Lives for the selected month.</p>
+    {% endif %}
+    {% include "components/modal.html" with modal_id="refund-modal" modal_title="Refund Payment" modal_size="sm" %}
   </div>
   {% endif %}
 
-  <div class="pl-toolbar">
-    <form method="get" action="" class="pl-date-form">
-      <input type="hidden" name="tab" value="reconciliation">
-      <input type="date" name="start" value="{{ reconciliation_start }}" class="pl-date-input" aria-label="Start date"
-             onclick="try { this.showPicker() } catch (e) {}">
-      <input type="date" name="end" value="{{ reconciliation_end }}" class="pl-date-input" aria-label="End date"
-             onclick="try { this.showPicker() } catch (e) {}">
-      <button type="submit" class="pl-btn pl-btn--primary pl-btn--sm">Apply</button>
-      <a href="?tab=reconciliation" class="pl-filter">This month</a>
-    </form>
-    <div class="pl-actions">
-      <a href="{% url 'billing_admin_reconciliation_csv' %}?{{ reconciliation_query }}" class="pl-btn pl-btn--secondary pl-btn--sm" hx-boost="false" data-pl-download>Export CSV</a>
-      <a href="{% url 'billing_admin_reconciliation_print' %}?{{ reconciliation_query }}" target="_blank" data-pl-new-window class="pl-btn pl-btn--secondary pl-btn--sm">Export PDF</a>
-      {% if not reconciliation_scoped %}
-      <button type="button" class="pl-btn pl-btn--primary pl-btn--sm" onclick="document.getElementById('recon-snapshot-modal').style.display='flex'">Take Snapshot</button>
-      {% endif %}
+  {% if active_tab == "transactions" %}
+  <div class="pl-tx-pane" x-data @reconciliation-changed.window="$dispatch('close-modal', 'txn-adjust')">
+    {% include "billing/partials/_dashboard_period_bar.html" with bar=transactions_bar %}
+    {% if transactions_bar.page %}
+    <div class="pl-tx-pane" data-pane-refresh
+         hx-get="{% url 'billing_admin_transactions_table' %}?{{ transactions_refresh_query }}"
+         hx-trigger="reconciliation-changed from:body" hx-swap="innerHTML" hx-disinherit="hx-select hx-swap">
+      {% include "billing/partials/transactions_table.html" %}
     </div>
+    {% endif %}
+    {% if not reconciliation_scoped %}{% include "components/modal.html" with modal_id="txn-adjust" modal_title="Adjust Transaction" modal_size="sm" %}{% endif %}
   </div>
+  {% endif %}
 
-  <div class="pl-table-scroll"
-       hx-get="{% url 'billing_admin_reconciliation_table' %}?{{ reconciliation_query }}"
-       hx-trigger="reconciliation-changed from:body"
-       hx-swap="innerHTML">
-    {% include "billing/partials/reconciliation_table.html" %}
+  {% if active_tab == "reconciliation" %}
+  {% if reconciliation_scoped %}
+  <div data-reports-scoped>
+    <h2 class="pl-tx-title">Reports</h2>
+    <p class="pl-text-muted">What was collected for the guilds you run and the classes you teach in these dates, and your share of it.</p>
   </div>
-
-  {% if not reconciliation_scoped %}
-  {# Snapshot history #}
-  <div class="pl-card">
-    <div class="pl-section-label">Snapshot History</div>
-    {% if reconciliation_snapshots %}
-    <div class="pl-table-scroll">
-      <table class="pl-table">
-        <thead>
-          <tr><th>Period</th><th>Title</th><th class="text-right">Grand Total</th><th>Source</th><th>Taken</th><th></th></tr>
-        </thead>
-        <tbody>
-          {% for snap in reconciliation_snapshots %}
-          <tr style="cursor:default">
-            <td>{{ snap.period_start|date:"M j" }} – {{ snap.period_end|date:"M j, Y" }}</td>
-            <td>{{ snap.title|default:"—" }}</td>
-            <td class="text-right">{{ snap.grand_total_cents|cents_as_dollars }}</td>
-            <td>{% if snap.is_auto %}<span class="pl-badge pl-badge--muted">Auto</span>{% else %}<span class="pl-badge pl-badge--ok">Manual</span>{% endif %}</td>
-            <td class="pl-text-muted">{{ snap.taken_at|date:"M j, Y" }}</td>
-            <td class="text-right">
-              <a href="{% url 'billing_reconciliation_snapshot_detail' snap.pk %}" class="pl-btn pl-btn--secondary pl-btn--sm">Detail</a>
-              <button type="button" class="pl-btn pl-btn--danger pl-btn--sm"
-                      @click="$dispatch('open-confirm', 'recon-snap-delete-{{ snap.pk }}')">Delete</button>
-              {% include "components/confirm_modal.html" with confirm_id="recon-snap-delete-"|add:snap.pk|stringformat:"s" confirm_title="Delete this snapshot?" confirm_message="This only removes the frozen record; it does not change any payments." confirm_action_url=snap.delete_url confirm_button_text="Delete" %}
-            </td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
+  {% endif %}
+  <div class="pl-tx-pane">
+    {% include "billing/partials/_dashboard_period_bar.html" with bar=reconciliation_bar %}
+    {% if reconciliation_bar.page %}
+    <div class="pl-tx-pane" data-pane-refresh{% if not reconciliation_scoped %} data-help-key="admin.reconciliation"{% endif %}
+         hx-get="{% url 'billing_admin_reconciliation_table' %}?{{ reconciliation_refresh_query }}"
+         hx-trigger="reconciliation-changed from:body" hx-swap="innerHTML" hx-disinherit="hx-select hx-swap">
+      {% include "billing/partials/reconciliation_table.html" %}
     </div>
-    {% else %}
-    <p class="pl-text-muted">No snapshots yet. Take one at month end to freeze that month's payouts.</p>
     {% endif %}
   </div>
+  {% endif %}
 
-  {% include "components/modal.html" with modal_id="txn-adjust" modal_title="Adjust Transaction" modal_size="sm" %}
-
-  {# Take-snapshot modal (page's vanilla overlay pattern, like Add Charge). #}
-  <div id="recon-snapshot-modal" class="pl-modal-overlay" style="display:none"
-       onclick="if(event.target===this)this.style.display='none'">
-    <div class="pl-modal" style="max-width:440px">
-      <div class="pl-modal__header">
-        <div class="pl-modal__title">Take Snapshot</div>
-        <button class="pl-modal__close" onclick="document.getElementById('recon-snapshot-modal').style.display='none'" aria-label="Close">&times;</button>
-      </div>
-      <form method="post" action="{% url 'billing_reconciliation_snapshot_take' %}?{{ reconciliation_query }}">
-        {% csrf_token %}
-        <div class="pl-modal__body">
-          <p class="pl-text-muted" style="margin-top:0">Freeze this window's reconciliation. Producers' voting allocations lock at their projected values and the new month starts fresh.</p>
-          <div class="pl-modal__field">
-            <label for="recon-snap-title">Title (optional)</label>
-            <input type="text" id="recon-snap-title" name="title" placeholder="e.g. August 2026">
-          </div>
-        </div>
-        <div class="pl-modal__footer">
-          <button type="button" class="pl-btn pl-btn--secondary" onclick="document.getElementById('recon-snapshot-modal').style.display='none'">Cancel</button>
-          <button type="submit" class="pl-btn pl-btn--primary">Take Snapshot</button>
-        </div>
-      </form>
+  {% if active_tab == "credits" %}
+  <div class="pl-tx-pane">
+    {% include "billing/partials/_dashboard_period_bar.html" with bar=credits_bar %}
+    {% if credits_bar.page %}
+    <div class="pl-tx-pane" data-pane-refresh
+         hx-get="{% url 'billing_admin_credits_table' %}?{{ reconciliation_query }}"
+         hx-trigger="reconciliation-changed from:body" hx-swap="innerHTML" hx-disinherit="hx-select hx-swap">
+      {% include "billing/partials/credits_table.html" %}
     </div>
+    {% endif %}
   </div>
+  {% endif %}
 
-  <script>
-    document.body.addEventListener('reconciliation-changed', function () {
-      window.dispatchEvent(new CustomEvent('close-modal', { detail: 'txn-adjust' }));
-    });
-  </script>
-  {% endif %}{# /not reconciliation_scoped #}
-
-  {% endif %}{# /reconciliation #}
+  {% if active_tab == "snapshots" %}<div class="pl-tx-pane">{% include "billing/partials/snapshots.html" %}</div>{% endif %}
 
   {# ================================================================ #}
   {# SETTINGS TAB                                                      #}
@@ -700,7 +585,7 @@
 </div>
 {% endif %}{# /add-charge modal (My Tab feature on) #}
 
-<script>
+<script>{
   {# When My Tab is off the add-charge modal is not rendered, so the tab-detail footer must not inject its opener. #}
   const TABS_ON = {{ features.my_tab.site_is_on|yesno:"true,false" }};
   let _currentTabPk = null;
@@ -708,6 +593,13 @@
   function getCsrfToken() {
     const match = document.cookie.split('; ').find(r => r.startsWith('csrftoken='));
     return match ? match.split('=')[1] : '';
+  }
+
+  {# Every value from the server is text: a member types their own item's description, and this is an admin's page. #}
+  function plText(value) {
+    const holder = document.createElement('div');
+    holder.textContent = value ?? '';
+    return holder.innerHTML.replaceAll('"', '&quot;');
   }
 
   function openTabModal(tabPk) {
@@ -725,7 +617,7 @@
         const entriesEl = document.getElementById('tdm-entries');
         entriesEl.innerHTML = data.pending_entries.length
           ? data.pending_entries.map(e =>
-              '<tr><td>' + e.description + '</td><td style="color:var(--hub-text-muted)">' + e.date + '</td><td class="text-right">' + dollars(e.amount) + '</td></tr>'
+              '<tr><td>' + plText(e.description) + '</td><td style="color:var(--hub-text-muted)">' + plText(e.date) + '</td><td class="text-right">' + plText(dollars(e.amount)) + '</td></tr>'
             ).join('')
           : '<tr><td colspan="3" style="color:var(--hub-text-muted);text-align:center;padding:0.75rem">No pending entries.</td></tr>';
 
@@ -735,10 +627,10 @@
               const badge = c.status === 'succeeded'
                 ? '<span class="pl-badge pl-badge--ok">Succeeded</span>'
                 : '<span class="pl-badge pl-badge--fail">Failed</span>';
-              const action = (c.status === 'succeeded' && c.receipt_url)
-                ? '<a href="' + c.receipt_url + '" target="_blank" class="pl-btn pl-btn--sm pl-btn--secondary">Receipt</a>'
+              const action = (c.status === 'succeeded' && (c.receipt_url || '').startsWith('https://'))
+                ? '<a href="' + plText(c.receipt_url) + '" target="_blank" class="pl-btn pl-btn--sm pl-btn--secondary">Receipt</a>'
                 : '';
-              return '<tr><td style="color:var(--hub-text-muted)">' + c.date + '</td><td>' + badge + '</td><td class="text-right">' + dollars(c.amount) + '</td><td>' + action + '</td></tr>';
+              return '<tr><td style="color:var(--hub-text-muted)">' + plText(c.date) + '</td><td>' + badge + '</td><td class="text-right">' + plText(dollars(c.amount)) + '</td><td>' + action + '</td></tr>';
             }).join('')
           : '<tr><td colspan="4" style="color:var(--hub-text-muted);text-align:center;padding:0.75rem">No charge history.</td></tr>';
 
@@ -804,5 +696,5 @@
     freqEl.addEventListener('change', updateDayFields);
     updateDayFields();
   }
-</script>
+}</script>
 {% endblock %}

@@ -10,7 +10,10 @@
  * which is the value that posts, and marks the row selected. Enter in the box never
  * submits the form. On load the list narrows to whatever the box already holds, so a
  * failed save comes back with the picked member still shown. A row may carry more words to
- * match in data-member-search (an email the list does not show).
+ * match in data-member-search (an email the list does not show). Rows may sit under
+ * data-member-picker-heading rows, each hidden while no row of its data-member-group shows.
+ * Whenever the box changes, a member-picker-named event tells the form what the row it names
+ * says of itself (data-member-note), or "" when it names none.
  *
  * Loaded once, deferred, from hub/base.html's <head> with the other Alpine components
  * (FRONTEND.md, Scripts under hx-boost).
@@ -49,7 +52,14 @@
                     option.hidden = query !== "" && !label.includes(query) && !also.includes(query);
                     option.setAttribute("aria-selected", query !== "" && label === query ? "true" : "false");
                 });
-                const anyShown = this.shown().length > 0;
+                const shown = this.shown();
+                this.$root.querySelectorAll("[data-member-picker-heading]").forEach((heading) => {
+                    const group = heading.dataset.memberPickerHeading;
+                    heading.hidden = !shown.some((option) => (option.dataset.memberGroup || "") === group);
+                });
+                const named = shown.find((option) => option.getAttribute("aria-selected") === "true");
+                this.$dispatch("member-picker-named", { note: (named && named.dataset.memberNote) || "" });
+                const anyShown = shown.length > 0;
                 this.$root.querySelector("[data-member-picker-none]").hidden = anyShown;
                 this.$root.querySelector("[data-member-picker-list]").hidden = !anyShown;
                 this.setActive(null);
