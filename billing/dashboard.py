@@ -143,6 +143,8 @@ def reconciliation_tiles(result: ReconciliationResult) -> list[MoneyTile]:
     )
     if result.paid_over_cents:
         keeps += f", less {signed_dollars(result.paid_over_cents)} {kept_words(result)}"
+    if result.held_cents:
+        keeps += f", less {signed_dollars(result.held_cents)} held for refunds"
     if gaps := fee_gaps(audit):
         keeps += f". {gaps}"
     voting = result.voting_total_cents

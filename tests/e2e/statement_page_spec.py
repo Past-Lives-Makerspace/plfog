@@ -75,6 +75,8 @@ def describe_a_statement():
         for recipient in (
             "pl",
             f"guild:{world.metal.pk}",
+            f"guild:{world.wood.pk}",
+            f"fine_payee:{world.worker.pk}",
             f"instructor:{world.automatic.pk}",
             f"instructor:{world.by_hand.pk}",
             f"orientator:{world.orientor.pk}",

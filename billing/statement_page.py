@@ -20,8 +20,16 @@ from django.urls import reverse
 from django.utils import timezone
 
 from billing.dashboard import fee_gaps, kept_words
-from billing.payouts import EARNINGS_LOOKBACK, LineState, PayoutBadge, payouts_on, producer_accounts
+from billing.payouts import (
+    _SOURCE_FIELDS,
+    EARNINGS_LOOKBACK,
+    LineState,
+    PayoutBadge,
+    payouts_on,
+    producer_accounts,
+)
 from billing.reconciliation import (
+    GROUP_LABELS,
     AuditReport,
     RecipientAllocation,
     RecipientKind,
@@ -58,7 +66,11 @@ _NOUNS = {
     "piece": ("piece sale", "piece sales"),
     "tab": ("tab payment", "tab payments"),
     "purchase": ("tab purchase", "tab purchases"),  # what a tab payment is to a guild's lead
+    "fine": ("fine", "fines"),
 }
+
+#: The sources whose shares are sums, not one percent, and why.
+_OWN_SPLITS = {"tab": "Each item on a tab has its own split", "fine": "Each fine has its own split"}
 
 #: Each payout state's colour on the split bar, whoever's statement it is; 0 is the bar's grey.
 _SLOTS = {"due": 1, "sent": 2, "hand": 3, "credit": 4, "owed": 5, "retrying": 6, "later": 0}
@@ -148,8 +160,8 @@ def _cents(rows: list[TransactionRow]) -> int:
 def _part(line: TransactionLine, key: RecipientKey, *, scoped: bool) -> tuple[str, str]:
     """Which part of a payment is theirs, to read before "3 class payments", and what else needs saying about it."""
     kind = key[0]
-    if line.source_kind == "tab":
-        return "Share of", "Each item on a tab has its own split"
+    if line.source_kind in _OWN_SPLITS:
+        return "Share of", _OWN_SPLITS[line.source_kind]
     if kind == RecipientKind.PL.value:
         if line.source_kind == "piece":
             return "Past Lives' part of", ""
@@ -176,12 +188,12 @@ def _sources(counted: list[TransactionRow], key: RecipientKey, *, scoped: bool) 
         groups.setdefault((line.source_kind, *part), []).append(row)
     order = list(SOURCES)
     return [
-        _source("purchase" if scoped and kind == "tab" else kind, part, extra, groups[kind, part, extra])
+        _source("purchase" if scoped and kind == "tab" else kind, part, extra, groups[kind, part, extra], key)
         for kind, part, extra in sorted(groups, key=lambda group: order.index(group[0]))
     ]
 
 
-def _source(kind: str, part: str, extra: str, rows: list[TransactionRow]) -> Amount:
+def _source(kind: str, part: str, extra: str, rows: list[TransactionRow], key: RecipientKey) -> Amount:
     if kind == "tour_credit":
         label = f"{_count(len(rows), part, f'{part}s')} at {extra}{' each' if len(rows) > 1 else ''}"
         return Amount("source", label, dollars(_cents(rows)), "Paid by Past Lives, not out of anyone's payment")
@@ -189,10 +201,12 @@ def _source(kind: str, part: str, extra: str, rows: list[TransactionRow]) -> Amo
     if refunded := sum(row.line.refunded_cents for row in rows):
         paid += f", {dollars(refunded)} refunded"
     adjusted = ", ".join(row.line.item for row in rows if row.line.overridden)
+    held = sum(row.line.held_cents for row in rows) if key[0] == RecipientKind.PL.value else 0
     notes = [
         paid,
         "The card fee came off first" if kind == "piece" else "",
         extra,
+        f"{dollars(held)} of it is held until a refund goes through" if held else "",
         f"Adjusted by hand: {adjusted}" if adjusted else "",
     ]
     return Amount(
@@ -237,6 +251,14 @@ def _adds_up(
 # ---------------------------------------------------------------------------
 
 
+def _state_label(state: str, rows: list[TransactionRow]) -> str:
+    """What a state is called: its Payout filter's name. A fine's shares are counted in Not yet due though no day of
+    theirs will come, so they read as the engine words them (``LineState.FINE``; once #1676 pays them out that state is
+    gone, and so is this function)."""
+    only_fines = {part.payout.state for row in rows for part in row.payout_parts} == {LineState.FINE}
+    return str(LineState.FINE.label) if only_fines else PAYOUTS[state][0]
+
+
 def _where(
     alloc: RecipientAllocation, states: dict[str, list[TransactionRow]], ledger: TransactionsLedger, *, scoped: bool
 ) -> Card:
@@ -250,7 +272,7 @@ def _where(
             continue
         # Why a transfer has not gone through is Past Lives' to sort out, on its row too (``_row``).
         waits = scoped and state == "retrying"
-        key, label = ("on_its_way", _ON_ITS_WAY.label) if waits else (state, PAYOUTS[state][0])
+        key, label = ("on_its_way", _ON_ITS_WAY.label) if waits else (state, _state_label(state, rows))
         # A scoped viewer's Transactions tab has no Payout filter for a link to use (#1294).
         url = "" if scoped else f"{reverse('billing_admin_dashboard')}?{ledger.url_query(payout=state, show='')}"
         note = _transactions(rows) + _state_note(alloc, state, rows, scoped=scoped)
@@ -304,6 +326,9 @@ def _keeps(result: ReconciliationResult, audit: AuditReport) -> Card:
         items = ", ".join(line.item for line in result.paid_over_lines)
         words = f"{_sentence(kept_words(result))}, covered by Past Lives"
         amounts.append(Amount("kept", words, dollars(-result.paid_over_cents), items))
+    if result.held_cents:
+        items = ", ".join(line.item for line in result.lines if line.held_cents)
+        amounts.append(Amount("held", "Held until a refund goes through", dollars(-result.held_cents), items))
     amounts.append(Amount("keeps", "Past Lives keeps", dollars(audit.past_lives_keeps_cents), strong=True))
     notices = []
     if credits := result.tour_credit_total_cents:
@@ -337,7 +362,7 @@ def _fee_words(name: str, key: RecipientKey, counted: list[TransactionRow], audi
     if gaps := fee_gaps(audit):
         fees += f" That leaves out {gaps}."
     words.append(fees)
-    if RecipientKind(key[0]).is_producer:
+    if RecipientKind(key[0]).is_producer and kinds & _SOURCE_FIELDS.keys():
         words.append(_PAYOUTS_BILL)
     return words
 
@@ -373,13 +398,15 @@ def _nothing(key: RecipientKey, name: str) -> RecipientAllocation:
     return alloc
 
 
-#: What Reports leaves out of a person's row, by the kind of row (``PaymentsScope._filter``). A guild's holds all there is.
+#: What Reports leaves out of a person's row, by the kind of row (``PaymentsScope._filter``). A guild's leaves out only the
+#: fines its viewer may not open (#1676), which their page never hints at.
 _NOT_ON_REPORTS = {
     RecipientKind.INSTRUCTOR: "It leaves out payments for a class you no longer teach.",
     RecipientKind.ORIENTATOR: "It leaves out orientations you gave for a guild you do not lead or staff.",
     RecipientKind.MANAGER: "It leaves out reservations of equipment of a guild you do not lead or staff.",
     RecipientKind.CUBBY_PAYEE: "It leaves out cubby rent of a guild you do not lead or staff.",
     RecipientKind.ARTIST: "It leaves out every piece sale.",
+    RecipientKind.FINE_PAYEE: "It leaves out labor and parts on fines.",
     RecipientKind.TOUR_CREDIT: "It is about tour and referral credits alone.",
 }
 
@@ -398,7 +425,7 @@ def not_on_reports(kind: RecipientKind, *, sell_url: str, payouts_url: str) -> C
         links.append(Link("Open Sell Your Work", sell_url))
     if payouts_url:
         words.append(
-            f"The Payouts tab in Settings lists what you earned in the last {EARNINGS_LOOKBACK.days} days, in every role."
+            f"The Payouts tab in Settings lists your payouts from the last {EARNINGS_LOOKBACK.days} days, in every role."
         )
         links.append(Link("Open Payouts", payouts_url))
     return Covers(" ".join(words), links)
@@ -407,7 +434,8 @@ def not_on_reports(kind: RecipientKind, *, sell_url: str, payouts_url: str) -> C
 def _role(kind: RecipientKind) -> str:
     if kind is RecipientKind.PL:
         return "The makerspace"
-    return "Tour and referral credits" if kind is RecipientKind.TOUR_CREDIT else _sentence(_ROLES[kind.value][0])
+    # A kind that names no role reads as its table on Reconciliation does.
+    return _sentence(_ROLES[kind.value][0]) if kind.value in _ROLES else GROUP_LABELS[kind].capitalize()
 
 
 def _others(result: ReconciliationResult, key: RecipientKey, query: str) -> list[Link]:

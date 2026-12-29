@@ -9,6 +9,7 @@ from __future__ import annotations
 import html
 import re
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from unittest.mock import patch
 
@@ -19,6 +20,7 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from billing import fines
 from billing.dashboard import reconciliation_tiles
 from billing.models import (
     BillingSettings,
@@ -40,8 +42,9 @@ from billing.spec.financials import give_financials
 from classes.templatetags.classes_tags import signed_dollars as dollars
 from membership.models import Member
 from tests.billing.factories import PaymentRefundFactory
+from tests.billing.fines_spec import _executor
 from tests.billing.ledger_world import World, _Builder, add_settled_states, build_world, person
-from tests.membership.factories import MemberFactory
+from tests.membership.factories import GuildStaffMembershipFactory, MemberFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -101,6 +104,13 @@ def _lead(client: Client, guild: Any) -> Member:
     guild.guild_lead = MemberFactory(full_legal_name="Lee Dunmore", preferred_name="")
     guild.save(update_fields=["guild_lead"])
     return _login(client, guild.guild_lead)
+
+
+def _orientor_of_wood(client: Client, world: World) -> Member:
+    """Staff of Wood who may see its payments and not its fines (#1676)."""
+    member = person("Orla Finch")
+    GuildStaffMembershipFactory(guild=world.wood, member=member, role="orienter")
+    return _login(client, member)
 
 
 def _words(markup: str) -> str:
@@ -486,6 +496,120 @@ def describe_past_lives():
         assert "Tour and referral credits came to" not in Page(client, "pl", month.params).text
 
 
+def _refund_waits(world: World, amount: int | None) -> int:
+    """Wood's paid $148.00 fine cut to ``amount`` dollars, or voided, its refund not through yet: the cents that wait."""
+    slow = {"id": "re_slow", "status": "pending", "amount": 0}
+    with patch("billing.stripe_utils.create_refund", return_value=slow):
+        fines.decide(
+            world.rows["fine"],
+            by=_executor(),
+            decision="void" if amount is None else "reduce",
+            note="Shared.",
+            amount=None if amount is None else Decimal(amount),
+        )
+    return 14800 - 100 * (amount or 0)
+
+
+def describe_a_fine():
+    """A fine (#1676) is split by its own lines: a guild's, Past Lives', and what is owed for labor and parts."""
+
+    def it_reads_like_a_tab_on_a_guild_s_statement(client: Client, month: World, holder: User):
+        key = f"guild:{month.wood.pk}"
+        share = next(line for line in _result(month).lines if line.source_kind == "fine").shares["guild", month.wood.pk]
+        assert 0 < share < 14800
+        says = f"Share of 1 fine | People paid $148.00. Each fine has its own split | {dollars(share)}"
+        assert says in Page(client, key, month.params).sources
+        _lead(client, month.wood)
+        assert says in Page(client, key, month.params).sources
+
+    def it_owes_labor_in_the_engine_s_words_with_no_day_and_nothing_to_press(
+        client: Client, month: World, holder: User
+    ):
+        page = Page(client, f"fine_payee:{month.worker.pk}", month.params)
+        assert page.statement.role == "Labor and parts on fines"
+        assert page.sources == ["Share of 1 fine | People paid $148.00. Each fine has its own split | $70.00"]
+        [owed, total] = page.statement.where.amounts
+        assert (owed.label, owed.value, owed.note) == ("Owed, not paid out yet", "$70.00", "1 transaction")
+        assert total.value == "$70.00"
+        assert [row.badge.label for row in page.statement.rows if row.badge] == ["Owed, not paid out yet"]
+        for word in ("Not yet due", "fell due", "Next due", "Paid by Hand", "Paid by hand"):
+            assert word not in page.text, word
+        assert page.items() == ["View Transactions"]
+        assert "data-share-confirm" not in page.html
+
+    def it_says_nothing_of_a_payout_s_bill_while_nothing_pays_it(client: Client, month: World, holder: User):
+        text = Page(client, f"fine_payee:{month.worker.pk}", month.params).text
+        assert "Wes Holm's share is worked out before the fee. The card fees read on these payments" in text
+        assert "sending automatic payouts" not in text
+
+    def it_is_linked_from_the_person_s_other_role(client: Client, month: World, holder: User):
+        _Builder(NOW, "z").signup("Turning", month.wood, [month.worker], paid=8, held=4)
+        [other] = Page(client, f"instructor:{month.worker.pk}", month.params).statement.others
+        assert other.text == "Labor and parts on fines, $70.00"
+        assert client.get(other.url).context["statement"].others[0].text == "Instructor, $70.00"
+
+    def it_opens_for_someone_who_is_owed_nothing_on_one(client: Client, month: World, holder: User):
+        page = Page(client, f"fine_payee:{month.guide.pk}", month.params)
+        assert page.statement.is_empty
+        assert "Labor and parts on fines. December 5 to December 20, 2026 " in page.text
+
+    @pytest.mark.parametrize("amount", [74, None])
+    def it_says_what_past_lives_holds_for_a_refund(client: Client, month: World, holder: User, amount: int | None):
+        before = Page(client, "pl", month.params)
+        assert "held" not in before.where
+        assert not any("held" in source for source in before.sources)
+        waits = _refund_waits(month, amount)
+        page = Page(client, "pl", month.params)
+        _holds(page, _result(month).groups[RecipientKind.PL][0])
+        assert any(f"Each fine has its own split. {dollars(waits)} of it is held until" in one for one in page.sources)
+        assert page.where["held"] == -waits
+        assert page.note("held").startswith("Fine, Tier 3")
+        keeps = page.where.pop("keeps")
+        assert sum(value for key, value in page.where.items() if key != "keeps") == keeps
+        guild = Page(client, f"guild:{month.wood.pk}", month.params)
+        assert "held" not in guild.text
+
+    def it_tells_nobody_who_may_not_see_it_that_there_is_one(client: Client, month: World, holder: User):
+        key = f"guild:{month.wood.pk}"
+        whole = Page(client, key, month.params)
+        [fined] = [row for row in whole.statement.rows if row.row.line.source_kind == "fine"]
+        _orientor_of_wood(client, month)
+        for name in _ADDRESSES:
+            page = Page(client, key, month.params, name)
+            assert page.statement.alloc.total_cents == whole.statement.alloc.total_cents - fined.row.share_cents
+            assert len(page.statement.rows) == len(whole.statement.rows) - 1
+            assert page.statement.left_out == whole.statement.left_out
+            assert "data-statement-covers" not in page.raw
+            assert not re.search(r"\bfines?\b", page.text, re.I), name
+        [row] = _scoped_result(client, month).groups[RecipientKind.GUILD]
+        _holds(page, row)
+
+    def it_gives_the_person_owed_what_reports_gives_them(client: Client, month: World):
+        """Nothing with no other scope; with one, a page that reads the same whether or not they are owed for a fine."""
+        _login(client, month.worker)
+        for name in _ADDRESSES:
+            own = reverse(name, args=[f"fine_payee:{month.worker.pk}"])
+            assert client.get(own, month.params).status_code == 404
+
+        def reads(member: Member) -> str:
+            _login(client, member)
+            page = Page(client, f"fine_payee:{member.pk}", month.params)
+            assert page.statement.is_empty
+            assert page.statement.alloc.total_cents == 0
+            [covers] = re.findall(r"data-statement-covers>(.*?)</p>", page.html, re.S)
+            assert "This covers what Reports shows you. It leaves out labor and parts on fines." in _words(covers)
+            return page.text.split("Show This covers", 1)[1].replace(member.finance_name, "NAME")
+
+        _Builder(NOW, "z").signup("Turning", month.wood, [month.worker], paid=8, held=4)
+        assert reads(month.worker) == reads(month.by_hand)
+        _login(client, month.worker)
+        teaching = Page(client, f"instructor:{month.worker.pk}", month.params)
+        assert teaching.statement.others == []
+        assert not re.search(r"\bfines?\b", teaching.text, re.I)
+        # The Payouts tab does not hold a fine's share, so this may not promise everything they earned.
+        assert "lists your payouts from the last 60 days" in teaching.text
+
+
 def describe_the_month_s_past_lives_keeps():
     """The tile left out money a payee kept above their share; a transaction's page took it off."""
 
@@ -512,6 +636,25 @@ def describe_the_month_s_past_lives_keeps():
             refund_fee_cents=25
         )
         assert _keeps(world) == _page_keeps(client, world)
+
+    @pytest.mark.parametrize("amount", [74, None])
+    def it_still_is_while_a_fine_s_refund_has_not_gone_through(client: Client, world: World, amount: int | None):
+        def others() -> tuple[Any, ...]:
+            result = _result(world)
+            return [tile.value for tile in reconciliation_tiles(result) if tile.key != "keeps"], (
+                reconciliation_csv_text(result),
+                result.to_snapshot_dict(),
+            )
+
+        assert "held for refunds" not in reconciliation_tiles(_result(world))[2].note
+        waits = _refund_waits(world, amount)
+        assert _keeps(world) == _page_keeps(client, world)
+        tile = reconciliation_tiles(_result(world))[2]
+        assert f", less $35.00 kept after refunds, less {dollars(waits)} held for refunds" in tile.note
+        read, keeps = others(), _keeps(world)
+        with patch.object(ReconciliationResult, "held_cents", 0):
+            assert others() == read  # no other figure, snapshot or CSV reads it
+            assert _keeps(world) == keeps + waits
 
     def it_says_why_in_the_note(world: World):
         note = reconciliation_tiles(_result(world))[2].note
@@ -806,10 +949,12 @@ def describe_someone_who_sees_only_their_own():
             "instructor": (world.automatic, {f"instructor:{world.automatic.pk}"}),
             "guide": (world.guide, {f"tour_credit:{world.guide.pk}"}),
             "orientor": (world.orientor, {f"orientator:{world.orientor.pk}"}),
+            "staff who may not see a fine": (_orientor_of_wood(client, world), {f"guild:{world.wood.pk}"}),
         }
 
     def it_equals_their_reports_row_and_tells_them_nothing_of_anyone_else(client: Client, world: World):
         viewers = _viewers(client, world)
+        shown_a_fine = set()
         everyone = [
             *Member.objects.filter(
                 pk__in={
@@ -823,13 +968,16 @@ def describe_someone_who_sees_only_their_own():
             rows = {row.param: row for rows in result.groups.values() for row in rows if row.opens}
             assert set(rows) == statements, who
             for recipient, row in rows.items():
-                _holds(Page(client, recipient, world.params), row)
+                page = Page(client, recipient, world.params)
+                _holds(page, row)
+                shown_a_fine |= {who for shown in page.statement.rows if shown.row.line.source_kind == "fine"}
                 whole = _whole(client, recipient, world)
                 for secret in treasurer:
                     assert secret not in whole, (who, recipient, secret)
                 for other in everyone:
                     if other.pk != viewer.pk:
                         assert other.finance_name not in _words(whole), (who, recipient, other)
+        assert shown_a_fine == {"lead who teaches"}  # the one who may fine for Wood
 
     def it_hides_another_instructor_s_part_and_state(client: Client, world: World):
         _login(client, world.automatic)
@@ -889,7 +1037,7 @@ def describe_someone_who_sees_only_their_own():
             return _words(found[1]) if found else ""
 
         BillingSettings.objects.update(piece_sales_enabled=True)
-        every = "The Payouts tab in Settings lists what you earned in the last 60 days, in every role."
+        every = "The Payouts tab in Settings lists your payouts from the last 60 days, in every role."
         linked = "" if name == "billing_statement_print" else " Open Payouts"
         start = "This covers what Reports shows you."
         orientor = says(world.orientor, "orientator")

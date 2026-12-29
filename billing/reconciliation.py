@@ -595,6 +595,11 @@ class ReconciliationResult:
     def paid_over_cents(self) -> int:
         return sum(sum(line.paid_over.values()) for line in self.paid_over_lines)
 
+    @property
+    def held_cents(self) -> int:
+        """The part of Past Lives' shares in these dates that waits to be refunded (``TransactionLine.held_cents``)."""
+        return sum(line.held_cents for line in self.lines)
+
     def holding(self, recipient: RecipientKey) -> RecipientKey:
         """The recipient whose row holds ``recipient``'s money: itself, or for a member's tour and referral credits the
         producer row they are held in while there is one (``_fold_tour_credits``, #1897)."""
@@ -3056,11 +3061,13 @@ class AuditReport:
 
     @property
     def past_lives_keeps_cents(self) -> int:
-        """Past Lives' part less the Stripe fees it pays and what payees kept above their shares, which it covered; a fee
-        not known is not in it (``fee_unread_count``, ``fee_never_count``). It is what those transactions' own pages add
-        up to, but for one case: seats of one card charge confirmed in different windows. A window splits the charge's
-        fee among the seats it lists, and a page among all of them."""
-        return self.result.pl_total_cents - self.fee_from_past_lives_cents - self.result.paid_over_cents
+        """Past Lives' part less the Stripe fees it pays, what payees kept above their shares, which it covered, and what
+        it holds for a refund still to go through (#1676); a fee not known is not in it (``fee_unread_count``,
+        ``fee_never_count``). It is what those transactions' own pages add up to, but for one case: seats of one card
+        charge confirmed in different windows. A window splits the charge's fee among the seats it lists, and a page
+        among all of them."""
+        result = self.result
+        return result.pl_total_cents - self.fee_from_past_lives_cents - result.paid_over_cents - result.held_cents
 
     @property
     def fee_unread_count(self) -> int:
