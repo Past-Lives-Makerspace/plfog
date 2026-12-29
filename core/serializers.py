@@ -1,4 +1,5 @@
-"""REST serializers for the FOG API's ``/api/v1/feedback/`` (#1220), ``/api/v1/spotlight/`` (#1509) and ``/api/v1/features/`` (#1815)."""
+"""REST serializers for the FOG API's ``/api/v1/feedback/`` (#1220), ``/api/v1/spotlight/`` (#1509),
+``/api/v1/features/`` (#1815) and ``/api/v1/actions/`` (#1899)."""
 
 from __future__ import annotations
 
@@ -125,3 +126,46 @@ class FeatureSerializer(serializers.Serializer):
     state = serializers.CharField(read_only=True)
     message = serializers.CharField(read_only=True)
     people = ChosenPersonSerializer(many=True, read_only=True)
+
+
+class ActionParameterSerializer(serializers.Serializer):
+    """One value in an action's address."""
+
+    name = serializers.CharField()
+    type = serializers.CharField(
+        help_text="`int`, `slug`, `str`, `path`, `uuid`, or `regex` for one the path spells out."
+    )
+
+
+class ActionFieldSerializer(serializers.Serializer):
+    """One name an action reads."""
+
+    name = serializers.CharField()
+    where = serializers.ChoiceField(
+        ["form", "file", "query", "json"], help_text="Form body, uploaded file, query string or JSON body."
+    )
+
+
+class RefusedWritesSerializer(serializers.Serializer):
+    """Why a token's writes to an action are refused."""
+
+    when = serializers.ChoiceField(["always", "sometimes"])
+    reason = serializers.CharField()
+
+
+class PortalActionSerializer(serializers.Serializer):
+    """One portal page or button (:class:`core.portal_actions.PortalAction`). Read only."""
+
+    name = serializers.CharField(help_text="The view's name, as the call log records it.")
+    surfaces = serializers.ListField(
+        child=serializers.ChoiceField(["members", "public", "tours", "signage"]), help_text="The hosts that serve it."
+    )
+    path = serializers.CharField(help_text="The URL pattern, its parameters as `<type:name>`.")
+    parameters = ActionParameterSerializer(many=True)
+    methods = serializers.ListField(child=serializers.CharField())
+    description = serializers.CharField(help_text="From the view's docstring; empty when it has none.")
+    fields = ActionFieldSerializer(many=True)  # type: ignore[assignment]  # DRF takes it off the class.
+    fields_complete = serializers.BooleanField(
+        help_text="Whether the code reads no other name. When false, GET the page that carries the form."
+    )
+    refused = RefusedWritesSerializer(allow_null=True, help_text="Null when a token may write here.")
