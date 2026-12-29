@@ -956,6 +956,64 @@ def transaction_print(request: HttpRequest, kind: str, pk: int) -> HttpResponse:
     return render(request, "billing/transaction_print.html", context)
 
 
+def _statement_context(request: HttpRequest, recipient: str) -> dict[str, object]:
+    """One guild's or person's statement for the dates asked for (#1897). Someone who is not the viewer's to look up and
+    someone who does not exist are the same 404, answered before any money is read."""
+    from django.core.paginator import Paginator
+
+    from billing.dashboard import PER_PAGE, period_bar
+    from billing.reconciliation import parse_recipient
+    from billing.scope import PaymentsScope
+    from billing.statement_page import build_statement, not_on_reports
+    from billing.transactions_panel import recipient_name
+    from hub.view_as import has_piece_sales_access
+
+    key = parse_recipient(recipient)
+    name = "" if key is None else recipient_name(key, PaymentsScope.for_request(request, reports=True))
+    if key is None or not name:
+        raise Http404("No statement here.")
+    period, scope, result = _reports(request)
+    statement = build_statement(result, key, name, scope=scope, params=period.params)
+    context = _reports_context(period, scope, result)
+    context.update(
+        {
+            "statement": statement,
+            "statement_covers": None
+            if scope.everything
+            else not_on_reports(
+                statement.alloc.kind,
+                sell_url=reverse("sell:pieces") if has_piece_sales_access(request) else "",
+                payouts_url=_payouts_tab_url() if _payout_member_or_none(request) is not None else "",
+            ),
+            "statement_recipient": recipient,
+            "statement_rows": Paginator(statement.rows, PER_PAGE).get_page(request.GET.get("page", "1")),
+            # No buttons on the bar: the heading holds the print link, and View Transactions leads to the CSV.
+            "statement_bar": {**period_bar(period, key="statement", tab="", filters={}, csv_url=""), "page": False},
+        }
+    )
+    return context
+
+
+@login_required
+def statement_detail(request: HttpRequest, recipient: str) -> HttpResponse:
+    """A guild's or person's statement (#1897): how their Reconciliation row adds up, where it is now, who pays Stripe, and
+    every transaction. ``recipient`` is the row as ``recipient_param`` writes it: "instructor:12", or "pl"."""
+    return render(request, "billing/statement_detail.html", _statement_context(request, recipient))
+
+
+@login_required
+def statement_pane(request: HttpRequest, recipient: str) -> HttpResponse:
+    """The statement without its frame, fetched again after an action on it."""
+    return render(request, "billing/partials/statement_pane.html", _statement_context(request, recipient))
+
+
+@login_required
+def statement_print(request: HttpRequest, recipient: str) -> HttpResponse:
+    """The same statement on Letter sheets, every transaction on it, which opens the print dialog."""
+    context = {**_statement_context(request, recipient), "printed_on": timezone.localdate()}
+    return render(request, "billing/statement_print.html", context)
+
+
 @reports_access_required
 def credits_table(request: HttpRequest) -> HttpResponse:
     """The Credits tab's cards alone, re-fetched after an action (#1897); refused as the tab is."""
@@ -1657,10 +1715,22 @@ def _reconciliation_refresh(message: str, toast_type: str) -> HttpResponse:
     return response
 
 
+def _posted_number(request: HttpRequest, name: str) -> int | None:
+    """A posted whole number, or None when it is missing, not one, or longer than any id or amount."""
+    from billing.reconciliation import MAX_DIGITS
+
+    raw = request.POST.get(name, "")
+    return int(raw) if raw.isdecimal() and len(raw) <= MAX_DIGITS else None
+
+
 def _posted_payee(request: HttpRequest) -> int | None:
     """The member pk a line's Mark paid or Undo posts as ``payee`` (#780), or None when missing or not a number."""
-    raw = request.POST.get("payee", "")
-    return int(raw) if raw.isdigit() else None
+    return _posted_number(request, "payee")
+
+
+def _posted_cents(request: HttpRequest) -> int | None:
+    """The amount a Paid by Hand confirm named (#1897), posted as ``cents``, or None when missing or no such amount."""
+    return _posted_number(request, "cents")
 
 
 def _posted_paid_as(request: HttpRequest) -> Payout.PaidAs | None:
@@ -1677,9 +1747,10 @@ def reconciliation_mark_paid(request: HttpRequest, source_kind: str, source_pk: 
     """Mark one Owed now share of a Transaction Detail line paid by hand (#1249) -> 204 + toast + refresh.
 
     The posted ``payee`` names whose share: a class's instructors each have one (#780). A posted ``paid_as`` of
-    ``credit`` marks a tour or referral credit paid by credit instead (#1896); on any other kind it is a 404.
+    ``credit`` marks a tour or referral credit paid by credit instead (#1896); on any other kind it is a 404. The posted
+    ``cents`` is the amount the confirm named, which is what gets recorded: a share that changed since is refused (#1897).
     """
-    from billing.payouts import ShareNotOwedError, mark_paid_by_hand
+    from billing.payouts import ShareChangedError, ShareNotOwedError, mark_paid_by_hand
 
     if source_kind not in _PAID_BY_HAND_LINE_KINDS:
         raise Http404
@@ -1691,8 +1762,13 @@ def reconciliation_mark_paid(request: HttpRequest, source_kind: str, source_pk: 
         return HttpResponse("Malformed paid_as.", status=400)
     if paid_as == Payout.PaidAs.CREDIT and source_kind != "tour_credit":
         raise Http404
+    cents = _posted_cents(request)
+    if cents is None:  # a page open since before the confirm posted its amount (#1897)
+        return _reconciliation_refresh(str(ShareChangedError()), "error")
     try:
-        mark_paid_by_hand([(source_kind, source_pk, payee_pk)], by=request.user, paid_as=paid_as)
+        mark_paid_by_hand([(source_kind, source_pk, payee_pk)], by=request.user, paid_as=paid_as, confirmed_cents=cents)
+    except ShareChangedError as exc:
+        return _reconciliation_refresh(str(exc), "error")
     except ShareNotOwedError:
         return _reconciliation_refresh("This share is no longer in Owed now, so nothing was marked.", "error")
     if paid_as == Payout.PaidAs.CREDIT:
@@ -1706,10 +1782,10 @@ def reconciliation_mark_row_paid(request: HttpRequest, recipient_kind: str, memb
     """Mark every share a producer row counts in Owed now for the posted dates paid by hand (#1249).
 
     A posted ``paid_as`` of ``credit`` marks a Tour and Referral Credits row paid by credit instead (#1774); any other
-    row kind asking for credit is a 404.
+    row kind asking for credit is a 404. ``cents`` is the total the confirm named, refused when it changed (#1897).
     """
     from billing.payments_panel import parse_window
-    from billing.payouts import ShareNotOwedError
+    from billing.payouts import ShareChangedError, ShareNotOwedError
     from billing.reconciliation import RecipientKind, mark_row_paid_by_hand, parse_line_keys
 
     try:
@@ -1728,8 +1804,13 @@ def reconciliation_mark_row_paid(request: HttpRequest, recipient_kind: str, memb
         confirmed = parse_line_keys(request.POST.get("lines", ""))
     except ValueError:
         return HttpResponse("Malformed lines.", status=400)
+    cents = _posted_cents(request)
+    if cents is None:  # a page open since before the confirm posted its amount (#1897)
+        return _reconciliation_refresh(str(ShareChangedError()), "error")
     try:
-        count = mark_row_paid_by_hand(window, (kind.value, member_pk), confirmed, by=request.user, paid_as=paid_as)
+        count = mark_row_paid_by_hand(
+            window, (kind.value, member_pk), confirmed, by=request.user, paid_as=paid_as, confirmed_cents=cents
+        )
     except ShareNotOwedError as exc:
         return _reconciliation_refresh(str(exc), "error")
     if paid_as == Payout.PaidAs.CREDIT:

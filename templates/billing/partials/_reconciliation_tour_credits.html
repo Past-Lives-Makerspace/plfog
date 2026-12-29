@@ -17,7 +17,7 @@
       {% for row in reconciliation.tour_credit_rows %}
       {% with pk_str=row.member_pk|stringformat:"s" %}{% with transactions_url=dashboard_url|add:"?tab=transactions&source=tour_credit&recipient=tour_credit:"|add:pk_str|add:"&"|add:reconciliation_query %}
       <tr data-tour-credit-row="{{ row.member_pk }}">
-        <td class="pl-tx-table__name">{% for kind, pk in row.owed_keys %}<span id="tour-credit-{{ pk }}"></span>{% endfor %}{{ row.label }}</td>
+        <td class="pl-tx-table__name">{% for kind, pk in row.owed_keys %}<span id="tour-credit-{{ pk }}"></span>{% endfor %}{% if reconciliation.is_snapshot %}{{ row.label }}{% else %}<a href="{{ row.statement_url }}?{{ reconciliation_query }}" class="pl-tx-open" data-recipient-statement>{{ row.label }}</a>{% endif %}</td>
         <td class="pl-tx-num" data-label="Credits">{% if reconciliation.is_snapshot %}{{ row.count }}{% else %}<a href="{{ transactions_url }}" class="pl-tx-count" data-credits-count aria-label="{{ row.count }} credit{{ row.count|pluralize }} for {{ row.label }}">{{ row.count }}</a>{% endif %}</td>
         <td class="pl-tx-num" data-label="Owed" data-tour-credit-owed>{% if row.owed_cents %}<span class="pl-status-badge pl-status-badge--warn">{{ row.owed_cents|cents_as_dollars }}</span>{% else %}{{ row.owed_cents|cents_as_dollars }}{% endif %}</td>
         <td class="pl-tx-num" data-label="Paid" data-tour-credit-paid>{{ row.paid_cents|cents_as_dollars }}</td>
@@ -26,24 +26,7 @@
         <td class="pl-tx-actions">
           {% with mark_id="mark-credits-paid-"|add:pk_str credit_id="mark-credits-credit-"|add:pk_str send_id="send-credits-"|add:pk_str can_send=row.can_send %}
           {% include "components/row_actions.html" with menu_include="billing/partials/_tour_credit_row_menu.html" menu_label="Actions for "|add:row.label menu_script_off=True %}
-          {% if row.owed_cents and not reconciliation_scoped %}
-          {% if can_send %}
-          {# #1896: posts the credits it named, and the payout job sends them. #}
-          {% url 'billing_reconciliation_send_credits' row.member_pk as send_url %}
-          {% with send_js="htmx.ajax('POST', '"|add:send_url|add:"', {swap: 'none', values: {lines: '"|add:row.owed_keys_param|add:"'}})" %}
-          {% include "components/confirm_modal.html" with confirm_id=send_id confirm_title="Send credits through Stripe?" confirm_body_include="billing/partials/_reconciliation_tour_credit_send_confirm.html" confirm_js=send_js confirm_button_text="Send through Stripe" confirm_button_style="primary" %}
-          {% endwith %}
-          {% endif %}
-          {% url 'billing_reconciliation_mark_row_paid' "tour_credit" row.member_pk as mark_url %}
-          {# JS mode, as All Paid by Hand: a teleported hx-post form is not wired by htmx after the table refresh swaps it in. #}
-          {% with mark_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: Object.assign("|add:reconciliation_window_vals|add:", {lines: '"|add:row.owed_keys_param|add:"'})})" %}
-          {% include "components/confirm_modal.html" with confirm_id=mark_id confirm_title="Mark credits paid by hand?" confirm_body_include="billing/partials/_reconciliation_tour_credit_confirm.html" confirm_js=mark_js confirm_button_text="Paid by Hand" confirm_button_style="primary" %}
-          {% endwith %}
-          {# #1774: the same post with paid_as credit: closed as membership credit, kept out of cash Paid. #}
-          {% with credit_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: Object.assign("|add:reconciliation_window_vals|add:", {lines: '"|add:row.owed_keys_param|add:"', paid_as: 'credit'})})" %}
-          {% include "components/confirm_modal.html" with confirm_id=credit_id confirm_title="Mark credits paid by credit?" confirm_body_include="billing/partials/_reconciliation_tour_credit_credit_confirm.html" confirm_js=credit_js confirm_button_text="Paid by Credit" confirm_button_style="primary" %}
-          {% endwith %}
-          {% endif %}
+          {% if row.owed_cents and not reconciliation_scoped %}{% include "billing/partials/_tour_credit_confirms.html" %}{% endif %}
           {% endwith %}
         </td>
         {% endif %}

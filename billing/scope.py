@@ -186,6 +186,21 @@ class PaymentsScope:
             keys.add(("fine_payee", self.member_id))
         return frozenset(keys)
 
+    def opens_statement(self, key: RecipientKey) -> bool:
+        """Whether the viewer may open the statement of the recipient ``key`` (#1897), on Reports: anyone's for a holder
+        of Financials, else their guilds' and their own, whichever way they are paid. A cubby's payee is listed to their
+        guild's leads, but the statement is that person's."""
+        kind, pk = key
+        if self.everything:
+            return True
+        if self.is_empty or pk is None:
+            return False
+        return pk in self.guild_ids if kind == "guild" else pk == self.member_id
+
+    def holds(self, line: TransactionLine, key: RecipientKey) -> bool:
+        """Whether the share ``key`` of ``line`` is one the viewer may see: every one, or their own (#1897)."""
+        return self.everything or key in _line_keys(line, self.recipient_keys)
+
     def _filter(self, kind: str) -> Q | None:
         """The filter for one source's model, or None when this scope matches none of its rows."""
         if kind == "class":
@@ -331,6 +346,8 @@ class PaymentsScope:
         ]
         note_tour_credits(groups, lines, due_earlier)
         groups[RecipientKind.PL] = []
+        for alloc in (alloc for rows in groups.values() for alloc in rows):
+            alloc.opens = self.opens_statement((alloc.kind.value, alloc.recipient_id))
         pre_cms = [line for line in lines if line.pre_cms]
         counted = [line for line in lines if not line.omitted and not line.pre_cms]
         return replace(
@@ -364,7 +381,7 @@ class PaymentsScope:
 
     def own_line(self, line: TransactionLine) -> TransactionLine:
         """``line`` for its own page (#1897), of a transaction already known to be in this scope: as Reports lists it,
-        and with other people's shares and what Stripe kept taken off it too, so the page has none of them to show."""
+        and with other people's shares taken off it too, so the page has none of them to show."""
         if self.everything:
             return line
         keys = _line_keys(line, self.recipient_keys)
@@ -374,11 +391,6 @@ class PaymentsScope:
             shares={key: cents for key, cents in line.shares.items() if key in keys},
             labels={key: label for key, label in line.labels.items() if key in keys},
             paid_out={key: cents for key, cents in line.paid_out.items() if key in keys},
-            covered={key: cents for key, cents in line.covered.items() if key in keys},
-            stripe_payment_intent_id="",
-            stripe_balance_payment_intent_id="",
-            stripe_fee_cents=None,
-            stripe_net_cents=None,
         )
 
     def purchase_line(self, entry_pk: int, charge_line: TransactionLine) -> TransactionLine | None:
@@ -540,16 +552,22 @@ def _line_keys(line: TransactionLine, keys: frozenset[RecipientKey]) -> frozense
 
 
 def _as_theirs(line: TransactionLine, keys: frozenset[RecipientKey]) -> TransactionLine:
-    """``line`` with the viewer's share on it, and how anyone else is paid taken off it."""
+    """``line`` with the viewer's share on it, and how anyone else is paid and what Stripe kept taken off it."""
     theirs = _line_keys(line, keys)
     return replace(
         line,
         # An old class site signup (#1003) counts nothing, like an omitted line.
         viewer_share_cents=_share_of(line.shares, theirs, omitted=line.omitted or line.pre_cms),
         payouts={key: state for key, state in line.payouts.items() if key in theirs},
+        covered={key: cents for key, cents in line.covered.items() if key in theirs},
         payee_kept_share=False,
         kept_note="",
         note="",
+        stripe_payment_intent_id="",
+        stripe_balance_payment_intent_id="",
+        stripe_fee_cents=None,
+        stripe_net_cents=None,
+        unread_fee=None,
     )
 
 

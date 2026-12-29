@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from billing.models import BillingSettings, PayoutAccount, ReconciliationSnapshot, TabCharge, TransactionAdjustment
     from billing.payments_panel import PanelWindow
     from billing.payouts import LinePayout, PayoutBadge
+    from billing.stripe_fees import UnreadFee
     from membership.models import Guild, Member
 
 _HUNDRED = Decimal("100")
@@ -128,6 +129,9 @@ _PRODUCER_KINDS = frozenset(
 # Tour and Referral Credits row (Felix, 2026-12-14).
 _TOUR_CREDIT_HOMES = ("instructor", "orientator", "manager", "cubby_payee", "artist")
 
+# As long as a number in an address or a post may be: every id and amount fits, and nothing overflows the database.
+MAX_DIGITS = 18
+
 # A recipient key: (kind_value, recipient_id) — recipient_id is None only for PL.
 RecipientKey = tuple[str, "int | None"]
 # An adjustment lookup key: (source_kind, source_pk) — source_pk is always a real int.
@@ -180,11 +184,17 @@ class PayoutPart:
     payee_pk: int
     label: str
     payout: LinePayout
+    cents: int
 
     @property
     def payee_param(self) -> str:
         """``payee_pk`` as a template joins it into an id or a post."""
         return str(self.payee_pk)
+
+    @property
+    def cents_param(self) -> str:
+        """``cents`` as Paid by Hand posts back what its confirm named (#1897)."""
+        return str(self.cents)
 
 
 @dataclass(frozen=True)
@@ -216,6 +226,9 @@ class TransactionLine:
     # no fee record yet, Stripe not read yet, or not a Stripe payment. Never read None as zero.
     stripe_fee_cents: int | None = None
     stripe_net_cents: int | None = None
+    # Why a card charge's fee is unknown: still to be read, or never going to be (#1897). None when there is no charge or
+    # the fee is known.
+    unread_fee: UnreadFee | None = None
     # Reports for a guild lead, staff or instructor (#1294): the cents of this line that are theirs. None
     # on the unscoped reconciliation, where every recipient's share is shown.
     viewer_share_cents: int | None = None
@@ -240,9 +253,13 @@ class TransactionLine:
     override_ignored: bool = False
     # Why its payee kept a share already sent, the last part of ``note`` (``kept_share_notes``, #662).
     kept_note: str = ""
-    # One transaction read for its own page only (``transaction_line``): what each payee was paid and still holds, which
-    # a refund or an adjustment since can leave above their share. No month reads it, so no month total counts it.
+    # What each payee was paid and still holds, which a refund or an adjustment since can leave above their share. Read
+    # for a transaction's own page (``transaction_line``) and for what Past Lives keeps of a month (``paid_over_lines``);
+    # a month's other lines have none, and no other total counts it.
     paid_out: dict[RecipientKey, int] = field(default_factory=dict)
+    # A piece sale only: what the fixed card fee took out of each artist's part (#1484). Every other split is of the full
+    # price, so a fee costs nobody in it but Past Lives (#1897).
+    fee_borne: dict[RecipientKey, int] = field(default_factory=dict)
 
     @property
     def paid_over(self) -> dict[RecipientKey, int]:
@@ -296,7 +313,10 @@ class TransactionLine:
     @property
     def payout_parts(self) -> list[PayoutPart]:
         """Each producer share with its payee and state, in the order the line credits them (#780)."""
-        return [PayoutPart(cast(int, key[1]), self.labels[key], state) for key, state in self.payouts.items()]
+        return [
+            PayoutPart(cast(int, key[1]), self.labels[key], state, self.shares[key])
+            for key, state in self.payouts.items()
+        ]
 
     @property
     def is_split(self) -> bool:
@@ -341,6 +361,13 @@ class RecipientAllocation:
     # A snapshot row that froze its Owed now, Not yet due and Sent through Stripe (#985 on), so the audit report can
     # check today's transactions against them (#986). Live rows and rows frozen before #985 are False.
     status_frozen: bool = False
+    # Whether the viewer may open its statement (``PaymentsScope.opens_statement``, #1897).
+    opens: bool = True
+
+    @property
+    def statement_url(self) -> str:
+        """Its statement's address, "" for a viewer who may not open it (#1897)."""
+        return statement_url((self.kind.value, self.recipient_id)) if self.opens else ""
 
     @property
     def param(self) -> str:
@@ -370,6 +397,11 @@ class TourCreditRow:
     credit_cents: int = 0
     owed_keys: list[AdjustmentKey] = field(default_factory=list)
     can_send: bool = False  # Stripe can pay them now, so the owed credits offer Send through Stripe (#1896)
+
+    @property
+    def statement_url(self) -> str:
+        """The member's statement (#1897), which opens the row that holds their credits (``holding``)."""
+        return statement_url((RecipientKind.TOUR_CREDIT.value, self.member_pk))
 
     @property
     def owed_keys_param(self) -> str:
@@ -551,6 +583,30 @@ class ReconciliationResult:
     @property
     def pl_total_cents(self) -> int:
         return sum(alloc.total_cents for alloc in self.groups[RecipientKind.PL])
+
+    @cached_property
+    def paid_over_lines(self) -> list[TransactionLine]:
+        """The payments in these dates one of whose payees holds more than their share (``TransactionLine.paid_over``),
+        which Past Lives covered, in two queries (#1897). Only what Past Lives keeps is less for it."""
+        counted = [line for line in self.lines if not line.omitted and not line.pre_cms]
+        return [line for line in _with_paid_out(counted) if line.paid_over]
+
+    @property
+    def paid_over_cents(self) -> int:
+        return sum(sum(line.paid_over.values()) for line in self.paid_over_lines)
+
+    @property
+    def held_cents(self) -> int:
+        """The part of Past Lives' shares in these dates that waits to be refunded (``TransactionLine.held_cents``)."""
+        return sum(line.held_cents for line in self.lines)
+
+    def holding(self, recipient: RecipientKey) -> RecipientKey:
+        """The recipient whose row holds ``recipient``'s money: itself, or for a member's tour and referral credits the
+        producer row they are held in while there is one (``_fold_tour_credits``, #1897)."""
+        if recipient[0] != RecipientKind.TOUR_CREDIT.value:
+            return recipient
+        credits = (line for line in [*self.lines, *self.due_earlier_lines] if line.source_kind == "tour_credit")
+        return next((key for line in credits for key in line.shares if key[1] == recipient[1]), recipient)
 
     @property
     def voting_total_cents(self) -> int:
@@ -1158,11 +1214,14 @@ def _piece_line(sale: Any) -> TransactionLine:
     shares: dict[RecipientKey, int] = {pl_key: past_lives}
     labels: dict[RecipientKey, str] = {pl_key: PL_LABEL}
     parts = [f"{PL_LABEL} {_dollars(past_lives)}"]
+    before_fee = {row.pk: cents for row, cents in sale.split(refunded, fee_cents=0).artists}
+    fee_borne: dict[RecipientKey, int] = {}
     for row, cents in split.artists:
         key: RecipientKey = ("artist", row.member_id)
         shares[key] = cents
         labels[key] = row.member.finance_name
         parts.append(f"{row.member.finance_name} {_dollars(cents)}")
+        fee_borne[key] = before_fee[row.pk] - cents
     note = f"Card fee {_dollars(split.fee_cents)} (2.9% + 30c), Past Lives {sale.past_lives_percent}% of the rest"
     if fee.difference:
         note += f"; {fee.difference}"
@@ -1181,6 +1240,7 @@ def _piece_line(sale: Any) -> TransactionLine:
         stripe_payment_intent_id=sale.stripe_payment_intent_id,
         credit_cents=sale.credit_cents,
         percents={"artist": _HUNDRED - sale.past_lives_percent, "pl": Decimal(sale.past_lives_percent)},
+        fee_borne=fee_borne,
     )
 
 
@@ -1896,25 +1956,37 @@ def transaction_line(source_kind: str, source_pk: int, *, now: datetime | None =
     }[source_kind]()
     mine = [line for line in attach_stripe_fees(lines) if line.source_pk == source_pk]
     attached, _accounts = _attach_payouts(_with_kept_shares(mine), timezone.now() if now is None else now)
-    return _with_paid_out(attached[0]) if attached else None
+    return _with_paid_out(attached)[0] if attached else None
 
 
-def _with_paid_out(line: TransactionLine) -> TransactionLine:
-    """``line`` with what its payees were paid and still hold (``billing.payouts.paid_out``).
+def _with_paid_out(lines: list[TransactionLine]) -> list[TransactionLine]:
+    """``lines`` with what their payees were paid and still hold (``billing.payouts.paid_out``).
 
     An orientation moved after its share was recorded names another Orientor; the engine reads that one share as paid,
     so it stands against the one the line names now.
     """
     from billing.payouts import _SOURCE_FIELDS, paid_out
 
-    if line.source_kind not in _SOURCE_FIELDS:  # a kind no payout comes from
-        return line
+    # Not a kind no payout comes from, which has none to read.
+    paid = [
+        line
+        for line in lines
+        if line.source_kind in _SOURCE_FIELDS
+        and not line.pre_cms
+        and any(key[0] in _PRODUCER_KINDS for key in line.shares)
+    ]
+    held: dict[AdjustmentKey, dict[int, int]] = {}
+    for (kind, pk, payee_pk), cents in paid_out((line.source_kind, line.source_pk) for line in paid).items():
+        held.setdefault((kind, pk), {})[payee_pk] = cents
+    return [_holding(line, held.get((line.source_kind, line.source_pk), {})) for line in lines]
+
+
+def _holding(line: TransactionLine, held: dict[int, int]) -> TransactionLine:
+    """``line`` with ``held``, cents by payee pk, against the shares it names."""
     producers = {key[1]: key for key in line.shares if key[0] in _PRODUCER_KINDS}
-    if not producers or line.pre_cms:
-        return line
     only = next(iter(producers.values())) if len(producers) == 1 else None
-    held = {producers.get(payee.pk, only): cents for payee, cents in paid_out(line.source_kind, line.source_pk).items()}
-    return replace(line, paid_out={key: cents for key, cents in held.items() if key is not None})
+    keyed = {producers.get(payee_pk, only): cents for payee_pk, cents in held.items()}
+    return replace(line, paid_out={key: cents for key, cents in keyed.items() if key is not None})
 
 
 def _due_earlier_lines(
@@ -2077,7 +2149,13 @@ def parse_line_keys(raw: str) -> set[AdjustmentKey]:
 
 
 def mark_row_paid_by_hand(
-    window: PanelWindow, recipient: RecipientKey, confirmed: set[AdjustmentKey], *, by: Any, paid_as: str | None = None
+    window: PanelWindow,
+    recipient: RecipientKey,
+    confirmed: set[AdjustmentKey],
+    *,
+    by: Any,
+    paid_as: str | None = None,
+    confirmed_cents: int | None = None,
 ) -> int:
     """Mark paid by hand every share the producer row ``recipient`` counts in ``window``'s Owed now (#1249), as
     ``paid_as`` (``Payout.PaidAs``, cash when None): the Tour and Referral Credits card can mark them paid by credit
@@ -2085,7 +2163,7 @@ def mark_row_paid_by_hand(
 
     The lines are read again now and must be exactly ``confirmed``, the ones the confirm named
     with its total: a share that fell due, or was marked, since the page loaded refuses the whole
-    row. Returns how many shares were marked.
+    row, and so does a total that is no longer ``confirmed_cents`` (#1897). Returns how many shares were marked.
 
     Raises:
         billing.payouts.ShareNotOwedError: the row counts nothing in Owed now, or not what was confirmed.
@@ -2108,7 +2186,9 @@ def mark_row_paid_by_hand(
     if keys != confirmed:
         raise ShareNotOwedError("Owed now changed since the page loaded, so nothing was marked. Check the new total.")
     payee_pk = cast(int, recipient[1])
-    return mark_paid_by_hand({(kind, pk, payee_pk) for kind, pk in keys}, by=by, paid_as=paid_as)
+    return mark_paid_by_hand(
+        {(kind, pk, payee_pk) for kind, pk in keys}, by=by, paid_as=paid_as, confirmed_cents=confirmed_cents
+    )
 
 
 def on_row(line: TransactionLine, key: RecipientKey, recipient: RecipientKey) -> bool:
@@ -2144,14 +2224,21 @@ def recipient_param(key: RecipientKey) -> str:
     return kind if pk is None else f"{kind}:{pk}"
 
 
+def statement_url(key: RecipientKey) -> str:
+    """The page that explains a recipient's row (``billing.statement_page``, #1897)."""
+    from django.urls import reverse
+
+    return reverse("billing_statement", args=[recipient_param(key)])
+
+
 def parse_recipient(raw: str) -> RecipientKey | None:
-    """The recipient ``recipient_param`` wrote, or None for anything else."""
+    """The recipient ``recipient_param`` wrote, or None for anything else, a number longer than any id included."""
     kind, _sep, pk = raw.partition(":")
     if raw == RecipientKind.PL.value:
         return (kind, None)
     if kind not in {member.value for member in RecipientKind} - {RecipientKind.PL.value}:
         return None
-    return (kind, int(pk)) if pk.isdecimal() else None
+    return (kind, int(pk)) if pk.isdecimal() and len(pk) <= MAX_DIGITS else None
 
 
 def split_by_weight(total: int, weights: list[int]) -> list[int]:
@@ -2172,6 +2259,7 @@ def attach_stripe_fees(lines: list[TransactionLine]) -> list[TransactionLine]:
     takes both charges' fees and nets added, and stays unknown until both are read.
     """
     from billing.models import StripeFeeRecord
+    from billing.stripe_fees import unread_fee
 
     indexes_by_pi: dict[str, list[int]] = {}
     for index, line in enumerate(lines):
@@ -2205,7 +2293,12 @@ def attach_stripe_fees(lines: list[TransactionLine]) -> list[TransactionLine]:
                 stripe_fee_cents=sum(fee for fee, _ in parts),
                 stripe_net_cents=sum(net for _, net in parts),
             )
-    return attached
+    return [
+        replace(line, unread_fee=unread_fee(line.date, [records[pi] for pi in intents if pi in records]))
+        if line.stripe_fee_cents is None and (intents := line.stripe_payment_intent_ids)
+        else line
+        for line in attached
+    ]
 
 
 def _attach_payouts(
@@ -2700,6 +2793,7 @@ class AuditLine:
     shares: list[AuditShare]
     reason: str = ""  # why the treasurer omitted or re-split it (``TransactionAdjustment.reason``)
     fee_estimated: bool = False  # a piece sale's card fee taken out of its net, with no recorded Stripe fee behind it
+    fee_never_read: bool = False  # live lines only, never frozen: its fee will not be read (``UnreadFee.never``, #1897)
 
     @property
     def fee_taken_cents(self) -> int:
@@ -2771,6 +2865,7 @@ class AuditLine:
             shares=shares,
             # The fee taken out of the net with no recorded Stripe fee behind it (a pending record's or the fixed one).
             fee_estimated=line.gross_cents - line.refunded_cents - line.net_cents > 0 and line.stripe_fee_cents is None,
+            fee_never_read=line.unread_fee is not None and line.unread_fee.never,
             reason=(adjustments[(line.source_kind, line.source_pk)].reason if line.omitted or line.overridden else ""),
         )
 
@@ -2907,6 +3002,15 @@ _FROZEN_COLUMNS: dict[AuditStatus, str] = {
 }
 
 
+def _unread_gaps(lines: Iterable[AuditLine], noun: str = "") -> str:
+    """``lines`` with no fee read, in words (``stripe_fees.unread_words``). A snapshot froze no reason, so its are all
+    not read yet."""
+    from billing.stripe_fees import unread_words
+
+    never = [line.fee_never_read for line in lines]
+    return unread_words(never.count(False), never.count(True), noun)
+
+
 @dataclass(frozen=True)
 class AuditReport:
     """The Reconciliation print page as an audit report (#986): summary, voting, sections and the tie-out.
@@ -2950,6 +3054,10 @@ class AuditReport:
         return sum(1 for line in self.counted if line.fee_estimated)
 
     @property
+    def fee_estimated_words(self) -> str:
+        return _unread_gaps((line for line in self.counted if line.fee_estimated), "fee")
+
+    @property
     def fee_cents(self) -> int:
         """Stripe's fees: the ones it reported, plus a piece sale's estimate taken out of its net while unread. The other
         charges not read yet are counted apart, never as $0."""
@@ -2966,13 +3074,23 @@ class AuditReport:
 
     @property
     def past_lives_keeps_cents(self) -> int:
-        """Past Lives' part less the Stripe fees it pays; a fee not read yet is not in it (``fee_unread_count``)."""
-        return self.result.pl_total_cents - self.fee_from_past_lives_cents
+        """Past Lives' part less the Stripe fees it pays, what payees kept above their shares, which it covered, and what
+        it holds for a refund still to go through (#1676); a fee not known is not in it (``fee_unread_count``,
+        ``fee_never_count``). It is what those transactions' own pages add up to, but for one case: seats of one card
+        charge confirmed in different windows. A window splits the charge's fee among the seats it lists, and a page
+        among all of them."""
+        result = self.result
+        return result.pl_total_cents - self.fee_from_past_lives_cents - result.paid_over_cents - result.held_cents
 
     @property
     def fee_unread_count(self) -> int:
-        """Stripe charges whose fee is not read yet, a piece sale standing on its fixed estimate included."""
-        return self.fee_unknown_count + self.fee_estimated_count
+        """Stripe charges whose fee is still to be read, a piece sale standing on its fixed estimate included."""
+        return self.fee_unknown_count + self.fee_estimated_count - self.fee_never_count
+
+    @property
+    def fee_never_count(self) -> int:
+        """Stripe charges whose fee will never be read: older than the reading, or on neither Stripe account (#1897)."""
+        return sum(1 for line in self.counted if line.fee_never_read)
 
     @property
     def deposited_cents(self) -> int:
@@ -2982,14 +3100,32 @@ class AuditReport:
     @property
     def deposited_unknown_count(self) -> int:
         """Stripe charges whose deposit is not read yet, a piece sale with an estimated fee included."""
-        return sum(1 for line in self.counted if line.stripe_net_cents is None and line.payment_ids)
+        return len(self._undeposited)
+
+    @property
+    def deposited_unknown_words(self) -> str:
+        return _unread_gaps(self._undeposited, "charge")
+
+    @property
+    def _undeposited(self) -> list[AuditLine]:
+        return [line for line in self.counted if line.stripe_net_cents is None and line.payment_ids]
 
     @property
     def fee_unknown_count(self) -> int:
-        """Stripe charges whose fee is not read yet and is in no figure, not even as an estimate."""
-        return sum(
-            1 for line in self.counted if line.stripe_fee_cents is None and line.payment_ids and not line.fee_estimated
-        )
+        """Stripe charges whose fee is not known and is in no figure, not even as an estimate."""
+        return len(self._fee_unknown)
+
+    @property
+    def fee_unknown_words(self) -> str:
+        return _unread_gaps(self._fee_unknown)
+
+    @property
+    def _fee_unknown(self) -> list[AuditLine]:
+        return [
+            line
+            for line in self.counted
+            if line.stripe_fee_cents is None and line.payment_ids and not line.fee_estimated
+        ]
 
     @property
     def no_stripe_count(self) -> int:
@@ -3159,6 +3295,9 @@ class GiftCreditSummary:
     end_codes_cents: int
     previous_sold_cents: int
     previous_spent_cents: int
+    fee_never_read: bool = (
+        False  # live only, never frozen: no fee missing from ``fee_cents`` is still to be read (#1897)
+    )
 
     @property
     def end_cents(self) -> int:
@@ -3190,7 +3329,7 @@ class GiftCreditSummary:
 
     def to_dict(self) -> dict[str, Any]:
         """The summary as a snapshot freezes it (``ReconciliationSnapshot.results["gift_credit"]``)."""
-        data = {name: getattr(self, name) for name in self.__dataclass_fields__}
+        data = {name: getattr(self, name) for name in self.__dataclass_fields__ if name != "fee_never_read"}
         data["start_day"] = self.start_day.isoformat()
         data["end_day"] = self.end_day.isoformat()
         return data
@@ -3314,18 +3453,27 @@ def _gift_flows(window: PanelWindow) -> dict[str, int]:
     return {key: int(value) for key, value in flows.items()}
 
 
-def _certificate_fee_cents(window: PanelWindow) -> int | None:
-    """Stripe's fee on the certificates issued in ``window`` (#984 records); None while any is not read yet."""
+def _certificate_fee_cents(window: PanelWindow) -> tuple[int | None, bool]:
+    """Stripe's fee on the certificates issued in ``window`` (#984 records), None while any is not known, and whether
+    every one missing never will be (``stripe_fees.unread_fee``)."""
     from billing.models import GiftCertificate, StripeFeeRecord
+    from billing.stripe_fees import unread_fee
 
-    payment_intents = list(
+    sold = list(
         GiftCertificate.objects.filter(issued_at__gte=window.start_dt, issued_at__lt=window.end_dt).values_list(
-            "stripe_payment_id", flat=True
+            "issued_at", "stripe_payment_id"
         )
     )
-    records = StripeFeeRecord.objects.by_payment_intent(payment_intents)
-    fees = [records[pi].fee_after_refunds_cents if pi in records else None for pi in payment_intents]
-    return None if None in fees else sum(cast("list[int]", fees))
+    records = StripeFeeRecord.objects.by_payment_intent([pi for _issued_at, pi in sold])
+    fees = [records[pi].fee_after_refunds_cents if pi in records else None for _issued_at, pi in sold]
+    missing = [
+        unread_fee(cast(datetime, issued_at), [records[pi]] if pi in records else [])
+        for (issued_at, pi), fee in zip(sold, fees, strict=True)
+        if fee is None
+    ]
+    if missing:
+        return None, all(unread.never for unread in missing)
+    return sum(cast("list[int]", fees)), False
 
 
 def gift_credit_summary(window: PanelWindow) -> GiftCreditSummary | None:
@@ -3338,6 +3486,7 @@ def gift_credit_summary(window: PanelWindow) -> GiftCreditSummary | None:
     start_members, start_codes = _outstanding_at(window.start_dt)
     end_members, end_codes = _outstanding_at(window.end_dt)
     flows = _gift_flows(window)
+    fee_cents, fee_never_read = _certificate_fee_cents(window)
     before = _gift_flows(previous)
     return GiftCreditSummary(
         start_day=window.start,
@@ -3347,7 +3496,8 @@ def gift_credit_summary(window: PanelWindow) -> GiftCreditSummary | None:
         start_cents=start_members + start_codes,
         sold_cents=flows["sold"],
         sold_count=flows["sold_count"],
-        fee_cents=_certificate_fee_cents(window),
+        fee_cents=fee_cents,
+        fee_never_read=fee_never_read,
         returned_cents=flows["returned"],
         returned_count=flows["returned_count"],
         spent_cents=flows["spent"],

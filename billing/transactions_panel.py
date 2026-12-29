@@ -25,6 +25,7 @@ from django.utils import timezone
 
 from billing.ledger_search import LedgerSearch
 from billing.payments_panel import PURCHASE, detail_url
+from billing.payouts import LineState
 from billing.reconciliation import (
     ADJUSTABLE_KINDS,
     GROUP_LABELS,
@@ -35,6 +36,7 @@ from billing.reconciliation import (
     parse_recipient,
     recipient_param,
     share_key,
+    statement_url,
 )
 from classes.templatetags.classes_tags import signed_dollars
 from core.csv_cells import neutralise_formula
@@ -64,7 +66,19 @@ def _in(test: Callable[[LinePayout, datetime, datetime], bool]) -> Callable[[Lin
     return lambda payout, window: test(payout, window.start_dt, window.end_dt)
 
 
-#: The Payout select: its label and the test the matching Reconciliation column counts a share by.
+def _later(payout: LinePayout, window: PanelWindow) -> bool:
+    """Owed after these dates, settled since or not: a share no column of these dates counts (#1897). Most fall due after
+    them. One that fell due inside them is here too when a snapshot of longer dates already counted it, or when Stripe
+    gave it up later (``LinePayout.owed_at``)."""
+    settled = payout.paid_by_hand or payout.paid_by_credit
+    start, end = window.start_dt, window.end_dt
+    return payout.state == LineState.DUE_LATER or (
+        settled and not (payout.paid_in(start, end) or payout.credit_in(start, end))
+    )
+
+
+#: The Payout select: its label and the test the matching Reconciliation column counts a share by. Between them they hold
+#: every share of a counted line once, which is how a statement adds up (``billing.statement_page``).
 PAYOUTS: dict[str, tuple[str, Callable[[LinePayout, PanelWindow], bool]]] = {
     "owed": ("Owed now", _in(lambda payout, start, end: payout.owed_in(start, end))),
     "due": ("Not yet due", lambda payout, _window: payout.not_due),
@@ -72,6 +86,7 @@ PAYOUTS: dict[str, tuple[str, Callable[[LinePayout, PanelWindow], bool]]] = {
     "retrying": ("Stripe retrying", lambda payout, _window: payout.retrying),
     "hand": ("Paid by hand", _in(lambda payout, start, end: payout.paid_in(start, end))),
     "credit": ("Paid by credit", _in(lambda payout, start, end: payout.credit_in(start, end))),
+    "later": (str(LineState.DUE_LATER.label), _later),
 }
 
 #: The states a share paid before the dates can be counted in: it is in them only because it fell due in them.
@@ -246,6 +261,7 @@ class TransactionsLedger:
     sources: list[tuple[str, str]]
     scoped: bool
     in_dates: int  # every line in these dates, filters aside
+    statement_url: str = ""  # the chosen recipient's statement (#1897), "" for one the viewer may not open
     params: dict[str, str] = field(default_factory=dict)  # the dates, as links carry them
 
     @cached_property
@@ -328,26 +344,24 @@ def _options(result: ReconciliationResult) -> list[tuple[str, list[RecipientOpti
     return groups
 
 
-def _label_elsewhere(key: RecipientKey, scope: PaymentsScope) -> str:
-    """The name of a recipient with no row in these dates, so stepping to another month keeps saying whose they are.
-
-    Someone who is not the viewer's to look up reads as "This recipient", as one that does not exist does.
-    """
+def recipient_name(key: RecipientKey, scope: PaymentsScope) -> str:
+    """The name of a recipient whose statement the viewer may open (#1897), whether or not these dates hold anything of
+    theirs, so stepping to another month keeps saying whose they are. "" for one who is not the viewer's to look up, as
+    for one that does not exist; a member with no name on file does exist."""
     from membership.models import Guild, Member
 
     kind, pk = key
-    unknown = "This recipient"
+    if not scope.opens_statement(key):
+        return ""
     if kind == RecipientKind.PL.value:
-        return GROUP_LABELS[RecipientKind.PL] if scope.everything else unknown
-    if not scope.everything and key not in scope.recipient_keys:
-        return unknown
+        return GROUP_LABELS[RecipientKind.PL]
     if kind == RecipientKind.GUILD.value:
-        return Guild.objects.filter(pk=cast(int, pk)).values_list("name", flat=True).first() or unknown
+        return Guild.objects.filter(pk=cast(int, pk)).values_list("name", flat=True).first() or ""
     member = Member.objects.filter(pk=cast(int, pk)).first()
-    return member.finance_name if member is not None else unknown
+    return "" if member is None else member.finance_name or "No name on file"
 
 
-def _listed(row: TransactionRow, filters: Filters, window: PanelWindow) -> bool:
+def listed(row: TransactionRow, filters: Filters, window: PanelWindow) -> bool:
     """Whether the chosen recipient and payout keep ``row``."""
     if filters.payout:
         if row.earlier and filters.payout not in DUE_IN_DATES:
@@ -383,12 +397,21 @@ def build_transactions(
     options = _options(result)
     labels = {option.value: option.label for _heading, names in options for option in names}
     chosen = filters.recipient
-    recipient_label = ""
-    known = True
+    recipient_label, statement = "", ""
+    known = False
     if chosen is not None:
         value = recipient_param(chosen)
         known = value in labels
-        recipient_label = labels[value] if known else _label_elsewhere(chosen, scope)
+        name = labels[value] if known else recipient_name(chosen, scope)
+        recipient_label = name or "This recipient"
+        statement = statement_url(chosen) if (known or name) and scope.opens_statement(chosen) else ""
+
+    def their_share(line: TransactionLine) -> RecipientKey | None:
+        """The chosen recipient's share of ``line``. One with no row here (their only payment was refunded, say) has it
+        only while their statement opens, and to a scoped viewer only a share that is theirs to see."""
+        key = share_key(line, chosen) if chosen is not None else None
+        return key if key is None or known or (statement and scope.holds(line, key)) else None
+
     # What a scoped viewer's row may show or be found by: the shares of the rows Reports gives them, no one else's.
     visible = None
     if scope.is_scoped:
@@ -402,7 +425,7 @@ def build_transactions(
             TransactionRow(
                 line=line,
                 earlier=earlier,
-                key=share_key(line, chosen) if chosen is not None and known else None,
+                key=their_share(line),
                 visible=visible,
             )
             for line, earlier in lines
@@ -412,7 +435,7 @@ def build_transactions(
     ]
     if chosen is not None:
         found = [row for row in found if _names(row, result.window)]
-    rows = [row for row in found if _listed(row, filters, result.window)]
+    rows = [row for row in found if listed(row, filters, result.window)]
     kinds = (
         SOURCES
         if scope.everything
@@ -434,6 +457,7 @@ def build_transactions(
         sources=list(kinds.items()),
         scoped=scope.is_scoped,
         in_dates=len(lines),
+        statement_url=statement,
         params=params or {},
     )
 

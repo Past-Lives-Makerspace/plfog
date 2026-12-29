@@ -301,7 +301,7 @@ def describe_the_page():
         earner = _member("Wren Halvorsen")
         credit = _credit(earner)
         url = reverse("billing_reconciliation_mark_row_paid", args=["tour_credit", earner.pk])
-        data = {**_QUERY, "lines": f"tour_credit:{credit.pk}"}
+        data = {**_QUERY, "lines": f"tour_credit:{credit.pk}", "cents": 5000}
         response = client.post(url, data)
         assert response.status_code == 204
         assert Payout.objects.get(tour_credit=credit).is_paid_by_hand

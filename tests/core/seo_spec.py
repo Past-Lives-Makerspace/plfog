@@ -73,6 +73,10 @@ def describe_canonical_url():
     def it_ignores_a_page_that_is_not_a_number(rf):
         assert _canonical(rf.get("/classes/", {"page": "last"})) == "http://testserver/classes/"
 
+    @pytest.mark.parametrize("page", ["7" * 5000, "1000000", "²", "-2", "0", "2.5", " 3", ""])
+    def it_reads_anything_that_is_no_sensible_page_as_the_first(rf, page):
+        assert _canonical(rf.get("/classes/", {"page": page})) == "http://testserver/classes/"
+
     def it_names_another_path_without_any_query(rf):
         request = rf.get("/tour/", {"date": "2026-12-01", "page": "2"})
         assert _canonical(request, '{% load seo %}{% canonical_url "/" %}') == "http://testserver/"

@@ -1,3 +1,4 @@
-{# A recipient row's "..." menu (#1897), inside components/row_actions.html; needs alloc, transactions_url and, for a holder of Financials, mark_id. #}
+{# A recipient row's "..." menu (#1897), inside components/row_actions.html, and on their statement (on_page, which leaves out Open Statement); needs alloc, transactions_url and, for a holder of Financials, mark_id. #}
+{% if alloc.statement_url and not on_page %}<a href="{{ alloc.statement_url }}?{{ reconciliation_query }}" class="pl-row-menu__item" role="menuitem" data-open-statement>Open Statement</a>{% endif %}
 {% if alloc.transaction_count %}<a href="{{ transactions_url }}" class="pl-row-menu__item" role="menuitem" data-recon-view-transactions>View Transactions</a>{% endif %}
 {% if alloc.owed_now_cents and not reconciliation_scoped %}<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ mark_id }}')" data-recon-mark-all>All Paid by Hand</button>{% endif %}

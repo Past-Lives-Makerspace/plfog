@@ -1,2 +1,2 @@
-{# One value of Records or a payout row (#1897); needs value (billing.transaction_page.Link). in_print writes it with no link. #}
-{% if value.url and not in_print %}<a href="{{ value.url }}"{% if value.external %} target="_blank" rel="noopener"{% endif %}>{{ value.text }}</a>{% else %}{{ value.text }}{% endif %}
+{# One value of Records or a payout row, or an amount's or a person's label given as text (#1897); needs value (billing.transaction_page.Link, or anything with a url). in_print writes it with no link. #}
+{% if value.url and not in_print %}<a href="{{ value.url }}"{% if value.external %} target="_blank" rel="noopener"{% endif %}>{% firstof text value.text %}</a>{% else %}{% firstof text value.text %}{% endif %}

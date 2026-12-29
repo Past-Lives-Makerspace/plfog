@@ -1,0 +1,17 @@
+{# The confirms a member's owed tour and referral credits open, on the Credits tab and on a statement (#1897); needs row (billing.reconciliation.TourCreditRow), can_send, send_id, mark_id, credit_id and the Reconciliation context. #}
+{% if can_send %}
+{# #1896: posts the credits it named, and the payout job sends them. #}
+{% url 'billing_reconciliation_send_credits' row.member_pk as send_url %}
+{% with send_js="htmx.ajax('POST', '"|add:send_url|add:"', {swap: 'none', values: {lines: '"|add:row.owed_keys_param|add:"'}})" %}
+{% include "components/confirm_modal.html" with confirm_id=send_id confirm_title="Send credits through Stripe?" confirm_body_include="billing/partials/_reconciliation_tour_credit_send_confirm.html" confirm_js=send_js confirm_button_text="Send through Stripe" confirm_button_style="primary" %}
+{% endwith %}
+{% endif %}
+{% url 'billing_reconciliation_mark_row_paid' "tour_credit" row.member_pk as mark_url %}{% with cents_str=row.owed_cents|stringformat:"d" %}
+{# JS mode, as All Paid by Hand: a teleported hx-post form is not wired by htmx after the table refresh swaps it in. #}
+{% with mark_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: Object.assign("|add:reconciliation_window_vals|add:", {cents: '"|add:cents_str|add:"', lines: '"|add:row.owed_keys_param|add:"'})})" %}
+{% include "components/confirm_modal.html" with confirm_id=mark_id confirm_title="Mark credits paid by hand?" confirm_body_include="billing/partials/_reconciliation_tour_credit_confirm.html" confirm_js=mark_js confirm_button_text="Paid by Hand" confirm_button_style="primary" %}
+{% endwith %}
+{# #1774: the same post with paid_as credit: closed as membership credit, kept out of cash Paid. #}
+{% with credit_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: Object.assign("|add:reconciliation_window_vals|add:", {cents: '"|add:cents_str|add:"', lines: '"|add:row.owed_keys_param|add:"', paid_as: 'credit'})})" %}
+{% include "components/confirm_modal.html" with confirm_id=credit_id confirm_title="Mark credits paid by credit?" confirm_body_include="billing/partials/_reconciliation_tour_credit_credit_confirm.html" confirm_js=credit_js confirm_button_text="Paid by Credit" confirm_button_style="primary" %}
+{% endwith %}{% endwith %}

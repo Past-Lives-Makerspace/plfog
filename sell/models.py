@@ -759,18 +759,19 @@ class Sale(models.Model):
         piece.is_hidden = True
         piece.save(update_fields=["quantity", "is_draft", "is_hidden", "updated_at"])
 
-    def split(self, refunded_cents: int = 0) -> SaleSplit:
+    def split(self, refunded_cents: int = 0, *, fee_cents: int | None = None) -> SaleSplit:
         """This sale's money with the fixed card fee taken first (``sell.sales.card_fee_cents``, :func:`split_net`).
 
         The notice, Sell Your Work, the payout and Reconciliation all read this one split (#1586). Reads
         ``artist_shares`` (prefetch it for many sales), first listed first. ``refunded_cents`` (#1744) splits what
         the sale kept after refunds instead: Stripe keeps its fee, so the net is what was kept less the fee, and a
-        sale refunded in full splits nothing.
+        sale refunded in full splits nothing. ``fee_cents`` replaces the fixed fee, for what the fee cost each artist
+        (#1897).
         """
         from sell.sales import card_fee_cents
 
         rows = list(self.artist_shares.all())
-        fee_cents = card_fee_cents(self.price_cents)
+        fee_cents = card_fee_cents(self.price_cents) if fee_cents is None else fee_cents
         net = max(self.price_cents - refunded_cents - fee_cents, 0)
         past_lives, parts = split_net(net, self.past_lives_percent, [row.share_percent for row in rows])
         return SaleSplit(

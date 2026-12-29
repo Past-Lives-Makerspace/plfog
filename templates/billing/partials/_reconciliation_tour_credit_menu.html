@@ -1,4 +1,4 @@
-{# #1311: a Tour and Referral Credits row's or a credit line's "..." items, inside components/row_actions.html. Reads can_send, send_id (#1896), mark_id and credit_id (#1774) from the row that includes it. #}
-{% if can_send %}<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ send_id }}')" data-tour-credit-send>Send through Stripe</button>
-{% endif %}<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ mark_id }}')" data-tour-credit-mark-paid>Paid by Hand</button>
-<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ credit_id }}')" data-tour-credit-mark-credit>Paid by Credit</button>
+{# #1311: a Tour and Referral Credits row's or a credit line's "..." items, inside components/row_actions.html. Reads can_send, send_id (#1896), mark_id and credit_id (#1774) from the row that includes it, and credits_named, which tells them from a statement's other items (#1897). #}
+{% if can_send %}<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ send_id }}')" data-tour-credit-send>{{ credits_named }}Send through Stripe</button>
+{% endif %}<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ mark_id }}')" data-tour-credit-mark-paid>{{ credits_named }}Paid by Hand</button>
+<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ credit_id }}')" data-tour-credit-mark-credit>{{ credits_named }}Paid by Credit</button>

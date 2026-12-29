@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -12,7 +13,14 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
-from billing.models import BillingSettings, ReconciliationSnapshot, StripeFeeRecord, TransactionAdjustment
+from billing.models import (
+    BillingSettings,
+    Credit,
+    GiftCertificate,
+    ReconciliationSnapshot,
+    StripeFeeRecord,
+    TransactionAdjustment,
+)
 from billing.payments_panel import PanelWindow
 from billing.payouts import LineState
 from billing.reconciliation import (
@@ -24,6 +32,7 @@ from billing.reconciliation import (
     ReconciliationResult,
     VotingDetail,
     build_reconciliation,
+    gift_credit_summary,
     resolve_voting,
     result_from_snapshot,
     snapshot_audit_result,
@@ -838,3 +847,76 @@ def describe_piece_sale_fee_from_a_pending_record():
         _login_admin(client)
         body = client.get(OCTOBER_PRINT).content.decode()
         assert "$0.95 estimated, Stripe not read yet" in body
+
+
+def describe_a_fee_that_will_never_be_read():
+    def _lost(payment_id: str) -> None:
+        StripeFeeRecord.objects.create(stripe_payment_intent_id=payment_id, status=StripeFeeRecord.Status.NOT_FOUND)
+
+    @pytest.fixture
+    def _charges() -> None:
+        """One class charge and one piece sale still to be read, and one of each on neither Stripe account."""
+        when = datetime(2026, 10, 10, 18, tzinfo=UTC)
+        for payment_id in ("pi_waits", "pi_lost"):
+            registration = _registration(
+                MemberFactory(), guild=GuildFactory(), paid_at=when, class_at=when, payment_id=payment_id
+            )
+            Registration.objects.filter(pk=registration.pk).update(credit_cents=1000)
+        for payment_id in ("pi_piece_waits", "pi_piece_lost"):
+            _piece_sale(pi=payment_id)
+
+    def _body(client: Client, url: str = OCTOBER_PRINT) -> str:
+        return html.unescape(client.get(url).content.decode())
+
+    def it_is_counted_apart_from_one_still_to_be_read(client: Client, _charges: None):
+        _login_admin(client)
+        before = _body(client)
+        assert "$2.22 estimated, Stripe not read yet" in before
+        assert "2 not read yet, not in this figure" in before
+        assert "4 charges not read yet, not in it" in before
+        assert "2 piece sales Stripe has not reported yet; 2 charges not read from Stripe yet, so not in it" in before
+        assert before.count('<span class="muted">Not read yet</span>') == 2
+        _lost("pi_lost"), _lost("pi_piece_lost")
+        after = _body(client)
+        assert "$2.22 estimated, 1 fee not read yet and 1 not known" in after
+        assert "1 not read yet and 1 not known, not in this figure" in after
+        assert "2 charges not read yet and 2 not known, not in it" in after
+        assert "on 2 piece sales (1 fee not read yet and 1 not known)" in after
+        assert "; 2 charges with no fee read (1 not read yet and 1 not known), so not in it" in after
+        assert after.count('<span class="muted">Not read yet</span>') == 1
+        assert after.count('<span class="muted">Not known</span>') == 1
+
+    def it_keeps_a_frozen_month_s_words(client: Client, _charges: None):
+        """A snapshot froze which fees were missing and not why."""
+        _lost("pi_lost"), _lost("pi_piece_lost")
+        with patch("django.utils.timezone.now", return_value=datetime(2026, 11, 2, 18, tzinfo=UTC)):
+            snapshot = ReconciliationSnapshot.take(period_start=OCTOBER.start, period_end=OCTOBER.end)
+        _login_admin(client)
+        body = _body(client, f"{PRINT}?snapshot={snapshot.pk}")
+        assert "$2.22 estimated, Stripe not read yet" in body
+        assert "2 not read yet, not in this figure" in body
+        assert "not known" not in body
+
+    def it_is_said_of_a_gift_certificate_too(client: Client):
+        certificate = GiftCertificate.objects.create(
+            amount_cents=5000,
+            recipient_name="Sam Okafor",
+            recipient_email="sam@example.com",
+            from_name="Jordan",
+            buyer_name="Jordan Lee",
+            buyer_email="jordan@example.com",
+            code="PL-AUDT-0001",
+            stripe_payment_id="pi_gift",
+            issued_at=datetime(2026, 10, 10, 18, tzinfo=UTC),
+        )
+        Credit.objects.create(unit=Credit.Unit.DOLLARS, amount=5000, certificate=certificate, kind=Credit.Kind.BOUGHT)
+        _login_admin(client)
+        credits = "/billing/admin/dashboard/?tab=credits&start=2026-10-01&end=2026-10-31"
+        for url in (OCTOBER_PRINT, credits):
+            assert "Stripe's fee not read yet" in _body(client, url)
+        frozen = gift_credit_summary(OCTOBER).to_dict()
+        _lost(certificate.stripe_payment_id)
+        for url in (OCTOBER_PRINT, credits):
+            assert "Stripe's fee not known" in _body(client, url)
+            assert "read for all of them yet" not in _body(client, url)
+        assert gift_credit_summary(OCTOBER).to_dict() == frozen  # a snapshot freezes what it did

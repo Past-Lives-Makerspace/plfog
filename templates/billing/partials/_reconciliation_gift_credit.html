@@ -16,7 +16,7 @@
       <span class="pl-report-tile__label">Sold</span>
       <span class="pl-report-tile__value">{{ gift.sold_cents|cents_as_dollars }}</span>
       {% include "billing/partials/_reconciliation_gift_delta.html" with delta=gift.sold_delta %}
-      <span class="pl-report-tile__note">{% if gift.sold_count %}{{ gift.sold_count }} certificate{{ gift.sold_count|pluralize }} · {% if gift.fee_cents is None %}Stripe's fee not read yet{% else %}Stripe kept {{ gift.fee_cents|cents_as_dollars }}{% endif %}{% else %}No certificates sold{% endif %}</span>
+      <span class="pl-report-tile__note">{% if gift.sold_count %}{{ gift.sold_count }} certificate{{ gift.sold_count|pluralize }} · {% if gift.fee_cents is None %}Stripe's fee {% if gift.fee_never_read %}not known{% else %}not read yet{% endif %}{% else %}Stripe kept {{ gift.fee_cents|cents_as_dollars }}{% endif %}{% else %}No certificates sold{% endif %}</span>
     </div>
     <div class="pl-report-tile pl-report-tile--3" data-recon-gift-spent>
       <span class="pl-report-tile__icon"><svg class="pl-report-ico"><use href="#recon-gift-i-cart"/></svg></span>
@@ -47,6 +47,6 @@
       <tr><th scope="row"><span class="pl-recon-gift__sign">=</span>Outstanding on {{ gift.end_day|date:"M j" }}<span class="pl-recon-gift__hint">{{ gift.end_members_cents|cents_as_dollars }} on members' balances, {{ gift.end_codes_cents|cents_as_dollars }} on codes not yet redeemed</span></th><td>{{ gift.end_cents|cents_as_dollars }}</td></tr>
     </tfoot>
   </table>
-  <p class="pl-report-callout"><svg class="pl-report-ico"><use href="#recon-gift-i-info"/></svg><span>{% if gift.fee_cents is None %}Stripe's fee on certificates belongs to their sale; it is not read for all of them yet.{% else %}Stripe's fee on certificates, <strong>{{ gift.fee_cents|cents_as_dollars }}</strong>, belongs to their sale.{% endif %} A payment made with credit pays no fee on its credit part.</span></p>
+  <p class="pl-report-callout"><svg class="pl-report-ico"><use href="#recon-gift-i-info"/></svg><span>{% if gift.fee_cents is None %}Stripe's fee on certificates belongs to their sale; it is not {% if gift.fee_never_read %}known for all of them{% else %}read for all of them yet{% endif %}.{% else %}Stripe's fee on certificates, <strong>{{ gift.fee_cents|cents_as_dollars }}</strong>, belongs to their sale.{% endif %} A payment made with credit pays no fee on its credit part.</span></p>
   {% endif %}
 </section>

@@ -12,6 +12,10 @@
 .pl-tx-sheet__table th, .pl-tx-sheet__table td { padding: 0.05in 0.12in 0.05in 0; border-bottom: 1px solid var(--hub-border); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 .pl-tx-sheet__table th { font-size: 7.5pt; font-weight: 500; color: var(--hub-text-muted); }
 .pl-tx-sheet__table .pl-tx-num { white-space: nowrap; }
+/* A long list of rows starts under what is above it and runs on, rather than moving whole to the next page. */
+.pl-tx-sheet .pl-report-sheet__section--rows { break-inside: auto; }
+.pl-tx-sheet__table--rows .pl-tx-num { text-align: right; }
+.pl-tx-sheet__table--rows .pl-tx-table__date { white-space: nowrap; }
 .pl-tx-sheet__table tr { break-inside: avoid; }
 @page { size: letter; margin: 0.5in; }
 @media print {

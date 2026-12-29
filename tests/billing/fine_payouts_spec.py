@@ -585,7 +585,7 @@ def describe_a_share_stripe_does_not_send():
         assert not bank.sent and _states(fine) == {"Handy Hal": "by_hand"}
         client = _holder()
         url = f"/billing/admin/reconciliation/paid-by-hand/fine/{fine.pk}/"
-        assert client.post(url, {"payee": hal.pk}).status_code == 204
+        assert client.post(url, {"payee": hal.pk, "cents": 13500}).status_code == 204
         assert _states(fine) == {"Handy Hal": "paid_by_hand"}
         with pytest.raises(ShareNotOwedError):
             mark_paid_by_hand([("fine", fine.pk, hal.pk)], by=None)
@@ -730,7 +730,12 @@ def describe_reconciliation():
         window = _window()
         response = _holder().post(
             f"/billing/admin/reconciliation/paid-by-hand/row/fine_payee/{hal.pk}/",
-            {"start": window.start.isoformat(), "end": window.end.isoformat(), "lines": f"fine:{fine.pk}"},
+            {
+                "start": window.start.isoformat(),
+                "end": window.end.isoformat(),
+                "lines": f"fine:{fine.pk}",
+                "cents": 13500,
+            },
         )
         assert response.status_code == 204
         assert _states(fine) == {"Handy Hal": "paid_by_hand"}
