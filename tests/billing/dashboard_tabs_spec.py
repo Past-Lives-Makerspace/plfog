@@ -782,6 +782,7 @@ def describe_snapshots():
     def it_opens_on_last_month_and_offers_the_months_that_are_over(client: Client, world: World, holder: User):
         assert reverse("billing_reconciliation_snapshot_form") in _body(client, "snapshots", world)
         response = client.get(reverse("billing_reconciliation_snapshot_form"))
+        assert '<form method="post"' in response.content.decode()  # never a GET, which would show the token
         form = response.context["snapshot_form"]
         assert "data-snapshot-error" not in response.content.decode()
         months = [value for value, _label in form.fields["month"].choices]

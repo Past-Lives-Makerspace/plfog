@@ -3,7 +3,8 @@ Take Snapshot (#1897), loaded into its modal each time it opens and swapped in p
 (billing.forms.TakeSnapshotForm). The house Month and Dates choice: only the one shown is posted, since the other's
 fieldset is disabled. The dates are its own, whatever dates another tab is on.
 {% endcomment %}
-<form hx-post="{% url 'billing_reconciliation_snapshot_take' %}" hx-target="#recon-snapshot-modal-body" hx-swap="innerHTML"
+{# method: an Enter that beats htmx only reloads the tab, and never puts the token in the address bar. #}
+<form method="post" hx-post="{% url 'billing_reconciliation_snapshot_take' %}" hx-target="#recon-snapshot-modal-body" hx-swap="innerHTML"
       hx-sync="this:drop" hx-disabled-elt="find button[type=submit]" class="pl-report pl-tx-snapshot" data-snapshot-form
       x-data="{ mode: '{% if snapshot_form.is_range %}dates{% else %}month{% endif %}' }">
   {% csrf_token %}

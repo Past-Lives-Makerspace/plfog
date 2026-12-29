@@ -451,7 +451,7 @@ def _scoped_producer_groups(
 
     The reconciliation's own aggregation (``_aggregate_lines``, ``_build_groups``) runs over the
     lines in scope and the scoped lines paid earlier that fell due in these dates (#985), so Amount,
-    Transactions (a line counts only when its share is above zero), Sent through Stripe, Owed now,
+    Transactions (a line counts only when its share is not zero), Sent through Stripe, Owed now,
     Not yet due, Stripe retrying and Paid by hand all come from those lines' payout state. A row
     built over the whole makerspace is never kept, because a payee paid by another guild too would
     carry that guild's money (#1297 review). A row whose only activity is a share paid earlier that
