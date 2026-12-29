@@ -92,7 +92,7 @@ from membership.forms import (
 )
 from membership.financials import LOCKED_MESSAGE
 from membership.markdown import sanitize_page_submission, sanitize_wiki_submission
-from membership.names import member_label, user_display_name, user_label, user_name_or_email
+from membership.names import member_label, user_display_name, user_label, user_name_or_email, without_email
 from membership.orientation_pricing import DiscountKind, FirstDiscountScope, OrientationPrice, PriceKind, PriceTerms
 from membership.permission_setup import spec_for
 from membership.space_open import SpaceUse
@@ -5796,6 +5796,7 @@ class OrientationAddMemberForm(forms.Form):
         from hub.views import _primary_email_prefetch
 
         super().__init__(*args, **kwargs)
+        self._sees_every_email = shows_every_email
         person = member_picker_field(self.MEMBER_LIST_ID)
         person.label = "Person"
         person.widget.attrs["placeholder"] = "Search a name or email"
@@ -5818,9 +5819,15 @@ class OrientationAddMemberForm(forms.Form):
             .order_by("full_legal_name", "pk")
         )
 
+        # Someone the directory leaves out shares no address with other members, whatever their other settings.
+        listed = set() if shows_every_email else set(Member.objects.directory_visible().values_list("pk", flat=True))
+
+        def shares_email(member: Member) -> bool:
+            return shows_every_email or (member.pk in listed and member.is_public("email"))
+
         def name_of(member: Member) -> str:
-            # An account with no name yet still needs a row a person can read and pick.
-            name = member.staff_label or f"Member #{member.pk}"
+            # An account with no name yet, or whose name is an email kept from this viewer, still needs a row to pick.
+            name = (member.staff_label if shares_email(member) else "") or member.label_without_email
             # An upcoming member is on no directory, so only an admin sees or searches their email.
             return f"{name}, {member.primary_email}" if shows_every_email and member.pk in upcoming_pks else name
 
@@ -5832,16 +5839,9 @@ class OrientationAddMemberForm(forms.Form):
         ]
         if member_pk is not None:
             self.initial["member"] = next((label for label, member in labels.items() if member.pk == member_pk), "")
-        # Someone the directory leaves out shares no address with other members, whatever their other settings.
-        listed = set() if shows_every_email else set(Member.objects.directory_visible().values_list("pk", flat=True))
         #: (label, the address the search matches as well as the name) for each member in the list.
         self.member_options = [
-            (
-                label,
-                member.primary_email
-                if shows_every_email or (member.pk in listed and member.is_public("email"))
-                else "",
-            )
+            (label, member.primary_email if shares_email(member) else "")
             for label, member in list(labels.items())[len(upcoming) :]
         ]
 
@@ -5853,7 +5853,7 @@ class OrientationAddMemberForm(forms.Form):
         """
         if not member.waits_for_orientation or member.orientation_start.live_booking is not None:
             return ""
-        first = member.greeting_name.split(" ")[0]
+        first = without_email(member.greeting_name).split(" ")[0]
         whose = f"{first}'s" if first else "Their"
         return f"{whose} membership starts when this orientation is marked oriented."
 
@@ -5887,7 +5887,8 @@ class OrientationAddMemberForm(forms.Form):
                     slot, member, by_staff=True, actor=actor, for_membership=True
                 )
                 starts = " Their membership starts when it is marked oriented." if booking.starts_membership else ""
-                return f"Added {member.staff_label}. We emailed them.{starts}"
+                name = member.label_for(sees_every_email=self._sees_every_email)
+                return f"Added {name}. We emailed them.{starts}"
             added = orientations.request_orientation_by_email(
                 slot, name=self.cleaned_data["name"], email=self.cleaned_data["email"], actor=actor
             )

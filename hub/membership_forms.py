@@ -21,6 +21,7 @@ from hub.forms import OrientationSlotChoiceField
 from membership import memberships
 from membership.forms import tidy_name
 from membership.memberships import EditClashError, EditValues, Terms
+from membership.names import is_email
 from membership.models import Member, MembershipPlan, OrientationSlot, plain_dollars
 
 if TYPE_CHECKING:
@@ -280,6 +281,11 @@ class AddMembershipForm(StartChoiceForm, StartMembershipForm):
         cast(OpenSlotField, self.fields["slot"]).offer_to()
 
     @property
+    def takes_typed_name(self) -> bool:
+        """Whether the person on file takes the name typed here: theirs is only their email."""
+        return self.on_file is not None and is_email(self.on_file.full_legal_name)
+
+    @property
     def first_name(self) -> str:
         """The first word typed as their name, for the sentences that say what will happen; "" before one is."""
         return str(self["full_legal_name"].value() or "").strip().partition(" ")[0]
@@ -311,7 +317,12 @@ class AddMembershipForm(StartChoiceForm, StartMembershipForm):
         slot = self.cleaned_data["slot"]
         if self.on_file is not None:
             return memberships.start(
-                self.on_file, starts_on=self.cleaned_data["starts_on"], terms=self.terms(), by=by, slot=slot
+                self.on_file,
+                starts_on=self.cleaned_data["starts_on"],
+                terms=self.terms(),
+                by=by,
+                slot=slot,
+                name=self.cleaned_data["full_legal_name"],
             )
         return memberships.add(
             name=self.cleaned_data["full_legal_name"],

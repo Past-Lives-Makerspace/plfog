@@ -15,10 +15,24 @@ account's own full name, and fall back to the email alone, never twice.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractBaseUser, AnonymousUser
+
+
+_EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
+
+
+def is_email(name: str) -> bool:
+    """Whether a stored name is nothing but an email address, as an invite writes one (#1895)."""
+    return _EMAIL.fullmatch((name or "").strip()) is not None
+
+
+def without_email(name: str) -> str:
+    """``name``, or "" when it holds an email address, for someone who may not see it."""
+    return "" if _EMAIL.search(name or "") else name
 
 
 def legal_initial_form(full_legal_name: str) -> str:

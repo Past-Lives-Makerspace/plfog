@@ -79,7 +79,7 @@ from core.validators import (
     validate_wiki_upload,
 )
 from membership.managers import MemberEmailManager
-from membership.names import member_label, user_display_name, user_name_or_email
+from membership.names import member_label, user_display_name, user_name_or_email, without_email
 from membership.orientation_pricing import (
     AMOUNT_CEILING_CENTS,
     AMOUNT_CEILING_MESSAGE,
@@ -1377,6 +1377,25 @@ class Member(HeroCropMixin):
     def staff_label(self) -> str:
         """How staff screens name this member: "Wren (Quinn Ashdown)", or the one name there is."""
         return member_label(self.preferred_name, self.full_legal_name)
+
+    @property
+    def label_without_email(self) -> str:
+        """:attr:`staff_label` with no email address in it, else "Upcoming member #12" or "Member #12" (#1895)."""
+        label = member_label(without_email(self.preferred_name), without_email(self.full_legal_name))
+        if label:
+            return label
+        kind = "Upcoming member" if not self.has_membership and self.is_upcoming else "Member"
+        return f"{kind} #{self.pk}"
+
+    def label_for(self, *, sees_every_email: bool) -> str:
+        """How a staff screen names them to this viewer, who may be a lead their email is kept from (#1895).
+
+        An invited person's name is their email until somebody types a real one.
+        """
+        shares_it = self.status == self.Status.ACTIVE and self.show_in_directory and not self.hide_from_directory
+        if sees_every_email or (shares_it and self.is_public("email")):
+            return self.staff_label
+        return self.label_without_email
 
     @property
     def display_name(self) -> str:
@@ -19386,6 +19405,11 @@ class OrientationBooking(models.Model):
     def needs_mark_oriented(self) -> bool:
         """Whether a membership waits on this booking and its time has passed: only a person can settle it (#1895)."""
         return self.starts_membership and self.status == self.Status.CONFIRMED and self.slot.ends_at <= timezone.now()
+
+    @property
+    def keeps_started_membership(self) -> bool:
+        """Whether marking this oriented started a membership its member still has: no way out of it ends that (#1895)."""
+        return self.started_membership_at is not None and self.member.has_membership
 
     def _refuse_checkout_hold(self) -> None:
         """Guard every lifecycle transition against a live ``PENDING_PAYMENT`` hold.

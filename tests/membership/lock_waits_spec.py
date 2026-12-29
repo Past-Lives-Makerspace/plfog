@@ -15,11 +15,13 @@ from typing import Any
 import pytest
 from django.contrib.auth.models import User
 from django.db import connection, transaction
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from airtable_sync.management.commands.airtable_pull import Command
-from membership import orientations
-from membership.models import Member, OrientationBooking
+from membership import memberships, orientations
+from membership.memberships import Terms
+from membership.models import Member, OrientationBooking, OrientationStart
 from tests.membership.factories import (
     MemberFactory,
     MembershipPlanFactory,
@@ -30,8 +32,10 @@ from tests.membership.factories import (
 pytestmark = [pytest.mark.postgres_only, pytest.mark.django_db(transaction=True)]
 
 
-def _change_while_waiting(change: Callable[[], Any], act: Callable[[], Any]) -> Any:
-    """Commit ``change`` only once ``act``, in its own connection, is blocked on a row it locked.
+def _change_while_waiting(
+    change: Callable[[], Any], act: Callable[[], Any], *, meanwhile: Callable[[], Any] = lambda: None
+) -> Any:
+    """Commit ``change``, after ``meanwhile``, only once ``act``, in its own connection, is blocked on a row it locked.
 
     So ``act`` always reads its row through PostgreSQL's re-check after a lock wait, never by luck.
 
@@ -56,6 +60,7 @@ def _change_while_waiting(change: Callable[[], Any], act: Callable[[], Any]) -> 
         while not _someone_waits_on_us():
             assert waiter.is_alive() and time.monotonic() < deadline, f"It never waited: {outcome}"
             time.sleep(0.02)
+        meanwhile()
     waiter.join(timeout=40)
     if "error" in outcome:
         raise outcome["error"]
@@ -108,3 +113,45 @@ def it_marks_a_no_show_on_a_booking_whose_time_was_changing():
 
     booking.refresh_from_db()
     assert (booking.status, booking.slot) == (OrientationBooking.Status.NO_SHOW, other)
+
+
+def _waiting_on_a_booking() -> tuple[User, OrientationBooking]:
+    plan = MembershipPlanFactory()
+    actor = User.objects.create_user(username="lw_admin", email="lw_admin@example.com")
+    person = MemberFactory(status=Member.Status.GUEST)
+    memberships.start(person, starts_on=None, terms=Terms(plan, None), by=actor, slot=OrientationSlotFactory())
+    booking = OrientationBooking.objects.get()
+    orientations.confirm_orientation(booking)
+    return actor, booking
+
+
+def it_takes_the_person_before_their_start_when_a_status_changes_inside_a_transaction():
+    """Mark Oriented holds the person and then takes the start; taken the other way round the two would deadlock."""
+    _actor, booking = _waiting_on_a_booking()
+
+    def make_active() -> None:
+        with transaction.atomic():
+            member = Member.objects.get(pk=booking.member_id)
+            member.status = Member.Status.ACTIVE
+            member.save(update_fields=["status"])
+
+    _change_while_waiting(
+        lambda: Member.objects.select_for_update().get(pk=booking.member_id),
+        make_active,
+        meanwhile=lambda: OrientationStart.objects.select_for_update(nowait=True).get(),
+    )
+    assert not OrientationStart.objects.exists()
+
+
+def it_takes_the_person_again_before_dropping_a_start_that_was_refused():
+    """Refusing to start rolls back to a savepoint, which lets the person's lock go."""
+    actor, booking = _waiting_on_a_booking()
+    Member.objects.filter(pk=booking.member_id).update(status=Member.Status.SUSPENDED)
+    with CaptureQueriesContext(connection) as ran:
+        assert orientations.mark_oriented(booking, by=actor).refusal
+    statements = [query["sql"] for query in ran.captured_queries]
+    dropped = next(n for n, sql in enumerate(statements) if sql.startswith('DELETE FROM "membership_orientationstart"'))
+    rolled_back = max(n for n, sql in enumerate(statements[:dropped]) if sql.startswith("ROLLBACK TO SAVEPOINT"))
+    between = statements[rolled_back:dropped]
+    assert any('FROM "membership_member"' in sql and "FOR UPDATE" in sql for sql in between)
+    assert not OrientationStart.objects.exists()

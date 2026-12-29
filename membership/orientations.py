@@ -3004,7 +3004,7 @@ def mark_oriented(booking: OrientationBooking, *, by: User) -> Marking:
         OrientationError: The booking is not confirmed, or still holds an uncharged card.
     """
     from membership import memberships
-    from membership.models import OrientationError, OrientationStart
+    from membership.models import OrientationError
 
     refusal = ""
     with transaction.atomic():
@@ -3020,7 +3020,7 @@ def mark_oriented(booking: OrientationBooking, *, by: User) -> Marking:
             started = memberships.start_oriented(locked, by=by)
         except memberships.MembershipError as exc:
             started, refusal = None, str(exc)
-            OrientationStart.objects.filter(booking=locked).delete()
+            memberships.drop_refused_start(locked)
     if started is not None:
         locked.member = started
     send_thankyou_email(locked)

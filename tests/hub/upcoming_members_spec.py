@@ -144,6 +144,15 @@ def _toggle(client: Client, booking: OrientationBooking, completed: str = "1") -
     return client.post(reverse("hub_orientation_toggle_completed", args=[booking.pk]), {"completed": completed})
 
 
+STAYS = "The membership it started stays."
+
+
+def _confirm(body: str, key: str) -> str:
+    """The confirm window ``key`` as the page draws it."""
+    start = body.index(f"$event.detail === '{key}'")
+    return body[start : body.index("</form>", start)]
+
+
 def _states() -> list[tuple[str, str]]:
     return [UpcomingRow(member).state for member in Member.objects.upcoming_members()]
 
@@ -479,6 +488,99 @@ def describe_the_booking():
         assert "Undoing that did not cancel it." in seen_by_admin and "Undoing that did not cancel it." in seen_by_lead
         assert link in seen_by_admin and link in admin.get(TAB).content.decode()
         assert LIST not in seen_by_lead and LIST not in lead.get(TAB).content.decode()
+
+    @pytest.mark.parametrize("road", ["no_show", "cancel"])
+    def it_says_the_started_membership_stays_on_every_other_way_out(ada, admin, lead, plan, guild, road):
+        booking = _booked(ada, plan, guild)
+        _toggle(admin, booking)
+        page = reverse("hub_orientation_respond", args=[booking.pk])
+        if road == "no_show":
+            _pass_time(booking)
+            url, data = reverse("hub_orientation_no_show", args=[booking.pk]), {"no_show": "1"}
+        else:
+            url, data = reverse("hub_orientation_lead_cancel", args=[booking.pk]), {}
+            assert STAYS in _confirm(admin.get(page).content.decode(), "respond-cancel")
+        asked = _confirm(
+            admin.get(f"{TAB}&show=all").content.decode(), f"booking-{road.replace('_', '-')}-{booking.pk}"
+        )
+        assert STAYS in asked
+        left = admin.post(url, {**data, "next": f"{TAB}&show=all"})
+        assert left["Location"] == page
+        assert "Their membership has started and stays." in _said(left)
+        shown = admin.get(page).content.decode()
+        assert "did not cancel it." in shown and "Open Their Membership" in shown
+        assert "Open Their Membership" not in lead.get(page).content.decode()
+        assert Member.objects.get(pk=booking.member_id).status == Member.Status.ACTIVE
+
+    @pytest.mark.parametrize("road", ["no_show", "cancel"])
+    def it_says_nothing_of_a_membership_on_an_ordinary_booking(admin, guild, road):
+        booking = OrientationBookingFactory(slot=_slot(guild))
+        booking.confirm()
+        if road == "no_show":
+            _pass_time(booking)
+        assert STAYS not in admin.get(f"{TAB}&show=all").content.decode()
+        name = "hub_orientation_no_show" if road == "no_show" else "hub_orientation_lead_cancel"
+        left = admin.post(reverse(name, args=[booking.pk]), {"no_show": "1", "next": f"{TAB}&show=all"})
+        assert left["Location"] == f"{TAB}&show=all"
+        assert "membership" not in _said(left)
+
+
+def describe_a_name_that_is_an_email():
+    """An invite stores the email as the name, so a name can say what the viewer may not see."""
+
+    @pytest.fixture()
+    def invited(ada, plan):
+        member = MemberFactory(
+            full_legal_name=EMAIL, preferred_name="", _pre_signup_email=EMAIL, status=Member.Status.INVITED
+        )
+        return memberships.start(member, starts_on=None, terms=Terms(plan, None), by=ada[1].user)
+
+    def it_is_never_shown_to_a_lead(lead, invited, guild):
+        slot = _slot(guild)
+        body = lead.get(TAB).content.decode()
+        label = f"Upcoming member #{invited.pk}"
+        assert f'data-member-option="{label}"' in body
+        assert 'data-member-note="Their membership starts when this orientation is marked oriented."' in body
+        assert EMAIL not in body
+        lead.post(SEAT, {"who": "file", "member": label, "slot": slot.pk}, **HTMX)
+        booking = OrientationStart.objects.get().live_booking
+        assert booking is not None
+        orientations.confirm_orientation(booking)
+        page = lead.get(TAB)
+        assert f"Added {label}. " in " ".join(str(message) for message in page.context["messages"])
+        body = page.content.decode().replace(f"mailto:{EMAIL}", "")  # Whoever runs a booking may email its person.
+        assert f"{label}</a>" in body and EMAIL not in body
+        assert f"Marked {label} as oriented. Their membership started today." in _said(_toggle(lead, booking))
+
+    def it_is_shown_to_an_admin(admin, invited, guild):
+        _slot(guild)
+        assert f'data-member-option="{EMAIL}, {EMAIL}"' in admin.get(TAB).content.decode()
+
+    def it_keeps_the_name_beside_it(invited):
+        invited.preferred_name = "Morgan"
+        assert invited.label_without_email == "Morgan"
+
+    @pytest.mark.parametrize("public", [True, False])
+    def it_follows_an_ordinary_members_own_choice_about_their_email(lead, guild, public):
+        _slot(guild)
+        member = MemberFactory(full_legal_name="kit@example.com", _pre_signup_email="kit@example.com")
+        member.directory_visibility = {**member.directory_visibility, "email": public}
+        member.save()
+        page = lead.get(TAB).content.decode()
+        start = page.index("data-add-member-form")
+        body = page[start : page.index("</form>", start)]
+        assert ("kit@example.com" in body) is public
+        assert (f'data-member-option="Member #{member.pk}"' in body) is not public
+
+    @pytest.mark.parametrize("stored", [EMAIL, "Kim Known"])
+    def it_takes_the_name_typed_only_when_the_stored_one_is_their_email(admin, plan, stored):
+        known = MemberFactory(full_legal_name=stored, _pre_signup_email=EMAIL, status=Member.Status.INVITED)
+        offer = _post(admin, plan).content.decode()
+        assert ("They take the name typed below." in offer) is (stored == EMAIL)
+        assert ("They keep the name on file." in offer) is (stored != EMAIL)
+        _post(admin, plan, existing=known.pk)
+        known.refresh_from_db()
+        assert known.full_legal_name == ("Morgan Upcoming" if stored == EMAIL else stored)
 
 
 def describe_who_may_use_it():

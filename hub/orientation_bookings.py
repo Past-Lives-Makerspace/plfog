@@ -85,6 +85,8 @@ class BookingRow:
     is_own: bool
     can_manage: bool
     late_fee: LateCancellationFee | None
+    #: Whose it is, as this viewer may see it: never an email kept from them (#1895).
+    member_name: str = ""
     can_email: bool = False
     can_view_member: bool = False
     can_reply: bool = False
@@ -131,11 +133,15 @@ class BookingRow:
     @property
     def undo_message(self) -> str:
         """What Undo Oriented's confirm says it does."""
-        name = self.booking.member.staff_label
-        message = f"{name} will need this orientation again before they can book what it unlocks."
-        if self.booking.started_membership_at is None:
-            return message
-        return f"{message} The membership it started stays."
+        return (
+            f"{self.member_name} will need this orientation again before they can book what it unlocks."
+            f"{self.membership_stays}"
+        )
+
+    @property
+    def membership_stays(self) -> str:
+        """What every confirm that takes back a started membership's orientation adds, else "" (#1895)."""
+        return " The membership it started stays." if self.booking.keeps_started_membership else ""
 
     @property
     def has_money_item(self) -> bool:
@@ -287,6 +293,7 @@ def build_row(
 
     is_own = viewer is not None and booking.member_id == viewer.pk
     row = BookingRow(booking=booking, is_own=is_own, can_manage=can_manage, late_fee=late_fee_of(booking))
+    row.member_name = booking.member.label_for(sees_every_email=is_admin)
     status = booking.status
     upcoming = booking.slot.starts_at >= timezone.now()
     fee = row.late_fee

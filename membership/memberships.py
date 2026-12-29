@@ -8,6 +8,10 @@ Someone set to start later is an upcoming member, waiting on one of two things (
 to them by an :class:`~membership.models.OrientationStart`, which only a person marking it oriented ends
 (:func:`start_oriented`).
 
+Locks are taken in one order everywhere, so no two of these ever wait on each other crosswise: the locks a booking
+takes (its own row, or the people, equipment and slot of a new one), then the person's :class:`Member` row, then their
+``OrientationStart``. A rollback to a savepoint lets go of what was locked inside it, so lock the person again.
+
 Two dates live on :class:`Member` and only here are they set. ``membership_ends_on`` is the last day of access for
 someone still Active. ``membership_starts_on`` is a later first day: until it comes the person stays a guest (or
 Former), so they have no access and signing in cannot make them Active. :func:`run_due` acts on both every hour.
@@ -30,7 +34,7 @@ from airtable_sync.membership_push import START_TERMS, enqueue_unsent, mark, owe
 from core.models import SiteActivity
 from core.services.guest_account import known_member_for_email, member_for_email
 from core.tasks import enqueue_on_commit
-from membership.names import user_name_or_email
+from membership.names import is_email, user_name_or_email
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -207,6 +211,7 @@ def start(
     by: User | None,
     terms: Terms | None = None,
     slot: OrientationSlot | None = None,
+    name: str = "",
     oriented_note: str = "",
 ) -> Member:
     """Start ``member``'s membership: at once when ``starts_on`` has come, else on that day or after an orientation.
@@ -220,6 +225,7 @@ def start(
         by: Who did it; None for the hourly job.
         terms: What they pay; None keeps the terms already on them.
         slot: The orientation to book them on and wait for; None leaves it to be booked later.
+        name: The name typed for them, kept only when the one on file is just their email, as an invite leaves it.
         oriented_note: Who marked the orientation that starts it now, for the activity row.
 
     Raises:
@@ -229,6 +235,7 @@ def start(
     booking = _seat(member, slot, by) if slot is not None else None  # Before the row lock, the order bookings take.
     person = _locked(member)
     _refuse_a_second_membership(person)
+    _take_name(person, name)
     returning = person.status == person.Status.FORMER
     waiting_already = person.is_upcoming
     before = _start_undo(person)
@@ -302,11 +309,24 @@ def _tie(person: Member, booking: OrientationBooking) -> None:
 
 
 def _forget_orientation(person: Member) -> None:
-    """Stop ``person`` waiting for an orientation; one already booked stays an ordinary booking."""
-    from membership.models import OrientationStart
+    """Stop ``person`` waiting for an orientation; one already booked stays an ordinary booking.
 
-    OrientationStart.objects.filter(member_id=person.pk).delete()
+    Takes their row first: a status changed anywhere (:meth:`Member.save`) comes here before it writes that row.
+    """
+    from membership.models import Member, OrientationStart
+
+    with transaction.atomic():
+        list(Member.objects.select_for_update().filter(pk=person.pk).values_list("pk"))
+        OrientationStart.objects.filter(member_id=person.pk).delete()
     person._state.fields_cache.pop("orientation_start", None)
+
+
+def drop_refused_start(booking: OrientationBooking) -> None:
+    """Forget the start waiting on ``booking``, which :func:`start_oriented` refused: its rollback let the person go."""
+    from membership.models import Member, OrientationStart
+
+    list(Member.objects.select_for_update().filter(pk=booking.member_id).values_list("pk"))
+    OrientationStart.objects.filter(booking=booking).delete()
 
 
 def leave_upcoming(person: Member, *, keep_terms: bool) -> set[str]:
@@ -388,6 +408,12 @@ def start_oriented(booking: OrientationBooking, *, by: User) -> Member | None:
     booking.started_membership_at = timezone.now()
     booking.save(update_fields=["started_membership_at"])
     return started
+
+
+def _take_name(person: Member, name: str) -> None:
+    """Give ``person`` the ``name`` an admin typed when all that is on file is their email (#1895)."""
+    if name and is_email(person.full_legal_name):
+        person.full_legal_name = name
 
 
 def _refuse_a_second_membership(member: Member) -> None:
