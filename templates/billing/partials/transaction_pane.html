@@ -1,0 +1,47 @@
+{% comment %}
+A transaction's page under the layout's Back (#1897): the heading with its state and Actions, Where the Money Goes, the
+payouts, What Happened and Records. Needs page. Nothing here decides who sees what: page holds only what this viewer may.
+{% endcomment %}
+<header class="pl-tx-top">
+  <div class="pl-tx-top__what">
+    <h1 class="pl-tx-top__title">{{ page.title }}</h1>
+    <p class="pl-tx-top__sub"><span data-transaction-number>{{ page.number }}</span>. {{ page.date|date:"F j, Y" }}</p>
+    {% if page.badges %}<p class="pl-tx-top__badges" data-transaction-badges>{% for badge in page.badges %}<span class="pl-status-badge pl-status-badge--{{ badge.tone }}">{{ badge.label }}</span>{% endfor %}</p>{% endif %}
+  </div>
+  <div class="pl-tx-top__actions">
+    <a href="{% url 'billing_transaction_print' page.kind page.pk %}" target="_blank" rel="noopener" data-pl-new-window class="pl-btn pl-btn--secondary" data-transaction-print>Print / Save as PDF</a>
+    {% if page.has_menu %}{% include "components/row_actions.html" with menu_include="billing/partials/_transaction_page_menu.html" menu_label="Actions for "|add:page.number menu_trigger_text="Actions ▾" menu_trigger_class="pl-btn pl-btn--primary" %}
+    {% if page.transaction_row %}{% include "billing/partials/_transaction_confirms.html" with row=page.transaction_row %}{% endif %}{% endif %}
+  </div>
+</header>
+
+<div class="pl-tx-two">
+  <div class="pl-tx-stack">
+    <section class="hub-card pl-tx-card" data-transaction-money>
+      <h2 class="pl-tx-title">Where the Money Goes</h2>
+      {% include "billing/partials/_transaction_money.html" %}
+    </section>
+    {% if page.purchases %}
+    <section class="hub-card pl-tx-card" data-transaction-purchases>
+      <h2 class="pl-tx-title">What Was Bought</h2>
+      {% include "billing/partials/_transaction_purchases.html" with table_class="pl-members-table pl-tx-table" %}
+    </section>
+    {% endif %}
+    {% if page.people %}
+    <section class="hub-card pl-tx-card" data-transaction-payouts>
+      <h2 class="pl-tx-title">{{ page.payouts_title }}</h2>
+      {% include "billing/partials/_transaction_payouts.html" with table_class="pl-members-table pl-tx-table pl-tx-table--people" %}
+    </section>
+    {% endif %}
+  </div>
+  <div class="pl-tx-stack">
+    <section class="hub-card pl-tx-card" data-transaction-log>
+      <h2 class="pl-tx-title">What Happened</h2>
+      {% include "billing/partials/_transaction_log.html" %}
+    </section>
+    <section class="hub-card pl-tx-card" data-transaction-records>
+      <h2 class="pl-tx-title">Records</h2>
+      {% include "billing/partials/_transaction_records.html" %}
+    </section>
+  </div>
+</div>

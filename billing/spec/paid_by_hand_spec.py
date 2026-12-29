@@ -437,7 +437,7 @@ def describe_only_a_share_in_owed_now() -> None:
         reg = _registration(_instructor())
         payout = _payout(reg, Payout.Status.PENDING)
         with pytest.raises(ValueError, match="not an unpaid share owed by hand"):
-            payout.mark_paid_by_hand(by=None, at=NOW, due_at=NOW)
+            payout.mark_paid_by_hand(by=None, at=NOW, due_at=NOW, amount_cents=7000)
 
     def it_never_sends_or_re_owes_a_share_marked_paid() -> None:
         instructor = _instructor()

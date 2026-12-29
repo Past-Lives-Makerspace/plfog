@@ -1,0 +1,5 @@
+{# What Happened (#1897), on the page and its print sheet: each event on the day the database holds, what is still to come muted; needs page. #}
+<ol class="pl-tx-log">
+  {% for event in page.events %}<li{% if event.ahead %} class="pl-tx-log__ahead"{% endif %} data-event>{% if event.when %}<time datetime="{{ event.when|date:'c' }}">{{ event.day }}</time>{% else %}<span class="pl-tx-log__day">{{ event.day }}</span>{% endif %}<span>{{ event.text }}</span></li>
+  {% endfor %}
+</ol>

@@ -42,6 +42,7 @@ Stripe money: tabs, refunds, late fees, fines, orientation bills, payouts (Conne
 | `dashboard.py` | What the Payments Dashboard's money tabs share (#1897): `DashboardPeriod` (month, or start and end; this month ends today), `period_bar`, the tiles (`MoneyTile`) |
 | `payments_panel.py` | The Payments tab: `build_payments_ledger`, its CSV |
 | `transactions_panel.py` | The Transactions tab (#1897): `Filters`, `build_transactions`, its CSV. Lists the engine's lines and works out nothing |
+| `transaction_page.py` | A transaction's own page (#1897): `build_transaction_page`, one page object for the page, its refresh and its print sheet |
 | `ledger_search.py` | `LedgerSearch`: the one search rule of Payments and Transactions |
 | `tour_credits.py` | Tour and referral credits (#1311): `record_tour_credits` (the task `Member.save` queues the first time a row is Active, read off `Member.became_member_at`), `due_credits`, `find_tour` (email or account, else full name or phone), `find_referrer` (exactly one active member), `credit_member` |
 | `exceptions.py` | `TabLockedError`, `NoPaymentMethodError`, `TabLimitExceededError` |
@@ -91,7 +92,7 @@ Built to Fines & Remediation Charges Policy v1.0.0. Paid from an emailed invoice
 - Owed now groups by when a share fell due (`due_earlier_lines`); revenue columns group by payment date.
 - A share paid by hand whose date is corrected into dates a snapshot already froze is owed from the first day after them (`owed_from`, `owed_after_snapshot`, #993); the next snapshot pins it, so it counts once.
 - `ReconciliationSnapshot.take` refuses dates not yet over (`SnapshotTooEarlyError`), freezes the ledger first, then reads.
-- Paid by hand: `mark_paid_by_hand` refuses all unless every share is `LineState.OWED`; it sets `paid_by_hand_at` / `paid_by_hand_by` on a row that stays OWED_MANUALLY. Mark all paid is refused if Owed now changed since the confirm. Undo clears both fields.
+- Paid by hand: `mark_paid_by_hand` refuses all unless every share is `LineState.OWED`; it sets `paid_by_hand_at` / `paid_by_hand_by` on a row that stays OWED_MANUALLY, and `amount_cents` to what Owed now asked at that moment (#1897), so the row says what was handed over. Mark all paid is refused if Owed now changed since the confirm. Undo clears both fields.
 - Gift credit: a class paid with credit pays payees the full share when every credit part names a certificate (credit with no certificate owes the share by hand). `Payout.transfer_parts` splits it; credit parts are sent from the certificate's charge with key `payout-<pk>-g<certificate>-a<attempt>`, and `GiftCertificate.transfer_room_cents` (under its row lock) never lets a certificate's transfers pass its amount (`CertificateOverdrawnError`). A share part of which landed is never owed by hand.
 - Two card charges (#1702): a class signup that also paid a balance through a Payment Link (`balance_payment_id`) splits its card part by what each charge still holds (`card_charges_left`), the balance charge first; that part names its own charge, key `payout-<pk>-b-a<attempt>`, `payment_intent` metadata, reversal key suffix `-b`. Reconciliation adds both charges' fee records; the fee job's find pass lists `balance_payment_id` too.
 - Refund of a paid share, a fine's aside: both refund forms require a choice (`RefundShareDecisionForm`). `settle_refund_share` reverses this refund's portion of each sent share (key `payout-reversal-<refund pk>-<payout pk>`, looked up first since keys expire), one `ShareReversal` each, so a retry reverses only the rest. A refusal falls back to Past Lives covering it, one alert.
@@ -127,6 +128,18 @@ Built to Fines & Remediation Charges Policy v1.0.0. Paid from an emailed invoice
 - Take Snapshot takes a month that is over or any From and To (`TakeSnapshotForm`); `ReconciliationSnapshot.take` refuses dates not over yet, and the refusal comes back in the modal.
 - Every text cell of the three CSVs goes through `core.csv_cells.neutralise_formula`; figures do not.
 - Search asks only what a row shows its viewer (`LedgerSearch`): a hidden amount (#1892) is taken off before it.
+
+## A page per transaction (#1897)
+
+`billing_transaction` is `/billing/admin/transactions/<kind>/<pk>/`, with `pane/` (the refresh) and `print/`. A kind is a Payments source, `tour_credit`, or `purchase` (a `TabEntry`: what a tab payment is to a scoped viewer; a holder is redirected to its charge). `PaymentRow.detail_url` and `TransactionRow.detail_url` name it.
+
+- Both readings of money come from the month's own builders asked for one row: `payment_row` (Payments) and `transaction_line` (Reconciliation). `rows_picked` is the only fork: a window, or a `Q`. Never work a share, a fee or a state out in the page; add what it needs to the line (`percents`, `PieceFee`).
+- `transaction_line` builds a class signup beside the other seats of its card charge, since they split one Stripe fee.
+- `Sight` settles who sees what before anything is put in words: everything (Financials), theirs (`PaymentsScope.own_line` takes other people's shares and Stripe's figures off the line), or no amounts (#1892). Missing and out of scope are the same 404.
+- A fine's page (#1676) tells what came before its payment, and why it changed, only to someone who may open the fine (`PaymentRow.item_url`). Someone already paid shows what they were paid, "Already paid and kept", and `TransactionLine.covered` is how much of it Past Lives covered. That is in their share and out of Past Lives', so `paid_over` is nothing for a fine. Every refund of a fine carries `PL_COVERS`, so the refund itself never says a share was kept.
+- What Happened holds only dates the database has. What it knows happened with no date (a second card charge, a cubby refund) reads No date. What it says of the day comes from the source's status (`_class_events`, `_orientation_event`, `_reservation_events`): nothing records that an orientation was held.
+- `TransactionLine.paid_out` is what each payee was really paid and still holds (`payouts.paid_out`), and `paid_over` what is above their share, which the page takes off Past Lives keeps. Only `transaction_line` fills it: no month total counts it.
+- The Actions menu is the row menus themselves (`_transaction_menu.html`, `_payment_menu.html` with `on_page`), so an item is added there, once.
 
 ## Who sees Payments and Reports
 
