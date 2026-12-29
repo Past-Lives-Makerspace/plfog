@@ -617,7 +617,7 @@ TOURS: dict[str, Tour] = {
             TourStep(
                 target='[data-help-key="admin.refunds"]',
                 title="Payments and Refunds",
-                body="Every charge is here. Open one to issue a refund; the member gets it back and a receipt.",
+                body="Every charge is here. Open its ... menu to issue a refund; the member gets it back and a receipt.",
                 navigate="billing_admin_dashboard",
                 query={"tab": "payments"},
             ),

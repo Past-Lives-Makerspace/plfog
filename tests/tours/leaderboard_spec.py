@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from billing.models import TourCredit
+from billing.spec.financials import give_financials
 from hub.growth import DateRange
 from membership.models import Member
 from tests.membership.factories import MemberFactory
@@ -248,13 +249,16 @@ def describe_tour_leaderboard_view():
         assert "data-earned>$50<" in html
         assert 'aria-current="true">This Month</a>' in html
 
-    def it_links_everyone_to_their_payouts_but_only_admins_to_reconciliation(guide, admin):
+    def it_links_everyone_to_their_payouts_but_only_a_holder_of_financials_to_credits(guide, admin):
         guide_html = signed_in(guide).get(URL).content.decode()
         admin_html = signed_in(admin).get(URL).content.decode()
+        give_financials(admin.user)
+        holder_html = signed_in(admin).get(URL).content.decode()
         assert "data-leaderboard-payouts" in guide_html
-        assert "data-leaderboard-reconciliation" not in guide_html
+        assert "data-leaderboard-credits" not in guide_html
+        assert "data-leaderboard-credits" not in admin_html  # an admin without Financials cannot settle one
         assert "data-leaderboard-payouts" in admin_html
-        assert f"{reverse('billing_admin_dashboard')}?tab=reconciliation" in admin_html
+        assert f"{reverse('billing_admin_dashboard')}?tab=credits" in holder_html
 
     def it_shows_the_empty_state_for_dates_with_nothing(guide):
         html = (

@@ -47,6 +47,8 @@ NOVEMBER = PanelWindow(start=date(2026, 11, 1), end=date(2026, 11, 30))
 DECEMBER = PanelWindow(start=date(2026, 12, 1), end=date(2026, 12, 31))
 JANUARY = PanelWindow(start=date(2027, 1, 1), end=date(2027, 1, 31))
 _TABLE = "/billing/admin/reconciliation/table/"
+_CREDITS = "/billing/admin/credits/table/"
+_TRANSACTIONS = "/billing/admin/transactions/table/"
 _QUERY = {"start": "2026-12-01", "end": "2026-12-31"}
 CREDIT = Payout.PaidAs.CREDIT
 CHANGED = "Owed now changed since the page loaded"
@@ -774,10 +776,14 @@ def describe_the_page():
     def it_offers_the_three_choices_on_the_card_and_the_line_behind_a_confirm(client: Client):
         _admin(client)
         credit = _credit(_connected())
-        content = client.get(_TABLE, _QUERY).content.decode()
-        for label in ("Send through Stripe", "Paid by hand", "Paid by credit"):
-            assert content.count(f">{label}</button>") == 2  # the card's menu and the line's
-        assert f"send-credits-{credit.earner_id}" in content and f"credit-line-send-{credit.pk}" in content
+        card, line = (client.get(url, _QUERY).content.decode() for url in (_CREDITS, _TRANSACTIONS))
+        for label in ("Send through Stripe", "Paid by Hand", "Paid by Credit"):
+            assert card.count(f">{label}</button>") == line.count(f">{label}</button>") == 1
+        content = card + line
+        assert (
+            f"send-credits-{credit.earner_id}" in content
+            and f"tx-send-tour_credit-{credit.pk}-{credit.earner_id}" in content
+        )
         assert _send_url(credit.earner) in content
         for marker in ("data-tour-credit-send-confirm", "data-credit-line-send-confirm"):
             confirm = content[content.index(marker) :][:200]
@@ -802,7 +808,10 @@ def describe_the_page():
 
     def it_says_in_the_lead_that_a_credit_waits_for_a_choice(client: Client):
         _admin(client)
-        _credit(_connected())
+        offering = ClassOfferingFactory(instructor=_connected())  # the lead stands over the people paid a share
+        ClassSessionFactory(class_offering=offering, starts_at=NOW - timedelta(days=4))
+        reg = RegistrationFactory(class_offering=offering, amount_paid_cents=10000, stripe_payment_id="")
+        Registration.objects.filter(pk=reg.pk).update(confirmed_at=NOW - timedelta(days=7))
         content = client.get(_TABLE, _QUERY).content.decode()
         assert "A tour or referral credit waits for you to choose money or credit." in content
 
@@ -810,7 +819,7 @@ def describe_the_page():
         from core.guidance import GUIDANCE
 
         steps = " ".join(GUIDANCE["admin.reconciliation"].steps)
-        assert "Send through Stripe, Paid by hand or Paid by credit" in steps
+        assert "Send through Stripe, Paid by Hand or Paid by Credit" in steps
 
     @pytest.mark.parametrize("why", ["no account", "paused", "payouts off"])
     def it_leaves_send_out_and_refuses_a_crafted_post_when_stripe_cannot_pay_them(client: Client, why: str):
@@ -821,7 +830,7 @@ def describe_the_page():
         if why == "payouts off":
             _payouts_off()
         credit = _credit(earner)
-        content = client.get(_TABLE, _QUERY).content.decode()
+        content = client.get(_CREDITS, _QUERY).content.decode()
         assert "data-tour-credit-mark-credit" in content
         assert "data-tour-credit-send" not in content and _send_url(earner) not in content
         response = client.post(_send_url(earner), {"lines": f"tour_credit:{credit.pk}"})
@@ -838,7 +847,7 @@ def describe_the_page():
         assert "Stripe starts sending 1 credit within 15 minutes." in response.headers["HX-Trigger"]
         assert _payout(credit).stripe_chosen_by == user
         assert CHANGED in client.post(_send_url(credit.earner), data).headers["HX-Trigger"]
-        content = client.get(_TABLE, _QUERY).content.decode()
+        content = client.get(_TRANSACTIONS, _QUERY).content.decode()
         assert "Sending through Stripe" in content and "data-tour-credit-mark-paid" not in content
 
     def it_counts_several_credits_in_the_toast(client: Client):
@@ -889,7 +898,7 @@ def describe_the_digest_link():
 
     def _lands(client: Client, credit: TourCredit) -> str:
         """Where the link redirects, less the dashboard's path."""
-        return client.get(_link(credit)).url.partition("?tab=reconciliation&")[2]
+        return client.get(_link(credit)).url.partition("?tab=credits&")[2]
 
     def it_opens_the_month_the_credit_is_owed_in_with_the_choice(client: Client, clock: _Clock):
         _admin(client)

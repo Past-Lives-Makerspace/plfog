@@ -3192,7 +3192,7 @@ _CURATED: dict[str, EventCopy] = {
         },
     ),
     # billing.tour_credit_owed_admin — a tour or referral credit waits for an admin to pick money or credit (#1311,
-    # #1896). In the 8 AM digest each morning until it is settled on Reconciliation.
+    # #1896). In the 8 AM digest each morning until it is settled on the Credits tab.
     "billing.tour_credit_owed_admin": EventCopy(
         placeholders=("earner_name", "line_text", "admin_url"),
         sample_context={
@@ -3208,14 +3208,14 @@ _CURATED: dict[str, EventCopy] = {
             Channel.EMAIL: ChannelCopy(
                 subject="A tour or referral credit is waiting for your choice",
                 body_text=(
-                    "Choose how {{ earner_name }} gets it on Reconciliation: money or credit.\n\n"
+                    "Choose how {{ earner_name }} gets it on the Credits tab: money or credit.\n\n"
                     "{{ line_text }}.\n\n"
-                    "Reconciliation: {{ admin_url }}\n\nPast Lives Makerspace"
+                    "Credits: {{ admin_url }}\n\nPast Lives Makerspace"
                 ),
                 body_html=(
-                    "<p>Choose how {{ earner_name }} gets it on Reconciliation: money or credit.</p>"
+                    "<p>Choose how {{ earner_name }} gets it on the Credits tab: money or credit.</p>"
                     "<p>{{ line_text }}.</p>"
-                    '<p><a href="{{ admin_url }}">Open Reconciliation</a></p>'
+                    '<p><a href="{{ admin_url }}">Open Credits</a></p>'
                     "<p>Past Lives Makerspace</p>"
                 ),
             ),

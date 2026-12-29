@@ -13,7 +13,17 @@ from tests.features import hide
 
 pytestmark = pytest.mark.django_db
 
-ALL_TABS = ("overview", "open-tabs", "payments", "reconciliation", "settings", "stripe")
+ALL_TABS = (
+    "overview",
+    "open-tabs",
+    "payments",
+    "transactions",
+    "reconciliation",
+    "credits",
+    "snapshots",
+    "settings",
+    "stripe",
+)
 
 
 def _login_user(client: Client, username: str) -> Member:
@@ -131,13 +141,21 @@ def describe_tab_link_reachability_parity():
     def it_matches_for_a_fog_admin_with_the_flag_on(client: Client):
         _login_superuser(client, "parity_admin_on")
         reachable = _assert_link_reachability_parity(client)
-        assert reachable == {"overview", "open-tabs", "payments", "reconciliation", "settings", "stripe"}
+        assert reachable == {
+            "overview",
+            "open-tabs",
+            "payments",
+            "transactions",
+            "reconciliation",
+            "settings",
+            "stripe",
+        }
 
     def it_matches_for_a_fog_admin_with_the_flag_off(client: Client):
         _disable_my_tab()
         _login_superuser(client, "parity_admin_off")
         reachable = _assert_link_reachability_parity(client)
-        assert reachable == {"payments", "reconciliation", "settings", "stripe"}
+        assert reachable == {"payments", "transactions", "reconciliation", "settings", "stripe"}
 
     def it_matches_for_an_approver_with_the_flag_on(client: Client):
         _login_billing_approver(client, "parity_appr_on")

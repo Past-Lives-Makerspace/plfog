@@ -29,6 +29,7 @@ from sell import webhook_handlers as sell_webhook_handlers
 from billing.exceptions import TabLimitExceededError, TabLockedError
 from billing.forms import CONTEXT_ADMIN_DASHBOARD, TabItemForm
 from billing.models import BillingSettings, Payout, PayoutAccount, Tab, TabCharge, TabEntry
+from billing.reconciliation import ADJUSTABLE_KINDS
 from core.integrations.eventbrite import EventbriteError
 from hub.permission_setup_views import page_setups
 from hub.view_as import (
@@ -43,6 +44,9 @@ from hub.view_as import (
 )
 
 if TYPE_CHECKING:
+    from billing.dashboard import DashboardPeriod
+    from billing.reconciliation import ReconciliationResult
+    from billing.scope import PaymentsScope
     from membership.models import Member
 
 logger = logging.getLogger(__name__)
@@ -384,13 +388,20 @@ def _payments_panel_context(request: HttpRequest) -> dict[str, object]:
     """
     from urllib.parse import urlencode
 
-    from billing.payments_panel import build_payments_ledger, parse_window
+    from django.core.paginator import Paginator
+
+    from billing.dashboard import PER_PAGE, DashboardPeriod, payments_tiles, period_bar
+    from billing.payments_panel import SOURCE_LABELS, STATUS_CHOICES, build_payments_ledger
     from billing.scope import PaymentsScope
     from hub.view_as import has_refund_authority
 
+    period = DashboardPeriod.from_params(request.GET)
     source = request.GET.get("source", "all")
+    source = source if source in SOURCE_LABELS else "all"
     status = request.GET.get("status", "all")
-    window = parse_window(request.GET.get("start", ""), request.GET.get("end", ""))
+    status = status if status in dict(STATUS_CHOICES) else "all"
+    search = " ".join(request.GET.get("search", "").split())
+    window = period.window
     view_as = request.view_as  # type: ignore[attr-defined]
     viewer_is_fog_admin = view_as.has_actual("admin")
     scope = PaymentsScope.for_request(request)
@@ -400,17 +411,28 @@ def _payments_panel_context(request: HttpRequest) -> dict[str, object]:
         status=status,
         viewer_is_admin=viewer_is_fog_admin,
         scope=scope,
+        search=search,
     )
-    payments_query = urlencode(
-        {
-            "source": source,
-            "status": status,
-            "start": window.start.isoformat(),
-            "end": window.end.isoformat(),
-        }
-    )
+    # A chosen source or status and the search go everywhere the dates go; "all" is none chosen.
+    chosen = {"source": source, "status": status, "search": search}
+    filters = {key: value for key, value in chosen.items() if value and value != "all"}
+    page = Paginator(ledger.rows, PER_PAGE).get_page(request.GET.get("page", "1"))
+    payments_query = urlencode({**period.params, **filters, **({"page": page.number} if page.number > 1 else {})})
+    # A piece sale and a gift certificate are nobody's guild or class, so a scoped viewer is not offered them (#1294).
+    unlisted = {"piece", "certificate"} if scope.is_scoped else set()
     return {
         "ledger": ledger,
+        "payments_page": page,
+        "payments_base_params": urlencode({"tab": "payments", **period.params, **filters}),
+        "payments_cleared_query": urlencode({"tab": "payments", **period.params}),
+        "payments_search": search,
+        "payments_filtered": bool(filters),
+        "payments_sources": [(key, label) for key, label in SOURCE_LABELS.items() if key not in unlisted],
+        "payments_statuses": STATUS_CHOICES,
+        "payments_tiles": payments_tiles(ledger.collected_cents, ledger.refunded_cents, ledger.net_cents),
+        "payments_bar": period_bar(
+            period, key="payments", tab="payments", filters=filters, csv_url=reverse("billing_admin_payments_csv")
+        ),
         "payments_source": source,
         "payments_status": status,
         "payments_start": window.start.isoformat(),
@@ -422,12 +444,25 @@ def _payments_panel_context(request: HttpRequest) -> dict[str, object]:
     }
 
 
-_DASHBOARD_TAB_ORDER = ("overview", "open-tabs", "payments", "reconciliation", "settings", "stripe")
+_DASHBOARD_TAB_ORDER = (
+    "overview",
+    "open-tabs",
+    "payments",
+    "transactions",
+    "reconciliation",
+    "credits",
+    "snapshots",
+    "settings",
+    "stripe",
+)
 _DASHBOARD_TAB_LABELS = {
     "overview": "Overview",
     "open-tabs": "Open Tabs",
     "payments": "Payments",
+    "transactions": "Transactions",
     "reconciliation": "Reconciliation",
+    "credits": "Credits",
+    "snapshots": "Snapshots",
     "settings": "Settings",
     "stripe": "Stripe",
 }
@@ -437,8 +472,9 @@ _DASHBOARD_TAB_LABELS = {
 class _DashboardTabs:
     """The Payments dashboard's tab set for one viewer: a function of (My Tab on, role, billing scope).
 
-    ``allowed`` renders; ``refused`` answers 403 (Settings and Stripe to a non-admin, Reconciliation to
-    someone with no share in it); anything else falls back to ``default``. ``row`` is the tab row in
+    ``allowed`` renders; ``refused`` answers 403 (Settings and Stripe to a non-admin, Reconciliation and
+    Transactions to someone with no share in them, Credits to someone with no credit, Snapshots to anyone but a
+    holder of Financials); anything else falls back to ``default``. ``row`` is the tab row in
     page order, with Reconciliation called Reports for anyone but a holder of Financials (#1294, #1892).
     """
 
@@ -470,10 +506,17 @@ class _DashboardTabs:
             allowed |= {"settings", "stripe"}
         else:
             refused |= {"settings", "stripe"}
-        if reports_scope.is_empty:
-            refused.add("reconciliation")
-        else:
-            allowed.add("reconciliation")
+        report_tabs = {
+            "transactions": not reports_scope.is_empty,
+            "reconciliation": not reports_scope.is_empty,
+            "credits": reports_scope.shows_credits,
+            "snapshots": reports_scope.everything,
+        }
+        for tab, opens in report_tabs.items():
+            if opens:
+                allowed.add(tab)
+            elif tab != "credits" or reports_scope.is_scoped:  # a holder with no credit yet has nothing to refuse
+                refused.add(tab)
         labels = {
             **_DASHBOARD_TAB_LABELS,
             "reconciliation": "Reconciliation" if reports_scope.everything else "Reports",
@@ -513,8 +556,8 @@ def admin_tab_dashboard(request: HttpRequest) -> HttpResponse:
     in every state (they configure Stripe, which powers class and orientation
     payments regardless of the flag — config never hides behind its own feature).
 
-    A guild lead, staffer or instructor (#1294) gets two tabs, Payments and Reports (the
-    Reconciliation tab, read only), each narrowed to their own money; the tab ledger tabs show
+    A guild lead, staffer or instructor (#1294) gets three tabs, Payments, Transactions and Reports (the
+    Reconciliation tab, read only), each narrowed to their own money, and Credits when they earned one (#1897); the tab ledger tabs show
     the whole makerspace's tabs, so they stay with Billing Administrators and admins. A Billing
     Administrator who is not an admin gets Reports too when they lead, staff or teach. Without
     Financials (#1892) the amounts on Overview and Open Tabs are hidden, and Reports is the
@@ -555,6 +598,11 @@ def admin_tab_dashboard(request: HttpRequest) -> HttpResponse:
         "amounts_hidden": amounts_hidden,
         # The tab row, in page order; a single tab draws no row.
         "dashboard_tabs": tabs.row,
+        "money_tabs": tuple(_MONEY_TABS),
+        # Whose What's New the header's button opens: the treasurer's tabs are Reconciliation's own entries.
+        "treasurer_tab": active_tab in _MONEY_TABS
+        and active_tab != "payments"
+        and (viewer_is_fog_admin or "snapshots" in tabs.allowed),
     }
 
     # --- Overview + Open Tabs context (tab-ledger tables — only when My Tab is on) ---
@@ -652,13 +700,9 @@ def admin_tab_dashboard(request: HttpRequest) -> HttpResponse:
         }
     )
 
-    # --- Payments tab (built only when active — it walks two money tables) ---
-    if active_tab == "payments":
-        context.update(_payments_panel_context(request))
-
-    # --- Reconciliation tab (walks all three streams + voting) ---
-    if active_tab == "reconciliation":
-        context.update(_reconciliation_context(request))
+    # Each money tab is built only when it is the one open: they walk every payment stream.
+    if active_tab in _MONEY_TABS:
+        context.update(_MONEY_TABS[active_tab](request))
 
     from membership.models import AdminCapability
 
@@ -666,62 +710,173 @@ def admin_tab_dashboard(request: HttpRequest) -> HttpResponse:
     return render(request, "billing/admin_dashboard.html", context)
 
 
+def _reports(request: HttpRequest) -> tuple[DashboardPeriod, PaymentsScope, ReconciliationResult]:
+    """The dates asked for, the viewer's Reports scope, and the reconciliation of those dates as they may see it.
+
+    The one way Transactions, Reconciliation and Credits read the engine, so no tab, refresh or export can skip
+    :meth:`billing.scope.PaymentsScope.scope_reconciliation`.
+    """
+    from billing.dashboard import DashboardPeriod
+    from billing.reconciliation import build_reconciliation
+    from billing.scope import PaymentsScope
+
+    period = DashboardPeriod.from_params(request.GET)
+    scope = PaymentsScope.for_request(request, reports=True)
+    return period, scope, scope.scope_reconciliation(build_reconciliation(window=period.window))
+
+
+def _reports_context(period: DashboardPeriod, scope: PaymentsScope, result: ReconciliationResult) -> dict[str, object]:
+    """What the Transactions, Reconciliation and Credits partials share."""
+    from urllib.parse import urlencode
+
+    return {
+        "reconciliation": result,
+        "reconciliation_scoped": scope.is_scoped,
+        "reconciliation_query": urlencode(period.params),
+        # The dates Mark all paid and the credits' menu post with (#1249), as hx-vals JSON.
+        "reconciliation_window_vals": json.dumps(period.params),
+    }
+
+
+def _why_no_tables(result: ReconciliationResult, *, scoped: bool, search: str) -> str:
+    """What the tab says when it has no recipient to list, "" when the old class site's card says it all.
+
+    No recipient is not no payment: a scoped viewer may see a payment none of whose share is theirs, and a month may
+    hold old class site signups alone, which are owed to nobody.
+    """
+    if search:
+        return "search"
+    if scoped and any(line.source_kind != "tour_credit" for line in result.lines):
+        return "no_share"
+    if result.tour_credit_rows:
+        return "credits"
+    return "none" if scoped or not result.has_any else ""
+
+
 def _reconciliation_context(request: HttpRequest) -> dict[str, object]:
-    """Shared context for the Reconciliation tab, its table partial, and the print/CSV exports.
+    """Context for the Reconciliation tab and its refresh.
 
     For anyone but a holder of Financials (#1892) it is Reports (#1294): :meth:`billing.scope.PaymentsScope.scope_reconciliation`
     narrows the result to the viewer's payments and recipient rows, the tab payout summary to
-    their guilds, and leaves out the snapshots and the payouts needing attention, which are the
-    treasurer's.
+    their guilds, and leaves out the payouts needing attention, which are the
+    treasurer's. ``?search=`` narrows the recipient tables by guild or person and leaves the tiles whole.
     """
     from urllib.parse import urlencode
 
-    from billing.models import ReconciliationSnapshot
-    from billing.payments_panel import parse_window
-    from billing.reconciliation import build_reconciliation
+    from billing.dashboard import period_bar, reconciliation_tiles, scoped_tiles
+    from billing.ledger_search import fold
     from billing.reports import build_report
-    from billing.scope import PaymentsScope
 
-    window = parse_window(request.GET.get("start", ""), request.GET.get("end", ""))
-    view_as = request.view_as  # type: ignore[attr-defined]
-    viewer_is_fog_admin = view_as.has_actual("admin")
-    scope = PaymentsScope.for_request(request, reports=True)
-    result = scope.scope_reconciliation(build_reconciliation(window=window))
-    _rows, payout_summary, admin_total = build_report(start_date=window.start, end_date=window.end)
+    period, scope, result = _reports(request)
+    window = period.window
+    search = " ".join(request.GET.get("search", "").split())
+    filters = {"search": search} if search else {}
+    _rows, payout_summary, _admin_total = build_report(start_date=window.start, end_date=window.end)
     if scope.is_scoped:
         payout_summary = [row for row in payout_summary if row.guild_id in scope.guild_ids]
-    query = urlencode({"start": window.start.isoformat(), "end": window.end.isoformat()})
-    return {
-        "reconciliation": result,
-        "reconciliation_start": window.start.isoformat(),
-        "reconciliation_end": window.end.isoformat(),
-        "reconciliation_query": query,
-        # The dates a Mark all paid posts with (#1249), as hx-vals JSON.
-        "reconciliation_window_vals": json.dumps({"start": window.start.isoformat(), "end": window.end.isoformat()}),
-        "reconciliation_date_error": (
-            "End date must be on or after the start date." if window.end < window.start else ""
-        ),
-        "reconciliation_payout_summary": payout_summary,
-        "reconciliation_admin_total": admin_total,
-        "reconciliation_scoped": scope.is_scoped,
-        "reconciliation_scope_has_guilds": bool(scope.guild_ids),
-        "reconciliation_snapshots": ReconciliationSnapshot.objects.none()
-        if scope.is_scoped
-        else ReconciliationSnapshot.objects.all(),
-        "payouts_needing_attention": Payout.objects.none()
-        if scope.is_scoped
-        else Payout.objects.needs_attention().select_related(
-            "payee",
-            "registration__class_offering",
-            "orientation_booking__orientation_type",
-            "reservation__equipment",
-            "cubby_payment__rental__cubby",
-            "sale__piece",
-            "tour_credit__new_member",
-            "counted_as_stripe_in",
-        ),
-        "viewer_is_fog_admin": viewer_is_fog_admin,
-    }
+    shown = result.recipients_named(search) if search else result
+    tables = [group for group in shown.ordered_groups() if group[2]]
+    context = _reports_context(period, scope, result)
+    context.update(
+        {
+            "reconciliation_bar": period_bar(
+                period,
+                key="reconciliation",
+                tab="reconciliation",
+                filters=filters,
+                csv_url=reverse("billing_admin_reconciliation_csv"),
+                print_url=reverse("billing_admin_reconciliation_print"),
+            ),
+            "reconciliation_tiles": scoped_tiles(result) if scope.is_scoped else reconciliation_tiles(result),
+            "reconciliation_search": search,
+            "reconciliation_tables": tables,
+            "reconciliation_empty": "" if tables else _why_no_tables(result, scoped=scope.is_scoped, search=search),
+            "reconciliation_refresh_query": urlencode({**period.params, **filters}),
+            "reconciliation_payout_summary": [
+                row for row in payout_summary if fold(search) in fold(row.recipient_label)
+            ],
+            "payouts_needing_attention": Payout.objects.none()
+            if scope.is_scoped
+            else Payout.objects.needs_attention().select_related(
+                "payee",
+                "registration__class_offering",
+                "orientation_booking__orientation_type",
+                "reservation__equipment",
+                "cubby_payment__rental__cubby",
+                "sale__piece",
+                "tour_credit__new_member",
+                "counted_as_stripe_in",
+            ),
+        }
+    )
+    return context
+
+
+def _transactions_context(request: HttpRequest) -> dict[str, object]:
+    """Context for the Transactions tab and its refresh (#1897): the lines behind Reconciliation, filtered, a page at a
+    time. A scoped viewer's are the ones Reports gives them, with their own share."""
+    from django.core.paginator import Paginator
+
+    from billing.dashboard import PER_PAGE, period_bar
+    from billing.transactions_panel import PAYOUTS, Filters, build_transactions
+
+    period, scope, result = _reports(request)
+    ledger = build_transactions(result, Filters.from_params(request.GET), scope=scope, params=period.params)
+    filters = ledger.filters  # the ones in use: a scoped viewer's Payout filter is dropped
+    page = Paginator(ledger.rows, PER_PAGE).get_page(request.GET.get("page", "1"))
+    context = _reports_context(period, scope, result)
+    context.update(
+        {
+            "transactions": ledger,
+            "transactions_page": page,
+            "transactions_refresh_query": ledger.url_query(page=str(page.number) if page.number > 1 else ""),
+            "transactions_payouts": [(value, label) for value, (label, _test) in PAYOUTS.items()],
+            "transactions_recipient": filters.params.get("recipient", ""),
+            "transactions_bar": period_bar(
+                period,
+                key="transactions",
+                tab="transactions",
+                filters=filters.params,
+                csv_url=reverse("billing_admin_transactions_csv"),
+            ),
+        }
+    )
+    return context
+
+
+def _credits_context(request: HttpRequest) -> dict[str, object]:
+    """Context for the Credits tab and its refresh (#1897): Tour and Referral Credits, and Gift Credit for a holder of
+    Financials. The CSV and the print page are Reconciliation's, which hold both."""
+    from billing.dashboard import period_bar
+
+    period, scope, result = _reports(request)
+    context = _reports_context(period, scope, result)
+    context["credits_bar"] = period_bar(
+        period,
+        key="credits",
+        tab="credits",
+        filters={},
+        csv_url=reverse("billing_admin_reconciliation_csv"),
+        print_url=reverse("billing_admin_reconciliation_print"),
+    )
+    return context
+
+
+def _snapshots_context(request: HttpRequest) -> dict[str, object]:
+    """Context for the Snapshots tab (#1897): what was frozen. Take Snapshot loads its form when pressed."""
+    from billing.models import ReconciliationSnapshot
+
+    return {"snapshots": ReconciliationSnapshot.objects.all()}
+
+
+#: The money tabs and what builds each one's context.
+_MONEY_TABS = {
+    "payments": _payments_panel_context,
+    "transactions": _transactions_context,
+    "reconciliation": _reconciliation_context,
+    "credits": _credits_context,
+    "snapshots": _snapshots_context,
+}
 
 
 @reports_access_required
@@ -731,8 +886,36 @@ def reconciliation_table(request: HttpRequest) -> HttpResponse:
 
 
 @reports_access_required
+def transactions_table(request: HttpRequest) -> HttpResponse:
+    """The Transactions tab's card alone, re-fetched with its filters after an action (#1897)."""
+    return render(request, "billing/partials/transactions_table.html", _transactions_context(request))
+
+
+@reports_access_required
+def admin_transactions_csv(request: HttpRequest) -> StreamingHttpResponse:
+    """The Transactions tab's rows, every page of them, with the same dates, filters and search (#1897)."""
+    from billing.transactions_panel import Filters, build_transactions, stream_transactions_csv
+
+    _period, scope, result = _reports(request)
+    return stream_transactions_csv(build_transactions(result, Filters.from_params(request.GET), scope=scope))
+
+
+@reports_access_required
+def credits_table(request: HttpRequest) -> HttpResponse:
+    """The Credits tab's cards alone, re-fetched after an action (#1897); refused as the tab is."""
+    from django.core.exceptions import PermissionDenied
+
+    from billing.scope import PaymentsScope
+
+    scope = PaymentsScope.for_request(request, reports=True)
+    if scope.is_scoped and not scope.shows_credits:
+        raise PermissionDenied
+    return render(request, "billing/partials/credits_table.html", _credits_context(request))
+
+
+@reports_access_required
 def reconciliation_tour_credit(request: HttpRequest, credit_pk: int) -> HttpResponse:
-    """Where a digest line's link lands (#1896): the Reconciliation tab on the month that lists the credit, at its card.
+    """Where a digest line's link lands (#1896): the Credits tab on the month that lists the credit, at its card.
 
     A scoped viewer finds only their own credits, as on the tab.
     """
@@ -747,21 +930,19 @@ def reconciliation_tour_credit(request: HttpRequest, credit_pk: int) -> HttpResp
     scope = PaymentsScope.for_request(request, reports=True)
     credit = get_object_or_404(scope.restrict("tour_credit", TourCredit.objects.all()), pk=credit_pk)
     start, end = credit_month(credit.pk)
-    query = urlencode({"tab": "reconciliation", "start": start.isoformat(), "end": end.isoformat()})
+    query = urlencode({"tab": "credits", "start": start.isoformat(), "end": end.isoformat()})
     return redirect(f"{reverse('billing_admin_dashboard')}?{query}#tour-credit-{credit.pk}")
 
 
 @reports_access_required
 def admin_reconciliation_csv(request: HttpRequest) -> StreamingHttpResponse:
-    """Streaming CSV of the per-recipient allocation for the current window; without Financials, the viewer's own rows only (#1294)."""
-    from billing.payments_panel import parse_window
-    from billing.reconciliation import build_reconciliation, stream_reconciliation_csv
-    from billing.scope import PaymentsScope
+    """Streaming CSV of the per-recipient allocation for the current window; without Financials, the viewer's own rows
+    only (#1294). A ``?search=`` narrows it to the rows the tab lists (#1897)."""
+    from billing.reconciliation import stream_reconciliation_csv
 
-    window = parse_window(request.GET.get("start", ""), request.GET.get("end", ""))
-    scope = PaymentsScope.for_request(request, reports=True)
+    _period, scope, result = _reports(request)
     return stream_reconciliation_csv(
-        scope.scope_reconciliation(build_reconciliation(window=window)), scoped=scope.is_scoped
+        result, scoped=scope.is_scoped, search=" ".join(request.GET.get("search", "").split())
     )
 
 
@@ -776,8 +957,7 @@ def reconciliation_print(request: HttpRequest) -> HttpResponse:
     from django.shortcuts import get_object_or_404
 
     from billing.models import ReconciliationSnapshot
-    from billing.payments_panel import parse_window
-    from billing.reconciliation import build_reconciliation, snapshot_audit_result
+    from billing.reconciliation import snapshot_audit_result
     from billing.scope import PaymentsScope
 
     scope = PaymentsScope.for_request(request, reports=True)
@@ -791,8 +971,7 @@ def reconciliation_print(request: HttpRequest) -> HttpResponse:
         snapshot = get_object_or_404(ReconciliationSnapshot, pk=int(snapshot_pk))
         result = snapshot_audit_result(snapshot)
     else:
-        window = parse_window(request.GET.get("start", ""), request.GET.get("end", ""))
-        result = scope.scope_reconciliation(build_reconciliation(window=window))
+        _period, scope, result = _reports(request)
     return render(
         request,
         "billing/reconciliation_print.html",
@@ -809,23 +988,24 @@ def reconciliation_print(request: HttpRequest) -> HttpResponse:
 @payments_access_required
 def billing_admin_payments_table(request: HttpRequest) -> HttpResponse:
     """The payments ledger table alone — the ``refund-done`` HTMX refresh target."""
-    return render(request, "billing/partials/payments_table.html", _payments_panel_context(request))
+    return render(request, "billing/partials/payments_pane.html", _payments_panel_context(request))
 
 
 @payments_access_required
 def admin_payments_csv(request: HttpRequest) -> StreamingHttpResponse:
     """Streaming CSV of the payments ledger, same filters via GET; a scoped viewer's own rows only (#1294)."""
-    from billing.payments_panel import build_payments_ledger, parse_window, stream_payments_csv
+    from billing.dashboard import DashboardPeriod
+    from billing.payments_panel import build_payments_ledger, stream_payments_csv
     from billing.scope import PaymentsScope
 
-    window = parse_window(request.GET.get("start", ""), request.GET.get("end", ""))
     view_as = request.view_as  # type: ignore[attr-defined]
     ledger = build_payments_ledger(
-        window=window,
+        window=DashboardPeriod.from_params(request.GET).window,
         source=request.GET.get("source", "all"),
         status=request.GET.get("status", "all"),
         viewer_is_admin=view_as.has_actual("admin"),
         scope=PaymentsScope.for_request(request),
+        search=request.GET.get("search", ""),
     )
     return stream_payments_csv(ledger)
 
@@ -1292,8 +1472,10 @@ def admin_reports(request: HttpRequest) -> HttpResponse:
     from billing.payments_panel import parse_window
 
     window = parse_window(request.GET.get("start_date", "") or request.GET.get("start", ""), "")
-    query = urlencode({"tab": "reconciliation", "start": window.start.isoformat(), "end": window.end.isoformat()})
-    return redirect(f"/billing/admin/dashboard/?{query}", permanent=True)
+    query = {"tab": "reconciliation", "start": window.start.isoformat(), "end": window.end.isoformat()}
+    if "show" in request.GET:  # the control a What's New entry lands on (docs/GUIDANCE.md)
+        query["show"] = request.GET["show"]
+    return redirect(f"/billing/admin/dashboard/?{urlencode(query)}", permanent=True)
 
 
 @payments_access_required
@@ -1327,7 +1509,15 @@ def billing_admin_save_reconciliation_settings(request: HttpRequest) -> HttpResp
     return redirect("/billing/admin/dashboard/?tab=settings")
 
 
-_ADJUSTMENT_KINDS = {"tab", "class", "orientation", "reservation", "cubby"}
+def _adjustable_or_404(source_kind: str, source_pk: int) -> None:
+    """404 for a transaction whose split is not to be changed: a piece sale, a tour credit, or an old class site signup
+    (#1003), which counts nothing and is owed to nobody."""
+    from classes.models import Registration
+
+    if source_kind not in ADJUSTABLE_KINDS:
+        raise Http404
+    if source_kind == "class" and Registration.objects.pre_cms().filter(pk=source_pk).exists():
+        raise Http404
 
 
 def _reconciliation_adjustment_context(source_kind: str, source_pk: int) -> dict[str, object]:
@@ -1360,10 +1550,7 @@ def _reconciliation_adjustment_context(source_kind: str, source_pk: int) -> dict
 @financials_required
 def reconciliation_adjust_form(request: HttpRequest, source_kind: str, source_pk: int) -> HttpResponse:
     """GET the adjust-modal body for one transaction."""
-    from django.http import Http404
-
-    if source_kind not in _ADJUSTMENT_KINDS:
-        raise Http404
+    _adjustable_or_404(source_kind, source_pk)
     context = _reconciliation_adjustment_context(source_kind, source_pk)
     return render(request, "billing/partials/reconciliation_adjust_form.html", context)
 
@@ -1372,13 +1559,10 @@ def reconciliation_adjust_form(request: HttpRequest, source_kind: str, source_pk
 @require_POST
 def reconciliation_adjust(request: HttpRequest, source_kind: str, source_pk: int) -> HttpResponse:
     """Save (create or update) a transaction adjustment -> 204 + toast + refresh trigger."""
-    from django.http import Http404
-
     from billing.forms import TransactionAdjustmentForm
     from hub.toast import trigger_client_event, trigger_toast
 
-    if source_kind not in _ADJUSTMENT_KINDS:
-        raise Http404
+    _adjustable_or_404(source_kind, source_pk)
     form = TransactionAdjustmentForm(request.POST, source_kind=source_kind, source_pk=source_pk)
     if not form.is_valid():
         context = {"form": form, "source_kind": source_kind, "source_pk": source_pk, "has_existing": True}
@@ -1545,27 +1729,40 @@ def reconciliation_undo_paid(request: HttpRequest, source_kind: str, source_pk: 
 
 
 @financials_required
+def reconciliation_snapshot_form(request: HttpRequest) -> HttpResponse:
+    """A fresh Take Snapshot form, fetched each time the modal opens, so a refusal never outlives a Cancel (#1897)."""
+    from billing.forms import TakeSnapshotForm
+
+    return render(request, "billing/partials/_take_snapshot_form.html", {"snapshot_form": TakeSnapshotForm()})
+
+
+@financials_required
 @require_POST
 def reconciliation_snapshot_take(request: HttpRequest) -> HttpResponse:
-    """Freeze the current window's reconciliation into a snapshot."""
-    from urllib.parse import urlencode
+    """Freeze the month or the dates the Snapshots tab's form names, whatever dates another tab is on (#1897).
 
+    An htmx post from the modal: refused, the form comes back in place with what was typed and why; taken, the tab
+    reloads with the new row.
+    """
+    from billing.forms import TakeSnapshotForm
     from billing.models import ReconciliationSnapshot, SnapshotTooEarlyError
-    from billing.payments_panel import parse_window
+    from core.reports import ReportPeriod
 
-    window = parse_window(request.GET.get("start", ""), request.GET.get("end", ""))
-    title = request.POST.get("title", "").strip()
-    try:
-        snapshot = ReconciliationSnapshot.take(
-            period_start=window.start, period_end=window.end, title=title, actor=request.user
-        )
-    except SnapshotTooEarlyError as exc:
-        django_messages.error(request, str(exc))
-    else:
-        django_messages.success(request, f"Snapshot taken for {snapshot.period_start:%b %Y}.")
-
-    query = urlencode({"tab": "reconciliation", "start": window.start.isoformat(), "end": window.end.isoformat()})
-    return redirect(f"/billing/admin/dashboard/?{query}")
+    form = TakeSnapshotForm(request.POST)
+    if form.is_valid():
+        start, end = form.period
+        try:
+            ReconciliationSnapshot.take(
+                period_start=start, period_end=end, title=form.cleaned_data["title"], actor=request.user
+            )
+        except SnapshotTooEarlyError as exc:
+            form.add_error(None, str(exc))
+        else:
+            django_messages.success(request, f"Snapshot taken for {ReportPeriod(*form.window).period_label}.")
+            response = HttpResponse(status=204)
+            response["HX-Redirect"] = f"{reverse('billing_admin_dashboard')}?tab=snapshots"
+            return response
+    return render(request, "billing/partials/_take_snapshot_form.html", {"snapshot_form": form})
 
 
 @financials_required
@@ -1582,6 +1779,7 @@ def reconciliation_snapshot_detail(request: HttpRequest, pk: int) -> HttpRespons
         **django_admin.site.each_context(request),
         "snapshot": snapshot,
         "reconciliation": result_from_snapshot(snapshot),
+        "reconciliation_query": "",  # a frozen month's numbers open nothing: its transactions have moved on since
     }
     return render(request, "billing/reconciliation_snapshot_detail.html", context)
 
@@ -1599,7 +1797,7 @@ def reconciliation_snapshot_delete(request: HttpRequest, pk: int) -> HttpRespons
     SiteActivity.log(SiteActivity.Kind.RECONCILIATION_SNAPSHOT_DELETED, actor=request.user)
     snapshot.delete()
     django_messages.success(request, "Snapshot deleted.")
-    return redirect("/billing/admin/dashboard/?tab=reconciliation")
+    return redirect(f"{reverse('billing_admin_dashboard')}?tab=snapshots")
 
 
 @fog_admin_required

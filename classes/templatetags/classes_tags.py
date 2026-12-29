@@ -168,6 +168,13 @@ def cents_as_dollars(cents: int | None) -> str:
 
 
 @register.filter
+def signed_dollars(cents: int | None) -> str:
+    """``cents_as_dollars`` with a negative amount's minus before the dollar sign: "−$12.30" (#1897)."""
+    value = int(cents or 0)
+    return f"−{cents_as_dollars(-value)}" if value < 0 else cents_as_dollars(value)
+
+
+@register.filter
 def cents_as_decimal(cents: int) -> str:
     """Format integer cents as a plain decimal, ``1234.50``: the value a number input takes (#1613)."""
     return f"{cents / 100:.2f}"

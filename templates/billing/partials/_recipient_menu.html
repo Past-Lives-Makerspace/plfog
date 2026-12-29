@@ -1,0 +1,3 @@
+{# A recipient row's "..." menu (#1897), inside components/row_actions.html; needs alloc, transactions_url and, for a holder of Financials, mark_id. #}
+{% if alloc.transaction_count %}<a href="{{ transactions_url }}" class="pl-row-menu__item" role="menuitem" data-recon-view-transactions>View Transactions</a>{% endif %}
+{% if alloc.owed_now_cents and not reconciliation_scoped %}<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ mark_id }}')" data-recon-mark-all>All Paid by Hand</button>{% endif %}

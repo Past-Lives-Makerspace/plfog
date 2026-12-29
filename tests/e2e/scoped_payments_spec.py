@@ -2,7 +2,7 @@
 Financials reads Hidden for every amount, the tab detail window's included (#1892).
 
 What a Django client cannot prove: the guild section's Payments card a lead clicks lands on the
-Payments page with only their guild's rows, the tab row reads Payments and Reports, and Reports
+Payments page with only their guild's rows, the tab row reads Payments, Transactions and Reports, and Reports
 shows their guild's share with no treasurer control on the page.
 
 Run with ``pytest -m e2e``.
@@ -64,17 +64,17 @@ def describe_scoped_payments_in_the_browser():
         expect(page).to_have_url(re.compile(re.escape(reverse("billing_admin_dashboard")) + r"\?tab=payments$"))
         expect(page.locator("[data-payments-scoped]")).to_be_visible()
 
-        table = page.locator(".pl-table-scroll")
+        table = page.locator("[data-payments] table")
         expect(table.get_by_text("Browser Spoon Carving")).to_be_visible()
         expect(table.get_by_text("Browser Forging")).to_have_count(0)
         expect(table.get_by_text("Orientation", exact=False)).to_have_count(0)
         expect(page.get_by_role("button", name="Refund")).to_have_count(0)
 
         tabs = page.locator("[data-dashboard-tab]")
-        expect(tabs).to_have_text(["Payments", "Reports"])
+        expect(tabs).to_have_text(["Payments", "Transactions", "Reports"])
         page.locator('[data-dashboard-tab="reconciliation"]').click()
         expect(page.locator("[data-reports-scoped]")).to_be_visible()
-        expect(page.locator("[data-reports-share]")).to_have_text("$12.00")
+        expect(page.locator('[data-money-tile="share"] [data-money-value]')).to_have_text("$12.00")
         expect(page.get_by_role("button", name="Take Snapshot")).to_have_count(0)
         report = page.locator('[hx-get*="/reconciliation/table/"]')
         expect(report.get_by_text("Aa Browser Wood").first).to_be_visible()
@@ -92,9 +92,9 @@ def describe_scoped_payments_in_the_browser():
         payments = f"{live_server.url}{reverse('billing_admin_dashboard')}?tab=payments"
 
         page.goto(payments)
-        table = page.locator(".pl-table-scroll")
+        table = page.locator("[data-payments] table")
         expect(table.get_by_text("Browser Slip Casting")).to_be_visible()
-        expect(page.locator(".pl-stat__value")).to_have_text(["Hidden", "Hidden", "Hidden"])
+        expect(page.locator("[data-money-value]")).to_have_text(["Hidden", "Hidden", "Hidden"])
         expect(table.locator("[data-payments-hidden]")).to_have_text(["Hidden", "Hidden"])
         table.get_by_text(charge.tab.member.finance_name).click()
         expect(page.locator("#tdm-balance")).to_have_text("Hidden")
@@ -104,6 +104,6 @@ def describe_scoped_payments_in_the_browser():
 
         give_financials(member.user)
         page.goto(payments)
-        expect(page.locator(".pl-stat__value").first).to_have_text("$190.00")
+        expect(page.locator("[data-money-value]").first).to_have_text("$190.00")
         table.get_by_text(charge.tab.member.finance_name).click()
         expect(page.locator("#tdm-history")).to_contain_text("$70.00")
