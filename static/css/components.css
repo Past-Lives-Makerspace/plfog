@@ -1956,6 +1956,9 @@ select[multiple] option:checked {
 .pl-paid-note--warn { color: #fbbf24; }
 [data-theme="light"] .pl-paid-note--warn { color: #8a5b06; }
 
+/* A confirm's own body paragraph (confirm_body_include), spaced as confirm_message is. */
+.pl-confirm-lead { margin: 0 0 1.5rem; }
+
 /* Warn-toned line inside a confirm modal (over-capacity, in-flight payment). */
 .pl-confirm-warn {
     margin: 0 0 1rem;

@@ -524,6 +524,7 @@ def describe_money_changing_controls():
             f"/billing/admin/reconciliation/clear/class/{reg}/",
             f"/billing/admin/reconciliation/paid-by-hand/class/{reg}/",
             f"/billing/admin/reconciliation/paid-by-hand/class/{reg}/undo/",
+            reverse("billing_reconciliation_send_credits", args=[1]),
             "/billing/admin/reconciliation/snapshots/take/",
             "/billing/admin/connect-platform/save/",
         ]
@@ -1075,6 +1076,7 @@ def describe_an_admin_or_billing_administrator_without_financials():
             f"{base}/paid-by-hand/class/{reg}/",
             f"{base}/paid-by-hand/class/{reg}/undo/",
             f"{base}/paid-by-hand/row/instructor/1/",
+            reverse("billing_reconciliation_send_credits", args=[1]),
             f"{base}/snapshots/take/",
             f"{base}/snapshots/{snapshot.pk}/delete/",
         ):

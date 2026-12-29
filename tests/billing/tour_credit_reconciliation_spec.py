@@ -283,6 +283,7 @@ def describe_the_page():
         assert f'id="tour-credit-{credit.pk}"' in content
         assert 'pl-status-badge pl-status-badge--warn">$50.00' in content
         assert "data-tour-credit-mark-paid" in content
+        assert "data-tour-credit-send" not in content  # payouts are off
         assert reverse("billing_reconciliation_mark_row_paid", args=["tour_credit", earner.pk]) in content
         assert "data-recon-tour-credit" in content
 
