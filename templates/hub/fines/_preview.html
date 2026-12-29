@@ -1,0 +1,16 @@
+{% comment %}What the fine adds up to as the form stands (#1676): hub_fine_preview's answer. Context: lines, total, parts_unknown, reasons.{% endcomment %}
+<h2 class="pl-fine-card__title">What It Comes To</h2>
+{% if lines or parts_unknown %}
+<p class="pl-fine-total" data-fine-total>{{ total }}</p>
+<ul class="pl-fine-split">
+  {% for row in lines %}
+  <li class="pl-fine-split__row"><span class="pl-fine-split__label">{{ row.line.label }}<small>{{ row.to }}</small></span><span class="pl-fine-split__amount">{{ row.amount }}</span></li>
+  {% endfor %}
+</ul>
+{% if parts_unknown %}<p class="pl-form-note">The parts are not in this yet. Save a draft and send it when you know what they cost.</p>{% endif %}
+{% if reasons %}
+<div class="pl-fine-callout" data-fine-approval><strong>An admin approves this before it goes out.</strong> {{ reasons|join:" " }}</div>
+{% endif %}
+{% else %}
+<p class="pl-fine-history__none">Pick a guild and a tier, and the amount shows here.</p>
+{% endif %}

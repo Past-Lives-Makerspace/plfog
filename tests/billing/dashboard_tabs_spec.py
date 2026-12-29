@@ -24,7 +24,7 @@ from django.urls import reverse
 
 from billing.dashboard import DashboardPeriod, reconciliation_tiles
 from billing.ledger_search import LedgerSearch
-from billing.models import BillingSettings, Payout, ReconciliationSnapshot, TransactionAdjustment
+from billing.models import BillingSettings, Fine, FineSplit, Payout, ReconciliationSnapshot, TransactionAdjustment
 from billing.payouts import mark_paid_by_hand
 from billing.reconciliation import RecipientKey, RecipientKind, build_reconciliation, parse_recipient
 from billing.scope import PaymentsScope
@@ -34,7 +34,7 @@ from classes.models import Registration
 from membership.models import Guild, Member
 from sell.models import Piece
 from tests.billing.ledger_world import World, build_world
-from tests.membership.factories import GuildFactory, MemberFactory
+from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MemberFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -139,7 +139,24 @@ def _guide_of(world: World) -> Member:
     return world.guide
 
 
-SCOPED = {"instructor": _instructor_of, "wood lead": _lead_of, "metal lead": _metal_lead_of, "guide": _guide_of}
+def _wood_staff_of(world: World, **standing: str) -> Member:
+    staff: Member = MemberFactory(full_legal_name="Wood Staff", preferred_name="")
+    GuildStaffMembershipFactory(guild=world.wood, member=staff, **standing)
+    return staff
+
+
+def _orientor_of(world: World) -> Member:
+    """Staffs the guild a fine was written for, and may not see it (#1676)."""
+    return _wood_staff_of(world, role="orienter")
+
+
+SCOPED = {
+    "instructor": _instructor_of,
+    "wood lead": _lead_of,
+    "metal lead": _metal_lead_of,
+    "wood orientor": _orientor_of,
+    "guide": _guide_of,
+}
 
 
 def describe_the_number_and_the_rows_it_opens():
@@ -155,7 +172,7 @@ def describe_the_number_and_the_rows_it_opens():
         counted = [row.transaction_count for _kind, _heading, rows in tables for row in rows]
         links = _counts(response.content.decode())
         assert [number for _url, number in links] == [count for count in counted if count]
-        assert len(links) == 9
+        assert len(links) == 11
         amounts = [row.total_cents for _kind, _heading, rows in tables for row in rows if row.transaction_count]
         for (url, number), amount in zip(links, amounts, strict=True):
             assert len(_drawn(client, url)) == number, url
@@ -202,7 +219,7 @@ def describe_the_number_and_the_rows_it_opens():
         _login(client, SCOPED[viewer](world))
         for tab in ("reconciliation", "credits"):
             if client.get(_DASHBOARD, {"tab": tab}).status_code == 403:
-                assert (viewer, tab) in {("instructor", tab), ("wood lead", tab), ("metal lead", tab)}
+                assert viewer != "guide" and tab == "credits"
                 continue
             for url, number in _counts(_get(client, tab, world).content.decode()):
                 assert len(_drawn(client, url)) == number, (viewer, url)
@@ -361,6 +378,7 @@ def describe_the_row_menus():
         assert "Actions for" not in _menu(client, world, "old_site")
         assert ">Omit</button>" in _menu(client, world, "tab", "tab")
         assert "Actions for" not in _menu(client, world, "piece_refunded", "piece")
+        assert "Actions for" not in _menu(client, world, "fine", "fine")
         credit = _menu(client, world, "own_credit", "tour_credit")
         assert ">Paid by Credit</button>" in credit and ">Adjust Split</button>" not in credit
         assert "data-tour-credit-send" not in credit  # Stripe cannot pay this earner
@@ -394,6 +412,7 @@ def describe_the_row_menus():
         assert ">Refund</button>" not in row("cubby", "cubby")
         assert "data-payments-open-tab" in row("tab", "tab") and ">Open in Stripe</a>" in row("tab", "tab")
         assert ">Refund in Stripe</a>" in row("certificate", "certificate")
+        assert "Actions for" not in row("fine", "fine")  # it goes back only by changing the fine (#1676)
         assert "All sales are final" in row("piece", "piece") and "Actions for" not in row("piece", "piece")
 
     def it_gives_a_scoped_viewer_no_money_action_on_any_tab(client: Client, world: World):
@@ -936,6 +955,74 @@ def describe_another_person_s_payout():
         assert ("class", world.rows["earlier"].pk) in _keys(_get(client, "transactions", world))
 
 
+def describe_a_fine_the_viewer_may_not_see():
+    """#1676: an Orientor, staff with a custom title or a payee gets the same pages whether the fine exists or not."""
+
+    def _custom_title(world: World) -> Member:
+        return _wood_staff_of(world, role="", custom_title="Dust Wizard")
+
+    def _payee_who_leads(world: World) -> Member:
+        Guild.objects.filter(pk=world.metal.pk).update(guild_lead=world.worker)
+        return world.worker
+
+    def _payee_who_orients(world: World) -> Member:
+        GuildStaffMembershipFactory(guild=world.wood, member=world.worker, role="orienter")
+        return world.worker
+
+    _VIEWERS = {
+        "orientor": _orientor_of,
+        "custom title": _custom_title,
+        "payee leading elsewhere": _payee_who_leads,
+        "payee orienting there": _payee_who_orients,
+    }
+
+    def _everything(client: Client, world: World) -> list[Any]:
+        """Every tab, refresh, search, filter, count and export this viewer can ask for."""
+        fine = world.rows["fine"]
+        asked: list[dict[str, str]] = [
+            {},
+            {"source": "fine"},
+            {"search": "Quinn"},
+            {"search": f"Fine #{fine.pk}"},
+            {"search": "$148.00"},
+            {"recipient": f"guild:{world.wood.pk}"},
+            {"recipient": f"guild:{world.wood.pk}", "source": "fine", "show": "all"},
+            {"recipient": f"fine_payee:{world.worker.pk}", "show": "all"},
+        ]
+        seen: list[Any] = [_body(client, "reconciliation", world)]
+        for query in asked:
+            seen += [_body(client, tab, world, **query) for tab in ("payments", "transactions")]
+            seen += [
+                client.get(reverse(name), {**world.params, **query}).content.decode()
+                for name in (
+                    "billing_admin_payments_table",
+                    "billing_admin_transactions_table",
+                    "billing_admin_reconciliation_table",
+                )
+            ]
+            seen += [
+                _csv(client, name, world, **query)
+                for name in (
+                    "billing_admin_payments_csv",
+                    "billing_admin_transactions_csv",
+                    "billing_admin_reconciliation_csv",
+                )
+            ]
+        return seen
+
+    @pytest.mark.parametrize("viewer", sorted(_VIEWERS))
+    def it_reads_the_same_as_if_it_were_never_written(client: Client, world: World, viewer: str):
+        _login(client, _VIEWERS[viewer](world))
+        with_it = _everything(client, world)
+        assert 'data-payments-source="late_fee"' in with_it[1] and 'data-transactions-source="tab"' in with_it[2]
+        if viewer != "payee leading elsewhere":  # who may fine for Metal, so gets the filter with nothing in it
+            assert 'data-payments-source="fine"' not in with_it[1]
+            assert 'data-transactions-source="fine"' not in with_it[2]
+        FineSplit.objects.all().delete()
+        Fine.objects.all().delete()
+        assert _everything(client, world) == with_it
+
+
 def describe_a_name_a_spreadsheet_would_run():
     _FORMULA = '=HYPERLINK("https://example.com","Click")'
 
@@ -1100,7 +1187,10 @@ def describe_the_queries():
             *(("wood lead", tab) for tab in ("payments", "transactions", "reconciliation")),
         ],
     )
-    def it_reads_the_same_number_however_many_rows(client: Client, world: World, tab: str, viewer: str):
+    def it_reads_the_same_number_however_many_rows(
+        client: Client, world: World, tab: str, viewer: str, monkeypatch: Any
+    ):
+        monkeypatch.setattr("billing.dashboard.PER_PAGE", 200)  # every row of both worlds is drawn
         if viewer == "holder":
             user = User.objects.create_superuser(username="count", password="pass", email="count@example.com")
             client.force_login(give_financials(user))

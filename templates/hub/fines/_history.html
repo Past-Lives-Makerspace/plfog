@@ -1,0 +1,16 @@
+{% comment %}The picked member's fines from the last 6 months (#1676), whichever guild they were for. Context: history_member, history.{% endcomment %}
+{% if history_member %}
+<h3 class="pl-fine-history__title">Fines in the Last 6 Months</h3>
+{% if history %}
+<ul class="pl-fine-history__list">
+  {% for past in history %}
+  <li class="pl-fine-history__row" data-fine-past="{{ past.pk }}">
+    <span class="pl-fine-history__main">{{ past.tier_label }}<small>{{ past.guild_label }} · sent {{ past.sent_at|date:"M j, Y" }}</small></span>
+    <span class="pl-fine-history__amount">{{ past.amount_display }}<small>{{ past.outcome_label }}</small></span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="pl-fine-history__none">None for {{ history_member.staff_label }}.</p>
+{% endif %}
+{% endif %}

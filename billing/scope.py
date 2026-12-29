@@ -6,7 +6,8 @@ but for the guilds they run and the classes they teach, and on Reports only thei
 Guild leads and staff see their guilds' money: class registrations in the guild's classes, orientation bookings, equipment
 reservations, the late fees on those bookings and reservations, cubby rent and My Tab purchases of
 the guild's products. Instructors see the registrations of every class they teach, whether or not
-they are its payee. Someone who is both sees both. Piece sales (#1484) and gift certificate sales
+they are its payee. Someone who is both sees both. A fine (#1676) is seen only by who may open it: officers who
+may fine for its guild (:func:`membership.permissions.fining_guilds`), never an Orientor or staff with a custom title. Piece sales (#1484) and gift certificate sales
 (#1826) are nobody's guild or class, so their amounts are for holders alone; a piece's artist sees
 their own on Sell Your Work.
 
@@ -46,7 +47,7 @@ _M = TypeVar("_M", bound=Model)
 #: :class:`~sell.models.Sale`, ``tour_credit`` a :class:`~billing.models.TourCredit` (#1311), the viewer's own,
 #: ``certificate`` a :class:`~billing.models.GiftCertificate` (#1826), nobody's guild or class.
 SOURCE_KINDS = frozenset(
-    {"tab", "class", "orientation", "reservation", "late_fee", "cubby", "piece", "tour_credit", "certificate"}
+    {"tab", "class", "orientation", "reservation", "late_fee", "cubby", "piece", "tour_credit", "certificate", "fine"}
 )
 
 
@@ -60,6 +61,7 @@ class PaymentsScope:
         hides_amounts: True for an admin or a Billing Administrator without Financials (#1892), on Payments: they
             see every row, and an amount only on the rows :meth:`own_pks` finds. The fields below say which.
         guild_ids: the guilds the viewer leads or staffs.
+        fine_guild_ids: the ones among them whose fines the viewer may open (#1676).
         instructor_id: the viewer's member pk when they teach any class, else None.
         member_id: the viewer's member pk, whose own orientor and equipment manager shares are theirs
             (Felix, #1297); it opens nothing on its own.
@@ -72,6 +74,7 @@ class PaymentsScope:
     everything: bool
     hides_amounts: bool = False
     guild_ids: frozenset[int] = frozenset()
+    fine_guild_ids: frozenset[int] = frozenset()
     instructor_id: int | None = None
     member_id: int | None = None
     tour_credits: bool = False
@@ -103,7 +106,7 @@ class PaymentsScope:
         from hub.view_as import ROLE_ADMIN, has_billing_admin_access
         from membership import financials
         from membership.models import Guild
-        from membership.permissions import manageable_guilds
+        from membership.permissions import fining_guilds, manageable_guilds
 
         if financials.is_holder(request.user):
             return cls(everything=True)
@@ -116,6 +119,8 @@ class PaymentsScope:
         else:
             guilds = manageable_guilds(request)
         guild_ids = frozenset(guilds.values_list("pk", flat=True))
+        # An admin may open any fine, so of the guilds that are theirs, all of them.
+        fine_guild_ids = guild_ids if is_admin else frozenset(fining_guilds(request).values_list("pk", flat=True))
         instructor_id = (
             member.pk if member is not None and ClassOffering.objects.for_instructor(member).exists() else None
         )
@@ -123,6 +128,7 @@ class PaymentsScope:
             everything=every_row,
             hides_amounts=every_row,
             guild_ids=guild_ids,
+            fine_guild_ids=fine_guild_ids,
             instructor_id=instructor_id,
             member_id=member.pk if member is not None else None,
             # Reports only: a credit is no payment, so it never opens Payments (#1311).
@@ -134,6 +140,11 @@ class PaymentsScope:
     def is_scoped(self) -> bool:
         """True when the viewer sees only part of the money."""
         return not self.everything
+
+    @property
+    def sees_fines(self) -> bool:
+        """True when Payments can hold a fine for the viewer, so it offers the Fines filter (#1676)."""
+        return self.everything or bool(self.fine_guild_ids)
 
     @property
     def is_empty(self) -> bool:
@@ -182,6 +193,9 @@ class PaymentsScope:
         if kind == "tour_credit":
             # A viewer sees only the credits they earned (#1311).
             return None if self.member_id is None else Q(earner_id=self.member_id)
+        if kind == "fine":
+            # One with no guild is an admin's alone, as on its own page.
+            return Q(guild_id__in=self.fine_guild_ids) if self.fine_guild_ids else None
         if not self.guild_ids:
             return None
         return _guild_filter(kind, self.guild_ids)
@@ -208,7 +222,7 @@ class PaymentsScope:
         Args:
             kind: one of :data:`SOURCE_KINDS`; the queryset is of that source's model
                 (``Registration``, ``OrientationBooking``, ``EquipmentReservation``,
-                ``LateCancellationFee``, ``CubbyPayment``, ``TabEntry`` or ``sell.Sale``).
+                ``LateCancellationFee``, ``CubbyPayment``, ``TabEntry``, ``sell.Sale`` or ``Fine``).
             queryset: the rows to narrow.
 
         Returns:
@@ -254,7 +268,8 @@ class PaymentsScope:
         teach even when a co-instructor is its payee (their share of it is then 0). A tab charge
         bundles every product a member bought, so its line is replaced by one line per purchase of
         the viewer's guilds' products. Each kept line carries ``viewer_share_cents``, and the
-        recipient groups keep only the viewer's own rows, so the totals are theirs.
+        recipient groups keep only the viewer's own rows, so the totals are theirs. A fine the viewer may not
+        open (#1676) comes off their guild's row too, so its amount can't be read there.
         """
         from billing.reconciliation import RecipientKind, _owed_for, _paid_for, note_tour_credits
 
@@ -276,6 +291,9 @@ class PaymentsScope:
             kind: [alloc for alloc in rows if (kind.value, alloc.recipient_id) in keys]
             for kind, rows in result.groups.items()
         }
+        shown = {line.source_pk for line in lines if line.source_kind == "fine"}
+        hidden = [line for line in result.lines if line.source_kind == "fine" and line.source_pk not in shown]
+        groups[RecipientKind.GUILD] = _without(groups[RecipientKind.GUILD], hidden)
         # A producer row counts every payment of that person's, in scope or not, so every producer row the
         # viewer sees is rebuilt from the lines shown and the scoped lines paid earlier that fell due in these
         # dates, with every money column from those lines' payout state. Any guild's cubby payee is its guild's.
@@ -402,7 +420,7 @@ class PaymentsScope:
 
 def _line_models() -> dict[str, Any]:
     """The model behind each source a Reports line can name, but for a tab charge (:meth:`PaymentsScope._tab_entry_lines`)."""
-    from billing.models import TourCredit
+    from billing.models import Fine, TourCredit
     from classes.models import Registration
     from membership.models import CubbyPayment, EquipmentReservation, OrientationBooking
     from sell.models import Sale
@@ -414,7 +432,22 @@ def _line_models() -> dict[str, Any]:
         "cubby": CubbyPayment,
         "piece": Sale,
         "tour_credit": TourCredit,
+        "fine": Fine,
     }
+
+
+def _without(rows: list[RecipientAllocation], lines: list[TransactionLine]) -> list[RecipientAllocation]:
+    """The recipient ``rows`` with what ``lines`` gave each taken off, and a row left with nothing dropped.
+
+    Largest first again, since the order alone would say one row held more. The caller counts what is left.
+    """
+    kept: list[RecipientAllocation] = []
+    for alloc in rows:
+        taken = sum(line.shares.get((alloc.kind.value, alloc.recipient_id), 0) for line in lines)
+        less = replace(alloc, total_cents=alloc.total_cents - taken)
+        if not taken or less.combined_cents:
+            kept.append(less)
+    return sorted(kept, key=lambda alloc: (-alloc.combined_cents, alloc.label))
 
 
 def _guild_filter(kind: str, guilds: frozenset[int]) -> Q:

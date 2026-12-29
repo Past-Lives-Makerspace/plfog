@@ -151,6 +151,7 @@ from membership.permissions import (
     can_administer_events,
     can_create_events,
     can_edit_event,
+    can_fine,
     can_manage_cubbies,
     event_create_mode,
     is_own_open_proposal,
@@ -827,10 +828,12 @@ def _members_tab_context(request: HttpRequest, guild: Guild) -> dict[str, Any]:
     if not can_manage_cubbies(request, guild):
         return {}
     roster = GuildRoster.load(guild)
+    may_fine = can_fine(request, guild)
     context: dict[str, Any] = {
         "guild_roster": roster,
         "roster_rows": [
-            (row, MemberMenu.for_roster_row(request, guild, row, has_types=roster.can_mark)) for row in roster.rows
+            (row, MemberMenu.for_roster_row(request, guild, row, has_types=roster.can_mark, may_fine=may_fine))
+            for row in roster.rows
         ],
     }
     if roster.can_mark:

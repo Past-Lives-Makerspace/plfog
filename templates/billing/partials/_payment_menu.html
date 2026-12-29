@@ -5,5 +5,10 @@
         hx-get="{{ row.refund_form_url }}" hx-target="#refund-modal-body" hx-swap="innerHTML"
         @click="closeAndRefocus(); document.getElementById('refund-modal-body').innerHTML = 'Loading…'; $dispatch('open-modal', 'refund-modal')">{% if row.status == "refund_failed" %}Retry Refund{% else %}Refund{% endif %}</button>
 {% endif %}
+{# A fine's money goes back only by reducing or voiding the fine (#1676), so it has no refund form: Retry sends a refused refund again. #}
+{% if viewer_has_refund_authority %}{% for refund_pk in row.retry_refund_pks %}
+<button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" @click="closeAndRefocus()" data-payments-fine-retry
+        hx-post="{% url 'billing_payment_refund_retry' refund_pk %}" hx-swap="none">Retry Refund</button>
+{% endfor %}{% endif %}
 {% if row.source_kind == "certificate" %}<a href="{{ row.stripe_url }}" target="_blank" rel="noopener" class="pl-row-menu__item" role="menuitem" data-payments-certificate-refund>Refund in Stripe</a>
 {% elif row.stripe_url %}<a href="{{ row.stripe_url }}" target="_blank" rel="noopener" class="pl-row-menu__item" role="menuitem" data-payments-stripe>Open in Stripe</a>{% endif %}

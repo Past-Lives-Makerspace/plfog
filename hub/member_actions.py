@@ -6,6 +6,9 @@ acts for that guild and is built from the roster row already loaded; on the othe
 every guild the viewer may manage, and ``hub_member_actions`` builds it when the menu opens, so a
 page of hundreds of members costs nothing per member.
 
+Fine Member (#1676) is a plain link instead: its form asks for the guild, since who may fine is narrower
+than who runs a guild (:func:`membership.permissions.can_fine`), so it never goes through Pick a Guild.
+
 The menu hiding an option is never the gate: every screen it opens keeps its own check. To add an
 option that belongs to a guild, add a key to :data:`GUILD_SCREENS`, a field to :class:`MemberMenu`
 and its line to the template.
@@ -32,6 +35,7 @@ from membership.models import Guild, Member, OrientationRecord, OrientationType
 from membership.permissions import (
     actionable_members,
     can_edit_guild,
+    fining_guilds,
     is_effective_staff,
     manageable_guilds,
     runs_member_actions,
@@ -105,6 +109,7 @@ class MemberMenu:
     staff: GuildOption | None = None
     teach: GuildOption | None = None
     teacher_removals: list[Removal] = field(default_factory=list)
+    fine_url: str = ""
     edit_url: str = ""
 
     @property
@@ -122,6 +127,7 @@ class MemberMenu:
         typed_guild_ids: set[int],
         records: Iterable[tuple[Guild, OrientationRecord]],
         teaching_ids: set[int],
+        may_fine: bool,
         marks_in_place: bool = False,
     ) -> MemberMenu:
         """The menu over ``guilds``: a guild option with no guild to act on is left out."""
@@ -167,12 +173,18 @@ class MemberMenu:
                 )
                 for guild in teaching
             ],
+            fine_url=_fine_url(request, member, guilds[0] if marks_in_place else None) if may_fine else "",
             edit_url=reverse("hub_admin_member_edit", args=[member.pk]) if is_effective_staff(request) else "",
         )
 
     @classmethod
-    def for_roster_row(cls, request: HttpRequest, guild: Guild, row: GuildRosterRow, *, has_types: bool) -> MemberMenu:
-        """The menu of one Members tab row, for that guild only, with no query beyond the roster's own."""
+    def for_roster_row(
+        cls, request: HttpRequest, guild: Guild, row: GuildRosterRow, *, has_types: bool, may_fine: bool
+    ) -> MemberMenu:
+        """The menu of one Members tab row, for that guild only, with no query beyond the roster's own.
+
+        ``may_fine`` is :func:`membership.permissions.can_fine` for the guild, asked once for the page.
+        """
         return cls._build(
             request,
             row.member,
@@ -180,6 +192,7 @@ class MemberMenu:
             typed_guild_ids={guild.pk} if has_types else set(),
             records=[(guild, record) for record in row.records],
             teaching_ids={guild.pk} if row.is_teacher else set(),
+            may_fine=may_fine,
             marks_in_place=True,
         )
 
@@ -204,6 +217,7 @@ class MemberMenu:
             },
             records=[(by_pk[_owning_guild_id(record.orientation_type)], record) for record in records],
             teaching_ids=set(Guild.objects.filter(approved_teachers=member).values_list("pk", flat=True)),
+            may_fine=fining_guilds(request).exists(),
         )
 
     @classmethod
@@ -214,6 +228,17 @@ class MemberMenu:
             email=email,
             edit_url=reverse("hub_admin_user_edit", args=[user.pk]),
         )
+
+
+def _fine_url(request: HttpRequest, member: Member, guild: Guild | None) -> str:
+    """The fine form with ``member`` picked, and ``guild`` on its own page; "" for someone the form refuses.
+
+    That is anyone not an active member, and the viewer themself.
+    """
+    own = getattr(request.user, "member", None)
+    if own is None or own.pk == member.pk or member.status != Member.Status.ACTIVE:
+        return ""
+    return f"{reverse('hub_fine_new')}?member={member.pk}" + ("" if guild is None else f"&guild={guild.pk}")
 
 
 def _owning_guild_id(orientation_type: OrientationType) -> int:

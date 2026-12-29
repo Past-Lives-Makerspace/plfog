@@ -2,7 +2,7 @@
 
 The panel is a merge over the existing money tables (``TabCharge`` rows, paid
 ``Registration`` rows, paid orientation bookings, paid equipment reservations, paid late
-cancellation fees, cubby rent, piece sales and issued gift certificates). Each source keeps its own lifecycle; this module
+cancellation fees, paid fines, cubby rent, piece sales and issued gift certificates). Each source keeps its own lifecycle; this module
 only derives one row shape (:class:`PaymentRow`) with a source-neutral identity
 and a per-source status badge, then sorts and caps the merged list.
 """
@@ -37,6 +37,7 @@ SOURCE_LABELS = {
     "orientation": "Orientation",
     "reservation": "Reservation",
     "late_fee": "Late fee",
+    "fine": "Fine",
     "cubby": "Cubby",
     "piece": "Piece sale",
     "certificate": "Gift certificate",
@@ -109,6 +110,9 @@ class PaymentRow:
     tab_pk: int | None = None  # tab rows keep the existing tab-detail modal opener
     stripe_url: str = ""  # muted "Stripe" link on tab rows, "Refund in Stripe" on certificate rows
     pending_age: str = ""  # e.g. "2 h" when status == "refund_pending"
+    # Fine rows (#1676): the refused refunds still owed, each with its own Retry Refund. A fine has no refund form to
+    # open, since its money only goes back by changing the fine.
+    retry_refund_pks: tuple[int, ...] = ()
     item_url: str = ""  # orientation, reservation and late fee rows: the owner page the item text links to
     booking_url: str = ""  # orientation rows: the linked booking's respond page
     # Cubby rows (#1294): a cubby refund is a Stripe refund id on the payment, not a PaymentRefund row.
@@ -552,6 +556,47 @@ def _late_fee_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: Payment
     return rows
 
 
+def _fine_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: PaymentsScope) -> list[PaymentRow]:
+    """Paid fines (#1676) in the window, dated by when they were paid.
+
+    No refund action: money goes back only by reducing or voiding the fine, so the row offers Retry on a
+    refund Stripe refused and nothing else. The item links to the fine's page for a viewer who may open it.
+    """
+    from django.urls import reverse
+
+    from billing.models import Fine
+
+    fines = (
+        scope.restrict("fine", Fine.objects.all())
+        .filter(paid_at__gte=window.start_dt, paid_at__lt=window.end_dt)
+        .select_related("member", "guild")
+        .prefetch_related("refunds")
+    )
+    rows: list[PaymentRow] = []
+    for fine in fines:
+        refunds = tuple(fine.refunds.all())
+        status, pending_age = _refund_status(fine.refund_state, refunds)
+        may_open = viewer_is_admin or fine.guild_id in scope.fine_guild_ids
+        rows.append(
+            PaymentRow(
+                source_kind="fine",
+                source_pk=fine.pk,
+                payer_name=fine.member.finance_name,
+                payer_url=reverse("hub_admin_member_edit", args=[fine.member_id]) if viewer_is_admin else None,
+                item=fine.item_label,
+                amount_cents=fine.paid_cents,
+                status=status,
+                # paid_at is non-null here: the queryset filters on it above.
+                date=cast(datetime, fine.paid_at),
+                refund_rows=refunds,
+                pending_age=pending_age,
+                retry_refund_pks=tuple(owed.refund.pk for owed in fine.failed_refunds),
+                item_url=reverse("hub_fine", args=[fine.pk]) if may_open else "",
+            )
+        )
+    return rows
+
+
 def _cubby_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[PaymentRow]:
     """Paid cubby invoices (#979) in the window, dated by when Stripe took them (#1294).
 
@@ -704,6 +749,7 @@ def build_payments_ledger(
         "orientation": lambda: _orientation_rows(window, viewer_is_admin=viewer_is_admin, scope=scope),
         "reservation": lambda: _reservation_rows(window, viewer_is_admin=viewer_is_admin, scope=scope),
         "late_fee": lambda: _late_fee_rows(window, viewer_is_admin=viewer_is_admin, scope=scope),
+        "fine": lambda: _fine_rows(window, viewer_is_admin=viewer_is_admin, scope=scope),
         "cubby": lambda: _cubby_rows(window, scope=scope),
         "piece": lambda: _piece_rows(window, scope=scope),
         "certificate": lambda: _certificate_rows(window, scope=scope),

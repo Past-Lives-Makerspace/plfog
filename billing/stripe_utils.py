@@ -333,6 +333,7 @@ def create_checkout_session(
     expires_at: int | None = None,
     hold_only: bool = False,
     hold_note: str = "",
+    cards_only: bool = False,
 ) -> dict[str, str]:
     """Create a hosted Stripe Checkout Session for a one-off payment.
 
@@ -352,6 +353,9 @@ def create_checkout_session(
 
     ``customer_email`` fills in the payer's email; ``None`` leaves it out, and Stripe's page asks
     for it (a piece's Shopper, #1484). Every other caller passes one, so its session is unchanged.
+
+    ``cards_only`` offers cards and nothing else (a fine, #1676); without it the methods are whatever the
+    Stripe dashboard has turned on, a bank debit that settles days later included.
 
     Returns dict with 'id' and 'url' (the hosted Checkout page).
     The idempotency_key is REQUIRED to prevent duplicate sessions on retry.
@@ -386,6 +390,8 @@ def create_checkout_session(
         params["custom_text"] = {"submit": {"message": hold_note}}
     if expires_at is not None:
         params["expires_at"] = expires_at
+    if cards_only:
+        params["payment_method_types"] = ["card"]
     session = client.v1.checkout.sessions.create(
         params=params,
         options={"idempotency_key": idempotency_key},

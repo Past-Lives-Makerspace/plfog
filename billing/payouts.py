@@ -1452,6 +1452,7 @@ class LineState(models.TextChoices):
     NOT_DUE = "not_due", "Not yet due"
     STRIPE_NOT_DUE = "stripe_not_due", "Not yet due, Stripe sends it"
     DUE_LATER = "due_later", "Owed after these dates"
+    FINE = "fine", "Owed, not paid out yet"
     PRE_CMS = "pre_cms", "Not owed"
 
 
@@ -1479,6 +1480,8 @@ class LinePayout:
     - PAID_BY_CREDIT: an OWED tour or referral credit an admin marked paid by credit (#1774): taken as
       credit on a membership, so no money left Past Lives. It is closed, and counts in no money column.
     - NOT_DUE: paid by hand, and ``due_at`` is still ahead, or None for a class with no sessions.
+    - FINE: a member's labor or parts on a paid fine (#1676). Theirs, but nothing pays it yet, so it counts in Not
+      yet due and is never marked paid by hand.
     - PRE_CMS: a share of an old class site signup (#1003). That money is in the old Stripe
       account, so it counts in no column, is never sent and is never marked paid by hand.
     - DUE_LATER: an OWED share seen in a Reconciliation window ``owed_at`` is not in. It counts
@@ -1514,7 +1517,7 @@ class LinePayout:
     @property
     def not_due(self) -> bool:
         """True when the share counts in Not yet due, whoever pays it once due."""
-        return self.state in (LineState.NOT_DUE, LineState.STRIPE_NOT_DUE)
+        return self.state in (LineState.NOT_DUE, LineState.STRIPE_NOT_DUE, LineState.FINE)
 
     @property
     def retrying(self) -> bool:
@@ -1604,6 +1607,7 @@ _LINE_TONES = {
     LineState.NOT_DUE: "warn",
     LineState.STRIPE_NOT_DUE: "warn",
     LineState.DUE_LATER: "warn",
+    LineState.FINE: "warn",
     LineState.PRE_CMS: "muted",
 }
 _THROUGH_STRIPE_LINE_STATES = frozenset(
@@ -1613,6 +1617,9 @@ _THROUGH_STRIPE_LINE_STATES = frozenset(
 
 NOT_DUE_UNDATED = LinePayout(LineState.NOT_DUE)
 """A line with a producer share but no ``Earning`` (a class with no sessions): it has not happened."""
+
+OWED_ON_A_FINE = LinePayout(LineState.FINE)
+"""A member's labor or parts on a paid fine (#1676), which no payout covers yet."""
 
 NOT_OWED_PRE_CMS = LinePayout(LineState.PRE_CMS)
 """An old class site signup's line with a producer share but no ``Earning`` (#1003): owed by nobody."""
@@ -2004,7 +2011,7 @@ def settle_refund_share(refund: Any) -> None:
         # A piece sale (#1744): one row per artist, like a class's instructors.
         rows = Payout.objects.filter(sale_id=refund.sale_id)
     else:
-        return  # a late fee earns no share
+        return  # a late fee earns no share, and a fine's are not paid out yet (#1676)
     with transaction.atomic():
         # Blocks on each share's row while a send holds it through ``mark_sent``, so a refund
         # and a send never both miss each other: whichever runs second sees the other's write.

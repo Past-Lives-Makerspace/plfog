@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 import factory
@@ -7,6 +8,7 @@ from django.contrib.auth import get_user_model
 
 from billing.models import (
     BillingSettings,
+    Fine,
     LateCancellationFee,
     PaymentRefund,
     Product,
@@ -181,3 +183,19 @@ class StripeAccountFactory(factory.django.DjangoModelFactory):
     secret_key = factory.Sequence(lambda n: f"sk_live_guild{n}")
     webhook_secret = factory.Sequence(lambda n: f"whsec_guild{n}")
     portal_configuration_id = factory.Sequence(lambda n: f"bpc_guild{n}")
+
+
+class FineFactory(factory.django.DjangoModelFactory):
+    """An unsent $20 Tier 1 draft (#1676) with no split rows; ``billing.fines.save_draft`` writes those."""
+
+    class Meta:
+        model = Fine
+
+    member = factory.SubFactory(MemberFactory)
+    guild = factory.SubFactory(GuildFactory)
+    issued_by = factory.SubFactory(MemberFactory)
+    source_of_authority = factory.SelfAttribute("issued_by")
+    incident_date = date(2026, 12, 1)
+    description = "Left the table saw running and walked away."
+    tier = Fine.Tier.NUISANCE
+    amount = Decimal("20.00")

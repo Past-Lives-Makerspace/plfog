@@ -53,7 +53,7 @@ Actions column.
         {% if row.source_kind == "piece" %}<span class="pl-tx-sub" data-payments-final>All sales are final</span>{% endif %}
       </td>
       {% if not payments_scoped %}
-      <td class="pl-tx-actions">{% if row.tab_pk or row.stripe_url or viewer_has_refund_authority and row.refund_form_url %}{% include "components/row_actions.html" with menu_include="billing/partials/_payment_menu.html" menu_label="Actions for "|add:row.item menu_script_off=True %}{% endif %}</td>
+      <td class="pl-tx-actions">{% if row.tab_pk or row.stripe_url or viewer_has_refund_authority and row.refund_form_url or viewer_has_refund_authority and row.retry_refund_pks %}{% include "components/row_actions.html" with menu_include="billing/partials/_payment_menu.html" menu_label="Actions for "|add:row.item menu_script_off=True %}{% endif %}</td>
       {% endif %}
     </tr>
     {% endfor %}

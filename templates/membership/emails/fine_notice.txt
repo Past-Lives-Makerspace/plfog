@@ -1,0 +1,18 @@
+{% autoescape off %}Hi {{ first_name }},
+
+You've been fined {{ fine.amount_display }} for something that happened on {{ incident_day }}{% if fine.guild %} at {{ fine.guild.name }}{% endif %}.
+
+What happened:
+{{ fine.description }}
+
+{{ fine.tier_label }}: {{ fine.amount_display }}{% if basis %}
+{{ basis }}{% endif %}
+
+You have 48 hours to contest it. That is until {{ deadline }}. If you contest it, you owe nothing until it is decided. If you don't, we'll email you an invoice.
+
+Contest this fine: {{ fine_url }}
+
+{% if fine.photo %}There is a photo on the fine's page. {% endif %}The source of authority for this fine is {{ fine.source_of_authority.display_name }}.{% if guild_url %}
+{{ fine.guild.name }}: {{ guild_url }}{% endif %}
+
+{% include "membership/emails/_footer.txt" %}{% endautoescape %}

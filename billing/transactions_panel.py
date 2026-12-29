@@ -54,6 +54,7 @@ SOURCES: dict[str, str] = {
     "tab": "Tabs",
     "cubby": "Cubbies",
     "piece": "Piece sales",
+    "fine": "Fines",
     "tour_credit": "Tour credits",
 }
 
@@ -411,7 +412,9 @@ def build_transactions(
         else {
             kind: label
             for kind, label in SOURCES.items()
-            if kind != "piece" and (kind != "tour_credit" or scope.tour_credits)
+            if kind != "piece"
+            and (kind != "tour_credit" or scope.tour_credits)
+            and (kind != "fine" or scope.sees_fines)
         }
     )
     return TransactionsLedger(

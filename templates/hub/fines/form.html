@@ -1,0 +1,69 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}{% if fine %}Edit Fine{% else %}Fine a Member{% endif %} · Past Lives{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/fines.css' %}">{% endblock %}
+{% block back_url %}{% if fine %}{% url 'hub_fine' fine.pk %}{% else %}{{ block.super }}{% endif %}{% endblock %}
+{% block content %}
+{% comment %}
+Write or edit an unsent fine (#1676). The tier picks which inputs show; the server clears the rest. The
+amount card is hub_fine_preview's answer to the form as it stands, so the browser never does the math. The
+two buttons put their choice in the hidden action field, because busy_submit disables them before the post.
+Enter in a field never sends a notice.
+{% endcomment %}
+{% if fine %}
+{% include "components/page_header.html" with title="Edit Fine" description="Nothing was sent yet. Saving a change takes back an admin's approval." %}
+{% else %}
+{% include "components/page_header.html" with title="Fine a Member" description="The member gets one notice by email. They have 48 hours to contest it from when it is sent." %}
+{% endif %}
+<form method="post" enctype="multipart/form-data" class="pl-fine-form" novalidate data-pl-busy-submit data-fine-form
+      x-data="{ tier: '{{ form.tier.value|default:''|escapejs }}', named: '{{ form.named_fine.value|default:''|escapejs }}' }"
+      @keydown.enter="if ($event.target.matches('input')) $event.preventDefault()">
+  {% csrf_token %}
+  {{ form.form_key }}
+  <input type="hidden" name="action" value="draft" x-ref="action">
+  {% for error in form.non_field_errors %}<p class="pl-field-error" role="alert">{{ error }}</p>{% endfor %}
+
+  <section class="hub-card pl-fine-card">
+    <h2 class="pl-fine-card__title">Who and Where</h2>
+    <div class="pl-fine-input--text">{% include "components/form_field.html" with field=form.member %}</div>
+    <div data-fine-history class="pl-fine-history">{% include "hub/fines/_history.html" %}</div>
+    <div class="pl-fine-input--text">{% include "components/form_field.html" with field=form.guild %}</div>
+    <div class="pl-fine-input--date">{% include "components/form_field.html" with field=form.incident_date %}</div>
+  </section>
+
+  <section class="hub-card pl-fine-card">
+    <h2 class="pl-fine-card__title">The Incident</h2>
+    {% include "components/form_field.html" with field=form.description %}
+    {% if fine.photo %}
+    <div class="pl-fine-photo"><img src="{% url 'hub_fine_photo' fine.pk %}" alt="The photo on this fine" class="pl-fine-photo__img"></div>
+    {% include "components/form_field.html" with field=form.remove_photo %}
+    {% endif %}
+    {% include "components/image_field.html" with field=form.photo current_image=None label="Photo" shape="rect" max_bytes=max_upload_image_bytes tooltip_html="JPG, PNG or HEIC, up to 10 MB. Optional. Only people who can see this fine can see it." %}
+    {% for error in form.photo.errors %}<p class="pl-field-error" role="alert">{{ error }}</p>{% endfor %}
+  </section>
+
+  <section class="hub-card pl-fine-card">
+    <h2 class="pl-fine-card__title">The Fine</h2>
+    {% include "components/radio_group.html" with field=form.tier choice_hints=form.TIER_HINTS %}
+    <div x-show="tier === '1'" x-cloak class="pl-fine-input--short">{% include "components/form_field.html" with field=form.nuisance_amount %}</div>
+    <div x-show="tier === '4'" x-cloak class="pl-fine-input--text">{% include "components/form_field.html" with field=form.named_fine %}</div>
+    <div x-show="tier === '3'" x-cloak class="pl-fine-input--short">{% include "components/form_field.html" with field=form.parts_cost %}</div>
+    <div x-show="tier === '3' || (tier === '4' && named === 'sawstop')" x-cloak class="pl-fine-input--text">{% include "components/form_field.html" with field=form.parts_payee %}</div>
+    <div x-show="tier === '2' || tier === '3'" x-cloak class="pl-fine-input--short">{% include "components/form_field.html" with field=form.labor_hours %}</div>
+    <div x-show="tier === '2' || tier === '3' || (tier === '4' && named === 'sawstop')" x-cloak class="pl-fine-input--text">{% include "components/form_field.html" with field=form.labor_payee %}</div>
+    <div class="pl-fine-input--text">{% include "components/form_field.html" with field=form.source_of_authority %}</div>
+  </section>
+
+  <section class="hub-card pl-fine-card" aria-live="polite" data-fine-preview
+           hx-post="{% url 'hub_fine_preview' %}{% if fine %}?fine={{ fine.pk }}{% endif %}" hx-include="closest form" hx-params="not photo,action"
+           hx-trigger="load, change from:closest form, input delay:400ms from:closest form" hx-target="this" hx-swap="innerHTML" hx-sync="this:replace">
+    {% include "hub/fines/_preview.html" %}
+  </section>
+
+  <div class="pl-fine-actions">
+    <button type="submit" class="pl-btn pl-btn--primary" data-pl-busy @click="$refs.action.value = 'send'" data-fine-send>Send the Notice</button>
+    <button type="submit" class="pl-btn pl-btn--secondary" data-pl-busy @click="$refs.action.value = 'draft'" data-fine-draft>Save as Draft</button>
+  </div>
+</form>
+{% include "components/busy_submit.html" %}
+{% endblock %}

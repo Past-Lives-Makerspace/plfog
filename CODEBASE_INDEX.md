@@ -55,6 +55,7 @@ Those thirteen plus `plfog/` are the whole of `INSTALLED_APPS` for this project.
 - `Tab` — one per member; accumulates entries; holds stripe_customer_id + payment_method
 - `TabEntry` — single line item; pending until included in a TabCharge
 - `TabCharge` — batched Stripe charge; status: pending→processing→succeeded|failed
+- `Fine`, `FineSplit` — a member's fine under the Fines Policy and its split lines (#1676); rules in `billing/fines.py`, pages in `hub/fine_views.py`
 
 ### core
 - `SiteConfiguration` — singleton (pk=1); controls RegistrationMode (open / invite_only)

@@ -2,7 +2,7 @@
 
 No fourth money table. This module walks the same streams as
 ``payments_panel`` (paid registrations, paid orientation bookings, paid equipment
-reservations, succeeded tab charges) plus paid cubby invoices (#979), attributes each payment to its recipients under the makerspace's split
+reservations, succeeded tab charges) plus paid cubby invoices (#979) and paid fines (#1676), attributes each payment to its recipients under the makerspace's split
 rules, and aggregates per recipient. All money is integer cents; the penny
 rounding mirrors ``TabEntry.snapshot_splits`` (largest-percent recipient absorbs
 the +/-1c drift so every allocation sums exactly to what was collected).
@@ -75,6 +75,9 @@ class RecipientKind(str, Enum):
     MANAGER = "manager"  # an equipment item's picked manager, paid from its reservations (#749)
     CUBBY_PAYEE = "cubby_payee"  # a guild's cubby payee, paid the guild's share of its cubby rent (#979)
     ARTIST = "artist"  # an artist of a sold piece, paid their share of its net (#1484)
+    # A member who did the work, or bought the parts, a fine charged for (#1676). Nothing pays these yet, so each share
+    # counts in Not yet due.
+    FINE_PAYEE = "fine_payee"
     # A member owed a $50 tour or referral credit (#1311) who has no other producer row in the window. A member who
     # has one carries the credit there instead (``_fold_tour_credits``); either way the money is held once.
     TOUR_CREDIT = "tour_credit"
@@ -94,6 +97,7 @@ GROUP_ORDER: tuple[RecipientKind, ...] = (
     RecipientKind.MANAGER,
     RecipientKind.CUBBY_PAYEE,
     RecipientKind.ARTIST,
+    RecipientKind.FINE_PAYEE,
     RecipientKind.TOUR_CREDIT,
     RecipientKind.PL,
 )
@@ -105,6 +109,7 @@ GROUP_LABELS: dict[RecipientKind, str] = {
     RecipientKind.MANAGER: "Equipment Managers",
     RecipientKind.CUBBY_PAYEE: "Cubby Payees",
     RecipientKind.ARTIST: "Artists",
+    RecipientKind.FINE_PAYEE: "Labor and Parts on Fines",
     RecipientKind.TOUR_CREDIT: "Tour and Referral Credits",
     RecipientKind.PL: "Past Lives",
 }
@@ -114,8 +119,11 @@ GROUP_LABELS: dict[RecipientKind, str] = {
 ADJUSTABLE_KINDS = frozenset({"tab", "class", "orientation", "reservation", "cubby"})
 
 # The producer recipient kinds' values: each but "artist" has a percent key of the same name in its split; a piece
-# sale's artists split what Past Lives leaves of its net by the shares frozen on the sale (#1484).
-_PRODUCER_KINDS = frozenset({"instructor", "orientator", "manager", "cubby_payee", "artist", "tour_credit"})
+# sale's artists split what Past Lives leaves of its net by the shares frozen on the sale (#1484), and a fine's split
+# lines name its payees (#1676).
+_PRODUCER_KINDS = frozenset(
+    {"instructor", "orientator", "manager", "cubby_payee", "artist", "fine_payee", "tour_credit"}
+)
 
 # Where a member's tour or referral credit (#1311) is held: their first producer row in this order, else their own
 # Tour and Referral Credits row (Felix, 2026-12-14).
@@ -184,7 +192,7 @@ class PayoutPart:
 class TransactionLine:
     """One contributing payment, with its per-recipient split resolved."""
 
-    source_kind: str  # "tab" | "class" | "orientation" | "reservation" | "cubby" | "piece" | "tour_credit"
+    source_kind: str  # "tab" | "class" | "orientation" | "reservation" | "cubby" | "piece" | "tour_credit" | "fine"
     source_pk: int
     date: Any  # datetime
     payer_name: str
@@ -468,7 +476,7 @@ class ReconciliationResult:
 
     @property
     def producer_shares_total_cents(self) -> int:
-        """The instructors', orientors', managers', cubby payees' and artists' shares of the payments in these dates:
+        """The instructors', orientors', managers', cubby payees', artists' and fine payees' shares of the payments in these dates:
         ``producers_total_cents`` without the guilds."""
         return self.producers_total_cents - self.guild_total_cents
 
@@ -1131,6 +1139,63 @@ def _dollars(cents: int) -> str:
     return f"${cents / 100:.2f}"
 
 
+def _fine_lines(window: PanelWindow) -> list[TransactionLine]:
+    """Paid fines (#1676) in the window, one line each, filed under when they were paid."""
+    from billing.models import Fine
+
+    fines = (
+        Fine.objects.filter(paid_at__gte=window.start_dt, paid_at__lt=window.end_dt)
+        .select_related("member", "guild")
+        .prefetch_related("refunds", "splits__guild", "splits__member")
+    )
+    return [_fine_line(fine) for fine in fines]
+
+
+def _fine_line(fine: Any) -> TransactionLine:
+    """One paid fine's line: its own split lines, admin's part to Past Lives, a member's labor and parts to them.
+
+    The split always adds up to what the fine comes to now. A refund still on its way, or refused, leaves more
+    than that collected: Past Lives holds the rest until it goes back, and the note says so, so nobody is shown
+    as owed a part of money that is the fined member's. When less is left, a refund made in the Stripe
+    dashboard, the split takes it in proportion. Never adjusted or omitted.
+    """
+    pl_key: RecipientKey = ("pl", None)
+    refunded = fine.amount_refunded_cents
+    net = fine.paid_cents - refunded
+    splits = list(fine.splits.all())
+    owed = fine.owed_cents
+    held = max(0, net - owed)
+    cents = split_by_weight(min(net, owed), [_dollars_to_cents(split.amount) for split in splits])
+    shares: dict[RecipientKey, int] = {pl_key: held}
+    labels: dict[RecipientKey, str] = {pl_key: PL_LABEL}
+    parts: list[str] = []
+    for split, part in zip(splits, cents, strict=True):
+        if split.member is not None:
+            key: RecipientKey = ("fine_payee", split.member_id)
+            if part:
+                parts.append(f"{split.label}: {split.member.finance_name} {_dollars(part)}")
+        else:
+            key = pl_key if split.guild is None else ("guild", split.guild_id)
+        shares[key] = shares.get(key, 0) + part
+        labels[key] = PL_LABEL if key == pl_key else split.recipient_name
+    if held:
+        parts.append(f"{PL_LABEL} holds {_dollars(held)} until its refund goes back")
+    return TransactionLine(
+        source_kind="fine",
+        source_pk=fine.pk,
+        date=fine.paid_at,
+        payer_name=fine.member.finance_name,
+        item=fine.item_label,
+        gross_cents=fine.paid_cents,
+        refunded_cents=refunded,
+        net_cents=net,
+        shares=shares,
+        labels=labels,
+        note="; ".join(parts),
+        stripe_payment_intent_id=fine.stripe_payment_id,
+    )
+
+
 def tour_credits() -> Any:
     """Tour and referral credits (#1311) with what their lines read."""
     from billing.models import TourCredit
@@ -1626,6 +1691,7 @@ def build_reconciliation(
     lines.extend(_reservation_lines(window, reservation_percents, adjustments))
     lines.extend(_cubby_lines(window, cubby_percents, adjustments))
     lines.extend(_piece_lines(window))
+    lines.extend(_fine_lines(window))
     lines.extend(_tour_credit_lines(window))
     lines.sort(key=lambda line: line.date, reverse=True)
     lines = attach_stripe_fees(lines)
@@ -2023,14 +2089,15 @@ def _with_payout(line: TransactionLine, states: dict[ShareKey, LinePayout]) -> T
     happened, so it is Not yet due with no date (#985), or Not owed for an old class site signup
     (#1003); an omitted line, or a share with nothing left, gets no state.
     """
-    from billing.payouts import NOT_DUE_UNDATED, NOT_OWED_PRE_CMS
+    from billing.payouts import NOT_DUE_UNDATED, NOT_OWED_PRE_CMS, OWED_ON_A_FINE
 
     payouts: dict[RecipientKey, LinePayout] = {}
     for key, cents in _producer_shares(line):
         # Absent when the share has no earning (no sessions yet, nothing left to pay, or omitted).
         state = states.get((line.source_kind, line.source_pk, cast(int, key[1])))
         if state is None and not line.omitted and cents:
-            state = NOT_OWED_PRE_CMS if line.pre_cms else NOT_DUE_UNDATED
+            waiting = OWED_ON_A_FINE if line.source_kind == "fine" else NOT_DUE_UNDATED
+            state = NOT_OWED_PRE_CMS if line.pre_cms else waiting
         if state is not None:
             payouts[key] = state
     return replace(line, payouts=payouts) if payouts else line
@@ -2049,13 +2116,13 @@ def _badge_producers(
     says who Stripe pays. A row with nothing in Sent through Stripe reads Paid by hand, as its
     lines and Owed now do. A row that still has shares recorded through Stripe (sent,
     pending or taken back before the switch went off) reads Payouts switched off instead, since
-    part of it is not the treasurer's to pay.
+    part of it is not the treasurer's to pay. A fine's payees (#1676) have no badge: nothing pays them yet.
     """
     from billing.payouts import PayoutBadge, account_badge
 
     switched_off = PayoutBadge("Payouts switched off", "warn")
     for kind in GROUP_ORDER:
-        if not kind.is_producer:
+        if not kind.is_producer or kind is RecipientKind.FINE_PAYEE:
             continue
         for alloc in groups[kind]:
             if payouts_switched_on:
@@ -2384,6 +2451,7 @@ _AUDIT_STATUS: dict[str, AuditStatus] = {
     "not_due": AuditStatus.NOT_DUE,
     "stripe_not_due": AuditStatus.NOT_DUE,
     "due_later": AuditStatus.DUE_LATER,
+    "fine": AuditStatus.NOT_DUE,
     "pre_cms": AuditStatus.NOT_OWED,
 }
 
