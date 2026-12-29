@@ -303,7 +303,7 @@ def _fine_page(
     is_fined = own is not None and own.pk == fine.member_id
     can_refund = has_refund_authority(request)
     if decision_form is None and fines.can_decide(request, fine):
-        decision_form = DecisionForm(fine=fine, may_choose_share=can_refund)
+        decision_form = DecisionForm(fine=fine)
     response = _private(
         render(
             request,
@@ -454,7 +454,7 @@ def hub_fine_decide(request: HttpRequest, pk: int) -> HttpResponse:
             messages.error(request, "This fine was already decided.")
             return redirect("hub_fine", pk=pk)
         raise PermissionDenied
-    form = DecisionForm(request.POST, fine=fine, may_choose_share=has_refund_authority(request))
+    form = DecisionForm(request.POST, fine=fine)
     if not form.is_valid():
         return _fine_page(request, fine, decision_form=form)
     picked = form.cleaned_data
@@ -465,7 +465,6 @@ def hub_fine_decide(request: HttpRequest, pk: int) -> HttpResponse:
             decision=picked["decision"],
             note=picked["note"],
             amount=picked["amount"],
-            share_decision=form.chosen_share_decision,
         )
     except fines.FineError as error:
         messages.error(request, str(error))

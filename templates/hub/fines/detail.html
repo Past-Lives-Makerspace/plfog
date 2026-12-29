@@ -122,7 +122,6 @@ flag; each POST checks again. A GET never charges: Pay posts, and answers with a
       {% include "components/radio_group.html" with field=decision_form.decision %}
       <div x-show="decision === 'reduce'" x-cloak class="pl-fine-input--short">{% include "components/form_field.html" with field=decision_form.amount %}</div>
       {% include "components/form_field.html" with field=decision_form.note %}
-      {% if decision_form.asks_share_decision %}<div class="pl-fine-input--share">{% include "components/radio_group.html" with field=decision_form.share_decision %}</div>{% elif decision_form.share_taken_back_note %}<p class="pl-form-note" data-fine-share-taken-back>{{ decision_form.share_taken_back_note }}</p>{% endif %}
       <div class="pl-fine-actions"><button type="submit" class="pl-btn pl-btn--primary" data-pl-busy>Save Decision</button></div>
     </form>
   </section>

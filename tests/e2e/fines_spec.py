@@ -586,6 +586,7 @@ def describe_a_fine_paid_out_and_on_the_register():
         view = page.get_by_role("menuitem", name="View Fine")
         _open_menu(page, page.get_by_role("button", name="Actions for Finn Fined's fine"), view).click()
         page.wait_for_url(f"**{reverse('hub_fine', args=[fine.pk])}")
-        # Changing it now says what happens to the share already sent.
-        page.locator("[data-fine-share-taken-back]", has_text="Wendy Worker").wait_for()
+        # Changing it now asks nothing about the share already sent: whoever got it keeps it.
+        page.locator("[data-fine-decide]").wait_for()
+        assert page.locator("[name=share_decision]").count() == 0
         _each_width("decide-after-payout", reverse("hub_fine", args=[fine.pk]))

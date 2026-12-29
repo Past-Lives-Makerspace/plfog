@@ -23,7 +23,8 @@ Owed now until an admin marks it paid by hand or by credit, or chooses Send thro
 A paid fine (#1676) earns each member who did its work or bought its parts what its split lines give them, one
 ``Earning`` of kind ``fine`` per payee, due 48 hours after it is paid. The share follows what the fine comes to as it
 stands (``ShareSource.for_fine``), so a reduction or a void counts before its refund does. What a payee reads about it
-names the work and the guild, never the fine or who was fined.
+names the work and the guild, never the fine or who was fined. Once paid, through Stripe or by hand, they keep it: a
+fine reduced or voided later takes nothing back, and Past Lives covers the difference.
 
 ``BillingSettings.connect_enabled`` is the one switch; while it is off nothing here shows and
 nothing is sent. No charge path reads that switch.
@@ -2056,12 +2057,12 @@ NOTHING_TO_REVERSE = "none"
 def _source_rows(source: Any) -> QuerySet[Payout]:
     """``source``'s rows, in the order they were made: one, or one per instructor of a registration (#780).
 
-    ``source`` is a registration, an orientation booking, a reservation, a cubby payment, a piece sale, a tour
-    credit (#1311) or a fine (#1676).
+    ``source`` is a registration, an orientation booking, a reservation, a cubby payment, a piece sale or a
+    tour credit (#1311).
     """
     from classes.models import Registration
     from membership.models import CubbyPayment, EquipmentReservation, OrientationBooking
-    from billing.models import Fine, TourCredit
+    from billing.models import TourCredit
     from sell.models import Sale
 
     field_name = {
@@ -2071,7 +2072,6 @@ def _source_rows(source: Any) -> QuerySet[Payout]:
         CubbyPayment: "cubby_payment",
         Sale: "sale",
         TourCredit: "tour_credit",
-        Fine: "fine",
     }[type(source)]
     return Payout.objects.filter(**{field_name: source}).select_related("payee").order_by("pk")
 
@@ -2079,8 +2079,8 @@ def _source_rows(source: Any) -> QuerySet[Payout]:
 def sent_payouts_for(source: Any) -> list[Payout]:
     """The shares of ``source`` already sent through Stripe and not all taken back yet (#780: one per instructor).
 
-    ``source`` is a registration, an orientation booking, a reservation or a fine (#1676); a late fee earns no share,
-    so its refunds never ask.
+    ``source`` is a registration, an orientation booking or a reservation; a late fee earns no share, so its refunds
+    never ask, and nor do a fine's, whose payee keeps it (#1676).
     """
     return [
         payout
@@ -2120,11 +2120,8 @@ def settle_refund_share(refund: Any) -> None:
     elif refund.sale_id is not None:
         # A piece sale (#1744): one row per artist, like a class's instructors.
         rows = Payout.objects.filter(sale_id=refund.sale_id)
-    elif refund.fine_id is not None:
-        # A fine (#1676): one row per member it pays for labor or parts.
-        rows = Payout.objects.filter(fine_id=refund.fine_id)
     else:
-        return  # a late fee earns no share
+        return  # a late fee earns no share, and whoever a fine paid keeps it (#1676)
     with transaction.atomic():
         # Blocks on each share's row while a send holds it through ``mark_sent``, so a refund
         # and a send never both miss each other: whichever runs second sees the other's write.
@@ -2157,13 +2154,11 @@ def _refunded_portion(refund: Any, payout: Payout, already: int = 0) -> int:
     Counts only the succeeded refunds before this one, so a retry days later, after more
     refunds, still takes back exactly this refund's part. Capped at what is left to take. A
     class's instructors each lose their own part in the same proportion (#780). ``already`` is what
-    this refund already took back from the share's other transfers (#1490 part 5). A fine's is :func:`_fine_portion`.
+    this refund already took back from the share's other transfers (#1490 part 5).
     """
     from billing.models import PaymentRefund
     from billing.reconciliation import ShareSource
 
-    if refund.fine_id is not None:
-        return _fine_portion(refund, payout)
     source = refund.source_object
     before = sum(
         r.amount_cents for r in source.refunds.all() if r.status == PaymentRefund.Status.SUCCEEDED and r.pk < refund.pk
@@ -2173,31 +2168,6 @@ def _refunded_portion(refund: Any, payout: Payout, already: int = 0) -> int:
         payout, refunded_cents=before + refund.amount_cents
     )
     return max(0, min(portion - already, payout.amount_cents - payout.reversed_cents))
-
-
-def _fine_portion(refund: Any, payout: Payout) -> int:
-    """The part of ``payout``, a sent share of a fine (#1676), that ``refund`` takes back.
-
-    A reduction rewrites the fine's own split lines, to the cent, so this is worked out from where the payee must end
-    up: what they still hold, less their share of what is left after every refund that went, less the parts of the
-    other refunds they keep (Past Lives covered them) or that are still to be taken back.
-    """
-    from billing.models import PaymentRefund, ShareReversal
-    from billing.reconciliation import ShareSource
-
-    taken = set(ShareReversal.objects.filter(payout=payout).values_list("refund_id", flat=True))
-    gone = left_alone = 0
-    fine = refund.source_object
-    for other in fine.refunds.filter(status=PaymentRefund.Status.SUCCEEDED).order_by("pk"):
-        part = ShareSource.for_fine(fine, payout.payee_id, gone) - ShareSource.for_fine(
-            fine, payout.payee_id, gone + other.amount_cents
-        )
-        gone += other.amount_cents
-        # One that went before this share was sent already lowered what was sent.
-        if other.pk != refund.pk and other.pk not in taken and other.settled_at > payout.sent_at:
-            left_alone += part
-    held = payout.amount_cents - payout.reversed_cents
-    return max(0, held - ShareSource.for_fine(fine, payout.payee_id, gone) - left_alone)
 
 
 def take_back(refund_pk: int, now: datetime | None = None) -> None:
@@ -2332,17 +2302,17 @@ def _reverse_part(refund: Any, payout: Payout, part: ReversiblePart, cents: int,
 
 
 def kept_share_notes(lines: Iterable[TransactionLine]) -> dict[tuple[str, int], str]:
-    """Reconciliation flags: refunded payments whose producer kept a share already sent through Stripe."""
+    """Reconciliation flags: refunded payments whose producer kept a share already sent through Stripe. A fine's own line
+    says it (``reconciliation._fine_line``)."""
     from django.db.models import Q
 
     from billing.models import PaymentRefund
 
-    lines = [line for line in lines if line.source_kind in ("class", "orientation", "reservation", "piece", "fine")]
+    lines = [line for line in lines if line.source_kind in ("class", "orientation", "reservation", "piece")]
     class_pks = [line.source_pk for line in lines if line.source_kind == "class"]
     booking_pks = [line.source_pk for line in lines if line.source_kind == "orientation"]
     reservation_pks = [line.source_pk for line in lines if line.source_kind == "reservation"]
     sale_pks = [line.source_pk for line in lines if line.source_kind == "piece"]
-    fine_pks = [line.source_pk for line in lines if line.source_kind == "fine"]
     if not lines:
         return {}
     kept = (
@@ -2353,7 +2323,6 @@ def kept_share_notes(lines: Iterable[TransactionLine]) -> dict[tuple[str, int], 
             | Q(orientation_booking_id__in=booking_pks)
             | Q(reservation_id__in=reservation_pks)
             | Q(sale_id__in=sale_pks)
-            | Q(fine_id__in=fine_pks)
         )
         .filter(
             Q(share_decision__in=[PaymentRefund.ShareDecision.PL_COVERS, PaymentRefund.ShareDecision.NOT_ASKED])
@@ -2362,13 +2331,12 @@ def kept_share_notes(lines: Iterable[TransactionLine]) -> dict[tuple[str, int], 
     )
     notes: dict[tuple[str, int], str] = {}
     for refund in kept:
-        # One of the five sources, by the query: the kind names which id column holds it.
+        # One of the four sources, by the query: the kind names which id column holds it.
         source_pk = {
             "class": refund.registration_id,
             "orientation": refund.orientation_booking_id,
             "reservation": refund.reservation_id,
             "piece": refund.sale_id,
-            "fine": refund.fine_id,
         }[refund.source_kind]
         key: tuple[str, int] = (refund.source_kind, cast(int, source_pk))
         taken = [
@@ -2408,9 +2376,9 @@ def flag_refunds_past_a_send(payout: Payout) -> None:
     from billing.models import PaymentRefund
     from billing.reconciliation import ShareSource
 
-    if payout.cubby_payment_id is not None or payout.tour_credit_id is not None:
-        # A cubby payment is never refunded through a PaymentRefund (#979), and a tour credit has no
-        # payment (#1311), so there is nothing to flag.
+    if payout.cubby_payment_id is not None or payout.tour_credit_id is not None or payout.fine_id is not None:
+        # A cubby payment is never refunded through a PaymentRefund (#979), a tour credit has no
+        # payment (#1311), and a fine's payee keeps their share whatever its refunds (#1676): nothing to flag.
         return
     source = payout.source
     due = ShareSource().for_payout(payout)

@@ -12,7 +12,7 @@ their own (#1897).
 <p class="pl-tx-notice pl-tx-notice--warn" data-recon-unassigned>{{ reconciliation.unassigned_note_count }} payment(s) had no instructor, manager or guild set, so that share went to Past Lives. Set them on the class, booking or equipment to reattribute.</p>
 {% endif %}
 {% if not reconciliation_scoped and reconciliation.kept_share_count %}
-<p class="pl-tx-notice pl-tx-notice--warn" data-payee-kept-share>{{ reconciliation.kept_share_count }} refunded payment(s) left the payee with a share already sent through Stripe, so Past Lives covered the refund. Marked "Payee kept share" on the Transactions tab.</p>
+<p class="pl-tx-notice pl-tx-notice--warn" data-payee-kept-share>{{ reconciliation.kept_share_count }} refunded payment(s) left the payee with a share already paid, so Past Lives covered the refund. Marked "Payee kept share" on the Transactions tab.</p>
 {% endif %}
 {% if reconciliation.omitted_count %}
 <p class="pl-tx-notice" data-recon-omitted>{{ reconciliation.omitted_count }} transaction(s) omitted from this allocation.</p>

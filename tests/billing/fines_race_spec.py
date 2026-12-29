@@ -315,23 +315,18 @@ def it_never_sends_the_old_share_while_a_refused_refund_is_being_asked_for(sent)
     assert sent == [3500]
 
 
-@pytest.mark.parametrize("choice", ["take_back", "pl_covers"])
-def it_settles_the_share_when_a_send_races_a_void(sent, choice):
-    """Either the share never went, or it went and the void took it back or left Past Lives covering it."""
+def it_settles_the_share_when_a_send_races_a_void(sent):
+    """Either the share never went, or it went and they keep it."""
     executor, fine, stripe = _executor(), _paid_labor(), FakeStripe()
     with stripe.patched():
-        _at_once(
-            run_payouts,
-            lambda: fines.decide(fine, by=executor, decision="void", note="No.", share_decision=choice),
-        )
+        _at_once(run_payouts, lambda: fines.decide(fine, by=executor, decision="void", note="No."))
         run_payouts()
     payout = Payout.objects.first()
     if not sent:
         assert payout is None or payout.status == "nothing_due"
         return
     assert payout is not None and sent == [7000]
-    assert payout.reversed_cents == (7000 if choice == "take_back" else 0)
-    assert PaymentRefund.objects.get().share_decision != ""
+    assert (payout.status, payout.reversed_cents) == ("sent", 0)
 
 
 def it_is_marked_paid_by_hand_or_sent_and_never_both(sent):

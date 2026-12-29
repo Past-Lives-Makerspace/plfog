@@ -151,7 +151,7 @@ def _seat(offering: Any, payment: str) -> Registration:
 
 def _void(fine: Fine) -> Callable[[], object]:
     executor = _executor()
-    return lambda: fines.decide(fine, by=executor, decision="void", note="No.", share_decision=TAKE_BACK)
+    return lambda: fines.decide(fine, by=executor, decision="void", note="No.")
 
 
 def _dashboard_refund(payment: str, cents: int) -> dict[str, Any]:
@@ -165,8 +165,8 @@ def it_voids_a_fine_while_its_share_is_being_sent(bank, still_takes):
     bank.still_takes = still_takes
     _while_asking(bank, run_payouts, void)
     payout = Payout.objects.get()
-    assert (bank.sent, bank.taken, bank.refunds) == ([7000], [7000], [("pi_w", 10000)])
-    assert (payout.stripe_transfer_id, payout.status, payout.reversed_cents) == ("tr_1", "taken_back", 7000)
+    assert (bank.sent, bank.taken, bank.refunds) == ([7000], [], [("pi_w", 10000)])
+    assert (payout.stripe_transfer_id, payout.status, payout.reversed_cents) == ("tr_1", "sent", 0)
     assert Fine.objects.get().decision == "void"
 
 
@@ -220,7 +220,7 @@ def it_refunds_the_rest_of_a_class_while_a_first_refunds_share_is_taken_back(ban
 
 
 def it_never_sends_a_share_first_recorded_while_its_fine_is_being_reduced(bank):
-    """No row to lock yet, and the refund is refused: a share sent at the old amount would never be taken back."""
+    """No row to lock yet, and the refund is refused: a share sent at the old amount would be theirs to keep."""
     executor, fine = _executor(), _paid_labor()
     bank.refusing = True
     asking = threading.Event()

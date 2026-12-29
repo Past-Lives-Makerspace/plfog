@@ -1144,7 +1144,7 @@ def paid_fines() -> Any:
     return (
         Fine.objects.filter(paid_at__isnull=False)
         .select_related("member", "guild")
-        .prefetch_related("refunds", "splits__guild", "splits__member")
+        .prefetch_related("refunds", "payouts", "splits__guild", "splits__member")
     )
 
 
@@ -1153,15 +1153,9 @@ def _fine_lines(window: PanelWindow) -> list[TransactionLine]:
     return [_fine_line(fine) for fine in paid_fines().filter(paid_at__gte=window.start_dt, paid_at__lt=window.end_dt)]
 
 
-def _fine_parts(fine: Any, refunded_cents: int | None = None) -> list[tuple[Any, int]]:
-    """A paid fine's split lines with the cents each gets, of what the fine comes to now and never more than is left.
-
-    ``refunded_cents`` asks instead for the split of everything left after refunds of that much.
-    """
-    if refunded_cents is None:
-        kept = min(fine.paid_cents - fine.amount_refunded_cents, fine.owed_cents)
-    else:
-        kept = fine.paid_cents - refunded_cents
+def _fine_parts(fine: Any) -> list[tuple[Any, int]]:
+    """A paid fine's split lines with the cents each gets, of what the fine comes to now and never more than is left."""
+    kept = min(fine.paid_cents - fine.amount_refunded_cents, fine.owed_cents)
     splits = list(fine.splits.all())
     return list(zip(splits, split_by_weight(kept, [_dollars_to_cents(split.amount) for split in splits]), strict=True))
 
@@ -1169,29 +1163,39 @@ def _fine_parts(fine: Any, refunded_cents: int | None = None) -> list[tuple[Any,
 def _fine_line(fine: Any) -> TransactionLine:
     """One paid fine's line: its own split lines, admin's part to Past Lives, a member's labor and parts to them.
 
-    The split always adds up to what the fine comes to now. A refund still on its way, or refused, leaves more
-    than that collected: Past Lives holds the rest until it goes back, and the note says so, so nobody is shown
-    as owed a part of money that is the fined member's. When less is left, a refund made in the Stripe
-    dashboard, the split takes it in proportion. Never adjusted or omitted.
+    Whoever was already paid for labor or parts keeps it, whatever the fine comes to now: their share is what they were
+    paid. Everyone else's follows the fine, and Past Lives has the rest of what is collected: less than nothing when it
+    covers more than it kept, and more than its part while a refund is still on its way or refused. The note says both.
+    Never adjusted or omitted.
     """
     pl_key: RecipientKey = ("pl", None)
     refunded = fine.amount_refunded_cents
     net = fine.paid_cents - refunded
-    held = max(0, net - fine.owed_cents)
-    shares: dict[RecipientKey, int] = {pl_key: held}
+    shares: dict[RecipientKey, int] = {}
     labels: dict[RecipientKey, str] = {pl_key: PL_LABEL}
-    parts: list[str] = []
+    words: dict[RecipientKey, list[str]] = {}
     for split, part in _fine_parts(fine):
-        if split.member is not None:
-            key: RecipientKey = ("fine_payee", split.member_id)
-            if part:
-                parts.append(f"{split.label}: {split.member.finance_name} {_dollars(part)}")
-        else:
-            key = pl_key if split.guild is None else ("guild", split.guild_id)
+        if split.member is None and split.guild is None:
+            continue
+        key: RecipientKey = ("guild", split.guild_id) if split.member is None else ("fine_payee", split.member_id)
         shares[key] = shares.get(key, 0) + part
-        labels[key] = PL_LABEL if key == pl_key else split.recipient_name
-    if held:
-        parts.append(f"{PL_LABEL} holds {_dollars(held)} until its refund goes back")
+        labels[key] = split.recipient_name
+        if split.member is not None and part:
+            words.setdefault(key, []).append(f"{split.label}: {split.member.finance_name} {_dollars(part)}")
+    covered = 0
+    paid_out = _fine_paid_out(fine)
+    for key, share in shares.items():
+        paid = paid_out.get(cast(int, key[1]), share) if key[0] == "fine_payee" else share
+        if paid != share:
+            words[key] = [f"{labels[key]} was already paid {_dollars(paid)} and keeps it"]
+        covered += max(0, paid - share)
+        shares[key] = paid
+    shares[pl_key] = net - sum(shares.values())
+    parts = [word for said in words.values() for word in said]
+    if covered:
+        parts.append(f"{PL_LABEL} covered {_dollars(covered)} of it")
+    if net > fine.owed_cents:
+        parts.append(f"{PL_LABEL} holds {_dollars(net - fine.owed_cents)} until its refund goes back")
     return TransactionLine(
         source_kind="fine",
         source_pk=fine.pk,
@@ -1203,9 +1207,20 @@ def _fine_line(fine: Any) -> TransactionLine:
         net_cents=net,
         shares=shares,
         labels=labels,
+        payee_kept_share=covered > 0,
         note="; ".join(parts),
         stripe_payment_intent_id=fine.stripe_payment_id,
     )
+
+
+def _fine_paid_out(fine: Any) -> dict[int, int]:
+    """What each payee of a fine was paid for its labor and parts, sent through Stripe or marked paid by hand, by member
+    pk: theirs for good (#1676)."""
+    return {
+        row.payee_id: row.amount_cents
+        for row in fine.payouts.all()
+        if row.status == row.Status.SENT or row.is_paid_by_hand
+    }
 
 
 def tour_credits() -> Any:
@@ -1360,20 +1375,21 @@ class ShareSource:
         return next((cents for row, cents in split.artists if row.member_id == payee_pk), 0)
 
     @staticmethod
-    def for_fine(fine: Any, payee_pk: int, refunded_cents: int | None = None) -> int:
-        """``payee_pk``'s labor and parts on a paid fine (#1676), of what the fine comes to now (or of all that is left
-        after ``refunded_cents``); 0 for someone it does not pay."""
-        return sum(cents for split, cents in _fine_parts(fine, refunded_cents) if split.member_id == payee_pk)
+    def for_fine(fine: Any, payee_pk: int) -> int:
+        """``payee_pk``'s labor and parts on a paid fine (#1676): what they were paid, else their part of what the fine
+        comes to now; 0 for someone it does not pay."""
+        paid = _fine_paid_out(fine).get(payee_pk)
+        if paid is not None:
+            return paid
+        return sum(cents for split, cents in _fine_parts(fine) if split.member_id == payee_pk)
 
     def for_payout(self, payout: Any, refunded_cents: int | None = None) -> int:
         """The share ``payout`` records, as the split reads it now: a class's part for its payee (#780), a piece
-        sale's for its artist, a fine's for the member it pays (#1676)."""
+        sale's for its artist. Never asked about a fine's, whose payee keeps what they were paid (#1676)."""
         if payout.registration_id is not None:
             return self.for_registration(payout.registration, payout.payee, refunded_cents)
         if payout.sale_id is not None:
             return self.for_sale(payout.sale, payout.payee_id, refunded_cents)
-        if payout.fine_id is not None:
-            return self.for_fine(payout.fine, payout.payee_id, refunded_cents)
         share = {
             "orientation": self.for_booking,
             "reservation": self.for_reservation,

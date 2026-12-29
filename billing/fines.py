@@ -822,7 +822,6 @@ def decide(
     decision: str,
     note: str,
     amount: Decimal | None = None,
-    share_decision: str = "",
 ) -> Fine:
     """Settle a contested fine: uphold it, reduce it to ``amount``, or void it. The member is emailed.
 
@@ -836,8 +835,7 @@ def decide(
     refund already on the ledger from Stripe's webhook.
 
     The payouts of its labor and parts stay locked until the change is in, so the send job never sends a share at
-    the old amount meanwhile. ``share_decision`` (``PaymentRefund.ShareDecision``) goes on the refund, for a share
-    already sent: whether it is taken back or Past Lives covers it. Left empty, Past Lives covers it.
+    the old amount meanwhile. Whoever was already paid keeps it, and Past Lives covers the difference.
 
     Raises:
         FineError: It is not contested and does not stand, ``by`` may not decide it, or ``amount`` is no reduction.
@@ -871,7 +869,7 @@ def decide(
         locked.save(
             update_fields=["status", "amount", "decision", "decision_note", "decided_by", "decided_at", "updated_at"]
         )
-        _refund_excess(locked, covered=still_failing, by=by, reason=note, share_decision=share_decision)
+        _refund_excess(locked, covered=still_failing, by=by, reason=note)
     if paid_just_now:
         _send_receipt(locked)
     if changing:
@@ -1168,7 +1166,7 @@ def reconcile(fine: Fine) -> bool:
     return True
 
 
-def _refund_excess(locked: Fine, *, covered: int, by: Member | None, reason: str, share_decision: str = "") -> None:
+def _refund_excess(locked: Fine, *, covered: int, by: Member | None, reason: str) -> None:
     """Refund what the locked fine now owes back, through the shared refund service.
 
     ``covered`` is what earlier refused refunds still owe, which their own Retry sends. The fine's ``sent_back`` is
@@ -1186,7 +1184,6 @@ def _refund_excess(locked: Fine, *, covered: int, by: Member | None, reason: str
             amount_cents=cents,
             reason=reason,
             actor=None if by is None else by.user,
-            share_decision=share_decision,
         )
     except RefundError:
         logger.exception("Fine %s: Stripe refused its %s refund.", locked.pk, _dollars(cents))

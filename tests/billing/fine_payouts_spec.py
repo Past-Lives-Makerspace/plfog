@@ -4,6 +4,7 @@ is paid, never more than the fine keeps, and nothing about the fine on the payee
 from __future__ import annotations
 
 import importlib
+import random
 from collections.abc import Iterator
 from datetime import timedelta
 from decimal import Decimal
@@ -18,6 +19,7 @@ from django.test import Client
 from django.utils import timezone
 
 from billing import fines, payouts, refunds
+from billing.exceptions import RefundError
 from billing.models import (
     BillingSettings,
     Fine,
@@ -154,7 +156,7 @@ def _fine(guild: Guild, *, paid: timedelta | None = 3 * DAY, **fields: Any) -> F
     return Fine.objects.get(pk=fine.pk)
 
 
-def _change(fine: Fine, by: Member, amount: str | None = None, *, share_decision: str = "") -> Fine:
+def _change(fine: Fine, by: Member, amount: str | None = None) -> Fine:
     """Void it, or reduce it to ``amount``."""
     return fines.decide(
         fine,
@@ -162,7 +164,6 @@ def _change(fine: Fine, by: Member, amount: str | None = None, *, share_decision
         decision="void" if amount is None else "reduce",
         note="Shared.",
         amount=None if amount is None else D(amount),
-        share_decision=share_decision,
     )
 
 
@@ -348,157 +349,230 @@ def describe_a_change_before_the_share_is_sent():
         assert first_payouts < refund
 
 
-def describe_a_change_after_the_share_was_sent():
-    def it_takes_back_exactly_what_the_payees_no_longer_have_a_claim_to(
-        wood, executor, bank, django_capture_on_commit_callbacks
-    ):
-        # $33.33 of parts and 1.37 hours: every line rounds, so a proportion of what was sent would be a cent out.
-        fine = _fine(wood, parts_cost=D("33.33"), labor_hours=D("1.37"))
-        run_payouts()
-        with django_capture_on_commit_callbacks(execute=True):
-            _change(fine, executor, "40.01", share_decision=Decision.TAKE_BACK)
-        owed = {
-            split.member.full_legal_name: int(split.amount * 100) for split in fine.splits.filter(member__isnull=False)
-        }
-        assert _held() == owed
-        with django_capture_on_commit_callbacks(execute=True):
-            _change(Fine.objects.get(), executor, "7.77", share_decision=Decision.TAKE_BACK)
-        assert _held() == {
-            split.member.full_legal_name: int(split.amount * 100) for split in fine.splits.filter(member__isnull=False)
-        }
-        with django_capture_on_commit_callbacks(execute=True):
-            _change(Fine.objects.get(), executor, share_decision=Decision.TAKE_BACK)
-        assert set(_held().values()) == {0}
-        assert {row.status for row in Payout.objects.all()} == {"taken_back"}
-        assert ShareReversal.objects.count() == 6
-        assert all(refund.stripe_transfer_reversal_id for refund in PaymentRefund.objects.all())
+def _line(fine: Fine) -> Any:
+    """The fine's Reconciliation line, after checking that everything on the page adds up."""
+    result = build_reconciliation(window=_window())
+    assert result.audit_report().ties
+    [line] = [line for line in result.lines if line.source_pk == fine.pk]
+    assert sum(line.shares.values()) == line.net_cents
+    return line
 
-    def it_lets_the_payee_keep_it_when_past_lives_covers_it(wood, executor, bank, django_capture_on_commit_callbacks):
+
+def _shares(fine: Fine) -> dict[str, int]:
+    line = _line(fine)
+    return {line.labels[key]: cents for key, cents in line.shares.items()}
+
+
+def describe_a_change_after_someone_was_paid():
+    """They keep it, whatever the fine comes to later: Past Lives covers it, and nobody is asked (Felix, 2026-12-29)."""
+
+    @pytest.fixture(autouse=True)
+    def on_commit_runs_now(django_capture_on_commit_callbacks, bank) -> Iterator[None]:
+        """Anything a refund leaves for after its commit has run by the end, and Stripe was asked for nothing back."""
+        with django_capture_on_commit_callbacks(execute=True):
+            yield
+        run_payouts(timezone.now() + 2 * DAY)
+        assert not bank.taken and not ShareReversal.objects.exists()
+
+    KEPT = {"Pip Parts": 10000, "Wendy Worker": 3500}
+
+    def it_leaves_a_void_to_past_lives(wood, executor, bank):
         fine = _fine(wood)
         run_payouts()
-        with django_capture_on_commit_callbacks(execute=True):
-            _change(fine, executor, share_decision=Decision.PL_COVERS)
-        assert not bank.taken and _held() == {"Pip Parts": 10000, "Wendy Worker": 3500}
-        [line] = build_reconciliation(window=_window()).lines
-        assert line.payee_kept_share and "an admin chose Past Lives covers it" in line.note
+        _change(fine, executor)
+        assert _held() == KEPT and bank.refunds == [(fine.stripe_payment_id, 17000)]
+        assert _shares(fine) == {**KEPT, "Wood": 0, "Past Lives": -13500}
+        line = _line(fine)
+        assert line.payee_kept_share
+        assert line.note == (
+            "Pip Parts was already paid $100.00 and keeps it; Wendy Worker was already paid $35.00 and keeps it; "
+            "Past Lives covered $135.00 of it"
+        )
+        assert set(_states(fine).values()) == {"sent"}
+        assert PaymentRefund.objects.get().share_decision == Decision.PL_COVERS
 
-    def it_takes_back_only_its_own_part_after_one_past_lives_covered(
-        wood, executor, bank, django_capture_on_commit_callbacks
-    ):
+    def it_covers_only_the_part_each_reduction_took(wood, executor, bank):
         fine = _fine(wood)
         run_payouts()
-        with django_capture_on_commit_callbacks(execute=True):
-            _change(fine, executor, "85", share_decision=Decision.PL_COVERS)
-            _change(Fine.objects.get(), executor, share_decision=Decision.TAKE_BACK)
-        assert _held() == {"Pip Parts": 5000, "Wendy Worker": 1750}
+        for amount, guild, past_lives in (("85", 1175, -6175), ("17", 235, -12035)):
+            _change(Fine.objects.get(), executor, amount)
+            assert _shares(fine) == {**KEPT, "Wood": guild, "Past Lives": past_lives}
+        assert "Past Lives covered $121.50 of it" in _line(fine).note
 
-    def it_retries_a_take_back_stripe_did_not_answer_and_takes_each_refunds_own_part(
-        wood, executor, bank, django_capture_on_commit_callbacks
-    ):
+    def it_follows_a_reduction_refused_then_sent_retried_and_voided(wood, executor, bank):
         fine = _fine(wood)
-        run_payouts()
-        bank.take_error = stripe.APIConnectionError("Timed out.")
-        with django_capture_on_commit_callbacks(execute=True):
-            _change(fine, executor, "85", share_decision=Decision.TAKE_BACK)
-            _change(Fine.objects.get(), executor, share_decision=Decision.TAKE_BACK)
-        assert _held() == {"Pip Parts": 10000, "Wendy Worker": 3500}
-        bank.take_error = None
-        first, second = PaymentRefund.objects.order_by("pk")
-        payouts.take_back(first.pk)
-        assert _held() == {"Pip Parts": 5000, "Wendy Worker": 1750}
-        payouts.take_back(first.pk)
-        run_payouts()
-        assert _held() == {"Pip Parts": 0, "Wendy Worker": 0} and len(bank.taken) == 4
-
-    def it_takes_back_only_when_the_refund_went(wood, executor, bank, django_capture_on_commit_callbacks):
-        fine = _fine(wood)
-        run_payouts()
         bank.refusing = True
-        with django_capture_on_commit_callbacks(execute=True):
-            _change(fine, executor, share_decision=Decision.TAKE_BACK)
-        assert not bank.taken
+        _change(fine, executor, "85")
+        run_payouts()
+        paid = {"Pip Parts": 5000, "Wendy Worker": 1750}
+        assert _held() == paid
+        assert _shares(fine) == {**paid, "Wood": 1175, "Past Lives": 9075}  # its $5.75, and the $85 still owed back
+        assert not _line(fine).payee_kept_share
         bank.refusing = False
-        with django_capture_on_commit_callbacks(execute=True):
-            refunds.retry_refund(PaymentRefund.objects.get())
-        assert sorted(cents for _transfer, cents in bank.taken) == [3500, 10000]
+        refunds.retry_refund(PaymentRefund.objects.get())
+        assert _shares(fine) == {**paid, "Wood": 1175, "Past Lives": 575}
+        _change(Fine.objects.get(), executor)
+        assert _held() == paid and _shares(fine) == {**paid, "Wood": 0, "Past Lives": -6750}
 
-    def it_takes_back_nothing_for_a_later_refund_stripe_refused(
-        wood, executor, bank, django_capture_on_commit_callbacks
-    ):
+    @pytest.mark.parametrize("settles", ["before", "after"])
+    def it_reads_the_same_whenever_a_pending_refund_settles(wood, executor, bank, settles):
         fine = _fine(wood)
         run_payouts()
-        bank.take_error = stripe.APIConnectionError("Timed out.")
-        with django_capture_on_commit_callbacks(execute=True):
-            _change(fine, executor, "85", share_decision=Decision.TAKE_BACK)
-        bank.refusing = True
-        with django_capture_on_commit_callbacks(execute=True):
-            _change(Fine.objects.get(), executor, share_decision=Decision.TAKE_BACK)
-        bank.take_error = None
-        run_payouts()
-        assert _held() == {"Pip Parts": 5000, "Wendy Worker": 1750}
+        with patch("billing.stripe_utils.create_refund", return_value={"id": "re_slow", "status": "pending"}):
+            _change(fine, executor, "85")
+        if settles == "after":
+            line = _line(fine)
+            assert _shares(fine) == {**KEPT, "Wood": 1175, "Past Lives": 2325}
+            assert line.payee_kept_share and "Past Lives covered $67.50 of it" in line.note
+            assert "Past Lives holds $85.00 until its refund goes back" in line.note
+        refunds.apply_refund_update(PaymentRefund.objects.get(), stripe_status="succeeded")
+        assert _held() == KEPT and _shares(fine) == {**KEPT, "Wood": 1175, "Past Lives": -6175}
 
-    def it_flags_a_refund_nobody_was_asked_about(wood, bank):
+    def it_sends_the_new_share_to_whoever_was_not_paid_yet(wood, executor, bank):
+        fine = _fine(wood, labor_payee=_payee("Handy Hal", connected=False))
+        run_payouts()
+        _change(fine, executor, "85")
+        assert _shares(fine) == {"Pip Parts": 10000, "Handy Hal": 1750, "Wood": 1175, "Past Lives": -4425}
+        assert _states(fine) == {"Pip Parts": "sent", "Handy Hal": "by_hand"}
+        _change(Fine.objects.get(), executor)
+        assert _shares(fine) == {"Pip Parts": 10000, "Handy Hal": 0, "Wood": 0, "Past Lives": -10000}
+        assert _states(fine) == {"Pip Parts": "sent"}
+
+    def it_counts_a_dashboard_refund_made_before_the_share_was_sent(wood, executor, bank):
+        fine = _fine(wood)
+        refunds.reconcile_dashboard_refund(fine, stripe_refund_id="re_d", amount_cents=8500, stripe_status="succeeded")
+        assert PaymentRefund.objects.get().share_decision == Decision.PL_COVERS
+        run_payouts()
+        paid = {"Pip Parts": 5000, "Wendy Worker": 1750}
+        assert _held() == paid and not _line(fine).payee_kept_share  # nobody kept more than their part
+        _change(Fine.objects.get(), executor)
+        assert _held() == paid and _shares(fine) == {**paid, "Wood": 0, "Past Lives": -6750}
+
+    def it_says_so_for_a_dashboard_refund_made_after(wood, bank):
         fine = _fine(wood)
         run_payouts()
         refunds.reconcile_dashboard_refund(fine, stripe_refund_id="re_d", amount_cents=1700, stripe_status="succeeded")
-        assert PaymentRefund.objects.get().share_decision == Decision.NOT_ASKED
-        assert not bank.taken and build_reconciliation(window=_window()).kept_share_count == 1
+        assert PaymentRefund.objects.get().share_decision == Decision.PL_COVERS
+        assert _shares(fine) == {**KEPT, "Wood": 2115, "Past Lives": -315}
+        assert build_reconciliation(window=_window()).kept_share_count == 1
+        assert "Past Lives covered $13.50 of it" in _line(fine).note
 
-    def it_flags_a_refund_that_landed_while_the_share_was_on_its_way(wood, executor, bank):
-        """The replay of an unanswered transfer keeps its amount, so the difference is Past Lives' and is flagged."""
+    def it_finds_a_refund_that_timed_out_but_landed(wood, executor, bank):
+        fine = _fine(wood)
+        run_payouts()
+        bank.timing_out = True
+        _change(fine, executor, "85")
+        bank.timing_out = False
+        with pytest.raises(RefundError):  # Retry finds it at Stripe, so there is nothing left to send
+            refunds.retry_refund(PaymentRefund.objects.get(status="failed"))
+        assert {row.share_decision for row in PaymentRefund.objects.all()} == {Decision.PL_COVERS}
+        assert len(bank.refunds) == 1 and _shares(fine) == {**KEPT, "Wood": 1175, "Past Lives": -6175}
+
+    def it_covers_a_transfer_that_was_on_its_way_when_the_fine_changed(wood, executor, bank):
+        """The replay of an unanswered transfer keeps its amount: it may already have gone."""
         fine = _fine(wood)
         bank.send_error = stripe.APIConnectionError("Timed out.")
         run_payouts()
         _change(fine, executor, "85")
-        assert PaymentRefund.objects.get().share_decision == Decision.NOT_APPLICABLE
         bank.send_error = None
         run_payouts()
-        assert PaymentRefund.objects.get().share_decision == Decision.NOT_ASKED
-        [line] = build_reconciliation(window=_window()).lines
-        assert line.payee_kept_share
+        assert _held() == KEPT and _shares(fine) == {**KEPT, "Wood": 1175, "Past Lives": -6175}
 
-    def it_leaves_a_share_paid_by_hand_marked_and_flags_nothing(wood, executor, bank):
-        """No transfer to reverse: that money was handed over outside Stripe, as for every other share."""
-        fine = _fine(wood, labor_payee=_payee("Handy Hal", connected=False), parts_payee=_payee("Handy Hal2"))
+    def it_keeps_a_share_paid_by_hand_on_the_books(wood, executor, bank):
+        hal = _payee("Handy Hal", connected=False)
+        fine = _fine(wood, labor_payee=hal, parts_payee=hal)
         run_payouts()
-        mark_paid_by_hand([("fine", fine.pk, fine.labor_payee_id)], by=None)
-        _change(fine, executor, "85")
-        row = Payout.objects.get(payee=fine.labor_payee)
-        assert row.is_paid_by_hand and row.amount_cents == 3500
-        assert _states(fine)["Handy Hal"] == "paid_by_hand"
+        mark_paid_by_hand([("fine", fine.pk, hal.pk)], by=None)
+        _change(fine, executor)
+        assert _shares(fine) == {"Handy Hal": 13500, "Wood": 0, "Past Lives": -13500}
+        assert _states(fine) == {"Handy Hal": "paid_by_hand"}
+        [row] = _rows()
+        assert row.paid_by_hand_cents == 13500 and "Past Lives covered $135.00 of it" in _line(fine).note
+        [earned] = payee_earnings(hal).rows
+        assert earned.amount_cents == 13500
+        undo_paid_by_hand("fine", fine.pk, hal.pk)  # it was never handed over after all, so nothing is owed on a void
+        assert _shares(fine) == {"Handy Hal": 0, "Wood": 0, "Past Lives": 0}
 
-
-def describe_the_decision_form():
-    def _page(client: Client, fine: Fine, **post: Any) -> str:
-        if post:
-            return client.post(f"/fines/{fine.pk}/decide/", post, follow=True).content.decode()
-        return client.get(f"/fines/{fine.pk}/").content.decode()
-
-    def it_asks_nothing_about_a_share_before_one_was_sent(wood, executor):
+    def it_freezes_what_was_paid_and_what_past_lives_covered(wood, executor, bank):
         fine = _fine(wood)
-        page = _page(_as(executor), fine)
-        assert "data-fine-decide" in page
-        assert 'name="share_decision"' not in page and "data-fine-share-taken-back" not in page
+        run_payouts()
+        _change(fine, executor)
+        window = _window()
+        snapshot = ReconciliationSnapshot.take(period_start=window.start, period_end=window.end - DAY)
+        rows = {row["label"]: row["total_cents"] for group in snapshot.results["groups"] for row in group["rows"]}
+        assert rows == {**KEPT, "Past Lives": -13500}
 
-    def it_asks_a_decider_who_may_refund_and_needs_an_answer(wood, executor, bank, django_capture_on_commit_callbacks):
+    def it_shows_them_what_they_got(wood, executor, bank):
+        fine = _fine(wood)
+        run_payouts()
+        _change(fine, executor)
+        [row] = payee_earnings(fine.labor_payee).rows
+        assert (row.item, row.state, row.amount_cents) == ("Labor", "sent", 3500)
+
+    def it_asks_the_decider_nothing(wood, executor, bank):
         executor.admin_capabilities.create(capability=AdminCapability.Capability.REFUNDS)
         fine, client = _fine(wood), _as(executor)
         run_payouts()
-        assert 'name="share_decision"' in _page(client, fine)
-        refused = _page(client, fine, decision="void", note="Not theirs.")
-        assert "Choose whether to take the share back" in refused and not PaymentRefund.objects.exists()
-        with django_capture_on_commit_callbacks(execute=True):
-            _page(client, fine, decision="void", note="Not theirs.", share_decision="pl_covers")
-        assert PaymentRefund.objects.get().share_decision == Decision.PL_COVERS and not bank.taken
+        page = client.get(f"/fines/{fine.pk}/").content.decode()
+        assert "data-fine-decide" in page and "share_decision" not in page and "taken back" not in page
+        posted = {"decision": "void", "note": "Not theirs.", "share_decision": "take_back"}
+        client.post(f"/fines/{fine.pk}/decide/", posted)
+        assert PaymentRefund.objects.get().share_decision == Decision.PL_COVERS and _held() == KEPT
 
-    def it_takes_it_back_for_a_decider_who_may_not_refund(wood, executor, bank, django_capture_on_commit_callbacks):
-        fine, client = _fine(wood), _as(executor)
-        run_payouts()
-        page = _page(client, fine)
-        assert "data-fine-share-taken-back" in page and 'name="share_decision"' not in page
-        with django_capture_on_commit_callbacks(execute=True):
-            _page(client, fine, decision="void", note="Not theirs.", share_decision="pl_covers")
-        assert PaymentRefund.objects.get().share_decision == Decision.TAKE_BACK and len(bank.taken) == 2
+    @pytest.mark.parametrize("seed", range(6))
+    def it_holds_in_any_order(wood, executor, bank, seed):
+        """Changes, refunds that go, wait, are refused or time out, and payouts, in a random order."""
+        pick = random.Random(seed)
+        hal = _payee("Handy Hal", connected=False)
+        fine = _fine(wood, labor_payee=hal, parts_cost=D("33.33"), labor_hours=D("1.37"))
+        paid: dict[int, int] = {}
+        dashboard = 0
+
+        def _refund(**asked: Any) -> dict[str, Any]:
+            how = pick.choice(["went", "refused", "timed out", "pending"])
+            if how == "pending":
+                return {"id": f"re_wait_{pick.random()}", "status": "pending", "amount": asked["amount_cents"]}
+            bank.refusing, bank.timing_out = how == "refused", how == "timed out"
+            try:
+                return bank.refund(**asked)
+            finally:
+                bank.refusing = bank.timing_out = False
+
+        for _ in range(12):
+            now = Fine.objects.get()
+            move = pick.choice(["reduce", "reduce", "void", "pay", "by hand", "retry", "dashboard", "settle"])
+            waiting = now.refunds.filter(status="pending").first()
+            with patch("billing.stripe_utils.create_refund", side_effect=_refund):
+                try:
+                    if move == "reduce":
+                        _change(now, executor, f"{pick.randint(100, max(101, now.owed_cents - 1)) / 100:.2f}")
+                    elif move == "void" and pick.random() < 0.3:
+                        _change(now, executor)
+                    elif move == "pay":
+                        run_payouts()
+                    elif move == "by hand":
+                        mark_paid_by_hand([("fine", now.pk, hal.pk)], by=None)
+                    elif move == "retry" and now.failed_refunds:
+                        refunds.retry_refund(now.failed_refunds[0].refund)
+                    elif (
+                        move == "dashboard" and now.refundable_cents > 1000 and not dashboard and not now.refunds.all()
+                    ):
+                        dashboard = 500
+                        refunds.reconcile_dashboard_refund(
+                            now, stripe_refund_id="re_dash", amount_cents=500, stripe_status="succeeded"
+                        )
+                    elif move == "settle" and waiting is not None:
+                        refunds.apply_refund_update(waiting, stripe_status=pick.choice(["succeeded", "failed"]))
+                except (fines.FineError, RefundError, ShareNotOwedError):
+                    pass
+            for row in Payout.objects.all():
+                if row.status == "sent" or row.is_paid_by_hand:
+                    assert paid.setdefault(row.payee_id, row.amount_cents) == row.amount_cents
+            line = _line(fine)
+            now = Fine.objects.get()
+            assert {key[1]: line.shares[key] for key in line.shares if key[1] in paid} == paid
+            unpaid = sum(cents for key, cents in line.shares.items() if key[0] == "fine_payee" and key[1] not in paid)
+            assert unpaid <= now.owed_cents
 
 
 def describe_a_share_stripe_does_not_send():
@@ -722,14 +796,6 @@ def describe_what_a_payee_sees():
             "and Stripe deposits it in your bank daily."
         )
         assert [_lead(member) for member in (officer, guide, teacher)] == [usual] * 3
-
-    def it_shows_what_was_taken_back(wood, executor, bank, django_capture_on_commit_callbacks):
-        fine = _fine(wood)
-        run_payouts()
-        with django_capture_on_commit_callbacks(execute=True):
-            _change(fine, executor, share_decision=Decision.TAKE_BACK)
-        lines = {(row.state, row.amount_cents) for row in payee_earnings(fine.labor_payee).rows}
-        assert lines == {("sent", 3500), ("taken_back", -3500)}
 
     def it_adds_an_officers_own_labor_to_their_reports_where_they_may_open_the_fine(wood):
         officer = _payee("Offi Cer")
