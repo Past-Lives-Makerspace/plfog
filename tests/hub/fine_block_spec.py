@@ -28,6 +28,7 @@ from membership.models import (
 )
 from membership.orientations import request_orientation, start_orientation_checkout
 from tests.billing.factories import LateCancellationFeeFactory
+from tests.billing.fine_work_spec import _work_pk
 from tests.hub.fine_views_spec import _as, _executor, _officer, _person, _said
 from tests.hub.fine_work_views_spec import _agreed, _invoiced
 from tests.membership.factories import (
@@ -163,13 +164,13 @@ def describe_when_it_opens_again():
         else:
             _as(fine.source_of_authority).post(reverse("hub_fine_hold", args=[fine.pk]), _agreed())
             if ended == "worked off":
-                fines.mark_work(fine, by=fine.source_of_authority, done=True)
+                fines.mark_work(fine, by=fine.source_of_authority, work_pk=_work_pk(fine), done=True)
         assert _open(fine)
 
     def it_closes_again_when_the_work_is_not_good_enough():
         fine = _invoiced()
         _as(fine.source_of_authority).post(reverse("hub_fine_hold", args=[fine.pk]), _agreed())
-        fines.mark_work(fine, by=fine.source_of_authority, done=False)
+        fines.mark_work(fine, by=fine.source_of_authority, work_pk=_work_pk(fine), done=False)
         assert not _open(fine)
 
 

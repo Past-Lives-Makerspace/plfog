@@ -286,15 +286,13 @@ def _admins() -> QuerySet[Member]:
 def judges(fine: Fine) -> QuerySet[Member]:
     """Who approves work instead of paying ``fine`` and marks it: its source of authority.
 
-    The admins stand in when that person has left or has no working account, so a held fine is never stuck, and when
-    they are the member it fines.
+    The admins stand in when that person no longer may be one for its guild (:func:`authorities`, the rule a notice is
+    sent by) or has no working account, so a held fine is never stuck, and when they are the member it fines.
     """
-    from membership.models import Member
-
     authority = fine.source_of_authority
-    active = Member.objects.active().filter(pk=authority.pk)
-    if authority.pk != fine.member_id and has_working_email(authority) and active.exists():
-        return active
+    standing = authorities(*_guilds(fine)).filter(pk=authority.pk)
+    if authority.pk != fine.member_id and has_working_email(authority) and standing.exists():
+        return standing
     return _admins().exclude(pk=fine.member_id)
 
 
@@ -1125,8 +1123,8 @@ def hold(fine: Fine, *, by: Member, kind: str, covers: Decimal | None, due_on: d
                 approved_by=by,
                 approved_at=timezone.now(),
             )
-            locked.invoiced_at = None
-            locked.save(update_fields=["invoiced_at", "updated_at"])
+            locked.invoiced_at = locked.unpaid_flagged_at = None  # the 30 days start again with its next invoice
+            locked.save(update_fields=["invoiced_at", "unpaid_flagged_at", "updated_at"])
     if locked.is_paid:
         _send_receipt(locked)
         raise FineError("This fine was just paid, so there is nothing to work off.")
@@ -1163,15 +1161,22 @@ def _close_for_hold(locked: Fine) -> None:
         ) from error
 
 
-def mark_work(fine: Fine, *, by: Member, done: bool) -> Fine:
+def settles_all(fine: Fine, work: FineRecompense) -> bool:
+    """Whether doing ``work`` leaves nothing to pay: it covers all of ``fine`` as it stands now, or all but what a card can take."""
+    return work.covers is None or _is_too_little(fine.amount - work.covers)
+
+
+def mark_work(fine: Fine, *, by: Member, work_pk: int, done: bool) -> Fine:
     """The source of authority marks the work on a held fine done, or not good enough. The hold ends either way.
 
     Done takes what it covered off the fine, every split line in proportion, or settles it when that is all of it.
     Not good enough leaves it standing in full. The member is emailed, and what is left is invoiced once it is due:
-    now, or when its 48 hours end.
+    now, or when its 48 hours end. ``work_pk`` is the work they were looking at, so a page left open never marks
+    something agreed on since.
 
     Raises:
-        FineError: ``by`` may not, nothing on it waits to be marked, or it is contested and waits for its decision.
+        FineError: ``by`` may not, nothing on it waits to be marked, that is not ``work_pk``, or it is contested and
+            waits for its decision.
     """
     with transaction.atomic():
         locked = _locked(fine)
@@ -1180,18 +1185,18 @@ def mark_work(fine: Fine, *, by: Member, done: bool) -> Fine:
         work = locked.recompense
         if work is None or not locked.is_held:
             raise FineError("No work on this fine is waiting to be marked.")
+        if work.pk != work_pk:
+            raise FineError("Other work was agreed on since you opened this fine. Read it again, then mark it.")
         if locked.status == Fine.Status.CONTESTED:
             raise FineError("The member contested this fine, so it waits for a decision first.")
         work.outcome = work.Outcome.DONE if done else work.Outcome.NOT_ACCEPTED
         work.marked_by = by
         work.marked_at = timezone.now()
-        if done and work.covers is not None:
-            left = locked.amount - work.covers
-            if _is_too_little(left):
-                work.covers = None  # a reduction since it was agreed left no more than it covers
-            else:
-                _reduce(locked, left)
-                locked.save(update_fields=["amount", "updated_at"])
+        if done and settles_all(locked, work):
+            work.covers = None  # a reduction since it was agreed may have left no more than it covers
+        elif done:
+            _reduce(locked, locked.amount - cast(Decimal, work.covers))
+            locked.save(update_fields=["amount", "updated_at"])
         work.save(update_fields=["covers", "outcome", "marked_by", "marked_at"])
     locked.told = _tell(
         "billing.fine_work_marked", locked, to=None, work_line=work_line(locked, work), period=f"work:{work.pk}:marked"
@@ -1210,7 +1215,7 @@ def day_text(day: date) -> str:
 def work_line(fine: Fine, work: FineRecompense) -> str:
     """What ``work`` means for the member's money, to them: while it is under way, or as it was marked."""
     if work.is_open:
-        if work.covers is None or _is_too_little(fine.amount - work.covers):
+        if settles_all(fine, work):
             return "When it's done, you owe nothing."
         return f"When it's done, {work.covers_display} comes off your fine and you owe the rest."
     if fine.is_worked_off:
@@ -1218,8 +1223,10 @@ def work_line(fine: Fine, work: FineRecompense) -> str:
     if work.is_done:
         said = f"The work you agreed on is done, so {work.covers_display} came off your fine."
     else:
-        said = "The work you agreed on was not good enough, so your fine stands."
-    return said if fine.is_paid else f"{said} You owe {fine.amount_display}."
+        said = "The work you agreed on was not good enough."
+    # What was decided on the fine since says itself what is owed, if anything.
+    over = fine.is_void or fine.is_cancelled or fine.status == Fine.Status.CONTESTED
+    return said if over or fine.is_paid else f"{said} You owe {fine.amount_display}."
 
 
 # --- Left unpaid -------------------------------------------------------------------------
@@ -1264,6 +1271,14 @@ class ReminderRun:
     failed: int
 
 
+def _any_working_email(fine: Fine, people: QuerySet[Member]) -> bool:
+    """Whether any of ``people`` can be emailed about ``fine``. When none can, trying each hour would only fail the job."""
+    if any(has_working_email(person) for person in people.select_related("user")):
+        return True
+    logger.error("Fine %s: nobody who should hear about it has a working account and email.", fine.pk)
+    return False
+
+
 def tell_overdue_work() -> ReminderRun:
     """Tell whoever marks it, once, that agreed work is past its due date and not marked. Nothing else changes."""
     late = FineRecompense.objects.filter(
@@ -1273,7 +1288,7 @@ def tell_overdue_work() -> ReminderRun:
 
 
 def flag_unpaid_fines() -> ReminderRun:
-    """Email the admins, once, about each fine still unpaid 30 days after its invoice. Nobody is suspended."""
+    """Email the admins, once per invoice, about each fine still unpaid 30 days after its invoice. Nobody is suspended."""
     overdue = Fine.objects.unpaid().filter(
         invoiced_at__lte=timezone.now() - Fine.UNPAID_FLAG_AFTER, unpaid_flagged_at__isnull=True
     )
@@ -1298,10 +1313,13 @@ def _tell_work_is_overdue(locked: Fine) -> bool | None:
     work = locked.recompense
     if work is None or not locked.is_held or work.overdue_told_at or locked.status == Fine.Status.CONTESTED:
         return None
+    people = judges(locked)
+    if not _any_working_email(locked, people):
+        return None
     told = _tell(
         "billing.fine_work_overdue",
         locked,
-        to=judges(locked),
+        to=people,
         work_note=work.note,
         due_day=day_text(work.due_on),
         period=f"work:{work.pk}:overdue",
@@ -1313,15 +1331,16 @@ def _tell_work_is_overdue(locked: Fine) -> bool | None:
 
 
 def _flag_unpaid(locked: Fine) -> bool | None:
-    """Whether the email went out; None when it was paid, held, voided or flagged meanwhile."""
-    if not locked.is_overdue or locked.unpaid_flagged_at:
+    """Whether the email went out; None when it was paid, held, voided or flagged meanwhile, or no admin has an email."""
+    admins = _admins().exclude(pk=locked.member_id)
+    if not locked.is_overdue or locked.unpaid_flagged_at or not _any_working_email(locked, admins):
         return None
     told = _tell(
         "billing.fine_unpaid",
         locked,
-        to=_admins().exclude(pk=locked.member_id),
+        to=admins,
         invoiced_day=day_text(timezone.localtime(locked.invoiced_at).date()),
-        period="unpaid",
+        period=f"unpaid:{locked.invoiced_at:%Y%m%dT%H%M%S%f}",
     )
     if told:
         locked.unpaid_flagged_at = timezone.now()
@@ -1428,19 +1447,31 @@ def _close_checkout(locked: Fine) -> bool:
 def _settle(locked: Fine, payment_intent: str, session_id: str, cents: int) -> None:
     """Stamp a locked, unpaid fine paid with what Stripe took, and send back anything past what it now comes to.
 
-    What the receipt says is worked out here, as things stood when the payment landed.
+    What the receipt says is worked out here, as things stood when the payment landed. One that lands though the fine
+    was held, or worked off, still counts: the hold ends as paid, or all of it goes back.
     """
     locked.paid_at = timezone.now()
+    locked.invoiced_at = locked.invoiced_at or locked.paid_at  # holding it took the invoice back
     locked.paid_cents = cents
     locked.stripe_payment_id = payment_intent
     locked.stripe_session_id = session_id
-    locked.save(update_fields=["paid_at", "paid_cents", "stripe_payment_id", "stripe_session_id", "updated_at"])
-    _refund_excess(locked, covered=0, by=None, reason="Paid after the fine was reduced or voided.")
+    locked.save(
+        update_fields=[
+            "paid_at",
+            "invoiced_at",
+            "paid_cents",
+            "stripe_payment_id",
+            "stripe_session_id",
+            "updated_at",
+        ]
+    )
+    _refund_excess(locked, covered=0, by=None, reason="Paid after the fine was reduced, voided or worked off.")
     when = when_text(locked.paid_at)
     back = _back_line(locked)
-    if locked.is_void:
+    if locked.is_void or locked.is_worked_off:
+        ended = "voided" if locked.is_void else "worked off"
         locked.paid_line = (
-            f"Your {locked.paid_display} payment came in on {when}, after this fine was voided, so {back}"
+            f"Your {locked.paid_display} payment came in on {when}, after this fine was {ended}, so {back}"
         )
     elif back:
         locked.paid_line = f"You paid {locked.paid_display} on {when}, after this fine was reduced to {locked.amount_display}, so {back}"
@@ -1454,7 +1485,8 @@ def mark_paid(
     """Record a payment Stripe confirmed, once, and send the receipt: where the webhook and the return page both land.
 
     A payment that lands after the fine was reduced or voided is recorded at what Stripe took, and the
-    difference is refunded at once.
+    difference is refunded at once. One that lands on a held or worked off fine should not have been possible, so the
+    Billing Administrators hear.
 
     Returns:
         "paid" when this call recorded it, "already" when this payment was recorded before, and "another"
@@ -1464,9 +1496,43 @@ def mark_paid(
         locked = _locked(fine)
         if locked.is_paid:
             return "already" if locked.stripe_payment_id == payment_intent else "another"
+        surprising = locked.is_held or locked.is_worked_off
         _settle(locked, payment_intent, session_id, amount_total)
     _send_receipt(locked)
+    if surprising:
+        _alert_paid_though_closed(locked)
     return "paid"
+
+
+def _alert_paid_though_closed(fine: Fine) -> None:
+    """Tell the Billing Administrators a payment landed on a fine whose payment page was closed. It is recorded already."""
+    from billing.webhook_handlers import _flat_html
+    from core.events.senders import emit_flat_email
+
+    if fine.is_worked_off:
+        what = "after the work agreed on had settled it. " + (
+            "Stripe refused the refund, so it waits on Payments."
+            if fine.refund_refused
+            else "All of it is going back to their card."
+        )
+    else:
+        what = "while it was on hold for work. The fine is recorded as paid and the hold is over."
+    body = (
+        f"{fine.member.finance_name} paid {fine.paid_display} for a fine {what}\n\n"
+        f"The fine: {fine_url(fine)}\n"
+        f"Stripe payment: https://dashboard.stripe.com/payments/{fine.stripe_payment_id}"
+    )
+    logger.error("Fine %s: payment %s landed on it held or worked off.", fine.pk, fine.stripe_payment_id)
+    try:
+        emit_flat_email(
+            "membership.orientation_orphan_payment",
+            subject="A fine was paid while it could not be",
+            text_body=body,
+            html_body=_flat_html(body),
+            period=f"fine:{fine.pk}:paid-closed",
+        )
+    except Exception:
+        logger.exception("Fine %s: could not tell the Billing Administrators.", fine.pk)
 
 
 def reconcile(fine: Fine) -> bool:

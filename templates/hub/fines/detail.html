@@ -37,6 +37,7 @@ flag; each POST checks again. A GET never charges: Pay posts, and answers with a
     <div class="pl-fine-callout" data-fine-window>
       {% if is_fined %}<strong>You have until {{ deadline }} to contest this.</strong> If you do, you owe nothing until it is decided.{% if not work.is_open %} If you don't, we'll email you an invoice.{% endif %}{% else %}Sent {{ sent_on }}. They have until {{ deadline }} to contest it.{% endif %}
     </div>
+    {% elif fine.is_worked_off %}{# what was agreed and how it ended says it, below #}
     {% elif not fine.is_unsent %}
     <div class="pl-fine-callout" data-fine-stands>It was not contested by {{ deadline }}, so this fine stands.{% if awaits_invoice and is_fined %} We'll email you an invoice.{% endif %}</div>
     {% elif fine.status == 'awaiting_approval' %}
@@ -134,8 +135,8 @@ flag; each POST checks again. A GET never charges: Pay posts, and answers with a
 {% if contest_refused %}<div x-data x-init="$nextTick(() => $dispatch('open-modal', 'fine-contest'))" data-fine-contest-refused></div>{% endif %}{% endif %}
 {% if hold_form %}{% include "components/modal.html" with modal_id="fine-hold" modal_title="Let Them Work It Off" modal_body_include="hub/fines/_hold_form.html" %}
 {% if hold_refused %}<div x-data x-init="$nextTick(() => $dispatch('open-modal', 'fine-hold'))" data-fine-hold-refused></div>{% endif %}{% endif %}
-{% if can_mark_work %}{% url 'hub_fine_mark_work' fine.pk as work_url %}
-{% if work.covers %}{% concat "" work.covers_display " comes off the fine and the rest is owed. We email the member. This can't be undone." as done_message %}{% else %}{% concat "" "They owe nothing" " on this fine, and we email them. This can't be undone." as done_message %}{% endif %}
+{% if can_mark_work %}{% url 'hub_fine_mark_work' fine.pk work.pk as work_url %}
+{% if work_settles_all %}{% concat "They owe nothing on this fine, and we email them. This can't be undone." as done_message %}{% else %}{% concat work.covers_display " comes off the fine and the rest is owed. We email the member. This can't be undone." as done_message %}{% endif %}
 {% include "components/confirm_modal.html" with confirm_id="fine-work-done" confirm_title="Is the Work Done?" confirm_message=done_message confirm_action_url=work_url confirm_button_text="Work Is Done" confirm_button_style="primary" confirm_field_name="outcome" confirm_field_value="done" confirm_busy_label="Saving..." %}
 {% include "components/confirm_modal.html" with confirm_id="fine-work-refused" confirm_title="Not Good Enough?" confirm_message="The fine stands in full, and we email the member. This can't be undone." confirm_action_url=work_url confirm_button_text="Not Good Enough" confirm_field_name="outcome" confirm_field_value="not_accepted" confirm_busy_label="Saving..." %}{% endif %}
 {% if can_approve %}{% url 'hub_fine_approve' fine.pk as approve_url %}{% include "components/confirm_modal.html" with confirm_id="fine-approve" confirm_title="Approve This Fine?" confirm_message="The notice goes out by email now, and the member's 48 hours start." confirm_action_url=approve_url confirm_button_text="Approve and Send" confirm_button_style="primary" confirm_field_name="seen" confirm_field_value=seen confirm_busy_label="Sending..." %}{% endif %}

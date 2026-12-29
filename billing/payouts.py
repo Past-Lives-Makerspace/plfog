@@ -440,6 +440,7 @@ def _fines() -> QuerySet[Any]:
         .select_related("guild")
         .prefetch_related(
             "refunds",
+            "recompenses",
             "splits__member",
             Prefetch("payouts", queryset=Payout.objects.select_related("counted_owed_in")),
         )

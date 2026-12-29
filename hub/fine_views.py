@@ -329,6 +329,7 @@ def _fine_page(
                 "awaits_invoice": fine.awaits_invoice(),
                 "work": work,
                 "work_due": "" if work is None else fines.day_text(work.due_on),
+                "work_settles_all": work is not None and fines.settles_all(fine, work),
                 "work_line": "" if work is None else fines.work_line(fine, work),
                 "hold_form": refused_hold
                 or (HoldForm(fine=fine) if is_judge and not fines.hold_problem(fine) else None),
@@ -520,8 +521,8 @@ def hub_fine_hold(request: HttpRequest, pk: int) -> HttpResponse:
 
 @login_required
 @require_POST
-def hub_fine_mark_work(request: HttpRequest, pk: int) -> HttpResponse:
-    """The source of authority marks the agreed work done, or not good enough."""
+def hub_fine_mark_work(request: HttpRequest, pk: int, work_pk: int) -> HttpResponse:
+    """The source of authority marks the work their page showed (``work_pk``) done, or not good enough."""
     fine = _visible_fine(request, pk)
     if not fines.is_judge(request, fine):
         raise PermissionDenied
@@ -529,7 +530,9 @@ def hub_fine_mark_work(request: HttpRequest, pk: int) -> HttpResponse:
     if outcome not in FineRecompense.Outcome.values:
         raise SuspiciousOperation("Unknown outcome of the work.")
     try:
-        marked = fines.mark_work(fine, by=_own_member(request), done=outcome == FineRecompense.Outcome.DONE)
+        marked = fines.mark_work(
+            fine, by=_own_member(request), work_pk=work_pk, done=outcome == FineRecompense.Outcome.DONE
+        )
     except fines.FineError as error:
         messages.error(request, str(error))
     else:
@@ -602,6 +605,8 @@ def hub_fine_return(request: HttpRequest, pk: int) -> HttpResponse:
     if fines.reconcile(fine):
         if fine.is_void:
             messages.info(request, "This fine was voided before your payment came in, so you get that money back.")
+        elif fine.is_worked_off:
+            messages.info(request, "The work on this fine had already settled it, so you get that money back.")
         else:
             messages.success(request, "Paid. Thank you. Your receipt is on its way.")
         return redirect("hub_fine", pk=pk)

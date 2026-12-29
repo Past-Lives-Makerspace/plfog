@@ -1271,7 +1271,7 @@ def paid_fines() -> Any:
     return (
         Fine.objects.filter(paid_at__isnull=False)
         .select_related("member", "guild")
-        .prefetch_related("refunds", "payouts", "splits__guild", "splits__member")
+        .prefetch_related("refunds", "payouts", "recompenses", "splits__guild", "splits__member")
     )
 
 

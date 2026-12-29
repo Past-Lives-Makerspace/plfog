@@ -17,16 +17,17 @@ from django.utils import timezone
 from billing import fines
 from billing.models import Fine
 from membership.models import Member
+from tests.billing.fine_work_spec import _work_pk
 from tests.hub.fine_views_spec import _as, _executor, _officer, _person, _preview_as, _said
 from tests.hub.violation_register_spec import _admin, _row, _sent
-from tests.membership.factories import GuildFactory
+from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory
 
 pytestmark = pytest.mark.django_db
 
 
 def _invoiced(**fields: Any) -> Fine:
     fine = _sent(**fields)
-    Fine.objects.filter(pk=fine.pk).update(contest_deadline=fine.sent_at)
+    Fine.objects.filter(pk=fine.pk).update(contest_deadline=fine.sent_at - timedelta(minutes=1))
     assert fines.invoice(fine) == "sent"
     mail.outbox.clear()
     return Fine.objects.get(pk=fine.pk)
@@ -41,8 +42,12 @@ def _url(fine: Fine, move: str = "") -> str:
     return reverse(f"hub_fine{move}", args=[fine.pk])
 
 
-def _held(**fields: Any) -> Fine:
-    fine = _invoiced()
+def _mark_url(fine: Fine) -> str:
+    return reverse("hub_fine_mark_work", args=[fine.pk, _work_pk(fine)])
+
+
+def _held(*, guild: Any = None, **fields: Any) -> Fine:
+    fine = _invoiced(guild=guild)
     _as(fine.source_of_authority).post(_url(fine, "_hold"), _agreed(**fields))
     mail.outbox.clear()
     fine.refresh_from_db()
@@ -97,7 +102,7 @@ def describe_approving_work():
         for person in others:
             assert "data-fine-hold>" not in _page(person, fine)
             assert _as(person).post(_url(fine, "_hold"), _agreed()).status_code == 403
-            assert _as(person).post(_url(fine, "_mark_work"), {"outcome": "done"}).status_code == 403
+            assert _as(person).post(_mark_url(fine), {"outcome": "done"}).status_code == 403
         stranger = _as(_person("Sid Stranger"))
         assert stranger.post(_url(fine, "_hold"), _agreed()).status_code == 404
         assert _as(fine.source_of_authority).get(_url(fine, "_hold")).status_code == 405
@@ -108,9 +113,23 @@ def describe_approving_work():
         Member.objects.filter(pk=fine.source_of_authority_id).update(status=Member.Status.FORMER)
         client = _as(admin)
         _preview_as(client, "member")
-        assert client.post(_url(fine, "_hold"), _agreed()).status_code in (403, 404)
+        assert client.post(_url(fine, "_hold"), _agreed()).status_code == 404
         assert _as(admin).post(_url(fine, "_hold"), _agreed()).status_code == 302
         assert Fine.objects.get(pk=fine.pk).is_held
+
+    def it_never_falls_to_an_admin_previewing_as_a_member():
+        guild = GuildFactory()
+        admin = _person("Ada Admin", admin=True)
+        GuildStaffMembershipFactory(guild=guild, member=admin, role="secretary")  # so the preview still sees the fine
+        fine = _held(guild=guild)
+        Member.objects.filter(pk=fine.source_of_authority_id).update(status=Member.Status.FORMER)
+        client = _as(admin)
+        assert "data-fine-work-done" in client.get(_url(fine)).content.decode()
+        _preview_as(client, "member")
+        page = client.get(_url(fine))
+        assert page.status_code == 200 and b"data-fine-work-done" not in page.content
+        assert client.post(_mark_url(fine), {"outcome": "done"}).status_code == 403
+        assert client.post(_url(fine, "_hold"), _agreed()).status_code == 403
 
     def it_says_why_it_cannot_be_held_now():
         fine = _held()
@@ -154,13 +173,13 @@ def describe_the_page_while_it_is_held():
         assert "data-fine-contest>" in page and "If you don't" not in page
         _as(fine.member).post(_url(fine, "_contest"), {"text": "Not me."})
         assert "data-fine-work-done" not in _page(fine.source_of_authority, fine)
-        assert "waits for a decision" in _said(client.post(_url(fine, "_mark_work"), {"outcome": "done"}))
+        assert "waits for a decision" in _said(client.post(_mark_url(fine), {"outcome": "done"}))
 
 
 def describe_marking_it():
     def it_settles_the_fine_when_the_work_is_done():
         fine = _held()
-        response = _as(fine.source_of_authority).post(_url(fine, "_mark_work"), {"outcome": "done"})
+        response = _as(fine.source_of_authority).post(_mark_url(fine), {"outcome": "done"})
         assert _said(response) == "Marked. We emailed Finn Fined."
         assert "The work you agreed on is done. You owe nothing." in _page(fine.member, fine)
         staff = _page(fine.source_of_authority, fine)
@@ -172,22 +191,46 @@ def describe_marking_it():
         fine = _held()
         client = _as(fine.source_of_authority)
         with patch("billing.fines._email_member", return_value=False):
-            response = client.post(_url(fine, "_mark_work"), {"outcome": "not_accepted"})
+            response = client.post(_mark_url(fine), {"outcome": "not_accepted"})
         assert "The invoice did not go out. We try again every hour." in _said(response)
         assert "marked not good enough by Olive Officer" in _page(fine.source_of_authority, fine)
         assert fines.send_due_invoices().sent == 1
         page = _page(fine.member, fine)
-        assert "so your fine stands. You owe $20.00." in page and "data-fine-pay" in page
+        assert "not good enough. You owe $20.00." in page and "data-fine-pay" in page
 
     def it_strikes_the_old_amount_once_part_of_it_came_off():
         fine = _held(scope="part", covers="5")
-        _as(fine.source_of_authority).post(_url(fine, "_mark_work"), {"outcome": "done"})
+        _as(fine.source_of_authority).post(_mark_url(fine), {"outcome": "done"})
         page = _page(fine.member, fine)
         assert "$15.00" in page and "$20.00</s>" in page and "Pay $15.00" in page
 
+    def it_refuses_a_page_left_open_on_earlier_work():
+        fine = _held()
+        client, stale = _as(fine.source_of_authority), _mark_url(fine)
+        client.post(stale, {"outcome": "not_accepted"})
+        client.post(_url(fine, "_hold"), _agreed(kind="other"))
+        assert "Other work was agreed on since" in _said(client.post(stale, {"outcome": "done"}))
+        assert Fine.objects.get(pk=fine.pk).is_held
+
+    def it_says_nothing_of_a_contest_deadline_once_worked_off_inside_the_48_hours():
+        fine = _sent()
+        client = _as(fine.source_of_authority)
+        client.post(_url(fine, "_hold"), _agreed())
+        client.post(_mark_url(fine), {"outcome": "done"})
+        for viewer in (fine.member, fine.source_of_authority):
+            page = _page(viewer, fine)
+            assert "It was not contested by" not in page and "data-fine-work=" in page
+
+    def it_confirms_that_nothing_is_owed_when_a_reduction_left_no_more_than_the_work_covers():
+        fine = _held(scope="part", covers="10")
+        assert "$10.00 comes off the fine and the rest is owed." in _page(fine.source_of_authority, fine)
+        fines.decide(fine, by=_executor(), decision="reduce", note="Less.", amount=Decimal(10))
+        page = _page(fine.source_of_authority, fine)
+        assert "They owe nothing on this fine" in page and "the rest is owed" not in page
+
     def it_refuses_an_outcome_it_does_not_know():
         fine = _held()
-        assert _as(fine.source_of_authority).post(_url(fine, "_mark_work"), {"outcome": "maybe"}).status_code == 400
+        assert _as(fine.source_of_authority).post(_mark_url(fine), {"outcome": "maybe"}).status_code == 400
 
     def it_keeps_what_was_agreed_on_a_fine_voided_meanwhile():
         executor, fine = _executor(), _held()
@@ -196,11 +239,20 @@ def describe_marking_it():
         assert "It was on hold for repair." in page and "data-fine-work-done" not in page
 
 
+def describe_the_return_from_stripe():
+    def it_says_the_money_goes_back_when_the_work_had_settled_it():
+        fine = _held()
+        fines.mark_work(fine, by=fine.source_of_authority, work_pk=_work_pk(fine), done=True)
+        with patch("billing.fines.reconcile", return_value=True):
+            response = _as(fine.member).get(reverse("hub_fine_return", args=[fine.pk]))
+        assert "had already settled it, so you get that money back" in _said(response)
+
+
 def describe_the_violation_register():
     def it_says_where_each_one_stands():
         client = _admin()
         held, done, late, upheld = _held(), _held(), _invoiced(), _held()
-        fines.mark_work(done, by=done.source_of_authority, done=True)
+        fines.mark_work(done, by=done.source_of_authority, work_pk=_work_pk(done), done=True)
         Fine.objects.filter(pk=late.pk).update(invoiced_at=timezone.now() - timedelta(days=30))
         assert "On hold for repair" in _row(client, held)
         assert "Settled by repair" in _row(client, done)

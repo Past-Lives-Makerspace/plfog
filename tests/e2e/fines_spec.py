@@ -704,7 +704,7 @@ def describe_a_fine_worked_off():
         )
         settled = _small_fine(guild, officer, _person("Sol Settled"))
         fines.hold(settled, by=officer, kind="other", covers=None, due_on=timezone.localdate(), note="Sweep.")
-        fines.mark_work(settled, by=officer, done=True)
+        fines.mark_work(settled, by=officer, work_pk=Fine.objects.get(pk=settled.pk).recompense.pk, done=True)
         _shoot_email(page, "marked-email")
         _sign_in(admin)
         register = f"{live_server.url}{reverse('hub_violation_register')}"

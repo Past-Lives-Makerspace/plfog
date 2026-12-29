@@ -19,7 +19,7 @@ from billing.models import Fine, FineRecompense
 from billing.webhook_handlers import handle_fine_checkout_completed
 from core.models import TransactionalEmailLog
 from membership.models import Member
-from tests.billing.fine_payments_spec import ENDED, FakeStripe, _at, _invoiced, _subjects, fake  # noqa: F401
+from tests.billing.fine_payments_spec import ENDED, FakeStripe, _at, _billing_admin, _invoiced, _subjects, fake  # noqa: F401
 from tests.billing.fines_spec import NOW, _executor, _labor, _person, _rows, _sent
 
 pytestmark = pytest.mark.django_db
@@ -38,10 +38,16 @@ def _hold(fine: Fine, *, at: Any = LATER, **agreed: Any) -> Fine:
     return Fine.objects.get(pk=fine.pk)
 
 
+def _work_pk(fine: Fine) -> int:
+    """The newest work on the fine, as its page names it; 0 for none."""
+    work = Fine.objects.get(pk=fine.pk).recompense
+    return 0 if work is None else work.pk
+
+
 def _mark(fine: Fine, *, done: bool, at: Any = LATER, by: Member | None = None) -> Fine:
     mail.outbox.clear()
     with _at(at):
-        fines.mark_work(fine, by=by or fine.source_of_authority, done=done)
+        fines.mark_work(fine, by=by or fine.source_of_authority, work_pk=_work_pk(fine), done=done)
     return Fine.objects.get(pk=fine.pk)
 
 
@@ -116,7 +122,7 @@ def describe_approving_work():
             fine = fines.contest(fine, text="Not me.")
             assert fine.outcome_label == "Contested"
             with pytest.raises(fines.FineError, match="waits for a decision"):
-                fines.mark_work(fine, by=fine.source_of_authority, done=True)
+                fines.mark_work(fine, by=fine.source_of_authority, work_pk=_work_pk(fine), done=True)
         mail.outbox.clear()
         with _at(LATER):
             fines.decide(fine, by=executor, decision="uphold", note="It was you.")
@@ -137,7 +143,7 @@ def describe_approving_work():
             fine = fines.decide(fine, by=executor, decision="void", note="Never mind.")
         assert (fine.is_held, fine.owed_cents, fine.outcome_label) == (False, 0, "Voided")
         with pytest.raises(fines.FineError, match="No work on this fine"):
-            fines.mark_work(fine, by=fine.source_of_authority, done=True)
+            fines.mark_work(fine, by=fine.source_of_authority, work_pk=_work_pk(fine), done=True)
 
     def it_can_still_be_cancelled_in_its_48_hours():
         fine = _hold(_sent(), at=NOW)
@@ -202,23 +208,31 @@ def describe_who_approves_and_marks_it():
         with pytest.raises(fines.FineError, match="Only the source of authority can mark"):
             _mark(held, done=True, by=admin)
 
-    @pytest.mark.parametrize("gone", ["left", "no email", "fined"])
+    @pytest.mark.parametrize("gone", ["left", "no email", "fined", "no longer an officer"])
     def it_is_the_admins_when_that_person_cannot_be_reached_or_is_fined(gone):
         admin, fine = _person("Ada Admin", admin=True), _sent()
         authority = fine.source_of_authority
         if gone == "left":
             Member.objects.filter(pk=authority.pk).update(status=Member.Status.FORMER)
+        elif gone == "no longer an officer":
+            authority.guild_staff_roles.all().delete()
         elif gone == "no email":
             type(authority.user).objects.filter(pk=authority.user.pk).update(email="")
         else:
             Fine.objects.filter(pk=fine.pk).update(source_of_authority=fine.member)
-        assert list(fines.judges(Fine.objects.get(pk=fine.pk))) == [admin]
+        fine = Fine.objects.get(pk=fine.pk)
+        assert list(fines.judges(fine)) == [admin]
+        if gone != "fined":
+            with pytest.raises(fines.FineError, match="Only the source of authority can approve"):
+                _hold(fine, at=NOW, by=authority)
 
 
 def describe_marking_it():
     def it_owes_nothing_once_work_covering_all_of_it_is_done():
         fine = _mark(_hold(_invoiced()), done=True)
-        assert (fine.is_held, fine.is_worked_off, fine.owed_cents, fine.can_change) == (False, True, 0, False)
+        assert (fine.is_held, fine.is_worked_off, fine.owed_cents) == (False, True, 0)
+        with _at(LATER):
+            assert not fine.can_change
         assert (fine.outcome_label, fine.payment_label, fine.amount) == ("Settled by repair", "", 20)
         [email] = mail.outbox
         assert email.subject == "The work on your fine was marked"
@@ -254,9 +268,10 @@ def describe_marking_it():
 
     def it_stands_in_full_and_is_invoiced_when_the_work_is_not_good_enough():
         fine = _mark(_hold(_hundred(), covers=D(40)), done=False)
-        assert (fine.amount, fine.is_payable, fine.payment_label) == (100, True, "Unpaid")
+        with _at(LATER):
+            assert (fine.amount, fine.is_payable, fine.payment_label) == (100, True, "Unpaid")
         assert _subjects() == ["The work on your fine was marked", "Invoice for your $100.00 fine"]
-        assert "not good enough, so your fine stands. You owe $100.00." in mail.outbox[0].body
+        assert "not good enough. You owe $100.00." in mail.outbox[0].body
         assert "not good enough, so it stands." in mail.outbox[1].body
 
     def it_waits_for_the_48_hours_before_it_invoices_what_is_left():
@@ -283,6 +298,15 @@ def describe_marking_it():
         with pytest.raises(fines.FineError, match="No work on this fine is waiting"):
             _mark(_invoiced(), done=True)
 
+    def it_never_marks_work_agreed_on_since_the_page_was_opened():
+        fine = _hold(_invoiced())
+        stale = _work_pk(fine)
+        fine = _hold(_mark(fine, done=False), kind="other")
+        with _at(LATER), pytest.raises(fines.FineError, match="Other work was agreed on since"):
+            fines.mark_work(fine, by=fine.source_of_authority, work_pk=stale, done=True)
+        fine.refresh_from_db()
+        assert (fine.is_held, fine.is_worked_off) == (True, False)
+
     def it_can_be_approved_again_and_each_time_is_kept_and_invoiced():
         fine = _mark(_hold(_invoiced()), done=False)
         fine = _mark(_hold(fine, kind="other"), done=False)
@@ -308,6 +332,70 @@ def describe_marking_it():
         fine = _hold(_sent(), at=NOW)
         with pytest.raises(IntegrityError), transaction.atomic():
             FineRecompense.objects.filter(fine=fine).update(outcome="done")
+
+
+def describe_what_it_says_later():
+    @pytest.mark.parametrize("done", [True, False])
+    def it_states_no_amount_on_a_fine_voided_since(done):
+        fine = _mark(_hold(_hundred(), covers=D(40)), done=done)
+        with _at(LATER):
+            fine = fines.decide(fine, by=_executor(), decision="void", note="Never mind.")
+        assert "owe" not in fines.work_line(fine, fine.recompense)
+
+    @pytest.mark.parametrize("move", ["contest", "cancel"])
+    def it_states_no_amount_on_a_fine_contested_or_cancelled_since(move):
+        fine = _mark(_hold(_sent(), at=NOW), done=False, at=NOW)
+        assert fines.work_line(fine, fine.recompense).endswith("You owe $20.00.")
+        with _at(NOW):
+            fine = fines.contest(fine, text="Not me.") if move == "contest" else fines.cancel(fine, by=fine.issued_by)
+        assert "owe" not in fines.work_line(fine, fine.recompense)
+
+
+def describe_a_payment_that_lands_anyway():
+    """The page was closed before the hold, so this should never happen; the money is recorded all the same."""
+
+    def _lands(fine: Fine) -> Fine:
+        mail.outbox.clear()
+        assert fines.mark_paid(fine, payment_intent="pi_late", session_id="cs_late", amount_total=2000) == "paid"
+        return Fine.objects.get(pk=fine.pk)
+
+    def _alert(to: Member) -> str:
+        [email] = [message for message in mail.outbox if message.to == [to.user.email]]
+        assert email.subject == "A fine was paid while it could not be"
+        return email.body
+
+    def it_pays_a_held_fine_and_ends_the_hold(fake: FakeStripe):  # noqa: F811
+        admin, fine = _billing_admin(), _lands(_hold(_invoiced()))
+        assert (fine.is_held, fine.payment_label, fine.paid_cents, fake.refunds) == (False, "Paid", 2000, [])
+        assert fine.invoiced_at is not None
+        assert "the hold is over" in _alert(admin)
+        assert "Receipt for your fine" in _subjects()
+
+    def it_sends_all_of_it_back_on_a_fine_worked_off(fake: FakeStripe):  # noqa: F811
+        admin, fine = _billing_admin(), _lands(_mark(_hold(_invoiced()), done=True))
+        assert fake.refunds == [("pi_late", 2000)]
+        assert (fine.payment_label, fine.owed_cents, fine.due_back_cents) == ("Refunded", 0, 0)
+        assert "going back to their card" in _alert(admin)
+        [receipt] = [message for message in mail.outbox if message.subject == "Receipt for your fine"]
+        assert "after this fine was worked off, so $20.00 goes back to your card." in receipt.body
+
+    def it_says_when_stripe_refused_that_refund(fake: FakeStripe):  # noqa: F811
+        admin, fake.refusing = _billing_admin(), True
+        fine = _lands(_mark(_hold(_invoiced()), done=True))
+        assert fine.due_back_cents == 2000
+        assert any("Stripe refused the refund" in email.body for email in mail.outbox if admin.user.email in email.to)
+
+    def it_records_the_payment_even_when_the_alert_fails(fake: FakeStripe):  # noqa: F811
+        with patch("core.events.senders.emit_flat_email", side_effect=RuntimeError("No.")):
+            assert _lands(_hold(_invoiced())).is_paid
+
+    def it_goes_back_when_the_fine_was_voided_while_held(fake: FakeStripe):  # noqa: F811
+        admin, fine = _billing_admin(), _hold(_invoiced())
+        with _at(LATER):
+            fines.decide(fine, by=_executor(), decision="void", note="No.")
+        assert _lands(fine).is_paid
+        assert fake.refunds == [("pi_late", 2000)]
+        assert not [email for email in mail.outbox if email.to == [admin.user.email]]  # as any voided fine
 
 
 def describe_late_work():
@@ -338,6 +426,13 @@ def describe_late_work():
         mail.outbox.clear()
         assert (_late(), mail.outbox) == (fines.ReminderRun(sent=0, failed=0), [])
 
+    def it_waits_without_failing_when_nobody_who_marks_it_has_an_email():
+        fine = _hold(_invoiced())
+        Member.objects.filter(pk=fine.source_of_authority_id).update(status=Member.Status.FORMER)
+        assert _late() == fines.ReminderRun(sent=0, failed=0)
+        _person("Ada Admin", admin=True)
+        assert _late().sent == 1
+
     def it_tries_again_when_the_email_does_not_go_out():
         fine = _hold(_invoiced())
         with patch("billing.fines._tell", return_value=False):
@@ -367,6 +462,27 @@ def describe_unpaid_for_30_days():
             assert (fine.payment_label, fine.is_payable) == ("Unpaid over 30 days", True)
         fine.member.refresh_from_db()
         assert fine.member.status == Member.Status.ACTIVE  # nobody is suspended
+
+    def it_starts_again_and_tells_them_again_for_an_invoice_sent_after_a_hold():
+        _person("Ada Admin", admin=True)
+        fine = _invoiced()
+        assert _flag().sent == 1
+        fine = _hold(fine, at=THIRTY, due_on=THIRTY.date())
+        assert fine.unpaid_flagged_at is None
+        _mark(fine, done=False, at=THIRTY)
+        mail.outbox.clear()
+        assert _flag(THIRTY + timedelta(days=29)).sent == 0
+        assert [_flag(THIRTY + timedelta(days=30)).sent, _flag(THIRTY + timedelta(days=31)).sent] == [1, 0]
+        assert len(mail.outbox) == 1
+
+    def it_waits_without_failing_the_job_until_an_admin_has_an_email():
+        admin, fine = _person("Ada Admin", admin=True), _invoiced()
+        type(admin.user).objects.filter(pk=admin.user.pk).update(email="")
+        with _at(THIRTY):
+            call_command("send_fine_invoices", stdout=StringIO())
+        assert Fine.objects.get(pk=fine.pk).unpaid_flagged_at is None
+        type(admin.user).objects.filter(pk=admin.user.pk).update(email="ada@example.com")
+        assert _flag() == fines.ReminderRun(sent=1, failed=0)
 
     def it_never_goes_to_the_admin_it_fines():
         other, fined = _person("Ada Admin", admin=True), _person("Finn Fined", admin=True)

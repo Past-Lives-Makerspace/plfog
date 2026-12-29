@@ -5627,9 +5627,7 @@ class Fine(models.Model):
 
     @property
     def is_worked_off(self) -> bool:
-        """Whether work done covered all that was left of it, so nothing is owed. One that is paid never was."""
-        if self.is_paid:
-            return False
+        """Whether work done covered all that was left of it, so nothing is owed, not even by a payment that still landed."""
         work = self.recompense
         return work is not None and work.outcome == work.Outcome.DONE and work.covers is None
 
