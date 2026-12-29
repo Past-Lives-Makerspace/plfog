@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -11,6 +12,8 @@ from django.utils.text import get_text_list
 from django.forms import BaseInlineFormSet, inlineformset_factory
 
 from billing.models import BillingSettings, GiftCertificate, PaymentRefund, Product, ProductRevenueSplit
+from core.forms import ReportPeriodForm
+from core.reports import report_months
 from membership.models import Guild, Member
 
 if TYPE_CHECKING:
@@ -474,6 +477,41 @@ class TransactionAdjustmentForm(forms.Form):
             },
         )
         return adjustment
+
+
+class TakeSnapshotForm(ReportPeriodForm):
+    """The Snapshots tab's Take Snapshot (#1897): the dates to freeze, a month that is over or a From and a To, and an
+    optional title.
+
+    The page posts only the choice in use, so a posted ``start`` or ``end``, even a blank one, means Dates. Whether a
+    range is over yet is ``ReconciliationSnapshot.take``'s to refuse, with the day it can be taken from.
+    """
+
+    opens_on_last_month = True
+
+    title = forms.CharField(
+        required=False, max_length=255, label="Title (optional)", help_text="For example, December, corrected."
+    )
+
+    def __init__(self, data: Any = None) -> None:
+        super().__init__(data, months=report_months(None, at_least=25)[1:])  # this month is not over
+        self.fields["month"].error_messages["invalid_choice"] = "Pick a month that is over."
+
+    @property
+    def is_range(self) -> bool:
+        return "start" in self.data or "end" in self.data
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = super().clean()
+        if not self.is_range and "month" not in self.errors and not cleaned["month"]:
+            raise forms.ValidationError("Pick a month, or a From and a To date.")
+        return cleaned
+
+    @property
+    def period(self) -> tuple[date, date]:
+        """The first and last day to freeze, once the form is valid."""
+        start, end = self.window
+        return timezone.localdate(start), timezone.localdate(end) - timedelta(days=1)
 
 
 class ConnectPlatformSettingsForm(forms.ModelForm):

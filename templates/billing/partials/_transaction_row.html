@@ -1,0 +1,44 @@
+{% load classes_tags %}{# One Transactions row (#1897); needs row (billing.transactions_panel.TransactionRow) and transactions, its ledger. A scoped viewer (#1294) gets their share, and none of the treasurer's fees, notes or payout states. #}
+{% with line=row.line %}
+<tr class="{% if line.omitted %}pl-tx-omitted{% endif %}" data-transaction="{{ line.source_kind }}:{{ line.source_pk }}">
+  <td class="pl-tx-table__date" data-label="Date">{{ line.date|date:"M j, Y" }}</td>
+  <td class="pl-tx-table__wide" data-label="Transaction">
+    <span class="pl-tx-item">{{ line.item }}</span>
+    <span class="pl-tx-sub">{{ line.source_label }} #{{ line.source_pk }}</span>
+    {% if row.earlier %}<span class="pl-tx-mark"><span class="pl-status-badge pl-status-badge--muted" data-recon-due-earlier>Paid earlier, fell due in these dates</span></span>{% endif %}
+    {% if line.pre_cms %}<span class="pl-tx-mark"><span class="pl-status-badge pl-status-badge--muted" data-recon-pre-cms>Drupal / pre-CMS</span></span>{% endif %}
+    {% if line.overridden %}<span class="pl-tx-mark"><span class="pl-status-badge pl-status-badge--warn" data-recon-adjusted>Adjusted</span></span>{% endif %}
+    {% if line.omitted %}<span class="pl-tx-mark"><span class="pl-status-badge pl-status-badge--fail" data-recon-omitted-line>Omitted</span></span>{% endif %}
+    {% if not transactions.scoped %}
+    {% if line.payee_kept_share %}<span class="pl-tx-mark"><span class="pl-status-badge pl-status-badge--warn">Payee kept share</span></span>{% endif %}
+    {% if line.note and line.source_kind != "tour_credit" %}<span class="pl-tx-sub" data-recon-note>{{ line.note }}</span>{% endif %}
+    {% endif %}
+  </td>
+  <td data-label="Paid by">{{ line.payer_name }}</td>
+  <td class="pl-tx-num" data-label="Paid">
+    {% if line.source_kind == "tour_credit" %}<span class="pl-tx-quiet">No payment</span>{% else %}{{ line.gross_cents|cents_as_dollars }}
+    {# #1490 part 5: a line paid with credit or by hand names its parts, "all credit" when there is one. #}
+    {% if line.paid_parts %}<span class="pl-tx-sub" data-recon-credit-parts>{% if line.paid_parts|length == 1 %}all {{ line.paid_parts.0.1 }}{% else %}{% for cents, word in line.paid_parts %}{% if not forloop.first %} · {% endif %}<span class="pl-recon-part">{{ cents|cents_as_dollars }} {{ word }}</span>{% endfor %}{% endif %}</span>{% endif %}
+    {% if line.refunded_cents %}<span class="pl-tx-sub pl-tx-short" data-recon-refunded>{{ line.refunded_cents|cents_as_dollars }} refunded</span>{% endif %}
+    {% if line.net_cents != line.gross_cents %}<span class="pl-tx-sub" data-recon-net>{{ line.net_cents|signed_dollars }} net</span>{% endif %}
+    {% if not transactions.scoped %}<span class="pl-tx-sub{% if not line.paid_parts %} pl-tx-short{% endif %}" data-recon-stripe-fee>{% if line.stripe_fee_cents is None %}{% if line.stripe_payment_intent_ids %}Stripe fee not read yet{% else %}No Stripe charge{% endif %}{% elif line.paid_parts and not line.card_cents %}No card charge{% else %}Stripe fee {{ line.stripe_fee_cents|cents_as_dollars }}{% if line.paid_parts %} on the card part{% endif %}{% endif %}</span>{% endif %}
+    {% endif %}
+  </td>
+  <td class="pl-tx-num" data-label="{{ transactions.share_heading }}">
+    {% if row.key or transactions.scoped %}<span data-recon-viewer-share>{{ row.share_cents|signed_dollars }}</span>
+    {% else %}{% for name, cents in row.goes_to %}<span class="pl-tx-goes">{{ cents|signed_dollars }}<span class="pl-tx-sub">{{ name }}</span></span>{% endfor %}{% endif %}
+  </td>
+  {% if transactions.shows_payouts %}
+  <td class="pl-tx-table__wide pl-tx-table__payout" data-label="Payout">
+    {# One badge per producer share; a class whose instructors split its share names each one (#780). #}
+    {% for part in row.payout_parts %}<span class="pl-tx-state" data-line-payout-state="{{ part.payout.state }}" data-line-payout-payee="{{ part.payee_pk }}">{% if row.names_payees %}<span class="pl-tx-sub">{{ part.label }}</span>{% endif %}<span class="pl-status-badge pl-status-badge--{{ part.payout.badge.tone }}">{{ part.payout.badge.label }}</span></span>{% empty %}<span class="pl-tx-quiet" data-transaction-payout-words>{{ row.payout_words }}</span>{% endfor %}
+  </td>
+  <td class="pl-tx-actions">
+    {% if row.has_menu %}
+    <span{% if row.names_payees %} data-guidance-target="reconciliation.split-mark-paid"{% endif %}>{% include "components/row_actions.html" with menu_include="billing/partials/_transaction_menu.html" menu_label="Actions for "|add:line.item menu_script_off=True %}</span>
+    {% include "billing/partials/_transaction_confirms.html" %}
+    {% endif %}
+  </td>
+  {% endif %}
+</tr>
+{% endwith %}

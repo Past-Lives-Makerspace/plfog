@@ -1,277 +1,85 @@
 {% load classes_tags %}
-{# Reconciliation allocation table — HTMX refresh target; re-fetched on reconciliation-changed. reconciliation_scoped: Reports for a guild lead, staffer or instructor (#1294), read only. #}
+{% comment %}
+The Reconciliation tab under its period bar: the tiles, what needs attention, and a table per kind of recipient. The
+HTMX refresh target, re-fetched on reconciliation-changed with the same dates and search. reconciliation_scoped is
+Reports for a guild lead, staffer or instructor (#1294), read only. Transactions, credits and snapshots are tabs of
+their own (#1897).
+{% endcomment %}
+{% include "components/row_actions_script.html" %}
+{% include "billing/partials/_money_tiles.html" with tiles=reconciliation_tiles tiles_key="reconciliation" %}
 
-{% if reconciliation_date_error %}
-<div class="pl-form-errors" style="margin-bottom:1rem">{{ reconciliation_date_error }}</div>
+{% if not reconciliation_scoped and reconciliation.unassigned_note_count %}
+<p class="pl-tx-notice pl-tx-notice--warn" data-recon-unassigned>{{ reconciliation.unassigned_note_count }} payment(s) had no instructor, manager or guild set, so that share went to Past Lives. Set them on the class, booking or equipment to reattribute.</p>
 {% endif %}
-
-{% if reconciliation_scoped %}
-<div class="pl-stats pl-stats--3" style="margin-bottom:1.5rem" data-reports-tiles>
-  <div class="pl-stat">
-    <div class="pl-stat__value" data-reports-collected>{{ reconciliation.grand_total_cents|cents_as_dollars }}</div>
-    <div class="pl-stat__label">Collected (Net)</div>
-  </div>
-  <div class="pl-stat">
-    <div class="pl-stat__value" data-reports-share>{{ reconciliation.viewer_share_total_cents|cents_as_dollars }}</div>
-    <div class="pl-stat__label">Your Share</div>
-  </div>
-  <div class="pl-stat">
-    <div class="pl-stat__value">{{ reconciliation.lines|length }}</div>
-    <div class="pl-stat__label">Payments</div>
-  </div>
-</div>
-{% else %}
-<div class="pl-stats" style="margin-bottom:1.5rem">
-  <div class="pl-stat">
-    <div class="pl-stat__value">{{ reconciliation.grand_total_cents|cents_as_dollars }}</div>
-    <div class="pl-stat__label">Collected (Net)</div>
-  </div>
-  <div class="pl-stat">
-    <div class="pl-stat__value">{{ reconciliation.producers_total_cents|cents_as_dollars }}</div>
-    <div class="pl-stat__label">Disbursed To Producers</div>
-  </div>
-  <div class="pl-stat">
-    <div class="pl-stat__value">{{ reconciliation.pl_total_cents|cents_as_dollars }}</div>
-    <div class="pl-stat__label">Past Lives Cut</div>
-  </div>
-  <div class="pl-stat">
-    <div class="pl-stat__value">{{ reconciliation.voting_total_cents|cents_as_dollars }}</div>
-    <div class="pl-stat__label">Voting Allocated</div>
-  </div>
-</div>
-{% endif %}
-
-{% if reconciliation.unassigned_note_count and not reconciliation_scoped %}
-<div class="pl-badge pl-badge--warn" style="display:block;padding:0.75rem 1rem;margin-bottom:1rem;border-radius:6px">
-  {{ reconciliation.unassigned_note_count }} payment(s) had no instructor, manager or guild set, so that share went to Past Lives.
-  Set them on the class, booking or equipment to reattribute.
-</div>
-{% endif %}
-{% if reconciliation.kept_share_count and not reconciliation_scoped %}
-<div class="pl-badge pl-badge--warn pl-payouts-kept-banner" data-payee-kept-share>
-  {{ reconciliation.kept_share_count }} refunded payment(s) left the payee with a share already sent through Stripe, so Past Lives covered the refund. Marked "Payee kept share" in Transaction Detail.
-</div>
+{% if not reconciliation_scoped and reconciliation.kept_share_count %}
+<p class="pl-tx-notice pl-tx-notice--warn" data-payee-kept-share>{{ reconciliation.kept_share_count }} refunded payment(s) left the payee with a share already sent through Stripe, so Past Lives covered the refund. Marked "Payee kept share" on the Transactions tab.</p>
 {% endif %}
 {% if reconciliation.omitted_count %}
-<div class="pl-text-muted" style="margin-bottom:1rem">{{ reconciliation.omitted_count }} transaction(s) omitted from this allocation.</div>
+<p class="pl-tx-notice" data-recon-omitted>{{ reconciliation.omitted_count }} transaction(s) omitted from this allocation.</p>
 {% endif %}
 
-{% if payouts_needing_attention %}
-{# #662: payout transfers Stripe rejected. FAILED rows retry daily; once their month is snapshotted they are owed by hand. #}
-<div class="pl-card pl-payouts-attention" data-payouts-attention>
-  <div class="pl-section-label">Payouts Needing Attention</div>
-  <div class="pl-table-scroll">
-    <table class="pl-table">
-      <thead><tr><th>Payee</th><th>For</th><th>Status</th><th>Stripe's reason</th><th class="text-right">Share</th></tr></thead>
-      <tbody>
-        {% for payout in payouts_needing_attention %}
-        <tr class="pl-recon-attn">
-          <td>{{ payout.payee.finance_name }}</td>
-          <td>{% if payout.registration %}{{ payout.registration.class_offering.title }}{% elif payout.reservation %}{{ payout.reservation.equipment.name }} reservation{% elif payout.cubby_payment %}Cubby {{ payout.cubby_payment.rental.cubby.label }} rent{% elif payout.sale %}{{ payout.sale.piece.title }} sale{% elif payout.tour_credit %}{{ payout.tour_credit.line_text }}{% else %}{{ payout.orientation_booking.orientation_type.owner_name }} orientation{% endif %}</td>
-          <td>{% if payout.status == "failed" %}<span class="pl-status-badge pl-status-badge--fail">Transfer failed, retrying daily</span>{% elif payout.status == "pending" %}<span class="pl-status-badge pl-status-badge--fail" data-payout-unconfirmed>Not sent, Stripe unreachable</span>{% else %}<span class="pl-status-badge pl-status-badge--warn">Owed manually</span>{% if payout.counted_as_stripe_in %}<span class="pl-payouts-sub" data-counted-as-stripe>Counted as Sent through Stripe in the {{ payout.counted_as_stripe_in.period_start|date:"F Y" }} snapshot, so it was not paid. Pay it by hand.</span>{% endif %}{% endif %}</td>
-          <td>{{ payout.failure_reason }}</td>
-          <td class="text-right">{{ payout.amount_cents|cents_as_dollars }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+{% if payouts_needing_attention %}{% include "billing/partials/_payouts_attention.html" %}{% endif %}
+
+{% if reconciliation_tables or reconciliation_search %}
+<form method="get" class="pl-tx-tools pl-tx-tools--loose" role="search" data-recon-search>
+  <input type="hidden" name="tab" value="reconciliation">
+  <input type="hidden" name="start" value="{{ reconciliation.window.start|date:'Y-m-d' }}">
+  <input type="hidden" name="end" value="{{ reconciliation.window.end|date:'Y-m-d' }}">
+  <div class="hub-form-group pl-tx-tools__search">
+    <label for="recon-search">Search</label>
+    <input type="search" id="recon-search" name="search" value="{{ reconciliation_search }}" placeholder="Guild or person">
   </div>
-</div>
+  <button type="submit" class="pl-btn pl-btn--secondary">Search</button>
+</form>
 {% endif %}
 
-{% if reconciliation.tour_credit_rows %}{% include "billing/partials/_reconciliation_tour_credits.html" %}{% endif %}
-
-{% if not reconciliation_scoped and not reconciliation.has_any or reconciliation_scoped and not reconciliation.lines %}
-<div class="pl-card" style="text-align:center">
-  <p class="pl-text-muted">{% if reconciliation_scoped %}No payments for your guilds or classes in these dates. Pick a different month.{% else %}No payments to reconcile in this window. Pick a different month.{% endif %}</p>
-</div>
-{% if reconciliation.gift_credit %}{% include "billing/partials/_reconciliation_gift_credit.html" with gift=reconciliation.gift_credit %}{% endif %}
-{% else %}
-
-{% for kind, heading, rows in reconciliation.ordered_groups %}
-{% if rows or not reconciliation_scoped %}
-{% if kind.value == "instructor" and not reconciliation_scoped %}
-{# #905: the line badges come from the same rule as the columns, so this line holds. #}
-<p class="pl-recon-pay-lead" data-recon-pay-lead>Pay by hand only the shares marked Owed now in Transaction Detail. Owed now counts every share that fell due in these dates, whenever it was paid; a share whose class, orientation or reservation has not happened yet is Not yet due. Stripe pays the rest. Never pay a Stripe retrying share by hand: Stripe keeps retrying it. A tour or referral credit waits for you to choose money or credit.</p>
-{% endif %}
-<div class="pl-card" style="margin-bottom:1.25rem">
-  <div class="pl-section-label">{{ heading }}</div>
-  {% if rows %}
-  <div class="pl-table-scroll">
-    <table class="pl-table">
-      <thead>
-        <tr>
-          <th>Recipient</th>
-          <th class="text-right">Transactions</th>
-          <th class="text-right">Amount</th>
-          {% if kind.value == "guild" %}
-          <th class="text-right">Voting</th>
-          <th class="text-right">Total</th>
-          {% endif %}
-          {% if kind.is_producer %}
-          <th class="text-right">Sent through Stripe</th>
-          <th class="text-right">Owed now</th>
-          <th class="text-right">Not yet due</th>
-          {% if reconciliation.retrying_total_cents %}<th class="text-right">Stripe retrying</th>{% endif %}
-          <th class="text-right">Paid by hand</th>
-          {% if not reconciliation_scoped %}<th><span class="sr-only">Actions</span></th>{% endif %}
-          {% endif %}
-        </tr>
-      </thead>
-      <tbody>
-        {% for alloc in rows %}
-        <tr style="cursor:default">
-          <td>
-            {{ alloc.label }}
-            {% if alloc.payout_badge %}<span class="pl-recon-payout" data-payee-payout-state><span class="pl-status-badge pl-status-badge--{{ alloc.payout_badge.tone }}">{{ alloc.payout_badge.label }}</span></span>{% endif %}
-            {% for text in alloc.tour_credit_texts %}<span class="pl-payouts-sub" data-recon-tour-credit>{{ text }}</span>{% endfor %}
-          </td>
-          <td class="text-right">{{ alloc.transaction_count }}</td>
-          <td class="text-right">{{ alloc.total_cents|cents_as_dollars }}</td>
-          {% if kind.value == "guild" %}
-          <td class="text-right">
-            {{ alloc.voting_cents|cents_as_dollars }}
-            {% if alloc.voting_projected %}
-            <span class="pl-badge pl-badge--muted">Projected</span>
-            {% elif alloc.voting_cents %}
-            <span class="pl-badge pl-badge--ok">Snapshotted</span>
-            {% endif %}
-          </td>
-          <td class="text-right">{{ alloc.combined_cents|cents_as_dollars }}</td>
-          {% endif %}
-          {% if kind.is_producer %}
-          <td class="text-right">{{ alloc.stripe_cents|cents_as_dollars }}</td>
-          {% include "billing/partials/_reconciliation_owed_cells.html" %}
-          <td class="text-right" data-recon-paid-by-hand>{{ alloc.paid_by_hand_cents|cents_as_dollars }}</td>
-          {% if not reconciliation_scoped %}
-          <td class="text-right">
-            {% if alloc.owed_now_cents %}
-            {% with pk_str=alloc.recipient_id|stringformat:"s" %}{% with mark_id="mark-row-paid-"|add:kind.value|add:"-"|add:pk_str %}
-            <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" data-recon-mark-all{% if forloop.first %} data-guidance-target="reconciliation.mark-paid"{% endif %}
-                    @click="$dispatch('open-confirm', '{{ mark_id }}')">Mark all paid</button>
-            {% url 'billing_reconciliation_mark_row_paid' kind.value alloc.recipient_id as mark_url %}
-            {# JS mode: a teleported hx-post form is not wired by htmx after the table refresh swaps it in. #}
-            {% with mark_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: Object.assign("|add:reconciliation_window_vals|add:", {lines: '"|add:alloc.owed_keys_param|add:"'})})" %}
-            {% include "components/confirm_modal.html" with confirm_id=mark_id confirm_title="Mark all paid by hand?" confirm_body_include="billing/partials/_reconciliation_mark_all_confirm.html" confirm_js=mark_js confirm_button_text="Mark all paid" confirm_button_style="primary" %}
-            {% endwith %}{% endwith %}{% endwith %}
-            {% endif %}
-          </td>
-          {% endif %}
-          {% endif %}
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% else %}
-  <p class="pl-text-muted">No {{ heading }} in this window.</p>
-  {% endif %}
-</div>
-{% endif %}
+{% for kind, heading, rows in reconciliation_tables %}
+{% if not reconciliation_scoped and kind.is_producer %}{% ifchanged kind.is_producer %}
+{# #905: the payout badges come from the same rule as the columns, so this line holds. #}
+<p class="pl-tx-notice" data-recon-pay-lead>Pay by hand only the shares marked Owed now on the Transactions tab. Owed now counts every share that fell due in these dates, whenever it was paid; a share whose class, orientation or reservation has not happened yet is Not yet due. Stripe pays the rest. Never pay a Stripe retrying share by hand: Stripe keeps retrying it. A tour or referral credit waits for you to choose money or credit.</p>
+{% endifchanged %}{% endif %}
+{% include "billing/partials/_recipient_table.html" %}
 {% endfor %}
-
-{% if not reconciliation_scoped %}
-<div class="pl-card" style="margin-bottom:1.25rem">
-  <div class="pl-section-label">Grand Total (Net Collected)</div>
-  <div class="pl-stat__value">{{ reconciliation.grand_total_cents|cents_as_dollars }}</div>
-</div>
-{% endif %}
-{% if reconciliation.pre_cms_count %}
-{# #1003: signups the old class site took; their money is in the old Stripe account, so no total above includes it. #}
-<div class="pl-card" style="margin-bottom:1.25rem" data-recon-pre-cms-subtotal>
-  <div class="pl-section-label">Drupal / pre-CMS (not in the total above)</div>
-  <div class="pl-stat__value">{{ reconciliation.pre_cms_total_cents|cents_as_dollars }}</div>
-  <div class="pl-text-muted">{{ reconciliation.pre_cms_count }} signup(s) paid on the old class site. Not owed to anyone from plfog.</div>
-</div>
-{% endif %}
-
-{% if reconciliation.gift_credit %}{% include "billing/partials/_reconciliation_gift_credit.html" with gift=reconciliation.gift_credit %}{% endif %}
-
-{# Contributing transactions — collapsed by default (optional-secondary-form pattern). #}
-<div class="pl-card" style="margin-bottom:1.25rem" x-data="{ open: false }">
-  <div class="pl-toolbar" style="margin-bottom:0">
-    <div class="pl-section-label" style="margin-bottom:0">Transaction Detail</div>
-    <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm" @click="open = !open" x-text="open ? 'Hide' : 'Show'">Show</button>
-  </div>
-  <div x-show="open" x-cloak style="margin-top:1rem">
-    <div class="pl-table-scroll">
-      <table class="pl-table">
-        <thead>
-          <tr>
-            <th>Date</th>
-            <th>Source</th>
-            <th>Payer</th>
-            <th>Item</th>
-            <th class="text-right">Gross</th>
-            <th class="text-right">Refunded</th>
-            <th class="text-right">Net</th>
-            {% if reconciliation_scoped %}<th class="text-right">Your Share</th>{% else %}<th class="text-right">Stripe Fee</th><th></th>{% endif %}
-          </tr>
-        </thead>
-        <tbody>
-          {% for line in reconciliation.lines %}
-          {% include "billing/partials/_reconciliation_line_row.html" %}
-          {% empty %}
-          <tr><td colspan="{% if reconciliation_scoped %}8{% else %}9{% endif %}" class="pl-text-muted" style="text-align:center;padding:1rem">No transactions in this window.</td></tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% if reconciliation.due_earlier_lines %}
-    {# #985: shares paid before these dates that fell due inside them; they count in Owed now, not in the totals above. #}
-    <div class="pl-recon-due-earlier" data-recon-due-earlier>
-      <div class="pl-section-label">Paid Earlier, Fell Due in These Dates</div>
-      <div class="pl-table-scroll">
-        <table class="pl-table">
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Source</th>
-              <th>Payer</th>
-              <th>Item</th>
-              <th class="text-right">Gross</th>
-              <th class="text-right">Refunded</th>
-              <th class="text-right">Net</th>
-              {% if reconciliation_scoped %}<th class="text-right">Your Share</th>{% else %}<th class="text-right">Stripe Fee</th><th></th>{% endif %}
-            </tr>
-          </thead>
-          <tbody>
-            {% for line in reconciliation.due_earlier_lines %}
-            {% include "billing/partials/_reconciliation_line_row.html" %}
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </div>
-    {% endif %}
-  </div>
-</div>
-
-{% endif %}{# /has_any #}
-
-{% if not reconciliation_scoped or reconciliation_scope_has_guilds %}
-{# Tab payout summary (fold-in of the retired Reports page). #}
-<div class="pl-card">
-  <div class="pl-section-label">Guild Payout (Tab Charges)</div>
-  {% if reconciliation_payout_summary %}
-  <div class="pl-table-scroll">
-    <table class="pl-table">
-      <thead>
-        <tr><th>Recipient</th><th class="text-right">Entries</th><th class="text-right">Amount</th></tr>
-      </thead>
-      <tbody>
-        {% for payout in reconciliation_payout_summary %}
-        <tr style="cursor:default">
-          <td>{{ payout.recipient_label }}</td>
-          <td class="text-right">{{ payout.entry_count }}</td>
-          <td class="text-right">${{ payout.amount }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
+{% if reconciliation_empty %}
+<div class="hub-card pl-tx-card pl-tx-empty" data-recon-empty="{{ reconciliation_empty }}">
+  {% if reconciliation_empty == "search" %}
+  <p>No guild or person matches "{{ reconciliation_search }}" in these dates. <a href="{% url 'billing_admin_dashboard' %}?tab=reconciliation&amp;{{ reconciliation_query }}" data-recon-search-clear>Clear Search</a></p>
+  {% elif reconciliation_empty == "no_share" %}
+  <p>You have no share of the payments in these dates. <a href="{% url 'billing_admin_dashboard' %}?tab=transactions&amp;{{ reconciliation_query }}">See Them on Transactions</a></p>
+  {% elif reconciliation_empty == "credits" %}
+  <p>Tour and referral credits in these dates are on the <a href="{% url 'billing_admin_dashboard' %}?tab=credits&amp;{{ reconciliation_query }}">Credits</a> tab.</p>
+  {% elif reconciliation_scoped %}
+  <p>No payments for your guilds or classes in these dates. Pick a different month.</p>
   {% else %}
-  <p class="pl-text-muted">No tab charges in this window.</p>
+  <p>No payments to reconcile in this window. Pick a different month.</p>
   {% endif %}
 </div>
+{% endif %}
+
+{% if reconciliation.pre_cms_count and not reconciliation_search %}
+{# #1003: signups the old class site took; their money is in the old Stripe account, so no total above includes it. #}
+<section class="hub-card pl-tx-card" data-recon-pre-cms-subtotal>
+  <h2 class="pl-tx-title">Drupal / pre-CMS (Not in Any Total Above)</h2>
+  <p class="pl-tx-subtotal">{{ reconciliation.pre_cms_total_cents|cents_as_dollars }}</p>
+  <p class="pl-tx-sub">{{ reconciliation.pre_cms_count }} signup(s) paid on the old class site. Not owed to anyone from plfog.</p>
+</section>
+{% endif %}
+
+{% if reconciliation_payout_summary %}
+{# Tab payout summary (fold-in of the retired Reports page). #}
+<section class="hub-card pl-tx-card" data-recon-tab-payouts>
+  <h2 class="pl-tx-title">Guild Payout (Tab Charges)</h2>
+  <table class="pl-members-table pl-tx-table">
+    <thead><tr><th scope="col">Recipient</th><th scope="col" class="pl-tx-num">Entries</th><th scope="col" class="pl-tx-num">Amount</th></tr></thead>
+    <tbody>
+      {% for payout in reconciliation_payout_summary %}
+      <tr>
+        <td class="pl-tx-table__name">{{ payout.recipient_label }}</td>
+        <td class="pl-tx-num" data-label="Entries">{{ payout.entry_count }}</td>
+        <td class="pl-tx-num" data-label="Amount">${{ payout.amount }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
 {% endif %}

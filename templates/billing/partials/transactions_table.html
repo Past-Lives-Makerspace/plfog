@@ -1,0 +1,86 @@
+{% load classes_tags %}
+{% comment %}
+The Transactions tab's card under its period bar (#1897): the source chips, the search and the two selects, what is
+listed, and the rows a page at a time. The HTMX refresh target, re-fetched on reconciliation-changed with the same dates,
+filters and page. Every link and form names the dates and filters itself, so nothing here depends on another tab.
+{% endcomment %}
+{% url 'billing_admin_dashboard' as dashboard_url %}
+{% include "components/row_actions_script.html" %}
+<section class="hub-card pl-tx-card" data-transactions>
+  <div class="pl-tx-chips" role="group" aria-label="Which transactions">
+    {% for source, label, query in transactions.chips %}
+    <a href="{{ dashboard_url }}?{{ query }}" class="pl-equip-chip{% if source == transactions.filters.source %} pl-equip-chip--active{% endif %}"{% if source == transactions.filters.source %} aria-current="true"{% endif %} data-transactions-source="{{ source|default:'all' }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+
+  <form method="get" action="{{ dashboard_url }}" class="pl-tx-tools" role="search" data-transactions-filters>
+    <input type="hidden" name="tab" value="transactions">
+    <input type="hidden" name="start" value="{{ transactions.window.start|date:'Y-m-d' }}">
+    <input type="hidden" name="end" value="{{ transactions.window.end|date:'Y-m-d' }}">
+    {% if transactions.filters.source %}<input type="hidden" name="source" value="{{ transactions.filters.source }}">{% endif %}
+    <div class="hub-form-group pl-tx-tools__search">
+      <label for="transactions-search">Search</label>
+      <input type="search" id="transactions-search" name="search" value="{{ transactions.filters.search }}" placeholder="Payer, item, amount or number" data-guidance-target="billing.transactions-search">
+    </div>
+    <div class="hub-form-group pl-tx-tools__filter">
+      <label for="transactions-recipient">Recipient</label>
+      <select id="transactions-recipient" name="recipient" @change="$el.form.requestSubmit()">
+        <option value="">Everyone</option>
+        {% if transactions.recipient_is_elsewhere %}<option value="{{ transactions_recipient }}" selected>{{ transactions.recipient_label }}</option>{% endif %}
+        {% for heading, names in transactions.options %}
+        <optgroup label="{{ heading }}">
+          {% for option in names %}<option value="{{ option.value }}"{% if option.value == transactions_recipient %} selected{% endif %}>{{ option.label }}</option>{% endfor %}
+        </optgroup>
+        {% endfor %}
+      </select>
+    </div>
+    {% if transactions.shows_payouts and transactions.filters.shows_payouts %}
+    <div class="hub-form-group pl-tx-tools__filter">
+      <label for="transactions-payout">Payout</label>
+      <select id="transactions-payout" name="payout" @change="$el.form.requestSubmit()">
+        <option value="">Any</option>
+        {% for value, label in transactions_payouts %}<option value="{{ value }}"{% if value == transactions.filters.payout %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    <button type="submit" class="pl-btn pl-btn--secondary">Search</button>
+  </form>
+
+  {% if transactions.filters.recipient %}
+  <div class="pl-tx-filter" data-transactions-summary>
+    <span><strong>{{ transactions.rows|length }} transaction{{ transactions.rows|length|pluralize }} for {{ transactions.recipient_label }}</strong>, {{ transactions.total }} in total</span>
+    <a href="{{ dashboard_url }}?{{ transactions.without_recipient }}" data-transactions-clear-recipient>Clear</a>
+  </div>
+  {% if transactions.left_out %}
+  <p class="pl-tx-line" data-transactions-left-out>{{ transactions.left_out }} more {{ transactions.left_out|pluralize:"is,are" }} not counted here: paid earlier, omitted or refunded in full. <a href="{{ dashboard_url }}?{{ transactions.with_everything }}">Show {{ transactions.left_out|pluralize:"It,Them" }}</a></p>
+  {% elif transactions.filters.everything %}
+  <p class="pl-tx-line" data-transactions-everything>Showing what is not counted too. <a href="{{ dashboard_url }}?{{ transactions.counted_only }}">Show Only What Is Counted</a></p>
+  {% endif %}
+  {% elif transactions.rows %}
+  <p class="pl-tx-line" data-transactions-total>{{ transactions.rows|length }} transaction{{ transactions.rows|length|pluralize }}</p>
+  {% endif %}
+
+  {% if transactions.rows %}
+  <table class="pl-members-table pl-tx-table pl-tx-table--rows">
+    <thead>
+      <tr>
+        <th scope="col">Date</th>
+        <th scope="col">Transaction</th>
+        <th scope="col">Paid by</th>
+        <th scope="col" class="pl-tx-num">Paid</th>
+        <th scope="col" class="pl-tx-num">{{ transactions.share_heading }}</th>
+        {% if transactions.shows_payouts %}<th scope="col">Payout</th><th scope="col" class="pl-tx-actions">Actions</th>{% endif %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in transactions_page.object_list %}{% include "billing/partials/_transaction_row.html" %}{% endfor %}
+    </tbody>
+  </table>
+  {% include "components/table_pagination.html" with page=transactions_page base_params=transactions.query %}
+  {% else %}
+  <div class="pl-tx-empty" data-transactions-empty>
+    {% if transactions.is_filtered and transactions.in_dates %}<p>Nothing matches. <a href="{{ dashboard_url }}?{{ transactions.cleared }}">Clear Filters</a> or widen the dates.</p>
+    {% else %}<p>No transactions in these dates. Pick a different month.</p>{% endif %}
+  </div>
+  {% endif %}
+</section>

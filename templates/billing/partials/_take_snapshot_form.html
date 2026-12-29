@@ -1,0 +1,45 @@
+{% comment %}
+Take Snapshot (#1897), loaded into its modal each time it opens and swapped in place when refused; needs snapshot_form
+(billing.forms.TakeSnapshotForm). The house Month and Dates choice: only the one shown is posted, since the other's
+fieldset is disabled. The dates are its own, whatever dates another tab is on.
+{% endcomment %}
+{# method: an Enter that beats htmx only reloads the tab, and never puts the token in the address bar. #}
+<form method="post" hx-post="{% url 'billing_reconciliation_snapshot_take' %}" hx-target="#recon-snapshot-modal-body" hx-swap="innerHTML"
+      hx-sync="this:drop" hx-disabled-elt="find button[type=submit]" class="pl-report pl-tx-snapshot" data-snapshot-form
+      x-data="{ mode: '{% if snapshot_form.is_range %}dates{% else %}month{% endif %}' }">
+  {% csrf_token %}
+  <p class="pl-text-muted pl-tx-lead">Freeze the reconciliation of a month, or of any dates that are over. Voting funds lock at their projected values, and what it says is owed no longer changes.</p>
+  {% if snapshot_form.errors %}
+  <p class="pl-report-period__error" role="alert" data-snapshot-error>{% for field, errors in snapshot_form.errors.items %}{{ errors|join:" " }}{% if not forloop.last %} {% endif %}{% endfor %}</p>
+  {% endif %}
+  <div class="pl-report-period__modes" role="group" aria-label="What to freeze">
+    <button type="button" class="pl-equip-chip{% if not snapshot_form.is_range %} pl-equip-chip--active{% endif %}" :class="{ 'pl-equip-chip--active': mode === 'month' }" :aria-pressed="(mode === 'month').toString()" @click="mode = 'month'" data-snapshot-mode="month">Month</button>
+    <button type="button" class="pl-equip-chip{% if snapshot_form.is_range %} pl-equip-chip--active{% endif %}" :class="{ 'pl-equip-chip--active': mode === 'dates' }" :aria-pressed="(mode === 'dates').toString()" @click="mode = 'dates'" data-snapshot-mode="dates">Dates</button>
+  </div>
+  <fieldset class="pl-tx-snapshot__pick"{% if snapshot_form.is_range %} hidden disabled{% endif %} :hidden="mode !== 'month'" :disabled="mode !== 'month'">
+    <div class="hub-form-group">
+      <label for="snapshot-month">Month</label>
+      <select id="snapshot-month" name="month">
+        {% for value, label in snapshot_form.fields.month.choices %}<option value="{{ value }}"{% if value == snapshot_form.month_value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+  </fieldset>
+  <fieldset class="pl-tx-snapshot__pick pl-report-period__dates"{% if not snapshot_form.is_range %} hidden disabled{% endif %} :hidden="mode !== 'dates'" :disabled="mode !== 'dates'">
+    <div class="hub-form-group">
+      <label for="snapshot-start">From</label>
+      <input type="date" id="snapshot-start" name="start" value="{{ snapshot_form.data.start|default:'' }}" class="pl-report-period__date" @click="(() => { try { $el.showPicker() } catch (e) {} })()">
+    </div>
+    <div class="hub-form-group">
+      <label for="snapshot-end">To</label>
+      <input type="date" id="snapshot-end" name="end" value="{{ snapshot_form.data.end|default:'' }}" class="pl-report-period__date" @click="(() => { try { $el.showPicker() } catch (e) {} })()">
+    </div>
+  </fieldset>
+  <div class="hub-form-group pl-tx-snapshot__title">
+    <label for="snapshot-title">Title (optional)</label>
+    <input type="text" id="snapshot-title" name="title" maxlength="255" value="{{ snapshot_form.data.title|default:'' }}" placeholder="For example, December, corrected">
+  </div>
+  <div class="pl-modal__actions">
+    <button type="submit" class="pl-btn pl-btn--primary">Take Snapshot</button>
+    <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'recon-snapshot-modal')">Cancel</button>
+  </div>
+</form>

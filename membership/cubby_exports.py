@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 
+from core.csv_cells import neutralise_formula
 from membership.models import CubbyRental
 
 if TYPE_CHECKING:
@@ -23,22 +24,12 @@ if TYPE_CHECKING:
 
 RENTALS_CSV_HEADERS = ["Member", "Cubby", "Unit", "Amount", "Start", "End", "Status", "Source"]
 
-_FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r")
-
 
 class _Echo:
     """File-like object whose write() returns the value: the streaming CSV trick."""
 
     def write(self, value: str) -> str:
         return value
-
-
-def _neutralise_formula(cell: str) -> str:
-    """Prefix an apostrophe to text a spreadsheet would run as a formula (CSV injection).
-
-    Member names and cubby labels are typed by people, so ``=HYPERLINK(...)`` must open as text.
-    """
-    return f"'{cell}" if cell.startswith(_FORMULA_LEADS) else cell
 
 
 def _day(value: date | None) -> str:
@@ -81,7 +72,7 @@ def stream_rentals_csv(guild: Guild) -> StreamingHttpResponse:
         yield writer.writerow(RENTALS_CSV_HEADERS)
         for rental in rentals:
             row = rental_row(rental)
-            yield writer.writerow([_neutralise_formula(row[header]) for header in RENTALS_CSV_HEADERS])
+            yield writer.writerow([neutralise_formula(row[header]) for header in RENTALS_CSV_HEADERS])
 
     response = StreamingHttpResponse(iter_rows(), content_type="text/csv")
     stamp = timezone.now().strftime("%Y%m%d")

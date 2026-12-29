@@ -147,6 +147,16 @@ class PaymentsScope:
         )
 
     @property
+    def shows_credits(self) -> bool:
+        """Whether the Credits tab has anything for this Reports viewer (#1897), whatever dates it is on: a tour or
+        referral credit they may see, or for a holder of Financials a gift certificate ever issued."""
+        from billing.models import GiftCertificate, TourCredit
+
+        if self.is_scoped:
+            return self.tour_credits
+        return TourCredit.objects.exists() or GiftCertificate.objects.filter(issued_at__isnull=False).exists()
+
+    @property
     def recipient_keys(self) -> frozenset[RecipientKey]:
         """The reconciliation recipients whose share is the viewer's.
 
@@ -246,7 +256,7 @@ class PaymentsScope:
         the viewer's guilds' products. Each kept line carries ``viewer_share_cents``, and the
         recipient groups keep only the viewer's own rows, so the totals are theirs.
         """
-        from billing.reconciliation import RecipientKind, note_tour_credits
+        from billing.reconciliation import RecipientKind, _owed_for, _paid_for, note_tour_credits
 
         if self.everything:
             return result
@@ -255,7 +265,13 @@ class PaymentsScope:
         if self.guild_ids:
             lines.extend(self._tab_entry_lines(result.window, result.lines, keys))
             lines.sort(key=lambda line: line.date, reverse=True)
-        due_earlier = self._scoped_lines(result.due_earlier_lines, keys)
+        # A line paid earlier is in these dates only for a share that fell due in them, so it is listed for that share's
+        # own payee: seeing it come and go would tell anyone else how the payee is paid (#1897).
+        due_earlier = [
+            line
+            for line in self._scoped_lines(result.due_earlier_lines, keys)
+            if _owed_for(line, result.window) or _paid_for(line, result.window)
+        ]
         groups = {
             kind: [alloc for alloc in rows if (kind.value, alloc.recipient_id) in keys]
             for kind, rows in result.groups.items()
@@ -282,6 +298,15 @@ class PaymentsScope:
             RecipientKind.TOUR_CREDIT,
         ):
             groups[kind] = rebuilt[kind]
+        # A guild's row counts the lines shown here: one per purchase of its products, never one per tab charge, so the
+        # number is what its link opens (#1897).
+        groups[RecipientKind.GUILD] = [
+            replace(
+                alloc,
+                transaction_count=sum(line.counts_for((alloc.kind.value, alloc.recipient_id)) for line in lines),
+            )
+            for alloc in groups[RecipientKind.GUILD]
+        ]
         note_tour_credits(groups, lines, due_earlier)
         groups[RecipientKind.PL] = []
         pre_cms = [line for line in lines if line.pre_cms]
@@ -300,7 +325,11 @@ class PaymentsScope:
         )
 
     def _scoped_lines(self, lines: Iterable[TransactionLine], keys: frozenset[RecipientKey]) -> list[TransactionLine]:
-        """The non tab ``lines`` in scope, each with the viewer's share; one query per source kind."""
+        """The non tab ``lines`` in scope, each with the viewer's share; one query per source kind.
+
+        How anyone else's share is paid is the treasurer's, so it is taken off the line here, before any page or export
+        reads one: their payout states, whether a payee kept a refunded share, and the notes, which say so too.
+        """
         models = _line_models()
         listed = [line for line in lines if line.source_kind in models]
         wanted: dict[str, set[int]] = {}
@@ -314,6 +343,9 @@ class PaymentsScope:
             replace(
                 line,
                 viewer_share_cents=_share_of(line.shares, _line_keys(line, keys), omitted=line.omitted or line.pre_cms),
+                payouts={key: state for key, state in line.payouts.items() if key in _line_keys(line, keys)},
+                payee_kept_share=False,
+                note="",
             )
             for line in listed
             if line.source_pk in wanted.get(line.source_kind, set())
@@ -337,14 +369,16 @@ class PaymentsScope:
         entries = self.restrict(
             "tab",
             TabEntry.objects.filter(tab_charge_id__in=list(charges), voided_at__isnull=True),
-        ).prefetch_related("splits")
+        ).prefetch_related("splits__guild")
         lines: list[TransactionLine] = []
         for entry in entries:
             charge_line = charges[entry.tab_charge_id]  # type: ignore[index]  # filtered on tab_charge_id above
             shares: dict[RecipientKey, int] = {}
+            labels: dict[RecipientKey, str] = {}
             for split in entry.splits.all():
                 if split.recipient_type == TabEntrySplit.RecipientType.GUILD:
                     key: RecipientKey = ("guild", split.guild_id)
+                    labels[key] = split.guild.name  # type: ignore[union-attr]  # a GUILD split names its guild
                     shares[key] = shares.get(key, 0) + _to_cents(split.amount)
             gross = _to_cents(entry.amount)
             lines.append(
@@ -358,7 +392,7 @@ class PaymentsScope:
                     refunded_cents=0,
                     net_cents=gross,
                     shares=shares,
-                    labels={},
+                    labels=labels,
                     omitted=charge_line.omitted,
                     viewer_share_cents=_share_of(shares, keys, omitted=charge_line.omitted),
                 )
@@ -417,7 +451,7 @@ def _scoped_producer_groups(
 
     The reconciliation's own aggregation (``_aggregate_lines``, ``_build_groups``) runs over the
     lines in scope and the scoped lines paid earlier that fell due in these dates (#985), so Amount,
-    Transactions (a line counts only when its share is above zero), Sent through Stripe, Owed now,
+    Transactions (a line counts only when its share is not zero), Sent through Stripe, Owed now,
     Not yet due, Stripe retrying and Paid by hand all come from those lines' payout state. A row
     built over the whole makerspace is never kept, because a payee paid by another guild too would
     carry that guild's money (#1297 review). A row whose only activity is a share paid earlier that

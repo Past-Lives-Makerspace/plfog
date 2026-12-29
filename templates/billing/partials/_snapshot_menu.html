@@ -1,0 +1,4 @@
+{# A frozen month's "..." items (#1897), inside components/row_actions.html; needs snap and delete_id. #}
+<a href="{% url 'billing_reconciliation_snapshot_detail' snap.pk %}" class="pl-row-menu__item" role="menuitem" data-snapshot-open>Open</a>
+<a href="{% url 'billing_admin_reconciliation_print' %}?snapshot={{ snap.pk }}" target="_blank" rel="noopener" data-pl-new-window class="pl-row-menu__item" role="menuitem" data-snapshot-print>Print / Save as PDF</a>
+<button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ delete_id }}')" data-snapshot-delete>Delete</button>

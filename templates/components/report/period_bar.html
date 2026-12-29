@@ -2,7 +2,7 @@
 A report page's period bar (report standard): Month or From and To on the left, the page's own filters beside it, the
 CSV and print links on the right. Every form and link carries the filters, so they travel with the period. Expects
 report_key (it names the ids and data attributes), form (core.forms.ReportPeriodForm), previous_month, next_month,
-page, query, csv_url and print_url. A page with filters adds filters_template (a form of its own), carried_filters
+page, query, csv_url and print_url (a page with no print sheet leaves it out; one whose sheet ignores a filter passes print_query). A page with filters adds filters_template (a form of its own), carried_filters
 (name and value pairs) and filter_query (the same as a query string).
 {% endcomment %}
 <div class="hub-card pl-report-period" data-{{ report_key }}-period x-data="{ mode: '{% if form.is_range %}dates{% else %}month{% endif %}' }">
@@ -40,7 +40,7 @@ page, query, csv_url and print_url. A page with filters adds filters_template (a
     {% if page %}
     <div class="pl-report-period__actions pl-btn-pair">
         <a href="{{ csv_url }}{% if query %}?{{ query }}{% endif %}" class="pl-btn pl-btn--secondary" hx-boost="false" data-pl-download data-{{ report_key }}-report-csv><svg class="pl-report-ico" aria-hidden="true"><use href="#rep-i-down"/></svg>Download CSV</a>
-        <a href="{{ print_url }}{% if query %}?{{ query }}{% endif %}" class="pl-btn pl-btn--secondary" target="_blank" rel="noopener" data-pl-new-window data-{{ report_key }}-report-print><svg class="pl-report-ico" aria-hidden="true"><use href="#rep-i-print"/></svg>Print / Save as PDF</a>
+        {% if print_url %}<a href="{{ print_url }}{% if print_query %}?{{ print_query }}{% elif query %}?{{ query }}{% endif %}" class="pl-btn pl-btn--secondary" target="_blank" rel="noopener" data-pl-new-window data-{{ report_key }}-report-print><svg class="pl-report-ico" aria-hidden="true"><use href="#rep-i-print"/></svg>Print / Save as PDF</a>{% endif %}
     </div>
     {% endif %}
     {% if form.errors %}

@@ -5,7 +5,7 @@ filter one out. Cubic inches are whole numbers with no separators, so they sum a
 ``Share`` is a member's or a clay's percent of all kiln use, as on the page; glazes have none,
 since a piece counts under each of its glazes.
 Maker, clay and glaze names are typed by people, so every one goes through
-``_neutralise_formula`` (CSV injection).
+``neutralise_formula`` (CSV injection).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from django.http import HttpResponse
 
-from classes.exports import _neutralise_formula
+from core.csv_cells import neutralise_formula
 from core.reports import percent
 
 if TYPE_CHECKING:
@@ -42,16 +42,16 @@ def kiln_use_rows(report: KilnUseReport) -> Iterator[list[str]]:
     for row in report.makers:
         yield [
             "Member",
-            _neutralise_formula(row.name),
+            neutralise_formula(row.name),
             "",
             str(row.pieces),
             _cubic_inches(row.cubic_inches),
             _share(row, total),
         ]
     for row in report.clays:
-        yield ["Clay", _neutralise_formula(row.name), "", "", _cubic_inches(row.cubic_inches), _share(row, total)]
+        yield ["Clay", neutralise_formula(row.name), "", "", _cubic_inches(row.cubic_inches), _share(row, total)]
     for row in report.glazes:
-        yield ["Glaze", _neutralise_formula(row.name), "", "", _cubic_inches(row.cubic_inches), ""]
+        yield ["Glaze", neutralise_formula(row.name), "", "", _cubic_inches(row.cubic_inches), ""]
 
 
 def _share(row: KilnUseRow, total: Decimal) -> str:

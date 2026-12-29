@@ -255,9 +255,11 @@ def describe_reconciliation_pages():
         old = _signup(offering, imported=True, payer="Old")
         _owed_row(old)
         _signup(offering, imported=False, payer="New", amount=5000)
-        page = _admin(client).get(reverse("billing_admin_reconciliation_table"), OCTOBER_QUERY).content.decode()
+        admin = _admin(client)
+        tab = admin.get(reverse("billing_admin_reconciliation_table"), OCTOBER_QUERY).content.decode()
+        assert tab.index('data-money-tile="collected"') < tab.index("data-recon-pre-cms-subtotal")
+        page = admin.get(reverse("billing_admin_transactions_table"), OCTOBER_QUERY).content.decode()
         assert page.count("data-recon-pre-cms>Drupal / pre-CMS") == 1
-        assert page.index("Grand Total (Net Collected)") < page.index("data-recon-pre-cms-subtotal")
         assert 'data-line-payout-state="pre_cms"' in page
         # Only the plfog signup's owed share offers Mark paid.
         assert page.count("data-recon-mark-paid") == 1

@@ -259,7 +259,7 @@ def describe_the_payments_tab():
         _login_admin(client)
         reservation = _paid(_equipment(), paid_at=_now())
         content = client.get("/billing/admin/dashboard/?tab=payments").content.decode()
-        assert "source=reservation" in content
+        assert 'data-payments-source="reservation"' in content
         assert "Reservation, CNC Machine" in content
         assert reverse("billing_reservation_refund_form", args=[reservation.pk]) in content
 
@@ -534,13 +534,12 @@ def describe_the_reconciliation_line():
             failure_reason="Account closed.",
         )
         window = _window()
-        content = client.get(
-            reverse("billing_admin_reconciliation_table"),
-            {"start": window.start.isoformat(), "end": window.end.isoformat()},
-        ).content.decode()
+        dates = {"start": window.start.isoformat(), "end": window.end.isoformat()}
+        content = client.get(reverse("billing_admin_reconciliation_table"), dates).content.decode()
         assert "Equipment Managers" in content
         assert "Sent through Stripe" in content
         assert "CNC Machine reservation" in content
+        content = client.get(reverse("billing_admin_transactions_table"), dates).content.decode()
         assert "Reservation, CNC Machine" in content
         assert reverse("billing_reconciliation_adjust_form", args=["reservation", reservation.pk]) in content
 
