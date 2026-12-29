@@ -27,7 +27,7 @@ what this viewer may see.
 {% if statement_covers %}<p class="pl-tx-notice" data-statement-covers>{{ statement_covers.words }}{% for link in statement_covers.links %} <a href="{{ link.url }}" class="pl-tx-open">{{ link.text }}</a>{% endfor %}</p>{% endif %}
 
 {% if statement.is_empty %}
-<div class="hub-card pl-tx-card pl-tx-empty" data-statement-empty><p>{% if reconciliation_scoped %}Reports holds nothing{% else %}There is nothing{% endif %} for {{ statement.name }} in these dates. Pick a different month.</p></div>
+<div class="hub-card pl-tx-card pl-tx-empty" data-statement-empty><p>{% if reconciliation_scoped %}Reports holds nothing{% else %}There is nothing{% endif %} for {{ statement.name }} in these dates. Pick a different month.</p>{% if statement.left_out %}{% include "billing/partials/_statement_left_out.html" %}{% endif %}</div>
 {% else %}
 <div class="pl-tx-two">
   <section class="hub-card pl-tx-card" data-statement-adds-up>
@@ -43,12 +43,14 @@ what this viewer may see.
   <h2 class="pl-tx-title">{{ statement.who_pays.title }}</h2>
   {% include "billing/partials/_transaction_money.html" with page=statement.who_pays %}
 </section>
-{% if statement.rows %}
+{% if statement.rows or statement.left_out %}
 <section class="hub-card pl-tx-card" data-statement-transactions>
   <h2 class="pl-tx-title">Every Transaction</h2>
-  {% if statement.left_out %}<p class="pl-tx-line" data-statement-left-out>{{ statement.left_out }} more {{ statement.left_out|pluralize:"is,are" }} not counted: omitted, refunded in full, paid on the old class site or with no share for them. <a href="{{ statement.left_out_url }}">Show {{ statement.left_out|pluralize:"It,Them" }} on Transactions</a></p>{% endif %}
+  {% if statement.left_out %}{% include "billing/partials/_statement_left_out.html" %}{% endif %}
+  {% if statement.rows %}
   {% include "billing/partials/_statement_rows.html" with rows=statement_rows.object_list table_class="pl-members-table pl-tx-table pl-tx-table--rows" %}
   {% include "components/table_pagination.html" with page=statement_rows base_params=reconciliation_query %}
+  {% endif %}
 </section>
 {% endif %}
 {% endif %}

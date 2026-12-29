@@ -402,8 +402,8 @@ def _nothing(key: RecipientKey, name: str) -> RecipientAllocation:
 #: fines its viewer may not open (#1676), which their page never hints at.
 _NOT_ON_REPORTS = {
     RecipientKind.INSTRUCTOR: "It leaves out payments for a class you no longer teach.",
-    RecipientKind.ORIENTATOR: "It leaves out orientations you gave for a guild you do not lead or staff.",
-    RecipientKind.MANAGER: "It leaves out reservations of equipment of a guild you do not lead or staff.",
+    RecipientKind.ORIENTATOR: "It leaves out orientations you gave for a guild you do not lead or staff, or for no guild.",
+    RecipientKind.MANAGER: "It leaves out reservations of equipment of a guild you do not lead or staff, or of equipment with no guild.",
     RecipientKind.CUBBY_PAYEE: "It leaves out cubby rent of a guild you do not lead or staff.",
     RecipientKind.ARTIST: "It leaves out every piece sale.",
     RecipientKind.FINE_PAYEE: "It leaves out labor and parts on fines.",
@@ -423,7 +423,7 @@ def not_on_reports(kind: RecipientKind, *, sell_url: str, payouts_url: str) -> C
     if kind is RecipientKind.ARTIST and sell_url:
         words.append("Sell Your Work lists each sale with your share.")
         links.append(Link("Open Sell Your Work", sell_url))
-    if payouts_url:
+    if payouts_url and kind is not RecipientKind.FINE_PAYEE:  # that tab holds no fine's share yet (#1676)
         words.append(
             f"The Payouts tab in Settings lists your payouts from the last {EARNINGS_LOOKBACK.days} days, in every role."
         )

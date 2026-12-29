@@ -3002,6 +3002,15 @@ _FROZEN_COLUMNS: dict[AuditStatus, str] = {
 }
 
 
+def _unread_gaps(lines: Iterable[AuditLine], noun: str = "") -> str:
+    """``lines`` with no fee read, in words (``stripe_fees.unread_words``). A snapshot froze no reason, so its are all
+    not read yet."""
+    from billing.stripe_fees import unread_words
+
+    never = [line.fee_never_read for line in lines]
+    return unread_words(never.count(False), never.count(True), noun)
+
+
 @dataclass(frozen=True)
 class AuditReport:
     """The Reconciliation print page as an audit report (#986): summary, voting, sections and the tie-out.
@@ -3043,6 +3052,10 @@ class AuditReport:
     @property
     def fee_estimated_count(self) -> int:
         return sum(1 for line in self.counted if line.fee_estimated)
+
+    @property
+    def fee_estimated_words(self) -> str:
+        return _unread_gaps((line for line in self.counted if line.fee_estimated), "fee")
 
     @property
     def fee_cents(self) -> int:
@@ -3087,14 +3100,32 @@ class AuditReport:
     @property
     def deposited_unknown_count(self) -> int:
         """Stripe charges whose deposit is not read yet, a piece sale with an estimated fee included."""
-        return sum(1 for line in self.counted if line.stripe_net_cents is None and line.payment_ids)
+        return len(self._undeposited)
+
+    @property
+    def deposited_unknown_words(self) -> str:
+        return _unread_gaps(self._undeposited, "charge")
+
+    @property
+    def _undeposited(self) -> list[AuditLine]:
+        return [line for line in self.counted if line.stripe_net_cents is None and line.payment_ids]
 
     @property
     def fee_unknown_count(self) -> int:
-        """Stripe charges whose fee is not read yet and is in no figure, not even as an estimate."""
-        return sum(
-            1 for line in self.counted if line.stripe_fee_cents is None and line.payment_ids and not line.fee_estimated
-        )
+        """Stripe charges whose fee is not known and is in no figure, not even as an estimate."""
+        return len(self._fee_unknown)
+
+    @property
+    def fee_unknown_words(self) -> str:
+        return _unread_gaps(self._fee_unknown)
+
+    @property
+    def _fee_unknown(self) -> list[AuditLine]:
+        return [
+            line
+            for line in self.counted
+            if line.stripe_fee_cents is None and line.payment_ids and not line.fee_estimated
+        ]
 
     @property
     def no_stripe_count(self) -> int:
@@ -3264,6 +3295,9 @@ class GiftCreditSummary:
     end_codes_cents: int
     previous_sold_cents: int
     previous_spent_cents: int
+    fee_never_read: bool = (
+        False  # live only, never frozen: no fee missing from ``fee_cents`` is still to be read (#1897)
+    )
 
     @property
     def end_cents(self) -> int:
@@ -3295,7 +3329,7 @@ class GiftCreditSummary:
 
     def to_dict(self) -> dict[str, Any]:
         """The summary as a snapshot freezes it (``ReconciliationSnapshot.results["gift_credit"]``)."""
-        data = {name: getattr(self, name) for name in self.__dataclass_fields__}
+        data = {name: getattr(self, name) for name in self.__dataclass_fields__ if name != "fee_never_read"}
         data["start_day"] = self.start_day.isoformat()
         data["end_day"] = self.end_day.isoformat()
         return data
@@ -3419,18 +3453,27 @@ def _gift_flows(window: PanelWindow) -> dict[str, int]:
     return {key: int(value) for key, value in flows.items()}
 
 
-def _certificate_fee_cents(window: PanelWindow) -> int | None:
-    """Stripe's fee on the certificates issued in ``window`` (#984 records); None while any is not read yet."""
+def _certificate_fee_cents(window: PanelWindow) -> tuple[int | None, bool]:
+    """Stripe's fee on the certificates issued in ``window`` (#984 records), None while any is not known, and whether
+    every one missing never will be (``stripe_fees.unread_fee``)."""
     from billing.models import GiftCertificate, StripeFeeRecord
+    from billing.stripe_fees import unread_fee
 
-    payment_intents = list(
+    sold = list(
         GiftCertificate.objects.filter(issued_at__gte=window.start_dt, issued_at__lt=window.end_dt).values_list(
-            "stripe_payment_id", flat=True
+            "issued_at", "stripe_payment_id"
         )
     )
-    records = StripeFeeRecord.objects.by_payment_intent(payment_intents)
-    fees = [records[pi].fee_after_refunds_cents if pi in records else None for pi in payment_intents]
-    return None if None in fees else sum(cast("list[int]", fees))
+    records = StripeFeeRecord.objects.by_payment_intent([pi for _issued_at, pi in sold])
+    fees = [records[pi].fee_after_refunds_cents if pi in records else None for _issued_at, pi in sold]
+    missing = [
+        unread_fee(cast(datetime, issued_at), [records[pi]] if pi in records else [])
+        for (issued_at, pi), fee in zip(sold, fees, strict=True)
+        if fee is None
+    ]
+    if missing:
+        return None, all(unread.never for unread in missing)
+    return sum(cast("list[int]", fees)), False
 
 
 def gift_credit_summary(window: PanelWindow) -> GiftCreditSummary | None:
@@ -3443,6 +3486,7 @@ def gift_credit_summary(window: PanelWindow) -> GiftCreditSummary | None:
     start_members, start_codes = _outstanding_at(window.start_dt)
     end_members, end_codes = _outstanding_at(window.end_dt)
     flows = _gift_flows(window)
+    fee_cents, fee_never_read = _certificate_fee_cents(window)
     before = _gift_flows(previous)
     return GiftCreditSummary(
         start_day=window.start,
@@ -3452,7 +3496,8 @@ def gift_credit_summary(window: PanelWindow) -> GiftCreditSummary | None:
         start_cents=start_members + start_codes,
         sold_cents=flows["sold"],
         sold_count=flows["sold_count"],
-        fee_cents=_certificate_fee_cents(window),
+        fee_cents=fee_cents,
+        fee_never_read=fee_never_read,
         returned_cents=flows["returned"],
         returned_count=flows["returned_count"],
         spent_cents=flows["spent"],

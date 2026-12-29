@@ -393,6 +393,17 @@ def describe_where_the_money_goes():
         assert "An estimate until Stripe's fee is read" in page.amount("fee")
         assert "so Past Lives covers" not in page.text
 
+    def it_never_promises_a_piece_fee_that_will_not_be_read(client: Client, world: World):
+        sale = world.rows["piece"]
+        record = StripeFeeRecord.objects.filter(stripe_payment_intent_id=sale.stripe_payment_intent_id)
+        record.update(status=StripeFeeRecord.Status.NOT_FOUND, fee_cents=None, net_cents=None)
+        said = Page(client, sale).amount("fee")
+        assert "An estimate. Neither of Past Lives' Stripe accounts has this payment" in said
+        assert "until" not in said
+        record.delete()
+        type(sale).objects.filter(pk=sale.pk).update(sold_at=datetime(2026, 9, 1, 12, tzinfo=UTC))
+        assert "An estimate. Fees are read for payments from October 1, 2026 on" in Page(client, sale).amount("fee")
+
     def it_shows_a_refunded_piece_leaving_past_lives_short_the_fee(client: Client, world: World):
         assert Page(client, world.rows["piece_refunded"]).amounts[-1].endswith("−$1.40")
 

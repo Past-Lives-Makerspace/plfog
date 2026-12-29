@@ -40,11 +40,11 @@ from billing.reconciliation import (
 )
 from billing.spec.financials import give_financials
 from classes.templatetags.classes_tags import signed_dollars as dollars
-from membership.models import Member
+from membership.models import Equipment, Guild, Member, OrientationBooking
 from tests.billing.factories import PaymentRefundFactory
 from tests.billing.fines_spec import _executor
 from tests.billing.ledger_world import World, _Builder, add_settled_states, build_world, person
-from tests.membership.factories import GuildStaffMembershipFactory, MemberFactory
+from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MemberFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -608,6 +608,17 @@ def describe_a_fine():
         assert not re.search(r"\bfines?\b", teaching.text, re.I)
         # The Payouts tab does not hold a fine's share, so this may not promise everything they earned.
         assert "lists your payouts from the last 60 days" in teaching.text
+        fined = Page(client, f"fine_payee:{month.worker.pk}", month.params)
+        assert "Payouts tab" not in fined.text
+        assert "Open Payouts" not in fined.text
+
+    def it_leaves_a_lead_s_own_labor_out_as_it_says(client: Client, month: World):
+        """They may open the fine, and Reports has no row for their labor on it, so nor does this page."""
+        Guild.objects.filter(pk=month.wood.pk).update(guild_lead=month.worker)
+        _login(client, month.worker)
+        page = Page(client, f"fine_payee:{month.worker.pk}", month.params)
+        assert "It leaves out labor and parts on fines." in page.text
+        assert (page.statement.is_empty, page.statement.left_out, page.rows) == (True, 0, [])
 
 
 def describe_the_month_s_past_lives_keeps():
@@ -878,6 +889,32 @@ def describe_someone_with_nothing_in_these_dates():
         assert page.adds_up == {"total": 0, "voting": 100, "combined": 100, "fees": 0}
         assert page.rows == []
 
+    def it_says_where_their_only_payment_went_when_it_was_refunded(client: Client, month: World, holder: User):
+        """Nothing counts, so they have no row, and the payment is still theirs to find."""
+        teacher = person("Tilly Shaw")
+        refunded = _Builder(NOW, "z").signup("Chip Carving", month.wood, [teacher], paid=6, held=5)
+        PaymentRefundFactory(registration=refunded, amount_cents=10000, status="succeeded")
+        key = f"instructor:{teacher.pk}"
+        for viewer in (holder, None):
+            if viewer is None:
+                _login(client, teacher)
+            page = Page(client, key, month.params)
+            assert page.statement.is_empty
+            why = "omitted, refunded in full, paid on the old class site or with no share for them."
+            assert f"1 transaction is not counted: {why} Show It on Transactions" in page.text
+            ledger = client.get(page.statement.left_out_url).context["transactions"]
+            assert [row.line.source_pk for row in ledger.rows] == [refunded.pk]
+            assert ledger.total_cents == 0
+
+    def it_says_so_of_a_guild_with_voting_funds_alone(client: Client, month: World, holder: User):
+        glass = GuildFactory(name="Glass Guild")
+        refunded = _Builder(NOW, "z").signup("Fusing", glass, [month.by_hand], paid=6, held=5)
+        PaymentRefundFactory(registration=refunded, amount_cents=10000, status="succeeded")
+        with patch("billing.reconciliation.resolve_voting", return_value=({glass.pk: 100}, True, None, None)):
+            page = Page(client, f"guild:{glass.pk}", month.params)
+        assert (page.statement.is_empty, page.rows, page.statement.left_out) == (False, [], 1)
+        assert "1 transaction is not counted" in page.text
+
     def it_says_what_is_left_out_of_the_count(client: Client, month: World, holder: User):
         page = Page(client, f"instructor:{month.by_hand.pk}", month.params)
         why = "omitted, refunded in full, paid on the old class site or with no share for them."
@@ -1041,7 +1078,7 @@ def describe_someone_who_sees_only_their_own():
         linked = "" if name == "billing_statement_print" else " Open Payouts"
         start = "This covers what Reports shows you."
         orientor = says(world.orientor, "orientator")
-        gone = "It leaves out orientations you gave for a guild you do not lead or staff."
+        gone = "It leaves out orientations you gave for a guild you do not lead or staff, or for no guild."
         assert orientor == f"{start} {gone} {every}{linked}"
         assert says(world.automatic, "instructor").startswith(
             f"{start} It leaves out payments for a class you no longer teach. {every}"
@@ -1057,6 +1094,31 @@ def describe_someone_who_sees_only_their_own():
         assert says(world.orientor, "orientator") == f"{start} {gone}"
         BillingSettings.objects.update(piece_sales_enabled=False)
         assert says(world.automatic, "artist") == f"{start} It leaves out every piece sale."
+
+    @pytest.mark.parametrize("kind", ["orientator", "manager"])
+    def it_leaves_out_what_belongs_to_no_guild_even_for_who_leads_them_all(client: Client, world: World, kind: str):
+        """Equipment and orientations can be nobody's; the note says so, since no guild they lead brings them in."""
+        payee = {"orientator": world.orientor, "manager": Member.objects.get(full_legal_name="Morgan Diaz")}[kind]
+        Guild.objects.update(guild_lead=payee)
+        _login(client, payee)
+        mine = {"orientator": 10250, "manager": 2100}[kind]
+        key = f"{kind}:{payee.pk}"
+        assert Page(client, key, world.params).statement.alloc.total_cents == mine
+        OrientationBooking.objects.update(guild=None)
+        Equipment.objects.update(guild=None)
+        page = Page(client, key, world.params)
+        assert page.statement.alloc.total_cents < mine
+        says = {"orientator": "or for no guild.", "manager": "or of equipment with no guild."}[kind]
+        assert f"a guild you do not lead or staff, {says}" in page.text
+
+    def it_takes_why_a_fee_is_unread_off_their_lines(client: Client, world: World):
+        """What Stripe kept, and why it is not known, is the treasurer's."""
+        _login(client, world.automatic)
+        lines = {(line.source_kind, line.source_pk): line for line in _scoped_result(client, world).lines}
+        whole = next(ln for ln in _result(world).lines if ln.source_pk == world.rows["automatic"].pk)
+        assert whole.unread_fee is not None
+        assert lines["class", world.rows["automatic"].pk].unread_fee is None
+        assert all(line.unread_fee is None for line in lines.values())
 
     def it_shows_there_what_it_says_is_there(client: Client, world: World):
         """The orientation Reports leaves out of their row is on the Payouts tab, and the sale is on Sell Your Work."""

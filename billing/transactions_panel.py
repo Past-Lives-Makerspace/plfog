@@ -398,13 +398,20 @@ def build_transactions(
     labels = {option.value: option.label for _heading, names in options for option in names}
     chosen = filters.recipient
     recipient_label, statement = "", ""
-    known = True
+    known = False
     if chosen is not None:
         value = recipient_param(chosen)
         known = value in labels
         name = labels[value] if known else recipient_name(chosen, scope)
         recipient_label = name or "This recipient"
         statement = statement_url(chosen) if (known or name) and scope.opens_statement(chosen) else ""
+
+    def their_share(line: TransactionLine) -> RecipientKey | None:
+        """The chosen recipient's share of ``line``. One with no row here (their only payment was refunded, say) has it
+        only while their statement opens, and to a scoped viewer only a share that is theirs to see."""
+        key = share_key(line, chosen) if chosen is not None else None
+        return key if key is None or known or (statement and scope.holds(line, key)) else None
+
     # What a scoped viewer's row may show or be found by: the shares of the rows Reports gives them, no one else's.
     visible = None
     if scope.is_scoped:
@@ -418,7 +425,7 @@ def build_transactions(
             TransactionRow(
                 line=line,
                 earlier=earlier,
-                key=share_key(line, chosen) if chosen is not None and known else None,
+                key=their_share(line),
                 visible=visible,
             )
             for line, earlier in lines

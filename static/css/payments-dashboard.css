@@ -150,6 +150,7 @@
 .pl-tx-notice--warn { max-width: none; padding: 0.75rem 1rem; border-radius: 8px; background: rgba(251, 191, 36, 0.12); color: var(--hub-text); }
 .pl-tx-empty { padding: 2rem 1rem; text-align: center; color: var(--hub-text-muted); }
 .pl-tx-empty p { margin: 0; }
+.pl-tx-empty p + p { margin-top: 0.75rem; }
 
 .pl-tx-table td { vertical-align: top; color: var(--hub-text); }
 .pl-tx-table th { vertical-align: bottom; }

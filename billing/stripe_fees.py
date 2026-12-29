@@ -84,6 +84,16 @@ def unread_fee(paid_at: datetime, records: Iterable[StripeFeeRecord]) -> UnreadF
     return UnreadFee.TOO_OLD if paid_at < FEE_READING_STARTS else UnreadFee.WAITING
 
 
+def unread_words(waiting: int, never: int, noun: str = "") -> str:
+    """How many fees a figure is without: "3 fees not read yet and 2 not known"; "" when it has them all."""
+    said = [(count, words) for count, words in ((waiting, "not read yet"), (never, "not known")) if count]
+    phrases = [f"{count:,} {words}" for count, words in said]
+    if noun and said:
+        count, words = said[0]
+        phrases[0] = f"{count:,} {noun}{'' if count == 1 else 's'} {words}"
+    return " and ".join(phrases)
+
+
 @dataclass
 class SyncReport:
     """What one run did, for the command's output and its pass or fail."""

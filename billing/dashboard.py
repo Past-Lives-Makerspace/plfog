@@ -15,6 +15,7 @@ from django.db.models import Min
 from django.utils import timezone
 
 from billing.payments_panel import PanelWindow, parse_window
+from billing.stripe_fees import unread_words
 from classes.templatetags.classes_tags import signed_dollars
 from core.forms import ReportPeriodForm
 from core.reports import next_month, report_months
@@ -124,13 +125,7 @@ def kept_words(result: ReconciliationResult) -> str:
 
 def fee_gaps(audit: AuditReport) -> str:
     """The card fees a figure is without: "3 fees not read yet and 2 not known". "" when it has them all."""
-    gaps = [(audit.fee_unread_count, "not read yet"), (audit.fee_never_count, "not known")]
-    said = [(count, words) for count, words in gaps if count]
-    if not said:
-        return ""
-    (count, words), *rest = said
-    first = f"{count:,} fee{'' if count == 1 else 's'} {words}"
-    return " and ".join([first, *(f"{count:,} {words}" for count, words in rest)])
+    return unread_words(audit.fee_unread_count, audit.fee_never_count, "fee")
 
 
 def reconciliation_tiles(result: ReconciliationResult) -> list[MoneyTile]:

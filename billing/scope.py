@@ -197,6 +197,10 @@ class PaymentsScope:
             return False
         return pk in self.guild_ids if kind == "guild" else pk == self.member_id
 
+    def holds(self, line: TransactionLine, key: RecipientKey) -> bool:
+        """Whether the share ``key`` of ``line`` is one the viewer may see: every one, or their own (#1897)."""
+        return self.everything or key in _line_keys(line, self.recipient_keys)
+
     def _filter(self, kind: str) -> Q | None:
         """The filter for one source's model, or None when this scope matches none of its rows."""
         if kind == "class":

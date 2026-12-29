@@ -803,6 +803,9 @@ def _stripe_fee(found: _Found, source: _Source, records: dict[str, StripeFeeReco
         UnreadFee.TOO_OLD: f"Fees are read for payments from {_long_day(FEE_READING_STARTS)} on",
         UnreadFee.WAITING: "The portal reads Stripe's fees once a day",
     }[unread]
+    if source.piece is not None:  # the fixed fee stands in for it
+        estimate = "An estimate until Stripe's fee is read" if not unread.never else f"An estimate. {why}"
+        return _Fee(None, unread.value, estimate)
     return _Fee(None, unread.value, f"Paid by Past Lives. {why}")
 
 
@@ -1122,7 +1125,7 @@ def _piece_money(found: _Found, source: _Source, amounts: list[Amount], fee: _Fe
         "fee",
         "Stripe's card fee",
         dollars(-taken.taken_cents - since),
-        "An estimate until Stripe's fee is read" if fee.cents is None else fee.note,
+        fee.note,
     )
     notes = _share_notes(found, source)
     keys = _ordered(line.shares)
