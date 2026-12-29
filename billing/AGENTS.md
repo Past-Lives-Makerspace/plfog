@@ -50,7 +50,7 @@ Stripe money: tabs, refunds, late fees, fines, orientation bills, payouts (Conne
 ## Tabs
 
 1. A member saves a card (`Tab.set_payment_method()`). `Tab.can_add_entry` requires one: off session PaymentIntents fail without it. `create_setup_intent()` tags `metadata.kind = "tab_payment_method"`, and `setup_intent.succeeded` saves a card onto the Tab only for those.
-2. `Tab.add_entry()` (race safe, `select_for_update`) adds an entry and freezes its splits (`TabEntry.snapshot_splits()`). Each split is `round(amount * percent / 100, 2, ROUND_HALF_UP)`; the largest percent absorbs the +/-1c remainder so splits sum to the entry.
+2. `Tab.add_entry()` (race safe, `select_for_update`) adds an entry and freezes its splits (`TabEntry.snapshot_splits()`). Each split is `round(amount * percent / 100, 2, ROUND_HALF_UP)`; the largest percent absorbs the +/-1c remainder so splits sum to the entry. Several entries at once go inside `Tab.adding_together(total)`: all of them or none (#1908).
 3. `bill_tabs` makes ONE `TabCharge` per tab with pending entries and calls `TabCharge.execute_stripe_charge()`. While `Tab.use_credit` is on, dollar credit comes off first: the balance is read under the member's row lock (after the tab's) and the SPENT lines (`Credit.tab_charge`) are written in the same transaction that makes the charge, so a rerun spends nothing twice. The card pays the rest (0 or at least $0.50); a charge credit fully covers succeeds with no Stripe call. Key `tab-charge-<pk>`.
 4. A failed card keeps its credit; retries charge `card_cents` only. After `BillingSettings.max_retry_attempts`, `Tab.lock()` and `TabCharge.gave_up_at` is stamped; the Gift Credit card counts that credit as spent from then, never again on a later success. There is no tab refund.
 
