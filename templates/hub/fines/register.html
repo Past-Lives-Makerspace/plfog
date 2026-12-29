@@ -1,0 +1,46 @@
+{% extends "hub/base.html" %}
+{% comment %}
+The violation register (#1676), hub.fine_views.hub_violation_register: every fine whose notice went out, newest first,
+for admins and the Guild Executor. The chips in the card's header narrow it to the policy's rolling 6 months. A draft,
+or one waiting for an approval, stands against nobody and is not here.
+{% endcomment %}
+{% load classes_tags guidance static %}
+{% block title %}Violation Register{% endblock %}
+{% block back_url %}{% url 'hub_admin_tools' %}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/fines.css' %}">{% endblock %}
+{% block content %}
+{% include "components/page_header.html" with title="Violation Register" description="Every fine a member was sent, and what became of it." new_key="admin.violations" %}
+<section class="hub-card pl-violations" data-violations>
+  <div class="pl-equip-chips pl-violations__chips" role="group" aria-label="Which fines">
+    <a href="{% url 'hub_violation_register' %}" class="pl-equip-chip{% if not last_six_months %} pl-equip-chip--active{% endif %}"{% if not last_six_months %} aria-current="true"{% endif %}>All</a>
+    <a href="{% url 'hub_violation_register' %}?period=6-months" class="pl-equip-chip{% if last_six_months %} pl-equip-chip--active{% endif %}"{% if last_six_months %} aria-current="true"{% endif %}>Last 6 Months</a>
+  </div>
+  {% if page.object_list %}
+  <table class="pl-members-table pl-people-table pl-violations-table">
+    <thead><tr><th scope="col">Member</th><th scope="col">Guild</th><th scope="col">Tier</th><th scope="col">Amount</th><th scope="col">Outcome</th><th scope="col">Issued By</th><th scope="col">Source of Authority</th><th scope="col">Sent</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+      {% for fine in page %}
+      <tr data-violation="{{ fine.pk }}">
+        <td data-label="Member">{{ fine.member.finance_name }}</td>
+        <td data-label="Guild">{{ fine.guild_label }}</td>
+        <td data-label="Tier">{{ fine.tier_label }}</td>
+        <td data-label="Amount" class="pl-violations-table__amount">{{ fine.amount_display }}{% if fine.is_reduced %} <span class="pl-violations-sub">was {{ fine.original_amount_display }}</span>{% endif %}</td>
+        <td data-label="Outcome">{% include "hub/fines/_outcome.html" %}{% if fine.payment_label and fine.decision %}<span class="pl-violations-sub">{{ fine.get_decision_display }}</span>{% endif %}</td>
+        <td data-label="Issued By">{{ fine.issued_by.finance_name }}</td>
+        <td data-label="Source of Authority">{{ fine.source_of_authority.finance_name }}</td>
+        <td data-label="Sent" class="pl-violations-table__date">{{ fine.sent_at|date:"M j, Y" }}</td>
+        <td class="pl-people-table__actions">
+          {% concat "Actions for " fine.member.finance_name "'s fine" as actions_label %}
+          {% include "components/row_actions.html" with menu_include="hub/fines/_register_menu.html" menu_label=actions_label menu_script_off=True %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% include "components/table_pagination.html" %}
+  {% else %}
+  <p class="hub-text-muted pl-violations__empty" data-violations-empty>{% if last_six_months %}No fines in the last 6 months.{% else %}No fines yet.{% endif %}</p>
+  {% endif %}
+</section>
+{% include "components/row_actions_script.html" %}
+{% endblock %}

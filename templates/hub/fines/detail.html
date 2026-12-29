@@ -21,7 +21,7 @@ flag; each POST checks again. A GET never charges: Pay posts, and answers with a
         <p class="pl-fine-total" data-fine-amount>{{ fine.amount_display }}{% if fine.is_reduced %} <s class="pl-fine-total__was">{{ fine.original_amount_display }}</s>{% endif %}</p>
         <p class="pl-fine-head__tier">{{ fine.tier_label }}</p>
       </div>
-      <span class="hub-pill {% if fine.is_void or fine.is_cancelled %}hub-pill--neutral{% elif fine.is_paid %}hub-pill--ok{% elif fine.status == 'contested' or fine.is_unsent or fine.is_payable %}hub-pill--warn{% else %}hub-pill--info{% endif %}" data-fine-outcome>{{ fine.payment_label|default:fine.outcome_label }}</span>
+      {% include "hub/fines/_outcome.html" %}
     </div>
 
     {% if fine.decision %}
@@ -122,6 +122,7 @@ flag; each POST checks again. A GET never charges: Pay posts, and answers with a
       {% include "components/radio_group.html" with field=decision_form.decision %}
       <div x-show="decision === 'reduce'" x-cloak class="pl-fine-input--short">{% include "components/form_field.html" with field=decision_form.amount %}</div>
       {% include "components/form_field.html" with field=decision_form.note %}
+      {% if decision_form.asks_share_decision %}<div class="pl-fine-input--share">{% include "components/radio_group.html" with field=decision_form.share_decision %}</div>{% elif decision_form.share_taken_back_note %}<p class="pl-form-note" data-fine-share-taken-back>{{ decision_form.share_taken_back_note }}</p>{% endif %}
       <div class="pl-fine-actions"><button type="submit" class="pl-btn pl-btn--primary" data-pl-busy>Save Decision</button></div>
     </form>
   </section>

@@ -45,6 +45,18 @@
 button.pl-fine-photo { margin-top: 1.5rem; cursor: zoom-in; }
 .pl-fine-photo__img { display: block; max-width: min(100%, 320px); max-height: 240px; border: 1px solid var(--hub-border-strong); border-radius: 8px; }
 
+/* The violation register: a house table that stacks into cards on a phone. */
+.pl-violations { margin-top: 1.5rem; }
+.pl-violations__chips { margin-bottom: 1.25rem; }
+.pl-violations__empty { margin: 0; padding: 1.5rem 0; }
+.pl-violations-table td { vertical-align: top; }
+.pl-violations-table .hub-pill, .pl-violations-table__date { white-space: nowrap; }
+.pl-violations-table__amount { font-variant-numeric: tabular-nums; }
+.pl-violations-sub { display: block; margin-top: 0.25rem; font-size: 0.8125rem; color: var(--hub-text-muted); }
+[data-theme="light"] .pl-violations-table .hub-pill--warn { color: #7a5300; }
+[data-theme="light"] .pl-violations-table .hub-pill--ok { color: #1f7a52; }
+[data-theme="light"] .pl-violations-table .hub-pill--neutral { color: #5b6675; }
+
 .pl-fine-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 .pl-fine-card .pl-fine-actions, .pl-modal .pl-fine-actions { margin-top: 1.5rem; }
 @media (max-width: 639.98px) {

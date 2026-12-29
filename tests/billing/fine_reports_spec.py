@@ -290,15 +290,17 @@ def describe_transactions():
         assert row.goes_to == [("Pip Parts", 10000), ("Wendy Worker", 3500)]
         body = page.content.decode()
         assert 'data-transactions-source="fine">Fines</a>' in body
-        assert body.count('data-line-payout-state="fine"') == 2 and body.count(">Owed, not paid out yet<") == 2
+        assert body.count('data-line-payout-state="by_hand"') == 2
+        assert body.count(">Owed now, fell due Nov 14<") == 2 and "not paid out yet" not in body
         assert "Parts at cost: Pip Parts $100.00; Labor: Wendy Worker $35.00" in body
 
-    def it_offers_no_action_on_it(wood):
+    def it_offers_paid_by_hand_for_each_payee_and_never_an_adjustment(wood):
         fine = _damage(wood)
         row = _holder().get(TRANSACTIONS).content.decode().split(f'data-transaction="fine:{fine.pk}"')[1]
         row = row.split("</tr>")[0]
-        for control in ("Actions for", "open-confirm", "hx-post", "hx-get", "data-recon-adjust"):
-            assert control not in row, control
+        assert row.count("data-recon-mark-paid") == 2
+        assert "Pip Parts Paid by Hand" in row and "Wendy Worker Paid by Hand" in row
+        assert "data-recon-adjust" not in row and "data-recon-undo-omit" not in row
 
     def it_is_found_by_its_payees_shares_and_payout(wood):
         fine = _damage(wood)
@@ -309,11 +311,11 @@ def describe_transactions():
             f"search=fine {fine.pk}",
             "search=$170.00",
             "search=35.00",
-            "payout=due",
-            f"recipient=fine_payee:{fine.labor_payee_id}&payout=due",
+            "payout=owed",
+            f"recipient=fine_payee:{fine.labor_payee_id}&payout=owed",
         ):
             assert [row.line.source_pk for row in _fine_lines(client, f"{TRANSACTIONS}&{query}")] == [fine.pk], query
-        for query in ("payout=owed", "payout=hand", "payout=sent", "source=class"):
+        for query in ("payout=due", "payout=hand", "payout=sent", "source=class"):
             assert _fine_lines(client, f"{TRANSACTIONS}&{query}") == [], query
 
     def it_opens_from_a_payees_count_with_their_share(wood):
@@ -331,7 +333,8 @@ def describe_transactions():
         fine = _damage(wood)
         [heading, row] = _csv(_holder(), f"{TRANSACTIONS_CSV}&source=fine").splitlines()
         assert row.startswith(f'2026-11-12,Fine,{fine.pk},Member,"Fine, Tier 3: Negligent damage, Wood",170.00,0.00')
-        assert "Pip Parts: Owed, not paid out yet; Wendy Worker: Owed, not paid out yet" in row
+        owed = "Owed now, fell due 2026-11-14"
+        assert f"Pip Parts: {owed}; Wendy Worker: {owed}" in row
 
 
 def describe_who_sees_a_fine():
@@ -365,7 +368,7 @@ def describe_who_sees_a_fine():
         page = client.get(TRANSACTIONS).content.decode()
         assert "Fine, Tier 3: Negligent damage, Wood" in page and "$23.50" in page
         for text in (page, _csv(client, TRANSACTIONS_CSV), client.get(REPORTS).content.decode()):
-            assert "Wendy" not in text and "Pip" not in text and "not paid out yet" not in text
+            assert "Wendy" not in text and "Pip" not in text and "fell due" not in text
         assert _fine_lines(client, f"{TRANSACTIONS}&search=wendy") == []
         assert _fine_lines(client, f"{TRANSACTIONS}&search=35.00") == []
 
@@ -414,6 +417,7 @@ def describe_who_sees_a_fine():
         assert [(row.label, row.total_cents) for row in rows] == [("Metal", 1000), ("Wood", 500)]
 
     def it_is_not_a_payees(wood):
+        """Their share is on their own Payouts tab, which says nothing of the fine (``fine_payouts_spec``)."""
         fine = _damage(wood)
         payee = fine.labor_payee
         assert payee is not None
@@ -441,7 +445,7 @@ def describe_reconciliation():
             ("fine_payee", "Wendy Worker"): 3500,
             ("pl", "Past Lives"): 400 + 750,
         }
-        assert (result.grand_total_cents, result.not_due_total_cents, result.owed_now_total_cents) == (17000, 13500, 0)
+        assert (result.grand_total_cents, result.not_due_total_cents, result.owed_now_total_cents) == (17000, 0, 13500)
         assert _ties(result)
         [line] = result.lines
         assert "Parts at cost: Pip Parts $100.00" in line.note and "Labor: Wendy Worker $35.00" in line.note
@@ -495,7 +499,7 @@ def describe_reconciliation():
         ReconciliationSnapshot.take(period_start=NOVEMBER.start, period_end=NOVEMBER.end)
         frozen = snapshot_audit_result(ReconciliationSnapshot.objects.get())
         assert _shares(frozen) == {key: cents for key, cents in shares.items() if cents}
-        assert (frozen.not_due_total_cents, frozen.owed_now_total_cents) == (6750 if amount else 0, 0)
+        assert (frozen.not_due_total_cents, frozen.owed_now_total_cents) == (0, 6750 if amount else 0)
         assert _ties(frozen)
 
     def it_shares_out_a_refund_made_in_the_stripe_dashboard(wood):
@@ -510,18 +514,18 @@ def describe_reconciliation():
     def it_freezes_with_the_month_and_ties_when_the_refund_comes_in_the_next(wood, executor):
         fine = _damage(wood)
         snapshot = ReconciliationSnapshot.take(period_start=NOVEMBER.start, period_end=NOVEMBER.end)
-        assert not Payout.objects.exists()
+        assert {row.counted_owed_in for row in Payout.objects.all()} == {snapshot}
         _change(fine, executor)
         assert PaymentRefund.objects.get().settled_at >= DECEMBER.start_dt
         frozen = snapshot_audit_result(ReconciliationSnapshot.objects.get(pk=snapshot.pk))
-        assert (frozen.grand_total_cents, frozen.not_due_total_cents) == (17000, 13500)
+        assert (frozen.grand_total_cents, frozen.owed_now_total_cents) == (17000, 13500)
         assert _shares(frozen)["fine_payee", "Wendy Worker"] == 3500
         assert _ties(frozen)
         november, december = (build_reconciliation(window=window) for window in (NOVEMBER, DECEMBER))
         assert (november.grand_total_cents, _ties(november)) == (0, True)
         assert (december.lines, december.due_earlier_lines, _ties(december)) == ([], [], True)
 
-    def it_is_on_the_page_the_csv_and_the_print_page_with_nothing_to_mark_or_adjust(wood):
+    def it_is_on_the_page_the_csv_and_the_print_page_to_mark_paid_and_never_to_adjust(wood):
         fine = _damage(wood)
         client = _holder()
         page = client.get(REPORTS).content.decode()
@@ -529,18 +533,13 @@ def describe_reconciliation():
         assert "Labor and Parts on Fines</h2>" in table
         for name, cents in (("Pip Parts", "100.00"), ("Wendy Worker", "35.00")):
             row = table.split(name, 1)[1].split("</tr>")[0]
-            assert re.search(r"data-recon-owed-now>\$0\.00<", row)
-            assert re.search(rf"data-recon-not-due>\${re.escape(cents)}<", row)
+            assert re.search(rf"data-recon-owed-now>\${re.escape(cents)}<", row)
+            assert re.search(r"data-recon-not-due>\$0\.00<", row)
+            assert "Paid by hand" in row.split("data-payee-payout-state")[1].split("</span>")[0]
         [lead] = re.findall(r"<p[^>]*data-recon-pay-lead>([^<]+)</p>", page)
-        assert "Labor and parts on a fine are owed to that member, but the portal doesn't pay them out yet." in lead
-        for control in ("data-recon-mark-paid", "data-recon-mark-all", f"/fine/{fine.pk}/"):
-            assert control not in page and control not in client.get(TRANSACTIONS).content.decode()
+        assert "fine" not in lead
         assert client.get(reverse("billing_reconciliation_adjust_form", args=["fine", fine.pk])).status_code == 404
-        for name in ("mark_paid", "adjust", "undo_paid"):
-            url = reverse(f"billing_reconciliation_{name}", args=["fine", fine.pk])
-            assert client.post(url, {"payee": fine.labor_payee_id}).status_code == 404
-        row = reverse("billing_reconciliation_mark_row_paid", args=["fine_payee", fine.labor_payee_id])
-        client.post(row, {"start": "2026-11-01", "end": "2026-11-30", "lines": f"fine:{fine.pk}"})
+        assert client.post(reverse("billing_reconciliation_adjust", args=["fine", fine.pk])).status_code == 404
         assert not Payout.objects.exists() and not TransactionAdjustment.objects.exists()
         assert "Labor and Parts on Fines,Wendy Worker,1,35.00" in _csv(client, REPORTS_CSV)
         printed = client.get(REPORTS_PRINT).content.decode()

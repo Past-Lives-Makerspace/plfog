@@ -7,6 +7,8 @@ may not see it, so a guessed number says nothing, and a 403 to someone who may s
 Fine Member in the member Actions menu (``hub/member_actions.py``) opens the form on ``?member=<pk>``, and on
 ``?guild=<pk>`` from a guild's page. The fine's page is also its invoice: a GET never charges, and Pay posts
 to :func:`hub_fine_pay`, which opens Stripe Checkout.
+
+:func:`hub_violation_register` lists every fine sent, for admins and the Guild Executor.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
 from django.db import IntegrityError
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -41,6 +44,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 SENDING = "send"
+REGISTER_PAGE_SIZE = 50
+#: ``?period=`` on the violation register for the policy's rolling 6 months; anything else is every fine.
+LAST_SIX_MONTHS = "6-months"
 
 
 def _own_member(request: HttpRequest) -> Member:
@@ -295,7 +301,9 @@ def _fine_page(
 
     own = getattr(request.user, "member", None)
     is_fined = own is not None and own.pk == fine.member_id
-    deciding = fines.can_decide(request, fine)
+    can_refund = has_refund_authority(request)
+    if decision_form is None and fines.can_decide(request, fine):
+        decision_form = DecisionForm(fine=fine, may_choose_share=can_refund)
     response = _private(
         render(
             request,
@@ -319,14 +327,14 @@ def _fine_page(
                 "is_reachable": fines.is_reachable(fine.member),
                 "payment_pending": payment_pending,
                 "refunds": fine.refunds.all(),
-                "can_retry_refund": has_refund_authority(request),
+                "can_retry_refund": can_refund,
                 "can_edit": fines.can_edit(request, fine),
                 "can_send": fines.can_send(request, fine),
                 "can_cancel": fine.contest_open() and fines.may_cancel(request, fine),
                 "can_delete": fines.can_delete(request, fine),
                 "seen": fines.version(fine),
                 "can_approve": fines.can_approve(request, fine),
-                "decision_form": decision_form or (DecisionForm(fine=fine) if deciding else None),
+                "decision_form": decision_form,
             },
         )
     )
@@ -446,7 +454,7 @@ def hub_fine_decide(request: HttpRequest, pk: int) -> HttpResponse:
             messages.error(request, "This fine was already decided.")
             return redirect("hub_fine", pk=pk)
         raise PermissionDenied
-    form = DecisionForm(request.POST, fine=fine)
+    form = DecisionForm(request.POST, fine=fine, may_choose_share=has_refund_authority(request))
     if not form.is_valid():
         return _fine_page(request, fine, decision_form=form)
     picked = form.cleaned_data
@@ -457,6 +465,7 @@ def hub_fine_decide(request: HttpRequest, pk: int) -> HttpResponse:
             decision=picked["decision"],
             note=picked["note"],
             amount=picked["amount"],
+            share_decision=form.chosen_share_decision,
         )
     except fines.FineError as error:
         messages.error(request, str(error))
@@ -468,6 +477,25 @@ def hub_fine_decide(request: HttpRequest, pk: int) -> HttpResponse:
         if decided.refund_refused:
             messages.error(request, "Stripe refused the refund. We told the Billing Administrators.")
     return redirect("hub_fine", pk=pk)
+
+
+@login_required
+@require_GET
+def hub_violation_register(request: HttpRequest) -> HttpResponse:
+    """The violation register: every fine sent, for admins and the Guild Executor; a 403 to anyone else."""
+    from hub.views import _get_hub_context
+
+    if not fines.can_see_register(request):
+        raise PermissionDenied
+    last_six_months = request.GET.get("period") == LAST_SIX_MONTHS
+    rows = fines.register(last_six_months=last_six_months)
+    context = {
+        **_get_hub_context(request),
+        "last_six_months": last_six_months,
+        "base_params": f"period={LAST_SIX_MONTHS}" if last_six_months else "",
+        "page": Paginator(rows, REGISTER_PAGE_SIZE).get_page(request.GET.get("page")),
+    }
+    return _private(render(request, "hub/fines/register.html", context))
 
 
 def _own_fine(request: HttpRequest, pk: int) -> Fine:

@@ -384,6 +384,7 @@ urlpatterns = [
     ),
     # Fines (#1676): writing one, its page, and each move between its states.
     path("fines/new/", fine_views.hub_fine_new, name="hub_fine_new"),
+    path("manage/violations/", fine_views.hub_violation_register, name="hub_violation_register"),
     path("fines/preview/", fine_views.hub_fine_preview, name="hub_fine_preview"),
     path("fines/history/", fine_views.hub_fine_history, name="hub_fine_history"),
     path("fines/<int:pk>/", fine_views.hub_fine, name="hub_fine"),

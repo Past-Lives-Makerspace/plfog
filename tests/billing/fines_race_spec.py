@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 import pytest
 from django.core import mail
@@ -18,7 +19,8 @@ from django.utils import timezone
 
 from billing import fines, refunds
 from billing.exceptions import RefundError
-from billing.models import Fine, PaymentRefund
+from billing.models import BillingSettings, Fine, PaymentRefund, Payout, PayoutAccount
+from billing.payouts import mark_paid_by_hand, run_payouts
 from billing.webhook_handlers import handle_fine_checkout_completed
 from tests.billing.fine_payments_spec import FakeStripe
 from tests.billing.fines_spec import _draft, _executor, _labor, _person
@@ -236,3 +238,113 @@ def it_sends_a_refused_refund_once_when_retried_twice_at_once():
         said = _at_once(_retry, _retry)
     assert said == ["", "Only a failed refund can be retried."]
     assert stripe.refunds == [("pi_r", 2000)]
+
+
+def _paid_labor() -> Fine:
+    """A $100 fine paid three days ago, its $70 of labor due to someone Stripe pays."""
+    now = timezone.now()
+    settings_obj = BillingSettings.load()
+    settings_obj.connect_enabled = True
+    settings_obj.save()
+    BillingSettings.objects.update(payouts_on_since=now - timedelta(days=60))
+    worker = _person("Pat Fixer")
+    PayoutAccount.objects.create(
+        member=worker,
+        stripe_account_id="acct_w",
+        livemode=False,
+        status=PayoutAccount.Status.ACTIVE,
+        active_since=now - timedelta(days=50),
+    )
+    fine = fines.submit(_labor("2", labor_payee=worker))
+    Fine.objects.update(contest_deadline=fine.sent_at)
+    assert fines.invoice(Fine.objects.get()) == "sent"
+    fines.mark_paid(Fine.objects.get(), payment_intent="pi_w", session_id="cs_w", amount_total=10000)
+    Fine.objects.update(paid_at=now - timedelta(days=3))
+    return Fine.objects.get()
+
+
+@pytest.fixture
+def sent() -> Iterator[list[int]]:
+    """The cents of every transfer asked for; each takes a moment, as Stripe does."""
+    asked: list[int] = []
+
+    def _transfer(*, amount_cents: int, **_asked: object) -> str:
+        time.sleep(0.05)
+        asked.append(amount_cents)
+        return f"tr_{len(asked)}"
+
+    with patch.multiple(
+        "billing.stripe_utils",
+        find_payout_transfer=lambda **_asked: None,
+        charge_for_payment_intent=lambda **_asked: "ch_w",
+        create_transfer=_transfer,
+        find_transfer_reversal=lambda **_asked: None,
+        reverse_transfer=lambda **_asked: "trr_1",
+    ):
+        yield asked
+
+
+def it_sends_a_share_once_when_two_payout_runs_overlap(sent):
+    _paid_labor()
+    assert _at_once(run_payouts, run_payouts) == ["", ""]
+    assert sent == [7000] and Payout.objects.get().status == "sent"
+
+
+def it_never_sends_the_old_share_while_a_refused_refund_is_being_asked_for(sent):
+    """The change holds the fine while Stripe is asked, and the send job runs right then."""
+    executor, fine, stripe = _executor(), _paid_labor(), FakeStripe()
+    Payout.objects.create(
+        fine=fine, payee=fine.labor_payee, amount_cents=7000, due_at=timezone.now() - timedelta(hours=1)
+    )
+    stripe.refusing = True
+    asking = threading.Event()
+
+    def _slow_refund(**asked: object) -> object:
+        asking.set()
+        time.sleep(0.5)
+        return FakeStripe.refund(stripe, **asked)  # type: ignore[arg-type]
+
+    def _send() -> None:
+        assert asking.wait(timeout=20)
+        run_payouts()
+
+    with stripe.patched(), patch("billing.stripe_utils.create_refund", side_effect=_slow_refund):
+        _at_once(lambda: fines.decide(fine, by=executor, decision="reduce", note="Half.", amount=Decimal(50)), _send)
+    assert sent == []  # it was locked, so the job left it for its next run
+    run_payouts()
+    assert sent == [3500]
+
+
+@pytest.mark.parametrize("choice", ["take_back", "pl_covers"])
+def it_settles_the_share_when_a_send_races_a_void(sent, choice):
+    """Either the share never went, or it went and the void took it back or left Past Lives covering it."""
+    executor, fine, stripe = _executor(), _paid_labor(), FakeStripe()
+    with stripe.patched():
+        _at_once(
+            run_payouts,
+            lambda: fines.decide(fine, by=executor, decision="void", note="No.", share_decision=choice),
+        )
+        run_payouts()
+    payout = Payout.objects.first()
+    if not sent:
+        assert payout is None or payout.status == "nothing_due"
+        return
+    assert payout is not None and sent == [7000]
+    assert payout.reversed_cents == (7000 if choice == "take_back" else 0)
+    assert PaymentRefund.objects.get().share_decision != ""
+
+
+def it_is_marked_paid_by_hand_or_sent_and_never_both(sent):
+    fine = _paid_labor()
+    PayoutAccount.objects.all().delete()
+
+    def _mark() -> None:
+        try:
+            mark_paid_by_hand([("fine", fine.pk, fine.labor_payee_id)], by=None)
+        except ValueError as error:
+            raise fines.FineError(str(error)) from error
+
+    said = _at_once(_mark, _mark, run_payouts)
+    payout = Payout.objects.get()
+    assert not sent and payout.status == "owed_manually"
+    assert payout.is_paid_by_hand is (said.count("") > 1)

@@ -391,12 +391,43 @@ def can_decide(request: HttpRequest, fine: Fine) -> bool:
     return is_effective_staff(request) or _is_one_of(request, executors())
 
 
-def recent_fines(member: Member, *, now: datetime | None = None) -> QuerySet[Fine]:
-    """The member's fines sent in the last 6 months, newest first, for the officer writing another."""
+def six_months_ago(now: datetime | None = None) -> datetime:
+    """Where the policy's rolling 6 months start: a fine sent at or after it counts."""
     from dateutil.relativedelta import relativedelta
 
-    since = (now or timezone.now()) - relativedelta(months=6)
-    return Fine.objects.filter(member=member, sent_at__gte=since).select_related("guild").order_by("-sent_at", "-pk")
+    return (now or timezone.now()) - relativedelta(months=6)
+
+
+def recent_fines(member: Member, *, now: datetime | None = None) -> QuerySet[Fine]:
+    """The member's fines sent in the last 6 months, newest first, for the officer writing another."""
+    sent = Fine.objects.filter(member=member, sent_at__gte=six_months_ago(now))
+    return sent.select_related("guild").order_by("-sent_at", "-pk")
+
+
+# --- The violation register --------------------------------------------------------------
+
+
+def can_see_register(request: HttpRequest) -> bool:
+    """True when this request may open the violation register: an admin in effect, or the Guild Executor."""
+    from membership.permissions import is_effective_staff
+
+    return is_effective_staff(request) or _is_one_of(request, executors())
+
+
+def register(*, last_six_months: bool = False) -> QuerySet[Fine]:
+    """Every fine whose notice went out, newest first, whatever became of it.
+
+    One still a draft or waiting for an approval is not listed: it stands against nobody, and its member has not
+    been told of it.
+    """
+    sent = Fine.objects.filter(sent_at__isnull=False)
+    if last_six_months:
+        sent = sent.filter(sent_at__gte=six_months_ago())
+    return (
+        sent.select_related("member", "guild", "issued_by", "source_of_authority")
+        .prefetch_related("refunds")
+        .order_by("-sent_at", "-pk")
+    )
 
 
 # --- Drafts ------------------------------------------------------------------------------
@@ -782,7 +813,15 @@ def reduction_problem(fine: Fine, amount: Decimal | None) -> str:
     return ""
 
 
-def decide(fine: Fine, *, by: Member, decision: str, note: str, amount: Decimal | None = None) -> Fine:
+def decide(
+    fine: Fine,
+    *,
+    by: Member,
+    decision: str,
+    note: str,
+    amount: Decimal | None = None,
+    share_decision: str = "",
+) -> Fine:
     """Settle a contested fine: uphold it, reduce it to ``amount``, or void it. The member is emailed.
 
     A reduction cuts every split line in proportion (:func:`reduced_amounts`). A void keeps the amount and
@@ -793,6 +832,10 @@ def decide(fine: Fine, *, by: Member, decision: str, note: str, amount: Decimal 
     old amount can't be paid, and whatever was paid past the new amount is refunded in the same transaction:
     a crash after Stripe sent the refund leaves the old decision standing, and deciding again finds the
     refund already on the ledger from Stripe's webhook.
+
+    The payouts of its labor and parts stay locked until the change is in, so the send job never sends a share at
+    the old amount meanwhile. ``share_decision`` (``PaymentRefund.ShareDecision``) goes on the refund, for a share
+    already sent: whether it is taken back or Past Lives covers it. Left empty, Past Lives covers it.
 
     Raises:
         FineError: It is not contested and does not stand, ``by`` may not decide it, or ``amount`` is no reduction.
@@ -812,6 +855,7 @@ def decide(fine: Fine, *, by: Member, decision: str, note: str, amount: Decimal 
             raise FineError(problem)
         if locked.is_payable:
             paid_just_now = _close_checkout(locked)
+        list(locked.payouts.select_for_update(of=("self",)).order_by("pk"))
         # Read before the change: a refused refund whose money went back another way is owed nothing more.
         still_failing = sum(owed.cents for owed in locked.failed_refunds)
         if decision == Fine.Decision.REDUCE:
@@ -825,7 +869,7 @@ def decide(fine: Fine, *, by: Member, decision: str, note: str, amount: Decimal 
         locked.save(
             update_fields=["status", "amount", "decision", "decision_note", "decided_by", "decided_at", "updated_at"]
         )
-        _refund_excess(locked, covered=still_failing, by=by, reason=note)
+        _refund_excess(locked, covered=still_failing, by=by, reason=note, share_decision=share_decision)
     if paid_just_now:
         _send_receipt(locked)
     if changing:
@@ -1122,7 +1166,7 @@ def reconcile(fine: Fine) -> bool:
     return True
 
 
-def _refund_excess(locked: Fine, *, covered: int, by: Member | None, reason: str) -> None:
+def _refund_excess(locked: Fine, *, covered: int, by: Member | None, reason: str, share_decision: str = "") -> None:
     """Refund what the locked fine now owes back, through the shared refund service.
 
     ``covered`` is what earlier refused refunds still owe, which their own Retry sends. The fine's ``sent_back`` is
@@ -1135,7 +1179,13 @@ def _refund_excess(locked: Fine, *, covered: int, by: Member | None, reason: str
     if not cents:
         return
     try:
-        refunds.issue_refund(locked, amount_cents=cents, reason=reason, actor=None if by is None else by.user)
+        refunds.issue_refund(
+            locked,
+            amount_cents=cents,
+            reason=reason,
+            actor=None if by is None else by.user,
+            share_decision=share_decision,
+        )
     except RefundError:
         logger.exception("Fine %s: Stripe refused its %s refund.", locked.pk, _dollars(cents))
         failed = PaymentRefund.objects.filter(fine=locked, status=PaymentRefund.Status.FAILED).latest("pk")

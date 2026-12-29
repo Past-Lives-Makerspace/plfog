@@ -18,6 +18,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from billing import fines
+from billing.forms import RefundShareDecisionForm
 from billing.models import Fine
 from core.images import image_upload_refusal
 from membership.models import Guild, Member
@@ -321,8 +322,12 @@ class ContestForm(forms.Form):
     )
 
 
-class DecisionForm(forms.Form):
-    """Uphold, reduce or void a contested fine, and say why. One that stands is only reduced or voided."""
+class DecisionForm(RefundShareDecisionForm):
+    """Uphold, reduce or void a contested fine, and say why. One that stands is only reduced or voided.
+
+    Changing a paid one refunds the member, so once its labor or parts share was sent this asks what the refund
+    windows ask: take it back from the payee, or Past Lives covers it.
+    """
 
     decision = forms.ChoiceField(
         label="Decision",
@@ -347,12 +352,14 @@ class DecisionForm(forms.Form):
         help_text="The member reads this.",
     )
 
-    def __init__(self, *args: Any, fine: Fine, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, fine: Fine, may_choose_share: bool, **kwargs: Any) -> None:
+        """``may_choose_share`` is whether the decider may refund: without it a sent share is taken back unasked."""
         super().__init__(*args, **kwargs)
         self.fine = fine
         if fine.can_change:
             decision = cast("forms.ChoiceField", self.fields["decision"])
             decision.choices = [(Fine.Decision.REDUCE, "Reduce"), (Fine.Decision.VOID, "Void")]
+        self._add_share_decision(fine, may_choose_share=may_choose_share)
 
     def clean(self) -> dict[str, Any]:
         cleaned = super().clean() or self.cleaned_data

@@ -810,6 +810,7 @@ def _reconciliation_context(request: HttpRequest) -> dict[str, object]:
                 "cubby_payment__rental__cubby",
                 "sale__piece",
                 "tour_credit__new_member",
+                "fine__guild",
                 "counted_as_stripe_in",
             ),
         }
@@ -1593,7 +1594,7 @@ def reconciliation_clear(request: HttpRequest, source_kind: str, source_pk: int)
     return response
 
 
-_PAID_BY_HAND_LINE_KINDS = {"class", "orientation", "reservation", "cubby", "piece", "tour_credit"}
+_PAID_BY_HAND_LINE_KINDS = {"class", "orientation", "reservation", "cubby", "piece", "tour_credit", "fine"}
 
 
 def _reconciliation_refresh(message: str, toast_type: str) -> HttpResponse:

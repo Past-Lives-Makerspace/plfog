@@ -223,6 +223,14 @@ class BillingSettings(models.Model):
             "at month end. Turning the switch off pauses sending; nothing is sent while it is off."
         ),
     )
+    fine_payouts_since = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When payouts first covered fines (#1676). A fine's share that fell due before it may already have been paid "
+            "outside the portal, so it is never sent and stays owed by hand. Empty on a site that never had one."
+        ),
+    )
     connect_client_id = models.CharField(
         max_length=255,
         blank=True,
@@ -2541,7 +2549,15 @@ class ReversiblePart:
 
 
 #: Every source a ``Payout`` can come from; exactly one is set on a row.
-PAYOUT_SOURCE_FIELDS = ("registration", "orientation_booking", "reservation", "cubby_payment", "sale", "tour_credit")
+PAYOUT_SOURCE_FIELDS = (
+    "registration",
+    "orientation_booking",
+    "reservation",
+    "cubby_payment",
+    "sale",
+    "tour_credit",
+    "fine",
+)
 
 
 def _exactly_one_payout_source() -> Q:
@@ -2607,7 +2623,7 @@ class PayoutQuerySet(models.QuerySet["Payout"]):
 class Payout(models.Model):
     """One instructor, orientor, equipment manager or cubby payee share of one paid registration,
     orientation booking, equipment reservation or cubby invoice (#662, reservations #749, cubbies #979),
-    or one $50 tour or referral credit (#1311), which no payment is behind.
+    a member's labor and parts on one paid fine (#1676), or one $50 tour or referral credit (#1311), which no payment is behind.
 
     Made by ``billing.payouts.run_payouts`` when the share falls due (48 hours after the first
     session or slot starts, or after payment if that came later). A share that goes through
@@ -2702,12 +2718,24 @@ class Payout(models.Model):
             "so its transfer names no charge and comes from the platform's Stripe balance."
         ),
     )
+    fine = models.ForeignKey(
+        "billing.Fine",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="payouts",
+        help_text=(
+            "The paid fine this share comes from (#1676; exactly one source is set). One row per payee: their labor and "
+            "their parts together."
+        ),
+    )
     payee = models.ForeignKey(
         "membership.Member",
         on_delete=models.PROTECT,
         related_name="payouts",
         help_text=(
-            "The instructor, orientor, equipment manager, cubby payee, artist or tour credit earner who earned the share."
+            "The instructor, orientor, equipment manager, cubby payee, artist or tour credit earner who earned the "
+            "share, or who did the work or bought the parts a fine charged for."
         ),
     )
     amount_cents = models.PositiveIntegerField(
@@ -2921,6 +2949,7 @@ class Payout(models.Model):
             ),
             models.UniqueConstraint(fields=["registration", "payee"], name="payout_reg_payee_once"),
             models.UniqueConstraint(fields=["sale", "payee"], name="payout_sale_payee_once"),
+            models.UniqueConstraint(fields=["fine", "payee"], name="payout_fine_payee_once"),
         ]
 
     def __str__(self) -> str:
@@ -2928,8 +2957,8 @@ class Payout(models.Model):
 
     @property
     def source(self) -> Any:
-        """The registration, orientation booking, equipment reservation, cubby payment or piece sale that paid for this
-        share, or the tour credit it pays (#1311)."""
+        """The registration, orientation booking, equipment reservation, cubby payment, piece sale or fine that paid for
+        this share, or the tour credit it pays (#1311)."""
         if self.registration_id is not None:
             return self.registration
         if self.tour_credit_id is not None:
@@ -2940,12 +2969,14 @@ class Payout(models.Model):
             return self.cubby_payment
         if self.sale_id is not None:
             return self.sale
+        if self.fine_id is not None:
+            return self.fine
         return self.orientation_booking
 
     @property
     def source_kind(self) -> str:
-        """``"class"``, ``"orientation"``, ``"reservation"``, ``"cubby"``, ``"piece"`` or ``"tour_credit"``: the
-        reconciliation source vocabulary."""
+        """``"class"``, ``"orientation"``, ``"reservation"``, ``"cubby"``, ``"piece"``, ``"tour_credit"`` or ``"fine"``:
+        the reconciliation source vocabulary."""
         if self.registration_id is not None:
             return "class"
         if self.tour_credit_id is not None:
@@ -2956,6 +2987,8 @@ class Payout(models.Model):
             return "cubby"
         if self.sale_id is not None:
             return "piece"
+        if self.fine_id is not None:
+            return "fine"
         return "orientation"
 
     @property
@@ -2973,6 +3006,8 @@ class Payout(models.Model):
         if self.tour_credit_id is not None:
             # No payment: a credit is filed under when it was recorded (#1311).
             return cast("Any", self.tour_credit).created_at
+        if self.fine_id is not None:
+            return cast("Any", self.fine).paid_at
         # A bill's paid_at (#1111), else requested_at: OrientationBooking.money_at.
         return cast("Any", self.orientation_booking).money_at
 
@@ -5607,7 +5642,7 @@ class FineSplit(models.Model):
         MEMBER = "member", "Member"
 
     class Reason(models.TextChoices):
-        """Why this recipient is paid; a member's LABOR and PARTS lines are what payouts will read."""
+        """Why this recipient is paid; a member's LABOR and PARTS lines are what their payout pays."""
 
         SHARE = "share", "Share"
         LABOR = "labor", "Labor"
