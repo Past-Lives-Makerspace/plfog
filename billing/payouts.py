@@ -1793,8 +1793,11 @@ def mark_paid_by_hand(
             # first, and a row Stripe found nothing left to send on is not owed by hand.
             if payout.status != Payout.Status.OWED_MANUALLY or payout.is_paid_by_hand:
                 raise ShareNotOwedError("Only a share in Owed now can be marked paid by hand.")
-            payout.mark_paid_by_hand(by=by, at=now, due_at=recorded[payout.pk].due_at, paid_as=paid_as)
-        Payout.objects.bulk_update(locked, ["paid_by_hand_at", "paid_by_hand_by", "paid_as", "due_at"])
+            earning = recorded[payout.pk]
+            payout.mark_paid_by_hand(
+                by=by, at=now, due_at=earning.due_at, amount_cents=earning.share_cents, paid_as=paid_as
+            )
+        Payout.objects.bulk_update(locked, ["paid_by_hand_at", "paid_by_hand_by", "paid_as", "due_at", "amount_cents"])
         new_rows, siblings = _rows_to_make(earnings, owed, accounts, since, by=by, now=now, paid_as=paid_as)
         try:
             Payout.objects.bulk_create(new_rows)
@@ -1839,7 +1842,9 @@ def _rows_to_make(
                     status=Payout.Status.OWED_MANUALLY,
                     owed_reason=_owed_reason(earning, accounts.get(earning.payee.pk)),
                 )
-                payout.mark_paid_by_hand(by=by, at=now, due_at=earning.due_at, paid_as=paid_as)
+                payout.mark_paid_by_hand(
+                    by=by, at=now, due_at=earning.due_at, amount_cents=earning.share_cents, paid_as=paid_as
+                )
             else:
                 payout = Payout(**source, **_row_fields(earning, accounts.get(earning.payee.pk), since))
                 siblings.append(payout)
@@ -2185,44 +2190,17 @@ def _reverse_part(refund: Any, payout: Payout, part: ReversiblePart, cents: int,
 
 
 def paid_out(source_kind: str, source_pk: int) -> dict[Member, int]:
-    """What each payee of one payment was really paid and still holds, in cents (#1897): sent or paid by hand, less what
-    refunds took back. A payee with nothing paid yet is left out.
-
-    A row paid by hand records its share as it stood when the row was made. A refund between then and the day it was
-    paid lowered what was asked for, so that share is read again as the split had it that day. A fixed number of queries
-    for any number of payees.
+    """What each payee of one payment was paid and still holds, in cents (#1897): sent or paid by hand, less what refunds
+    took back. Of a share sent in parts (#1490 part 5) that is not all sent, the parts that landed, but only while each
+    has an amount on record: the first charge's has none until the share is SENT, so that payee is left out.
     """
-    from billing.models import PaymentRefund
-    from billing.reconciliation import ShareSource
-
-    field = _SOURCE_FIELDS[source_kind]
     held: dict[Member, int] = {}
-    by_hand: list[Payout] = []
-    for payout in Payout.objects.filter(**{field: source_pk}).select_related("payee").order_by("pk"):
-        if payout.status in _SENT_STATUSES:
+    rows = Payout.objects.filter(**{_SOURCE_FIELDS[source_kind]: source_pk}).select_related("payee")
+    for payout in rows.prefetch_related("credit_transfers").order_by("pk"):
+        if payout.status in _SENT_STATUSES or payout.is_paid_by_hand:
             held[payout.payee] = payout.amount_cents - payout.reversed_cents
-        elif payout.is_paid_by_hand:
-            held[payout.payee] = payout.amount_cents
-            by_hand.append(payout)
-    rows = {"class": _registrations, "orientation": _bookings, "reservation": _reservations, "piece": _sales}
-    if not by_hand or source_kind not in rows:
-        return held  # rent is refunded whole or not at all, and a tour credit has no payment to refund
-    refunds = list(PaymentRefund.objects.filter(**{field: source_pk}, status=PaymentRefund.Status.SUCCEEDED))
-
-    def refunded_by(when: datetime) -> int:
-        return sum(refund.amount_cents for refund in refunds if (refund.settled_at or refund.created_at) <= when)
-
-    lowered: dict[Payout, int] = {}
-    for payout in by_hand:
-        refunded = refunded_by(cast(datetime, payout.paid_by_hand_at))
-        if refunded > refunded_by(payout.created_at):
-            lowered[payout] = refunded
-    source = rows[source_kind]().filter(pk=source_pk).first() if lowered else None
-    if source is not None:
-        shares = ShareSource()
-        for payout, refunded in lowered.items():
-            setattr(payout, field, source)
-            held[payout.payee] = shares.for_payout(payout, refunded)
+        elif not payout.stripe_transfer_id:
+            held[payout.payee] = sum(part.amount_cents for part in payout.credit_transfers.all())
     return held
 
 

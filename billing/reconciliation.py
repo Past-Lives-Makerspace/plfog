@@ -1786,39 +1786,20 @@ def transaction_line(source_kind: str, source_pk: int, *, now: datetime | None =
     return _with_paid_out(attached[0]) if attached else None
 
 
-#: Who a kind's producer share goes to, for a payee its line no longer names (rent refunded after it was paid out).
-_PRODUCER_OF = {
-    "class": "instructor",
-    "orientation": "orientator",
-    "reservation": "manager",
-    "cubby": "cubby_payee",
-    "piece": "artist",
-    "tour_credit": "tour_credit",
-}
-
-
 def _with_paid_out(line: TransactionLine) -> TransactionLine:
     """``line`` with what its payees were paid and still hold (``billing.payouts.paid_out``).
 
-    A share recorded for someone the line no longer names (its Orientor was corrected, say) stands against the one it
-    names now, since the engine reads that share as paid; with nobody named, it stands under its own payee.
+    An orientation moved after its share was recorded names another Orientor; the engine reads that one share as paid,
+    so it stands against the one the line names now.
     """
     from billing.payouts import paid_out
 
-    if line.source_kind not in _PRODUCER_OF or line.pre_cms:
-        return line
     producers = {key[1]: key for key in line.shares if key[0] in _PRODUCER_KINDS}
-    held: dict[RecipientKey, int] = {}
-    labels = dict(line.labels)
-    for payee, cents in paid_out(line.source_kind, line.source_pk).items():
-        key = producers.get(payee.pk)
-        if key is None and len(producers) == 1:
-            key = next(iter(producers.values()))
-        if key is None:
-            key = (_PRODUCER_OF[line.source_kind], payee.pk)
-            labels[key] = payee.finance_name
-        held[key] = held.get(key, 0) + cents
-    return replace(line, paid_out=held, labels=labels) if held else line
+    if not producers or line.pre_cms:
+        return line
+    only = next(iter(producers.values())) if len(producers) == 1 else None
+    held = {producers.get(payee.pk, only): cents for payee, cents in paid_out(line.source_kind, line.source_pk).items()}
+    return replace(line, paid_out={key: cents for key, cents in held.items() if key is not None})
 
 
 def _due_earlier_lines(

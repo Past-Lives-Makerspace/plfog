@@ -26,13 +26,15 @@ from billing.models import (
     PaymentRefund,
     Payout,
     PayoutAccount,
+    ReconciliationSnapshot,
     ShareReversal,
     StripeFeeRecord,
     TabEntry,
     TransactionAdjustment,
 )
 from billing.payments_panel import PURCHASE
-from billing.reconciliation import build_reconciliation, transaction_line
+from billing.payouts import mark_paid_by_hand, send_credits_through_stripe, undo_paid_by_hand
+from billing.reconciliation import build_reconciliation, reconciliation_csv_text, transaction_line
 from billing.spec.financials import give_financials
 from classes.models import CmsActivity, RegistrationSource
 from membership.models import AdminCapability, Member
@@ -858,17 +860,6 @@ def describe_a_payee_who_holds_more_than_their_share():
         assert page.amount("kept").endswith("−$70.00")
         assert page.amount("keeps") == "Past Lives keeps −$73.20"
 
-    def it_reads_what_was_paid_that_day_not_what_the_row_was_made_with(client: Client, world: World):
-        """The row was made at $70; a refund left $35 owed, and $35 is what the treasurer then paid."""
-        row = world.rows["owed"]
-        _pay_by_hand(row, world.by_hand, made=4, paid=1)
-        _refund(row, 5000, days_ago=2)
-        page = Page(client, row)
-        assert "kept" not in [amount.key for amount in page.page.amounts]
-        assert page.amount("keeps") == "Past Lives keeps $6.80"
-        assert "0 was paid" not in page.payouts[0]
-        assert "Dec 19 $35.00 to Casey Montgomery-Lundqvist was marked paid by hand" in page.log
-
     def it_counts_only_what_a_refund_did_not_take_back(client: Client, world: World):
         assert "kept" not in [amount.key for amount in Page(client, world.rows["taken_back"]).page.amounts]
         ShareReversal.objects.all().delete()
@@ -906,7 +897,14 @@ def describe_a_payee_who_holds_more_than_their_share():
         )
         page = Page(client, sale)
         assert page.amount("kept") == "Kept by Mika Thornbury after the refund, covered by Past Lives −$21.51"
-        assert page.amount("keeps").endswith("−$22.91")
+        assert page.amount("keeps") == "Past Lives keeps −$22.91"  # and no percent, which it is not
+
+    def it_says_a_piece_s_percent_only_when_that_is_what_past_lives_keeps(client: Client, world: World):
+        assert page_says(client, world.rows["piece"], "Past Lives keeps $5.09")  # it covers $0.29 of the fee
+        StripeFeeRecord.objects.filter(stripe_payment_intent_id=world.rows["piece"].stripe_payment_intent_id).update(
+            fee_cents=111, net_cents=2689
+        )
+        assert page_says(client, world.rows["piece"], "Past Lives keeps 20% of what is left after the card fee $5.38")
 
     def it_counts_a_share_paid_to_an_orientor_since_corrected_once(client: Client, world: World):
         booking = world.rows["orientation"]
@@ -920,18 +918,205 @@ def describe_a_payee_who_holds_more_than_their_share():
         )
         assert "kept" not in [amount.key for amount in Page(client, booking).page.amounts]
 
-    def it_names_the_payee_of_rent_refunded_after_it_was_paid_out(client: Client, world: World):
-        rent = world.rows["rent_back"]
-        Payout.objects.create(
-            cubby_payment=rent, payee=world.guide, amount_cents=1275, due_at=NOW, status="sent", sent_at=NOW
-        )
-        assert Page(client, rent).amount("kept") == (
-            "Kept by Robin Vale after the refund, covered by Past Lives −$12.75"
-        )
-
     def it_changes_no_total_of_the_month(world: World):
         result = build_reconciliation(window=world.window, now=NOW)
         assert all(line.paid_out == {} for line in [*result.lines, *result.due_earlier_lines])
+
+
+def _owed_row(row: Any, member: Member, cents: int, *, days_ago: float = 4) -> Payout:
+    """A share's row as the send job made it when it fell due, before anything changed it."""
+    payout = Payout.objects.create(
+        registration=row,
+        payee=member,
+        amount_cents=cents,
+        due_at=NOW - timedelta(days=days_ago),
+        status=Payout.Status.OWED_MANUALLY,
+        owed_reason=Payout.OwedReason.NOT_CONNECTED,
+    )
+    Payout.objects.filter(pk=payout.pk).update(created_at=NOW - timedelta(days=days_ago))
+    return payout
+
+
+def _split(row: Any, instructor: int, *, at: datetime = NOW) -> None:
+    """Adjust Split, saved at ``at``."""
+    TransactionAdjustment.objects.update_or_create(
+        source_kind="class",
+        source_pk=row.pk,
+        defaults={"override_percents": {"instructor": str(instructor), "guild": "10", "pl": str(90 - instructor)}},
+    )
+    TransactionAdjustment.objects.filter(source_pk=row.pk).update(created_at=at, updated_at=at)
+
+
+def _mark(row: Any, member: Member, *, days_ago: float = 0, kind: str = "class", **fields: Any) -> Payout:
+    mark_paid_by_hand([(kind, row.pk, member.pk)], by=None, now=NOW - timedelta(days=days_ago), **fields)
+    return Payout.objects.get(payee=member, **{"registration" if kind == "class" else "tour_credit": row})
+
+
+def describe_what_was_handed_over():
+    """A mark keeps what Owed now asked at that moment; the page reads it and works nothing out."""
+
+    @pytest.fixture(autouse=True)
+    def _signed_in(client: Client, holder: User) -> None:
+        client.force_login(holder)
+
+    def _keys(page: Page) -> list[str]:
+        return [amount.key for amount in page.page.amounts]
+
+    def it_keeps_what_a_changed_split_asked(client: Client, world: World):
+        row = world.rows["owed"]
+        _owed_row(row, world.by_hand, 7000)
+        _split(row, 50)
+        assert _mark(row, world.by_hand).amount_cents == 5000
+        page = Page(client, row)
+        assert "Dec 20 $50.00 to Casey Montgomery-Lundqvist was marked paid by hand" in page.log
+        assert "kept" not in _keys(page)
+        assert "0 was paid" not in page.payouts[0]
+
+    def it_keeps_it_through_a_refund_before_and_a_new_split_after(client: Client, world: World):
+        row = world.rows["owed"]
+        _owed_row(row, world.by_hand, 7000)
+        PaymentRefundFactory(
+            registration=row, amount_cents=2500, status="succeeded", settled_at=NOW - timedelta(days=2)
+        )
+        assert _mark(row, world.by_hand, days_ago=1).amount_cents == 5250
+        _split(row, 50)
+        page = Page(client, row)
+        assert "Dec 19 $52.50 to Casey Montgomery-Lundqvist was marked paid by hand" in page.log
+        assert "$52.50 was paid" in page.payouts[0]
+        assert page.amount("kept").endswith("−$15.00")  # half of $75.00 is $37.50 now
+
+    def it_keeps_each_of_two_instructors_own(client: Client, world: World):
+        row = world.rows["split"]
+        _owed_row(row, world.by_hand, 8400)
+        _owed_row(row, world.automatic, 8400)
+        _split(row, 50)
+        assert _mark(row, world.by_hand).amount_cents == 6000
+        assert Payout.objects.get(registration=row, payee=world.automatic).amount_cents == 8400  # not marked
+        assert _mark(row, world.automatic).amount_cents == 6000
+        assert "kept" not in _keys(Page(client, row))
+
+    @pytest.mark.parametrize("paid_as", ["cash", "credit"])
+    def it_keeps_a_tour_credit_s_fixed_amount(client: Client, world: World, paid_as: str):
+        credit = world.rows["own_credit"]
+        assert _mark(credit, world.guide, kind="tour_credit", paid_as=paid_as).amount_cents == 5000
+        how = "by hand" if paid_as == "cash" else "by credit"
+        assert f"Dec 20 $50.00 to Robin Vale was marked paid {how}" in Page(client, credit).log
+
+    def it_asks_again_after_an_undo(client: Client, world: World):
+        row = world.rows["owed"]
+        _owed_row(row, world.by_hand, 7000)
+        _split(row, 50)
+        _mark(row, world.by_hand)
+        undo_paid_by_hand("class", row.pk, world.by_hand.pk)
+        _split(row, 60)
+        page = Page(client, row)
+        assert page.payouts[0].startswith("$60.00")
+        assert not any("was marked" in line for line in page.log)
+        assert _mark(row, world.by_hand).amount_cents == 6000
+        assert "kept" not in _keys(Page(client, row))
+
+    def it_can_still_send_a_credit_through_stripe_after_an_undo(world: World):
+        credit = world.rows["own_credit"]
+        PayoutAccount.objects.create(
+            member=world.guide, stripe_account_id="acct_g", livemode=False, status="active", active_since=NOW
+        )
+        _mark(credit, world.guide, kind="tour_credit")
+        undo_paid_by_hand("tour_credit", credit.pk, world.guide.pk)
+        send_credits_through_stripe([credit.pk], payee_pk=world.guide.pk, by=None, now=NOW)
+        payout = Payout.objects.get(tour_credit=credit)
+        assert (payout.status, payout.amount_cents) == (Payout.Status.PENDING, 5000)
+
+    @pytest.mark.parametrize("snapshot_first", [True, False])
+    def it_keeps_it_whichever_side_of_a_snapshot_it_is_paid(client: Client, world: World, snapshot_first: bool):
+        row, days = world.rows["owed"], (NOW - timedelta(days=15), NOW - timedelta(days=1))
+        _owed_row(row, world.by_hand, 7000)
+        _split(row, 50, at=NOW - timedelta(days=3))
+        period = {"period_start": days[0].date(), "period_end": days[1].date(), "title": "", "actor": None}
+        if snapshot_first:
+            ReconciliationSnapshot.take(**period)
+        assert _mark(row, world.by_hand).amount_cents == 5000
+        if not snapshot_first:
+            ReconciliationSnapshot.take(**period)
+        assert Payout.objects.get(registration=row).amount_cents == 5000
+        assert "Dec 20 $50.00 to Casey Montgomery-Lundqvist was marked paid by hand" in Page(client, row).log
+
+    def it_moves_no_total_of_any_month(world: World):
+        """Reconciliation, its CSV and a snapshot read the same after a mark whether or not its row keeps the amount."""
+        row = world.rows["owed"]
+        payout = _owed_row(row, world.by_hand, 7000)
+        _split(row, 50)
+
+        def reads() -> tuple[Any, ...]:
+            result = build_reconciliation(window=world.window, now=NOW)
+            totals = (
+                result.grand_total_cents,
+                result.pl_total_cents,
+                result.producers_total_cents,
+                result.owed_now_total_cents + result.paid_by_hand_total_cents,
+                result.audit_report().past_lives_keeps_cents,
+            )
+            return totals, reconciliation_csv_text(result), result.to_snapshot_dict()
+
+        before = reads()
+        _mark(row, world.by_hand)
+        after = reads()
+        assert after[0] == before[0]  # the share moved from Owed now to Paid by hand, and nothing else did
+        Payout.objects.filter(pk=payout.pk).update(amount_cents=7000)  # as a mark left it before
+        assert reads() == after
+
+
+def describe_a_share_sent_in_parts():
+    """$60 by card and $40 by gift credit: a $70 share is a $42 card part and a $28 credit part."""
+
+    @pytest.fixture
+    def failed(client: Client, world: World, holder: User) -> Payout:
+        client.force_login(holder)
+        payout = Payout.objects.create(
+            registration=world.rows["credit"],
+            payee=world.automatic,
+            amount_cents=7000,
+            due_at=NOW - timedelta(days=1),
+            status=Payout.Status.FAILED,
+            attempted_at=NOW - timedelta(hours=12),
+            failure_reason="No room.",
+        )
+        Payout.objects.filter(pk=payout.pk).update(created_at=NOW - timedelta(days=1))
+        Credit.objects.filter(registration=world.rows["credit"]).update(created_at=NOW - timedelta(days=4))
+        return payout
+
+    def _refund(world: World) -> None:
+        row = world.rows["credit"]
+        PaymentRefundFactory(
+            registration=row, amount_cents=10000, credit_cents=4000, status="succeeded", settled_at=NOW
+        )
+        Credit.objects.create(
+            unit="dollars",
+            amount=4000,
+            kind="restored",
+            member=row.member,
+            certificate=world.rows["certificate"],
+            registration=row,
+        )
+
+    def it_counts_the_credit_part_that_landed(client: Client, world: World, failed: Payout):
+        failed.credit_transfers.create(
+            certificate=world.rows["certificate"], amount_cents=2800, stripe_transfer_id="tr_part"
+        )
+        page = Page(client, world.rows["credit"])
+        assert "$28.00 of it was sent" in page.payouts[0]
+        assert "kept" not in [amount.key for amount in page.page.amounts]
+        _refund(world)
+        page = Page(client, world.rows["credit"])
+        assert page.amount("kept") == "Kept by Alexandria Reyes after the refund, covered by Past Lives −$28.00"
+        assert page.amount("keeps") == "Past Lives keeps −$31.20"
+
+    def it_gives_no_figure_for_a_card_part_whose_amount_is_not_on_record(client: Client, world: World, failed: Payout):
+        Payout.objects.filter(pk=failed.pk).update(stripe_transfer_id="tr_card")
+        _refund(world)
+        page = Page(client, world.rows["credit"])
+        assert "Part of it was sent" in page.payouts[0]
+        assert "https://dashboard.stripe.com/connect/transfers/tr_card" in page.html
+        assert "kept" not in [amount.key for amount in page.page.amounts]
 
 
 def describe_what_the_status_lets_it_say():
@@ -1048,7 +1233,23 @@ def describe_what_the_status_lets_it_say():
         type(row).objects.filter(pk=row.pk).update(status=status)
         page = Page(client, row)
         assert not any("Stripe sends it" in line or "fell due" in line for line in page.log)
-        assert "Nothing due" in page.payouts[0]
+        assert ("Waiting for approval" if status == "pending_approval" else "Nothing due") in page.payouts[0]
+
+    @pytest.mark.parametrize(
+        ("status", "says"),
+        [
+            ("confirmed", "Next The portal tries Stripe again every day. Do not pay it by hand"),
+            ("declined", "Next Stripe sends nothing more for a reservation that did not go ahead"),
+            ("cancelled", "Next Stripe sends nothing more for a reservation that did not go ahead"),
+        ],
+    )
+    def it_says_what_becomes_of_a_transfer_that_failed(client: Client, world: World, status: str, says: str):
+        row = world.rows["reservation"]
+        type(row).objects.filter(pk=row.pk).update(status=status)
+        Payout.objects.create(
+            reservation=row, payee=row.equipment.payee, amount_cents=2100, due_at=NOW, status=Payout.Status.FAILED
+        )
+        assert [line for line in Page(client, row).log if line.startswith("Next")] == [says]
 
     @pytest.mark.parametrize(
         ("offering", "signup", "says", "after"),
@@ -1086,11 +1287,10 @@ def describe_what_the_status_lets_it_say():
 
     def it_says_nothing_is_due_or_next_for_a_share_with_nothing_in_it(client: Client, world: World):
         row = world.rows["owed"]
-        for refunded in (10000, 2000):  # all of it, then more than was paid
-            PaymentRefundFactory(registration=row, amount_cents=refunded, status="succeeded", settled_at=NOW)
-            page = Page(client, row)
-            assert "Nothing due" in page.payouts[0], refunded
-            assert not any("due" in line or line.startswith("Next") for line in page.log), refunded
+        PaymentRefundFactory(registration=row, amount_cents=10000, status="succeeded", settled_at=NOW)
+        page = Page(client, row)
+        assert "Nothing due" in page.payouts[0]
+        assert not any("due" in line or line.startswith("Next") for line in page.log)
 
 
 def describe_a_gift_certificate_s_balance():

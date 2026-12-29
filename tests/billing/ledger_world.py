@@ -379,7 +379,7 @@ def add_settled_states(world: World, treasurer: Any) -> dict[str, Any]:
     )
     _payout(
         by_hand,
-        8400,
+        6300,  # paid after the refund, so what Owed now asked by then
         b.ago(4),
         registration=rows["taken_back"],
         status=Payout.Status.OWED_MANUALLY,

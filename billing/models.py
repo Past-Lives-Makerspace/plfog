@@ -2834,13 +2834,16 @@ class Payout(models.Model):
         """True once an admin marked this owed tour or referral credit paid by credit (#1774)."""
         return self.is_paid_by_hand and self.paid_as == self.PaidAs.CREDIT
 
-    def mark_paid_by_hand(self, *, by: Any, at: datetime, due_at: datetime, paid_as: str = PaidAs.CASH) -> None:
+    def mark_paid_by_hand(
+        self, *, by: Any, at: datetime, due_at: datetime, amount_cents: int, paid_as: str = PaidAs.CASH
+    ) -> None:
         """Set this owed share paid by hand by ``by`` at ``at`` (#1249), as ``paid_as`` (#1774); the caller saves.
 
         ``billing.payouts.mark_paid_by_hand`` checks the share is in Owed now and saves a batch
         in one query. ``due_at`` is the share's current ``Earning.due_at``: it is recorded so a
-        class moved later cannot re-date a share already paid. Only an unpaid OWED_MANUALLY row
-        is marked.
+        class moved later cannot re-date a share already paid. ``amount_cents`` is what Owed now asked for: a refund or
+        a new split since the row was made may have changed it, so from here on the row's amount is what was handed
+        over (#1897). Only an unpaid OWED_MANUALLY row is marked.
 
         Raises:
             ValueError: the row is not owed by hand, or is already marked paid, or ``paid_as`` is credit on a share
@@ -2854,6 +2857,7 @@ class Payout(models.Model):
         self.paid_by_hand_by = by
         self.paid_as = paid_as
         self.due_at = due_at
+        self.amount_cents = amount_cents
 
     def undo_paid_by_hand(self) -> None:
         """Put a share marked paid by hand, or paid by credit (#1774), back in Owed now (#1249).
@@ -4227,7 +4231,7 @@ class CreditQuerySet(models.QuerySet["Credit"]):
         """
         lines = self.dollars().spendable().filter(certificate=certificate)
         total = int(lines.aggregate(total=Coalesce(Sum("amount"), 0))["total"])
-        return max(0, total - sum(self.refund_hidden([certificate.pk]).values()))
+        return total - sum(self.refund_hidden([certificate.pk]).values())
 
     def hours_by_item(self, member: Member) -> list[HoursBalance]:
         """A member's hours credit above zero on each item, by item name. Two queries for any number of items."""
