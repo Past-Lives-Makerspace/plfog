@@ -181,13 +181,25 @@ def describe_the_give_financials_command():
         assert _rows() == [("financials", "granted")]
         assert "You have been granted Financials" in [message.subject for message in mailoutbox]
 
-    def it_refuses_while_someone_holds_it():
-        give_financials(_user("holder"))
+    def it_gives_it_while_someone_else_holds_it():
+        holder = give_financials(_user("holder"))
         _user("boss", admin=True)
         target = _user("target")
-        with pytest.raises(CommandError, match="Someone still holds Financials"):
+        _run()
+        assert financials.is_holder(target)
+        assert financials.is_holder(holder)
+
+    def it_lets_an_admin_be_named_on_both_sides():
+        give_financials(_user("holder"))
+        boss = _user("boss", admin=True)
+        _run(member="boss@example.com")
+        assert financials.is_holder(boss)
+
+    def it_refuses_someone_who_already_has_it():
+        _user("boss", admin=True)
+        give_financials(_user("target"))
+        with pytest.raises(CommandError, match="already has Financials"):
             _run()
-        assert _held(target) == set()
 
     def it_refuses_an_unknown_email_on_either_side():
         _user("boss", admin=True)

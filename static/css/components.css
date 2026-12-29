@@ -1930,6 +1930,25 @@ select[multiple] option:checked {
     outline-offset: -2px;
 }
 
+/* An option with an icon in front of its label (the member Actions menu). */
+.pl-row-menu__item--icon {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.pl-row-menu__icon {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    object-fit: contain;
+    color: var(--hub-text-muted);
+}
+
+.pl-row-menu__item--icon:hover .pl-row-menu__icon { color: var(--hub-text); }
+.pl-row-menu__item--danger .pl-row-menu__icon,
+.pl-row-menu__item--danger:hover .pl-row-menu__icon { color: inherit; }
+
 .pl-row-menu__item--danger { color: #e05555; }
 .pl-row-menu__item--danger:hover { color: #e05555; }
 

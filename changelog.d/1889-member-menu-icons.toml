@@ -1,0 +1,8 @@
+bump = "patch"
+date = "2026-12-29"
+audience = ["guild-staff", "admins"]
+feature = "guild.members"
+title = "Icons in the member Actions menu"
+changes = [
+  "Every option in a member's Actions menu now has an icon. Add to Staff shows your guild's own logo.",
+]

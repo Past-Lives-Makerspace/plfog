@@ -4,15 +4,15 @@ Financials (``AdminCapability.Capability.FINANCIALS``) opens Past Lives' money: 
 Reports (:class:`billing.scope.PaymentsScope`), the money changing Reconciliation actions and the monthly money
 report. Being an admin is not enough, and only a holder may change who holds it, so an admin cannot let
 themselves in. Any admin may give the first one, and only the first: once a grant exists, whether or not its
-holder can still use it, suspending or deactivating the holders lets nobody in. When every holder is really gone,
-``manage.py give_financials`` starts again (:func:`recover`).
+holder can still use it, suspending or deactivating the holders lets nobody in. ``manage.py give_financials`` gives it
+from the server whoever holds it (:func:`give_from_server`), which takes access to the server, not the Admin role.
 
 A *holder* here is someone who can use it today (:func:`holders`): an Active member with an account that can sign
 in. A grant left on someone suspended, departed or never signed up shows them nothing, and does not make them someone
 the last holder could leave it to.
 
 :meth:`Member.sync_admin_capabilities` and :meth:`Member.set_admin_capability` call :func:`check_change` before
-they write, so no page, crafted POST or command gets around the rule.
+they write, so no page or crafted POST gets around the rule.
 """
 
 from __future__ import annotations
@@ -105,14 +105,15 @@ def check_change(member: Member, *, grant: bool, by: AbstractBaseUser | None) ->
         )
 
 
-def recover(member: Member, *, by: User) -> None:
-    """Give ``member`` Financials when every holder is gone; the ``give_financials`` command's one step.
+def give_from_server(member: Member, *, by: User) -> None:
+    """Give ``member`` Financials whoever holds it now; the ``give_financials`` command's one step.
 
-    The way back in once the grants left are all on people who cannot use them. Only the command calls it, so it
-    needs access to the server, never just the Admin role. Sends the grant email and writes the activity row.
+    For the people meant to hold it whom the first holder has not added yet, and the way back in when every holder is
+    gone. Only the command calls it, so it needs access to the server, never just the Admin role. Sends the grant
+    email and writes the activity row.
 
     Raises:
-        FinancialsGrantError: Someone still holds it, ``by`` is not an admin, or ``member`` could not use it.
+        FinancialsGrantError: ``by`` is not an admin, or ``member`` holds it already or could not use it.
     """
     from membership.models import AdminCapability, Member
     from membership.permission_grants import GRANTED, log_change, record
@@ -120,12 +121,12 @@ def recover(member: Member, *, by: User) -> None:
     capability = AdminCapability.Capability.FINANCIALS
     with transaction.atomic():
         lock()
-        if holders().exists():
-            raise FinancialsGrantError("Someone still holds Financials. Ask them to give it on the Permissions tab.")
         if not _is_admin(by):
             raise FinancialsGrantError("The person named by --by is not an admin.")
         if member.status != Member.Status.ACTIVE or member.user is None or not member.user.is_active:
             raise FinancialsGrantError("They must be an Active member with an account that can sign in.")
+        if member.has_admin_capability(capability):
+            raise FinancialsGrantError(f"{member.display_name} already has Financials.")
         member.admin_capabilities.create(capability=capability, granted_by=by)
         record(member, [capability], granted_by=by)
         log_change(member, capability, GRANTED, by=by)

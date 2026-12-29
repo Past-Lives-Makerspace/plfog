@@ -500,3 +500,30 @@ def describe_a_member_link_that_is_not_a_number():
         OrientationTypeFactory(guild=guild)
         for url in (reverse("hub_guild_detail", args=[guild.slug]), reverse("hub_guild_edit", args=[guild.pk])):
             assert client.get(url, {"tab": "members", "member": raw}).status_code == 200
+
+
+def describe_the_icons():
+    def it_draws_one_beside_every_option(client: Client):
+        lead = _login(client, "ma_icon_lead")
+        guild = GuildFactory(guild_lead=lead, name="Wood Shop")
+        olive = _olive()
+        OrientationRecordFactory(member=olive, orientation_type=OrientationTypeFactory(guild=guild))
+        menu = _menu(client, olive)
+        items = re.findall(r'<(?:a|button)[^>]*role="menuitem".*?</(?:a|button)>', menu, re.S)
+        assert len(items) == len(_labels(menu)) == 8
+        assert all(item.count("pl-row-menu__icon") == 1 for item in items)
+        assert all(re.search(r"<(?:path|rect|circle)|<img", item) for item in items)
+
+    def it_gives_add_to_staff_the_guilds_logo_when_it_is_for_one_guild(client: Client):
+        lead = _login(client, "ma_logo_lead")
+        GuildFactory(guild_lead=lead, name="Wood Shop")
+        olive = _olive()
+        assert "img/guild_logos/woodworking_color.svg" in _menu(client, olive)
+        GuildFactory(guild_lead=lead, name="Glass Guild")
+        assert "img/guild_logos/" not in _menu(client, olive)  # which guild is picked next
+
+    def it_draws_a_shield_for_a_guild_with_no_logo(client: Client):
+        GuildFactory(guild_lead=_login(client, "ma_no_logo_lead"), name="Knitters")
+        menu = _menu(client, _olive())
+        assert "img/guild_logos/" not in menu
+        assert "Add to Staff" in _labels(menu)
