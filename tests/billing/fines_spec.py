@@ -308,10 +308,10 @@ def describe_submit():
     def it_refuses_a_member_no_email_can_reach():
         fine = _draft()
         User.objects.filter(pk=fine.member.user_id).update(email="")
-        with pytest.raises(fines.FineError, match="no working account and email"):
+        with pytest.raises(fines.FineError, match="can't use the portal or has no email"):
             fines.submit(fine)
         Member.objects.filter(pk=fine.member_id).update(user=None)
-        with pytest.raises(fines.FineError, match="no working account and email"):
+        with pytest.raises(fines.FineError, match="can't use the portal or has no email"):
             fines.submit(fine)
         assert Fine.objects.get().sent_at is None
 
@@ -320,7 +320,7 @@ def describe_submit():
         delete_own_account(gone.member)
         User.objects.filter(pk=locked_out.member.user_id).update(is_active=False)
         for fine in (gone, locked_out):
-            with pytest.raises(fines.FineError, match="no working account and email"):
+            with pytest.raises(fines.FineError, match="can't use the portal or has no email"):
                 fines.submit(Fine.objects.get(pk=fine.pk))
         assert set(Fine.objects.values_list("status", "sent_at")) == {("draft", None)}
         assert not mail.outbox
@@ -502,7 +502,7 @@ def describe_approval():
         fine = fines.submit(_labor("5"))
         delete_own_account(fine.member)
         fine = Fine.objects.get()
-        with pytest.raises(fines.FineError, match="no working account and email"):
+        with pytest.raises(fines.FineError, match="can't use the portal or has no email"):
             fines.approve(fine, by=admin, seen=fines.version(fine))
         fine.refresh_from_db()
         assert (fine.status, fine.approved_by, fine.sent_at) == ("awaiting_approval", None, None)

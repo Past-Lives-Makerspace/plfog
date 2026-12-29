@@ -116,9 +116,12 @@ def _auto_create_member_for_user(instance: Any) -> None:
     or a pending invite). The class site lets anyone sign up and shares its session cookie
     with the members site, so its active default made strangers members; a guest is kept off
     the members site by the lockout. A User created by code (provisioning a roster member, a
-    management command, a spec) keeps the active default: those paths are the roster's.
+    management command, a spec) keeps the active default: those paths are the roster's. The one
+    exception is a guest account (``core.services.guest_account``), whose Member is a guest from its
+    first save: saved Active even for a moment, it would be stamped and announced as a new member.
     """
     from core.allauth_state import is_in_allauth_signup, signup_makes_member
+    from core.services.guest_account import is_minting_guest
 
     from .models import MemberEmail, MembershipPlan
 
@@ -145,12 +148,13 @@ def _auto_create_member_for_user(instance: Any) -> None:
             instance.username,
             instance.pk,
         )
+    is_guest = is_minting_guest() or (is_in_allauth_signup() and not signup_makes_member())
     Member.objects.create(
         user=instance,
         full_legal_name=name,
         _pre_signup_email=member_email,
         membership_plan=plan,
-        status=Member.Status.GUEST if is_in_allauth_signup() and not signup_makes_member() else Member.Status.ACTIVE,
+        status=Member.Status.GUEST if is_guest else Member.Status.ACTIVE,
     )
     if not is_in_allauth_signup():
         MemberEmail.objects.migrate_to_user(instance)

@@ -10,11 +10,11 @@ Good news — {% if slot.orienter %}{{ slot.orienter_first_name }} confirmed you
 
 {% endif %}{% if booking.hold_state == "captured" %}{% load classes_tags %}We charged the {{ booking.amount_paid_cents|cents_as_price }} held on your card.
 
-{% endif %}We've attached an updated calendar invite. See you there! To change or cancel, use the links in this email. Answering the calendar invite changes nothing.
+{% endif %}We've attached an updated calendar invite. See you there! {% if locked_out %}To cancel, use the link in this email.{% else %}To change or cancel, use the links in this email.{% endif %} Answering the calendar invite changes nothing.
 
-The {{ owner_page_label }}: {{ owner_url }}
+{% if not locked_out %}The {{ owner_page_label }}: {{ owner_url }}
 {% autoescape off %}Need a different time? Change time: {{ change_url }}{% endautoescape %}
-Can't make it? Cancel here: {{ cancel_url }}
+{% endif %}Can't make it? Cancel here: {{ cancel_url }}
 {% if cancellation_policy %}{{ cancellation_policy }}
 {% endif %}
 {% include "membership/emails/_footer.txt" %}

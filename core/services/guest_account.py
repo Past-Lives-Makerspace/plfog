@@ -31,15 +31,38 @@ and promotes any staged ``MemberEmail`` rows to a verified primary allauth
 
 from __future__ import annotations
 
+import contextlib
 import logging
+from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from django.contrib.auth.models import User
 
     from classes.models import Registration
+    from membership.models import Member
+
+# On while this service creates a User, so the signal that mints its Member makes a guest.
+_minting_guest: ContextVar[bool] = ContextVar("core_minting_guest", default=False)
+
+
+def is_minting_guest() -> bool:
+    """Whether the User being saved is a guest account, whose fresh Member starts as a guest (#1893)."""
+    return _minting_guest.get()
+
+
+@contextlib.contextmanager
+def _guest_minting() -> Iterator[None]:
+    """Mark the current call stack as making a guest account."""
+    token = _minting_guest.set(True)
+    try:
+        yield
+    finally:
+        _minting_guest.reset(token)
 
 
 def ensure_account_for_registration(registration: Registration, *, despite_invite_only: bool = False) -> None:
@@ -112,41 +135,40 @@ def _resolve_or_create_user(registration: Registration, email: str):  # noqa: AN
     if member is not None and member.user_id:
         return member.user
 
-    return _find_or_create_user(email, first_name=registration.first_name, last_name=registration.last_name)
+    user, _created = _find_or_create_user(email, first_name=registration.first_name, last_name=registration.last_name)
+    return user
 
 
-def _find_or_create_user(email: str, *, first_name: str, last_name: str):  # noqa: ANN202 - returns the User model
-    """The user ``email`` already belongs to, or a new passwordless one whose fresh Member is a guest."""
+def _find_or_create_user(email: str, *, first_name: str, last_name: str) -> tuple[User | None, bool]:
+    """The user ``email`` already belongs to, or a new passwordless one whose fresh Member is a guest.
+
+    A Member the email already belongs to is linked by the signal and keeps its status, so nobody is
+    downgraded (#654). The second value is whether the user was made here.
+    """
     from django.contrib.auth import get_user_model
 
     user_model = get_user_model()
 
     existing = _find_user_for_email(email)
     if existing is not None:
-        return existing
+        return existing, False
 
     from django.db import IntegrityError, transaction
 
-    from membership.models import Member
-
     try:
         # Wrap in a savepoint so a username clash (double submit / webhook race)
-        # doesn't poison the surrounding transaction for the re-resolve below. The
-        # guest status is set inside it too, so the account never commits ACTIVE.
-        with transaction.atomic():
-            mints_fresh_member = not Member.objects.unlinked_with_email(email).exists()
+        # doesn't poison the surrounding transaction for the re-resolve below.
+        with transaction.atomic(), _guest_minting():
             user = user_model.objects.create_user(
                 username=email,
                 email=email,
                 first_name=first_name,
                 last_name=last_name,
             )
-            if mints_fresh_member:
-                _make_guest(user)
-            return user
+            return user, True
     except IntegrityError:
         logger.info("Guest account already exists for %s; re-using it.", email)
-        return _find_user_for_email(email)
+        return _find_user_for_email(email), False
 
 
 def guest_user_for_email(email: str, *, name: str) -> User:
@@ -160,26 +182,43 @@ def guest_user_for_email(email: str, *, name: str) -> User:
         ValueError: No account could be found or made for ``email``.
     """
     first_name, _, last_name = name.strip().partition(" ")
-    user = _find_or_create_user(email.strip(), first_name=first_name, last_name=last_name.strip())
+    user, _created = _find_or_create_user(email.strip(), first_name=first_name, last_name=last_name.strip())
     if user is None:
         raise ValueError(f"No account could be made for '{email}'")
-    return user  # type: ignore[no-any-return]  # _find_or_create_user returns the User model
+    return user
+
+
+def member_for_email(email: str, *, name: str) -> tuple[Member, bool]:
+    """The person ``email`` belongs to, or a new guest named ``name``, and whether they are new (#1893).
+
+    Someone on file is found by every address on file: a linked account's login email and allauth
+    addresses, or the main and staged emails of a Member with no account yet, whatever the letter
+    case. They are returned as they are: no account is made for a Member without one, because
+    linking a first account turns an Invited member Active.
+
+    Raises:
+        ValueError: The email's account has no Member, or none could be made.
+    """
+    from membership.models import Member
+
+    address = email.strip().lower()
+    user = find_user_for_email(address)
+    known = Member.objects.filter(user=user).first() if user is not None else None
+    if known is None:
+        known = Member.objects.unlinked_with_email(address).order_by("pk").first()
+    if known is not None:
+        return known, False
+    first_name, _, last_name = name.strip().partition(" ")
+    user, created = _find_or_create_user(address, first_name=first_name, last_name=last_name.strip())
+    member = Member.objects.filter(user=user).first() if user is not None else None
+    if member is None:
+        raise ValueError(f"No member could be found or made for '{address}'")
+    return member, created
 
 
 def find_user_for_email(email: str) -> User | None:
     """The existing account ``email`` belongs to (its login email or any allauth address), or None."""
     return _find_user_for_email(email.strip()) if email.strip() else None
-
-
-def _make_guest(user) -> None:  # noqa: ANN001 - User model
-    """Turn the Member the signal just minted for ``user`` into a guest (#654).
-
-    Only ever called for a Member this flow created: a booking whose email already
-    belongs to a Member links to it and keeps its status, so nobody is downgraded.
-    """
-    from membership.models import Member
-
-    Member.objects.filter(user=user).update(status=Member.Status.GUEST)
 
 
 def _find_user_for_email(email: str):  # noqa: ANN202 - returns the User model or None

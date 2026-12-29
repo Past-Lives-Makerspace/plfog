@@ -40,14 +40,9 @@ def lockout_reason(user: object) -> str | None:
     # The reverse one-to-one accessor caches on the user, so the request's other readers of
     # ``request.user.member`` (MemberAgreementMiddleware, the hub views) reuse this lookup.
     member = getattr(user, "member", None)
-    if member is None:
+    if member is None or not member.is_locked_out:
         return None
-
-    from membership.models import Member
-
-    if member.status in (Member.Status.FORMER, Member.Status.GUEST, Member.Status.SUSPENDED):
-        return str(member.status)
-    return None
+    return str(member.status)
 
 
 def lockout_message(reason: str) -> str:

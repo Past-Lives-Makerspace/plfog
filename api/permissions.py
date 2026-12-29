@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 from membership.models import Member
 
 if TYPE_CHECKING:
+    from django.contrib.auth.models import User
     from django.http import HttpRequest
 
 
@@ -51,6 +52,20 @@ class IsFogAdmin(BasePermission):
             return request.user.member.fog_role == Member.FogRole.ADMIN
         except Member.DoesNotExist:
             return False
+
+
+class IsPortalTokenAccount(BasePermission):
+    """Only an account whose token works on portal pages: the rule of :mod:`core.portal_token`, not a copy of it."""
+
+    def has_permission(self, request: Request, view: APIView) -> bool:
+        from core.portal_token import refused_account
+
+        if not request.user or not request.user.is_authenticated:
+            return False
+        reason = refused_account(cast("User", request.user))
+        if reason:
+            raise PermissionDenied(reason)
+        return True
 
 
 def feature_open_to_caller(key: str) -> type[BasePermission]:

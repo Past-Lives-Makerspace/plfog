@@ -747,13 +747,14 @@ _GUIDANCE_LIST = (
     Guidance(
         key="orientations.bookings",
         audiences=("guild-staff", "equipment-managers"),
-        keywords=("training", "sign off", "checkout", "certification", "record", "bill"),
+        keywords=("training", "sign off", "checkout", "certification", "record", "bill", "visitor", "guest"),
         summary="Every booking for the orientations you run, and Record Orientation for one done by hand.",
         title="Orientation Bookings",
         url_name="hub_orientations",
         query={"view": "bookings"},
         steps=(
             "Open Orientations and press the Bookings tab to see every booking for the orientations you run.",
+            "Press Add Member to put someone on a time. Pick Someone New for a visitor, and type their name and email.",
             "Press Record Orientation for one that happened outside the app. Tick Send a bill to email the member a bill they pay online.",
             "A billed orientation shows under Past with Unpaid or Paid beside it.",
         ),

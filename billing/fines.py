@@ -555,7 +555,9 @@ def _check_ready(fine: Fine) -> None:
     if fine.owed_cents < STRIPE_MIN_CHARGE_CENTS:
         raise FineError("A fine must come to at least $0.50, the least a card can be charged.")
     if not is_reachable(fine.member):
-        raise FineError(f"{fine.member.finance_name} has no working account and email, so the notice can't reach them.")
+        raise FineError(
+            f"{fine.member.finance_name} can't use the portal or has no email, so the notice can't reach them."
+        )
     # Only its writer can edit it, so once they no longer may, nobody can change who is on it.
     editable = writer_may_edit(fine)
 

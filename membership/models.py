@@ -3019,6 +3019,20 @@ class Member(HeroCropMixin):
 
     #: The statuses that mean someone is, or has been, a member (#1311); Invited and Guest never were.
     MEMBER_STATUSES: ClassVar[frozenset[str]] = frozenset({Status.ACTIVE, Status.FORMER, Status.SUSPENDED})
+    #: The statuses kept out of the members portal (:func:`core.member_lockout.lockout_reason`).
+    LOCKED_OUT_STATUSES: ClassVar[frozenset[str]] = frozenset({Status.FORMER, Status.GUEST, Status.SUSPENDED})
+    #: The statuses of someone who holds no membership: a guest account, or a member who left (#1893).
+    NONMEMBER_STATUSES: ClassVar[frozenset[str]] = frozenset({Status.GUEST, Status.FORMER})
+
+    @property
+    def is_locked_out(self) -> bool:
+        """Whether this person cannot use the members portal, so an email must not link them into it."""
+        return self.status in self.LOCKED_OUT_STATUSES
+
+    @property
+    def is_nonmember(self) -> bool:
+        """Whether this person holds no membership: a guest, or a former member (#1893)."""
+        return self.status in self.NONMEMBER_STATUSES
 
     def _stamp_became_member(self, save_kwargs: dict[str, Any]) -> bool:
         """Stamp ``became_member_at`` the first time this row holds a member status (#1311).
@@ -16261,6 +16275,10 @@ class OrientationError(Exception):
     """Raised when an orientation booking can't be made or transitioned."""
 
 
+class SuspendedPersonError(OrientationError):
+    """Staff tried to seat someone suspended, found by their email (#1893)."""
+
+
 #: Refusing a time whose orientor is already taken then (#1300): a tour, another orientation, a class, a day off.
 BUSY_MESSAGE = "That time is no longer free. Please pick another time."
 
@@ -19998,9 +20016,14 @@ class OrientationBookingMessage(ThreadMessage):
         return (audience | writers) - {self.author_id}
 
     def _tell_member_side(self) -> bool:
-        """A staff message: tell the booking's member (no account, nobody to tell)."""
+        """A staff message: tell the booking's member (no account, nobody to tell).
+
+        Someone locked out of the portal cannot open the booking, so their email carries the
+        message and the no login cancel link instead of a link to it (#1893).
+        """
         from core.events.emit import emit
         from core.events.registry import ORIENTATION_MESSAGE_TO_MEMBER
+        from membership.orientations import locked_out_message_email
 
         booking = self.booking
         user = booking.member.user
@@ -20018,6 +20041,7 @@ class OrientationBookingMessage(ThreadMessage):
                 "message_body": self.body,
                 "booking_url": member_absolute_url(booking.member_messages_url),
             },
+            messages=locked_out_message_email(self) if booking.member.is_locked_out else None,
             url=booking.member_messages_url,
             period=self.notice_period,
         )
