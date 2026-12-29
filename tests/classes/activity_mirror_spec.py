@@ -100,3 +100,18 @@ def describe_activity_mirror_to_site_activity():
         cms_activity.log(CmsActivity.Kind.DISCOUNT_CODE_CREATED, class_offering=offering)
         # Only the CmsActivity row is created; SiteActivity count unchanged
         assert SiteActivity.objects.count() == before_count
+
+
+def describe_money_in_a_mirrored_row():
+    def it_stays_off_the_site_feed_and_on_the_class_s_own_row():
+        # #1892: an amount is a holder of Financials' to see, and every admin reads the site's rows.
+        registration = RegistrationFactory(status="confirmed")
+        row = cms_activity.log(
+            CmsActivity.Kind.WAITLIST_PROMOTED,
+            class_offering=registration.class_offering,
+            registration=registration,
+            payload={"due_cents": 4500, "reason": "A seat opened"},
+        )
+        mirrored = SiteActivity.objects.filter(kind=SiteActivity.Kind.CLASS_REGISTERED).latest("pk")
+        assert mirrored.payload.get("reason") == "A seat opened" and "due_cents" not in mirrored.payload
+        assert row.payload["due_cents"] == 4500

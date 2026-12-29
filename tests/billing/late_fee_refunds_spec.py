@@ -148,7 +148,7 @@ def describe_issue_refund():
         row = SiteActivity.objects.get(kind=SiteActivity.Kind.LATE_FEE_REFUNDED)
         assert row.actor == actor
         assert row.target == fee
-        assert row.payload == {"amount_cents": 1500, "item": fee.item_label, "reason": "goodwill"}
+        assert row.payload == {"item": fee.item_label, "reason": "goodwill"}
         receipt = next(m for m in mail.outbox if fee.member.primary_email in m.to)
         assert "Late cancellation fee" in receipt.subject
         assert "$15.00" in receipt.body

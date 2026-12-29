@@ -192,7 +192,7 @@ def _charge(target: OrientationBooking | EquipmentReservation, policy: LateCance
             SiteActivity.Kind.LATE_FEE_CHARGED,
             actor=target.member.user,
             target=fee,
-            payload={"amount_cents": fee.amount_cents, "item": fee.item_label},
+            payload={"item": fee.item_label},
         )
     return fee
 
@@ -289,7 +289,7 @@ def mark_paid(fee: LateCancellationFee, *, payment_intent: str, session_id: str,
             SiteActivity.Kind.LATE_FEE_PAID,
             actor=locked.member.user,
             target=locked,
-            payload={"amount_cents": locked.amount_cents, "item": locked.item_label},
+            payload={"item": locked.item_label},
         )
     _send_receipt(locked, paid_at=paid_at)
     return "paid"
@@ -423,7 +423,7 @@ def waive(fee: LateCancellationFee, *, actor: User, reason: str, notify: bool = 
             SiteActivity.Kind.LATE_FEE_WAIVED,
             actor=actor,
             target=locked,
-            payload={"amount_cents": locked.amount_cents, "item": locked.item_label, "reason": reason},
+            payload={"item": locked.item_label, "reason": reason},
         )
     _expire_session_best_effort(locked)
     if notify:

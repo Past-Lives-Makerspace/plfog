@@ -31,6 +31,7 @@ from billing.models import (
 from billing.payments_panel import PanelWindow
 from billing.payouts import CreditNotSendableError, LineState, ShareNotOwedError
 from billing.reconciliation import build_reconciliation, result_from_snapshot
+from billing.spec.financials import give_financials
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from classes.models import Registration
 from core.events.channels import DigestAdapter
@@ -183,6 +184,7 @@ def _owed_cents(window: PanelWindow) -> int:
 
 def _admin(client: Client) -> User:
     user = User.objects.create_superuser(username="credit-boss", password="pass", email="credit-boss@example.com")
+    give_financials(user)
     client.login(username="credit-boss", password="pass")
     return user
 

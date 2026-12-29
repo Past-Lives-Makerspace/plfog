@@ -32,6 +32,7 @@ from billing.reconciliation import (
     stream_reconciliation_csv,
 )
 from billing.scope import PaymentsScope
+from billing.spec.financials import give_financials
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from classes.models import Registration
 from membership.models import Member, OrientationBooking
@@ -114,7 +115,9 @@ def _credit_line(result: ReconciliationResult, credit: TourCredit) -> Any:
 
 
 def _admin(client: Client) -> None:
-    User.objects.create_superuser(username="credit-boss", password="pass", email="credit-boss@example.com")
+    give_financials(
+        User.objects.create_superuser(username="credit-boss", password="pass", email="credit-boss@example.com")
+    )
     client.login(username="credit-boss", password="pass")
 
 

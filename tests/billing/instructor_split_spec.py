@@ -31,6 +31,7 @@ from billing.reconciliation import (
     split_evenly,
 )
 from billing.scope import PaymentsScope
+from billing.spec.financials import give_financials
 from classes.exports import stream_registrations_query_csv
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from classes.models import ClassOffering, ClassSession, Registration
@@ -65,6 +66,7 @@ def _split() -> None:
 @pytest.fixture
 def admin(client: Client) -> User:
     user = User.objects.create_superuser(username="treasurer", password="pass", email="treasurer@example.com")
+    give_financials(user)
     client.login(username="treasurer", password="pass")
     return user
 

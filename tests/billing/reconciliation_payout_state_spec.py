@@ -18,6 +18,7 @@ from billing.models import BillingSettings, Payout, PayoutAccount, Reconciliatio
 from billing.payments_panel import PanelWindow
 from billing.payouts import LinePayout, LineState, PayoutBadge, account_badge
 from billing.reconciliation import RecipientKind, ReconciliationResult, build_reconciliation, result_from_snapshot
+from billing.spec.financials import give_financials
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from classes.models import Registration
 from membership.models import Equipment, EquipmentReservation, Member, OrientationBooking
@@ -145,7 +146,7 @@ def _line(result: ReconciliationResult, kind: str, pk: int) -> Any:
 
 
 def _login_admin(client: Client) -> None:
-    User.objects.create_superuser(username="treasurer", password="pass", email="treasurer@example.com")
+    give_financials(User.objects.create_superuser(username="treasurer", password="pass", email="treasurer@example.com"))
     client.login(username="treasurer", password="pass")
 
 

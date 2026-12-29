@@ -3194,27 +3194,26 @@ _CURATED: dict[str, EventCopy] = {
     # billing.tour_credit_owed_admin — a tour or referral credit waits for an admin to pick money or credit (#1311,
     # #1896). In the 8 AM digest each morning until it is settled on Reconciliation.
     "billing.tour_credit_owed_admin": EventCopy(
-        placeholders=("earner_name", "line_text", "amount", "admin_url"),
+        placeholders=("earner_name", "line_text", "admin_url"),
         sample_context={
             "earner_name": "Renee Marsh",
             "line_text": "Tour credit: toured Olivia V., joined Nov 30",
-            "amount": "$50.00",
             "admin_url": "https://pastlives.example/billing/admin/reconciliation/tour-credit/1/",
         },
         channels={
             Channel.IN_APP: ChannelCopy(
-                subject="A {{ amount }} credit is waiting for your choice",
-                body_text="Choose how {{ earner_name }} gets {{ amount }}: money or credit. {{ line_text }}.",
+                subject="A tour or referral credit is waiting for your choice",
+                body_text="Choose how {{ earner_name }} gets it: money or credit. {{ line_text }}.",
             ),
             Channel.EMAIL: ChannelCopy(
-                subject="A {{ amount }} credit is waiting for your choice",
+                subject="A tour or referral credit is waiting for your choice",
                 body_text=(
-                    "Choose how {{ earner_name }} gets {{ amount }} on Reconciliation: money or credit.\n\n"
+                    "Choose how {{ earner_name }} gets it on Reconciliation: money or credit.\n\n"
                     "{{ line_text }}.\n\n"
                     "Reconciliation: {{ admin_url }}\n\nPast Lives Makerspace"
                 ),
                 body_html=(
-                    "<p>Choose how {{ earner_name }} gets {{ amount }} on Reconciliation: money or credit.</p>"
+                    "<p>Choose how {{ earner_name }} gets it on Reconciliation: money or credit.</p>"
                     "<p>{{ line_text }}.</p>"
                     '<p><a href="{{ admin_url }}">Open Reconciliation</a></p>'
                     "<p>Past Lives Makerspace</p>"

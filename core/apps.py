@@ -28,9 +28,10 @@ class CoreConfig(AppConfig):
 
         form_refusals.install()
 
-        from plfog.auto_admin import register_all_models, unregister_hidden_models
+        from plfog.auto_admin import guard_payment_models, register_all_models, unregister_hidden_models
 
         register_all_models()
+        guard_payment_models()
         unregister_hidden_models()
         post_migrate.connect(_update_default_site, sender=self)
 

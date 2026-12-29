@@ -169,7 +169,6 @@ def send_bill(
             payload={
                 "orientation_type": orientation_type.name,
                 "owner": orientation_type.owner_name,
-                "amount_cents": amount_cents,
                 "note": note,
             },
         )
@@ -456,7 +455,6 @@ def cancel_bill(booking: OrientationBooking, *, actor: User) -> OrientationBooki
             payload={
                 "orientation_type": locked.orientation_type.name,
                 "owner": locked.orientation_type.owner_name,
-                "amount_cents": locked.bill_amount_cents,
             },
         )
     _expire_session_best_effort(locked)

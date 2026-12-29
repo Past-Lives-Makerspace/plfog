@@ -88,7 +88,7 @@
     <p class="pl-text-muted pl-split-note" data-piece-split-note>Taken from what is left after Stripe's fee, so a sale never costs Past Lives the fee. Co-artists split the artists' part by the shares on the piece. Each sale keeps the percent it sold under.</p>
 
     <div class="pl-form-actions">
-      <button type="submit" class="pl-btn pl-btn--primary">Save</button>
+      {% if may_change_splits %}<button type="submit" class="pl-btn pl-btn--primary">Save</button>{% else %}<p class="pl-text-muted" data-splits-locked>Only someone who holds Financials can change these.</p>{% endif %}
     </div>
   </form>
 </div>

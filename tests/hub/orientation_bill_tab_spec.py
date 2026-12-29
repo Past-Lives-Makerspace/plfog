@@ -170,7 +170,7 @@ def describe_recording_with_a_bill():
         client.post(RECORD_URL, _post(str(world["type"]), "Quincy Billee", note="Paid later, said Sam"))
         row = SiteActivity.objects.get(kind=SiteActivity.Kind.ORIENTATION_BILL_SENT)
         assert row.actor == world["lead"].user
-        assert row.payload["amount_cents"] == 4000
+        assert row.target.bill_amount_cents == 4000 and "amount_cents" not in row.payload
         assert row.payload["note"] == "Paid later, said Sam"
         assert not SiteActivity.objects.filter(kind=SiteActivity.Kind.ORIENTATION_RECORDED).exists()
 
@@ -835,7 +835,8 @@ def describe_resend_and_cancel():
             booking = _staff_bill(world)
             _cancel(client, booking)
             row = SiteActivity.objects.get(kind=SiteActivity.Kind.ORIENTATION_BILL_CANCELLED)
-            assert (row.actor, row.target, row.payload["amount_cents"]) == (world["lead"].user, booking, 4000)
+            assert (row.actor, row.target, row.target.bill_amount_cents) == (world["lead"].user, booking, 4000)
+            assert "amount_cents" not in row.payload
 
         def it_refuses_to_cancel_a_bill_stripe_says_was_just_paid(client: Client):
             world = _world(client)

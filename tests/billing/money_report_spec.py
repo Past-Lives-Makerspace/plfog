@@ -1,4 +1,4 @@
-"""The monthly money report email (#1830): the month end snapshot, emailed to the admins once per month."""
+"""The monthly money report email (#1830): the month end snapshot, emailed to the holders of Financials once per month."""
 
 from __future__ import annotations
 
@@ -19,12 +19,14 @@ from django.utils import timezone
 
 from billing.models import MoneyReportSend, ReconciliationSnapshot
 from billing.money_report import (
+    MoneyReportNoRecipientsError,
     MoneyReportNotDeliveredError,
     MoneyReport,
     report_recipients,
     send_money_report,
 )
 from billing.reconciliation import GiftCreditSummary, reconciliation_csv_text
+from billing.spec.financials import give_financials
 from core.models import TransactionalEmailLog
 from membership.models import AdminCapability, Member
 from tests.membership.factories import GuildFactory, MemberFactory
@@ -35,7 +37,14 @@ AUGUST_START, AUGUST_END = date(2026, 8, 1), date(2026, 8, 31)
 FAKE_PDF = b"%PDF-1.7 fake"
 
 
-def _person(username: str, *, admin: bool = False, billing: bool = False, email: str | None = None) -> User:
+def _person(
+    username: str,
+    *,
+    admin: bool = False,
+    billing: bool = False,
+    financials: bool = False,
+    email: str | None = None,
+) -> User:
     user = User.objects.create_user(username=username, email=email if email is not None else f"{username}@example.com")
     member = user.member  # type: ignore[attr-defined]
     if admin:
@@ -43,6 +52,8 @@ def _person(username: str, *, admin: bool = False, billing: bool = False, email:
         member.save(update_fields=["fog_role"])
     if billing:
         member.admin_capabilities.create(capability=AdminCapability.Capability.BILLING_APPROVER)
+    if financials:
+        give_financials(user)
     return user
 
 
@@ -90,14 +101,19 @@ def fake_pdf():
 
 @pytest.fixture
 def leadership() -> list[User]:
-    """The two admins, one also a Billing Administrator; a Billing Administrator and a member get nothing."""
+    """The two holders of Financials (#1892), one also a Billing Administrator; a plain admin, a Billing
+    Administrator and a member get nothing."""
     _person("plainmember")
+    _person("plainadmin", admin=True)
     _person("biller", billing=True)
-    return [_person("treasurer", admin=True), _person("both", admin=True, billing=True)]
+    return [
+        _person("treasurer", admin=True, financials=True),
+        _person("both", admin=True, billing=True, financials=True),
+    ]
 
 
 def describe_the_automatic_snapshot():
-    def it_emails_every_admin_once(leadership, fake_pdf, django_capture_on_commit_callbacks):
+    def it_emails_every_holder_once(leadership, fake_pdf, django_capture_on_commit_callbacks):
         _paid_in_august(cents=10000)
         with django_capture_on_commit_callbacks(execute=True):
             _august()
@@ -327,26 +343,32 @@ def describe_a_copy_that_fails_to_send():
 
 
 def describe_report_recipients():
-    def it_counts_an_admin_who_is_also_a_billing_administrator_once():
-        _person("both", admin=True, billing=True)
+    def it_counts_a_holder_who_is_also_an_admin_and_a_billing_administrator_once():
+        _person("both", admin=True, billing=True, financials=True)
         assert report_recipients() == ["both@example.com"]
 
-    def it_leaves_out_a_billing_administrator_who_is_not_an_admin():
+    def it_includes_a_holder_who_is_not_an_admin():
+        _person("bookkeeper", financials=True)
+        assert report_recipients() == ["bookkeeper@example.com"]
+
+    def it_leaves_out_an_admin_and_a_billing_administrator_without_financials():
+        _person("plainadmin", admin=True)
         _person("biller", billing=True)
         assert report_recipients() == []
 
-    def it_leaves_out_an_admin_whose_membership_is_not_active():
-        lapsed = _person("lapsed", admin=True).member  # type: ignore[attr-defined]
+    def it_leaves_out_a_holder_whose_membership_is_not_active():
+        lapsed = _person("lapsed", admin=True, financials=True).member  # type: ignore[attr-defined]
         lapsed.status = Member.Status.FORMER
         lapsed.save(update_fields=["status"])
         assert report_recipients() == []
 
     def it_skips_accounts_with_no_address_or_switched_off():
-        _person("noaddress", admin=True, email="")
-        gone = _person("gone", admin=True)
+        _person("noaddress", admin=True, financials=True, email="")
+        gone = _person("gone", admin=True, financials=True)
         gone.is_active = False
         gone.save(update_fields=["is_active"])
-        MemberFactory(fog_role=Member.FogRole.ADMIN)  # no account at all
+        nobody = MemberFactory(fog_role=Member.FogRole.ADMIN)  # no account at all
+        nobody.admin_capabilities.create(capability=AdminCapability.Capability.FINANCIALS)
         assert report_recipients() == []
 
     def it_leaves_out_members_and_other_capabilities():
@@ -355,6 +377,42 @@ def describe_report_recipients():
             capability=AdminCapability.Capability.CLASS_APPROVER
         )
         assert report_recipients() == []
+
+
+def describe_a_month_with_nobody_to_send_it_to():
+    def it_fails_so_the_webmasters_hear_and_leaves_the_month_unclaimed(fake_pdf):
+        _person("plainadmin", admin=True)
+        snapshot = _august(is_auto=False)
+        with pytest.raises(MoneyReportNoRecipientsError, match="Give someone Financials on their Permissions tab"):
+            send_money_report.call(snapshot.pk)
+        assert not MoneyReportSend.objects.exists()
+        assert mail.outbox == []
+
+    def it_sends_once_someone_holds_financials(fake_pdf):
+        snapshot = _august(is_auto=False)
+        with pytest.raises(MoneyReportNoRecipientsError):
+            send_money_report.call(snapshot.pk)
+        _person("treasurer", financials=True)
+        send_money_report.call(snapshot.pk)
+        send_money_report.call(snapshot.pk)
+        assert [message.to for message in mail.outbox] == [["treasurer@example.com"]]
+
+    def it_is_enqueued_again_by_the_15_minute_job(fake_pdf, django_capture_on_commit_callbacks):
+        with django_capture_on_commit_callbacks(execute=True):
+            call_command("take_reconciliation_snapshot", stdout=StringIO())
+        assert not MoneyReportSend.objects.exists()
+        _person("treasurer", financials=True)
+        with django_capture_on_commit_callbacks(execute=True):
+            call_command("take_reconciliation_snapshot", stdout=StringIO())
+        reports = [message for message in mail.outbox if message.to == ["treasurer@example.com"]]
+        assert len(reports) == 1
+
+    def it_leaves_the_month_to_the_run_that_claimed_it(fake_pdf):
+        _person("treasurer", financials=True)
+        snapshot = _august(is_auto=False)
+        with patch.object(MoneyReportSend, "claim", return_value=False):  # another run claimed it a moment before
+            send_money_report.call(snapshot.pk)
+        assert mail.outbox == []
 
 
 def describe_money_report_send_claim():

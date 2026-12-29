@@ -23,6 +23,7 @@ from billing.payments_panel import PanelWindow, build_payments_ledger
 from billing.payouts import LineState
 from billing.reconciliation import RecipientKind, build_reconciliation
 from billing.scope import PaymentsScope
+from billing.spec.financials import give_financials
 from core.models import Notification
 from membership.models import AdminCapability, Member
 from membership.services.provisioning import provision_user_for_member
@@ -91,7 +92,9 @@ def _piece_line(result, sale: Sale):
 
 
 def _admin(client: Client) -> None:
-    User.objects.create_superuser(username="piece-boss", password="pass", email="piece-boss@example.com")
+    give_financials(
+        User.objects.create_superuser(username="piece-boss", password="pass", email="piece-boss@example.com")
+    )
     client.login(username="piece-boss", password="pass")
 
 
@@ -223,24 +226,27 @@ def describe_payments():
 
 
 def describe_who_sees_piece_sales():
-    def it_shows_them_to_a_billing_administrator_on_payments_and_reports(client: Client):
-        artist = _artist("Xanthe Copperfield")
-        sale = _sale([(artist, 100)])
+    def it_lists_them_to_a_billing_administrator_on_payments_with_the_amount_hidden(client: Client):
+        # #1892: a piece's sale is nobody's guild or class, so only a holder of Financials sees its amount.
+        sale = _sale([(_artist("Xanthe Copperfield"), 100)])
         _fee(sale)
         _billing_admin(client)
         payments = client.get(_PAYMENTS).context["ledger"].rows
-        assert [(row.source_kind, row.source_pk) for row in payments] == [("piece", sale.pk)]
-        response = client.get(_REPORTS)
-        assert response.status_code == 200
-        result = response.context["reconciliation"]
-        assert [(line.source_kind, line.source_pk) for line in result.lines] == [("piece", sale.pk)]
-        assert [row.label for row in result.groups[RecipientKind.ARTIST]] == ["Xanthe Copperfield"]
-        assert result.groups[RecipientKind.PL] == []
-        assert result.lines[0].viewer_share_cents == 0
+        assert [(row.source_kind, row.source_pk, row.amount_cents) for row in payments] == [("piece", sale.pk, None)]
 
-    def it_keeps_reports_closed_to_a_billing_administrator_until_a_piece_sells(client: Client):
+    def it_keeps_reports_closed_to_a_billing_administrator_even_after_a_piece_sells(client: Client):
+        _sale([(_artist("Xanthe Copperfield"), 100)])
         _billing_admin(client)
         assert client.get(_REPORTS).status_code == 403
+
+    def it_shows_them_on_reports_to_a_holder_of_financials(client: Client):
+        artist = _artist("Xanthe Copperfield")
+        sale = _sale([(artist, 100)])
+        _fee(sale)
+        give_financials(_billing_admin(client).user)  # type: ignore[arg-type]
+        result = client.get(_REPORTS).context["reconciliation"]
+        assert [(line.source_kind, line.source_pk) for line in result.lines] == [("piece", sale.pk)]
+        assert [row.label for row in result.groups[RecipientKind.ARTIST]] == ["Xanthe Copperfield"]
 
     def it_shows_none_to_a_guild_lead_or_an_instructor(client: Client):
         sale = _sale([(_artist("Yseult Ravensworth"), 100)])
@@ -255,10 +261,9 @@ def describe_who_sees_piece_sales():
         instructor = PaymentsScope(everything=False, instructor_id=lead.member.pk)  # type: ignore[attr-defined]
         assert not instructor.restrict("piece", Sale.objects.all()).exists()
 
-    def it_lets_an_admin_and_a_billing_administrator_restrict_to_every_sale():
+    def it_restricts_an_unscoped_viewer_to_every_sale():
         sale = _sale([(_artist("Zephyrine Ashcombe"), 100)])
         assert list(PaymentsScope(everything=True).restrict("piece", Sale.objects.all())) == [sale]
-        assert list(PaymentsScope(everything=False, piece_sales=True).restrict("piece", Sale.objects.all())) == [sale]
 
 
 def describe_the_set_up_payouts_invite():

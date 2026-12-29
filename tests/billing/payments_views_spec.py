@@ -15,6 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from billing.models import LateCancellationFee, PaymentRefund
+from billing.spec.financials import give_financials
 from classes.factories import RegistrationFactory
 from classes.models import Registration
 from membership.models import AdminCapability, Member
@@ -37,6 +38,7 @@ def _login_billing_approver(client: Client, username: str = "biller") -> Member:
 
 def _login_admin(client: Client, username: str = "fogadmin") -> User:
     user = User.objects.create_superuser(username=username, password="pass", email=f"{username}@example.com")
+    give_financials(user)
     client.login(username=username, password="pass")
     return user
 

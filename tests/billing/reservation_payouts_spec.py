@@ -37,6 +37,7 @@ from billing.reconciliation import (
     stream_reconciliation_csv,
 )
 from billing.refunds import issue_refund
+from billing.spec.financials import give_financials
 from classes.factories import RegistrationFactory, UserFactory
 from classes.webhook_handlers import _refundable_source_for_payment_intent, handle_charge_refunded
 from core.models import EventDelivery
@@ -136,6 +137,7 @@ def _sent_payout(reservation: EquipmentReservation, *, share: int = 3500) -> Pay
 
 def _login_admin(client: Client, username: str = "fogadmin") -> User:
     user = User.objects.create_superuser(username=username, password="pass", email=f"{username}@example.com")
+    give_financials(user)
     client.login(username=username, password="pass")
     return user
 
