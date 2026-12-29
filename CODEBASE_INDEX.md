@@ -33,7 +33,7 @@ Those thirteen plus `plfog/` are the whole of `INSTALLED_APPS` for this project.
 
 ### membership
 - `Member` — makerspace member; has Status, MemberType, FogRole; linked 1:1 to User via allauth
-- `MembershipPlan` — tiered pricing (monthly_price, deposit_required), read from Airtable's PLANS table; a placeholder row (`is_placeholder`) means no plan. `membership/memberships.py` starts, edits and ends memberships (#1894)
+- `MembershipPlan` — tiered pricing (monthly_price, deposit_required), read from Airtable's PLANS table; a placeholder row (`is_placeholder`) means no plan. `membership/memberships.py` starts, edits and ends memberships (#1894). `OrientationStart` is an upcoming member waiting for an orientation to be marked oriented (#1895)
 - `Guild` — interest guild; members vote on which guild receives funding
 - `GuildStaffMembership` — guild staff roles (co-lead/secretary/treasurer/orienter); each grants full lead authority
 - `AdminCapability` — scoped admin authority per member (class/space/discount/calendar/billing approver, Tour Guide); routes the matching approval/alert notifications AND grants the action, decoupled from the `fog_role=admin` tier

@@ -20,6 +20,11 @@
     <p style="margin:0 0 0.25rem;">{{ booking.slot.starts_at|date:"l, F j" }} at {{ booking.slot.starts_at|time:"g:i A" }}{% if booking.slot.location %} · {{ booking.slot.location }}{% endif %}</p>
     <p class="hub-text-muted" style="margin:0 0 0.25rem;">Runs with: {% if booking.slot.orienter %}{{ booking.slot.orienter.staff_label }}{% else %}Any orientor{% endif %}</p>
     <p class="hub-text-muted" style="margin:0 0 0.25rem;">Status: {{ booking.get_status_display }}</p>
+    {% if booking.starts_membership %}
+    <p class="pl-orient-respond-membership" data-booking-starts-membership>{% if booking.needs_mark_oriented %}<span class="hub-pill hub-pill--warn">Needs Mark Oriented</span> Their membership is waiting. <a href="{% url 'hub_orientations' %}?view=bookings&amp;show=past&amp;search={{ booking.member.full_legal_name|urlencode }}">Mark them oriented or a no-show on the Bookings tab</a>.{% else %}Membership starts when marked oriented.{% endif %}</p>
+    {% elif booking.started_membership_at %}
+    <p class="pl-orient-respond-membership" data-booking-started-membership>Marking this oriented started their membership on {{ booking.started_membership_at|date:"M j, Y" }}.{% if not booking.is_completed %} Undoing that did not cancel it.{% endif %}{% if viewer_is_admin %} <a href="{% url 'hub_admin_memberships' %}?status=all&amp;q={{ booking.member.primary_email|urlencode }}">Open Their Membership</a>{% endif %}</p>
+    {% endif %}
     {% if booking.hold_state == "held" or booking.hold_state == "released" %}
     {# A card hold (#1128): money in hand only once confirming charges it. #}
     <p style="margin:0.5rem 0 0.25rem; display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">

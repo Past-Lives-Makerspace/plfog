@@ -199,7 +199,7 @@ def describe_the_list():
             admin.get(reverse(LIST))
 
     def it_lists_a_later_start_apart(admin, plan, admin_member):
-        assert "data-starting-soon" not in _body(admin)
+        assert "Nobody is waiting to start." in _body(admin)
         memberships.add(
             name="Morgan Soon",
             email="morgan@example.com",
@@ -208,7 +208,8 @@ def describe_the_list():
             by=admin_member.user,
         )
         body = _body(admin)
-        assert "data-starting-soon" in body and "Standard, $130 a month" in body
+        assert "data-upcoming-member=" in body and "Standard, $130 a month" in body
+        assert f"Starts {_later():%b} {_later().day}, {_later().year}" in body
         assert "Morgan Soon" not in _names(admin, "?status=all")
 
 
@@ -455,8 +456,8 @@ def describe_the_windows():
             by=admin_member.user,
         )
         assert "Membership Starts" in admin.get(_url("edit", member), **HTMX).content.decode()
-        assert "will not start" in _said(admin.post(_url("remove_start", member)))
-        assert not Member.objects.starting_soon().exists()
+        assert "no longer an upcoming member" in _said(admin.post(_url("remove_start", member)))
+        assert not Member.objects.upcoming_members().exists()
 
     def it_has_no_window_for_a_deleted_account(admin):
         gone = MemberFactory(status=Member.Status.FORMER, deleted_at=timezone.now())

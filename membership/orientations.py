@@ -468,6 +468,7 @@ def request_orientation(
     by_staff: bool = False,
     actor: User | None = None,
     quote: str = "",
+    for_membership: bool = False,
 ) -> OrientationBooking:
     """Book a slot (REQUESTED) and fan out the request emails, activity, and orientor notification.
 
@@ -481,15 +482,34 @@ def request_orientation(
     ``quote`` is the price the caller decided this booking is free at
     (:attr:`~membership.orientation_pricing.OrientationPrice.quote`), checked again on the
     locked slot (:meth:`OrientationSlot.book`), so a time that stopped being free meanwhile never
-    books for nothing.
+    books for nothing. ``for_membership`` is staff picking the person from the list in Add a Member:
+    an upcoming member's membership then starts when this booking is marked oriented (#1895).
 
     Raises:
         OrientationError: Propagated from ``slot.book`` when the slot can't be booked, or its price changed.
     """
+    from membership.memberships import tie_if_waiting
+
     with transaction.atomic():
         booking = _book_locked(slot, member, note=note, by_staff=by_staff, quote=quote)
+        if for_membership:
+            tie_if_waiting(booking)
     _fan_out_request(booking, actor=actor)
     return booking
+
+
+def seat_by_staff(slot: OrientationSlot, member: Member) -> OrientationBooking:
+    """Book ``member`` by hand inside the caller's transaction, telling nobody: :func:`announce_request` does, after it.
+
+    Raises:
+        OrientationError: Propagated from ``slot.book`` when the slot can't be booked.
+    """
+    return _book_locked(slot, member, by_staff=True)
+
+
+def announce_request(booking: OrientationBooking, *, actor: User | None) -> None:
+    """Send what any request sends for a booking :func:`seat_by_staff` made, once it has committed."""
+    _fan_out_request(booking, actor=actor)
 
 
 def _book_locked(
@@ -2957,6 +2977,62 @@ def complete_orientation(booking: OrientationBooking) -> None:
     if booking.member.is_nonmember:
         # "New member" would be untrue of a visitor (#1893).
         return
+    _welcome_to_guild(booking)
+
+
+@dataclass(frozen=True)
+class Marking:
+    """What :func:`mark_oriented` did."""
+
+    #: False when somebody had marked it already, so this press changed nothing.
+    is_new: bool
+    #: Whether it started the member's membership (#1895).
+    started_membership: bool = False
+    #: Why the membership waiting on it could not start, or "".
+    refusal: str = ""
+
+
+def mark_oriented(booking: OrientationBooking, *, by: User) -> Marking:
+    """A person's Mark Oriented: the member is oriented and, when an admin set it so, becomes a member (#1895).
+
+    The one road that starts a membership from an orientation; the nightly :func:`auto_complete` leaves such a
+    booking alone, and a record or a bill has no booking to wait on. Both happen in one transaction under the
+    booking's lock, so two presses start one membership and a press that lost to a cancel does nothing. Should the
+    membership refuse to start, they are oriented all the same. The follow-up email goes after, so someone who just
+    became a member gets a member's, and the guild's welcome that the nightly job would have posted.
+
+    Raises:
+        OrientationError: The booking is not confirmed, or still holds an uncharged card.
+    """
+    from membership import memberships
+    from membership.models import OrientationBooking, OrientationError, OrientationStart
+
+    refusal = ""
+    with transaction.atomic():
+        # Locked with no join: PostgreSQL finds no row at all when a move changed its slot while this waited.
+        locked = OrientationBooking.objects.select_for_update().get(pk=booking.pk)
+        if locked.is_completed:
+            return Marking(is_new=False)
+        if locked.status != locked.Status.CONFIRMED:
+            # Only a confirmed booking happened (#1128): a request may still hold an uncharged card,
+            # and the sweep would release it, orienting the member for free. A bill is confirmed.
+            raise OrientationError("Only a confirmed orientation can be marked oriented. Confirm it first.")
+        locked.mark_completed()
+        try:
+            started = memberships.start_oriented(locked, by=by)
+        except memberships.MembershipError as exc:
+            started, refusal = None, str(exc)
+            OrientationStart.objects.filter(booking=locked).delete()
+    if started is not None:
+        locked.member = started
+    send_thankyou_email(locked)
+    if started is not None:
+        _welcome_to_guild(locked)
+    return Marking(is_new=True, started_membership=started is not None, refusal=refusal)
+
+
+def _welcome_to_guild(booking: OrientationBooking) -> None:
+    """Post the guild's Discord welcome for a member who was just oriented, once per booking."""
     # Warm welcome to the guild's members — always fires (no opt-out), Discord only (no bell,
     # no email). A guild-scoped Discord event dual-routes: the central notify webhook AND the
     # guild's own; both post the one welcome embed built here.
@@ -3166,8 +3242,10 @@ def auto_complete(*, now: datetime | None = None) -> int:
     stays undone until they mark it again, silently, rather than getting a thank-you and a Discord post.
     A confirmed booking still holding an uncharged card (#1128; only a confirm racing the deploy
     can leave one) is skipped: ``mark_completed`` refuses it, and it must not stall the rows after it.
+    A booking a membership waits on (#1895) is never completed here: time passing does not say they came, and
+    only a person's :func:`mark_oriented` or :func:`mark_no_show` settles it.
     """
-    from membership.models import OrientationBooking
+    from membership.models import OrientationBooking, OrientationStart
 
     cutoff = now or timezone.now()
     pending = (
@@ -3178,6 +3256,7 @@ def auto_complete(*, now: datetime | None = None) -> int:
             billed_at__isnull=True,
         )
         .exclude(authorized_cents__gt=0, amount_paid_cents=0, hold_released_at__isnull=True)
+        .exclude(membership_start__in=OrientationStart.objects.waiting())
         .select_related("slot", "guild", "member", "oriented_by")
     )
     count = 0

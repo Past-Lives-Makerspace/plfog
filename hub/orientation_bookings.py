@@ -122,6 +122,22 @@ class BookingRow:
         return self.can_mark or self.can_undo or self.can_mark_no_show or self.can_undo_no_show
 
     @property
+    def mark_message(self) -> str:
+        """What Mark Oriented's confirm says it does."""
+        if self.booking.starts_membership:
+            return "This counts as their orientation and starts their membership today."
+        return "This counts as their orientation, so they can book what it unlocks."
+
+    @property
+    def undo_message(self) -> str:
+        """What Undo Oriented's confirm says it does."""
+        name = self.booking.member.staff_label
+        message = f"{name} will need this orientation again before they can book what it unlocks."
+        if self.booking.started_membership_at is None:
+            return message
+        return f"{message} The membership it started stays."
+
+    @property
     def has_money_item(self) -> bool:
         """Whether the staff menu's Money group has an item (so it gets a divider)."""
         return (
@@ -242,6 +258,7 @@ def _with_related(rows: QuerySet[OrientationBooking]) -> QuerySet[OrientationBoo
         "orientation_type__guild__orientation_settings",
         "orientation_type__equipment",
         "late_fee__member",
+        "membership_start",
     ).prefetch_related("refunds", "late_fee__refunds", _primary_email_prefetch("member__user__emailaddress_set"))
 
 

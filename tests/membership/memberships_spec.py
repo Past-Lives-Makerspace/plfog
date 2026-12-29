@@ -71,7 +71,7 @@ def describe_add():
         assert member.status == Member.Status.GUEST
         assert member.is_locked_out
         assert member.membership_starts_on == _later()
-        assert list(Member.objects.starting_soon()) == [member]
+        assert list(Member.objects.upcoming_members()) == [member]
         assert _rows(member)[0].line.note.startswith("Starts ")
 
     def it_keeps_a_comped_price_with_no_plan(admin):
@@ -370,7 +370,8 @@ def describe_run_due():
         assert (ended.kind, ended.actor, ended.is_automatic) == (Kind.MEMBERSHIP_ENDED, None, True)
 
     def it_does_not_start_someone_suspended_while_waiting():
-        member = MemberFactory(status=Member.Status.SUSPENDED, membership_starts_on=_today())
+        member = MemberFactory(status=Member.Status.SUSPENDED)
+        Member.objects.filter(pk=member.pk).update(membership_starts_on=_today())  # Behind Member.save's back.
         assert memberships.run_due().started == 0
         member.refresh_from_db()
         assert (member.status, member.membership_starts_on) == (Member.Status.SUSPENDED, None)

@@ -47,13 +47,11 @@ Stripe. Context: booking_rows, bookings_next.
 {% url 'hub_orientation_toggle_completed' b.pk as toggle_url %}
 {% if row.can_mark %}
 {% with mark_title="Mark "|add:name|add:" as Oriented?" %}
-{% include "components/confirm_modal.html" with confirm_id="booking-mark-"|add:pk confirm_title=mark_title confirm_message="This counts as their orientation, so they can book what it unlocks." confirm_action_url=toggle_url confirm_field_name="completed" confirm_field_value="1" confirm_next=bookings_next confirm_button_text="Mark Oriented" confirm_button_style="primary" %}
+{% include "components/confirm_modal.html" with confirm_id="booking-mark-"|add:pk confirm_title=mark_title confirm_message=row.mark_message confirm_action_url=toggle_url confirm_field_name="completed" confirm_field_value="1" confirm_next=bookings_next confirm_button_text="Mark Oriented" confirm_button_style="primary" %}
 {% endwith %}
 {% endif %}
 {% if row.can_undo %}
-{% with undo_message=name|add:" will need this orientation again before they can book what it unlocks." %}
-{% include "components/confirm_modal.html" with confirm_id="booking-undo-"|add:pk confirm_title="Undo Oriented?" confirm_message=undo_message confirm_action_url=toggle_url confirm_field_name="completed" confirm_field_value="0" confirm_next=bookings_next confirm_button_text="Undo" %}
-{% endwith %}
+{% include "components/confirm_modal.html" with confirm_id="booking-undo-"|add:pk confirm_title="Undo Oriented?" confirm_message=row.undo_message confirm_action_url=toggle_url confirm_field_name="completed" confirm_field_value="0" confirm_next=bookings_next confirm_button_text="Undo" %}
 {% endif %}
 {% url 'hub_orientation_no_show' b.pk as no_show_url %}
 {% if row.can_mark_no_show %}

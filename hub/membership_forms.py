@@ -3,25 +3,30 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
+from itertools import groupby
 from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.db.models import Q
+from django.forms.models import ModelChoiceIterator
 from django.utils import timezone
 
 from airtable_sync.membership_push import mark, push_plan
 from core.tasks import enqueue_on_commit
+from hub.forms import OrientationSlotChoiceField
 from membership import memberships
 from membership.forms import tidy_name
 from membership.memberships import EditClashError, EditValues, Terms
-from membership.models import Member, MembershipPlan, plain_dollars
+from membership.models import Member, MembershipPlan, OrientationSlot, plain_dollars
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
 
-    from membership.models import MemberQuerySet
+    from membership.models import MemberQuerySet, OrientationBooking
 
 #: What Paid says for someone who is not comped; the portal charges nobody for a membership yet.
 OUTSIDE = "outside"
@@ -34,6 +39,50 @@ class PlanChoiceField(forms.ModelChoiceField):
 
     def label_from_instance(self, obj: Any) -> str:
         return cast(MembershipPlan, obj).choice_label
+
+
+class _SlotsByOwner(ModelChoiceIterator):
+    """The open times under a heading for each guild or tool, soonest first."""
+
+    def __iter__(self) -> Iterator[tuple[Any, Any]]:
+        yield "", self.field.empty_label
+
+        def owner(slot: OrientationSlot) -> str:
+            return slot.orientation_type.owner_name
+
+        slots = sorted(self.queryset, key=lambda slot: (owner(slot).casefold(), slot.starts_at, slot.pk))
+        for name, theirs in groupby(slots, key=owner):
+            yield name, [self.choice(slot) for slot in theirs]
+
+
+class OpenSlotField(OrientationSlotChoiceField):
+    """The upcoming orientations with a free seat, across every guild and tool (#1895).
+
+    :meth:`offer_to` adds the ones that person already holds a seat on: choosing one ties that booking.
+    """
+
+    iterator = _SlotsByOwner
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(queryset=OrientationSlot.objects.none(), label="Orientation", **kwargs)
+        self.held: set[int] = set()
+        self.error_messages["invalid_choice"] = "That time is no longer open. Pick another."
+
+    def offer_to(self, person: Member | None = None) -> None:
+        """Offer the open times, and those ``person`` is booked on already."""
+        if person is not None:
+            booked = person.orientation_bookings.upcoming().filter(is_completed=False)
+            self.held = set(booked.values_list("slot_id", flat=True))
+        open_now = OrientationSlot.objects.with_free_seat().order_by().values("pk")
+        self.queryset = (
+            OrientationSlot.objects.filter(Q(pk__in=open_now) | Q(pk__in=self.held))
+            .select_related("guild", "orientation_type__guild", "orientation_type__equipment")
+            .with_pending_hold_count()
+        )
+
+    def label_from_instance(self, obj: Any) -> str:
+        label = super().label_from_instance(obj)
+        return f"{label}, already booked" if obj.pk in self.held else label
 
 
 def _date_field(label: str, **kwargs: Any) -> forms.DateField:
@@ -160,7 +209,7 @@ class StartMembershipForm(TermsForm):
     starts_on = _date_field(
         "Membership Starts",
         initial=timezone.localdate,
-        help_text="A later day lists them under Starting Soon until it comes.",
+        help_text="A later day lists them under Upcoming Members until it comes.",
     )
 
     def clean(self) -> dict[str, Any]:
@@ -175,7 +224,40 @@ class StartMembershipForm(TermsForm):
         return memberships.start(member, starts_on=self.cleaned_data["starts_on"], terms=self.terms(), by=by)
 
 
-class AddMembershipForm(StartMembershipForm):
+class StartChoiceForm(TermsForm):
+    """Membership Starts: On a Date, or After an Orientation, booked now or later (#1895).
+
+    Only the chosen side is required or checked; what was picked on the other is ignored.
+    """
+
+    ON_DATE = "date"
+    AFTER_ORIENTATION = "orientation"
+
+    starts = forms.ChoiceField(
+        required=False,
+        label="Membership Starts",
+        choices=[(ON_DATE, "On a Date"), (AFTER_ORIENTATION, "After an Orientation")],
+        initial=ON_DATE,
+        widget=forms.HiddenInput,
+    )
+    slot = OpenSlotField(required=False, empty_label="Book It Later")
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.after_orientation = self["starts"].value() == self.AFTER_ORIENTATION
+        if self.after_orientation:
+            self.fields["starts_on"].required = False
+
+    def clean(self) -> dict[str, Any]:
+        """Drop the side that was not chosen before anything else reads the errors."""
+        self.errors.pop("starts_on" if self.after_orientation else "slot", None)
+        cleaned = super().clean() or {}
+        cleaned["starts_on" if self.after_orientation else "slot"] = None
+        cleaned.setdefault("slot", None)  # Edit has no picker for someone already booked.
+        return cleaned
+
+
+class AddMembershipForm(StartChoiceForm, StartMembershipForm):
     """Add New Member. An email already on file is never made into a second person.
 
     After :meth:`is_valid` answers False, ``on_file`` is whoever the email belongs to, and ``can_start`` says the
@@ -189,15 +271,24 @@ class AddMembershipForm(StartMembershipForm):
         queryset=Member.objects.filter(deleted_at=None), required=False, widget=forms.HiddenInput
     )
 
-    field_order = ["full_legal_name", "email", "plan", "paid", "own_price", "starts_on", "existing"]
+    field_order = ["full_legal_name", "email", "plan", "paid", "own_price", "starts", "starts_on", "slot", "existing"]
 
     on_file: Member | None = None
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        cast(OpenSlotField, self.fields["slot"]).offer_to()
+
+    @property
+    def first_name(self) -> str:
+        """The first word typed as their name, for the sentences that say what will happen; "" before one is."""
+        return str(self["full_legal_name"].value() or "").strip().partition(" ")[0]
 
     @property
     def can_start(self) -> bool:
         """Whether the person on file holds no membership and is not already waiting to start one."""
         person = self.on_file
-        return person is not None and not person.has_membership and person.membership_starts_on is None
+        return person is not None and not person.has_membership and not person.is_upcoming
 
     def clean_full_legal_name(self) -> str:
         return tidy_name(self.cleaned_data["full_legal_name"])
@@ -212,16 +303,46 @@ class AddMembershipForm(StartMembershipForm):
         return cleaned
 
     def save(self, *, by: User) -> Member:
-        """Add the new person, or start the membership of the one on file the admin accepted."""
+        """Add the new person, or start the membership of the one on file the admin accepted.
+
+        Raises:
+            OrientationError: The orientation picked cannot be booked any more; nothing was saved.
+        """
+        slot = self.cleaned_data["slot"]
         if self.on_file is not None:
-            return self.start(self.on_file, by=by)
+            return memberships.start(
+                self.on_file, starts_on=self.cleaned_data["starts_on"], terms=self.terms(), by=by, slot=slot
+            )
         return memberships.add(
             name=self.cleaned_data["full_legal_name"],
             email=self.cleaned_data["email"],
             terms=self.terms(),
             starts_on=self.cleaned_data["starts_on"],
             by=by,
+            slot=slot,
         )
+
+
+class BookOrientationForm(forms.Form):
+    """Book Orientation for an upcoming member who has none yet (#1895)."""
+
+    slot = OpenSlotField(empty_label="Pick a time")
+
+    def __init__(self, member: Member, data: Any = None) -> None:
+        super().__init__(data)
+        self.member = member
+        self.first_name = member.greeting_name.split(" ")[0]
+        field = cast(OpenSlotField, self.fields["slot"])
+        field.error_messages["required"] = "Pick a time."
+        field.offer_to(member)
+
+    def save(self, *, by: User) -> OrientationBooking:
+        """Book them and tie their membership to it.
+
+        Raises:
+            OrientationError: The time cannot be booked any more.
+        """
+        return memberships.book_orientation(self.member, slot=self.cleaned_data["slot"], by=by)
 
 
 class OpenedField(forms.CharField):
@@ -269,8 +390,12 @@ def _price_text(price: Decimal | None) -> str:
     return "" if price is None else str(price)
 
 
-class EditMembershipForm(TermsForm):
-    """Edit Membership: the terms, the start date and the private note."""
+class EditMembershipForm(StartChoiceForm):
+    """Edit Membership: the terms, when it starts or started, and the private note.
+
+    Only an upcoming member gets the choice of a date or an orientation. ``booked`` is the orientation already
+    tied to them, which is moved or cancelled as a booking and not here.
+    """
 
     opened = OpenedField()
 
@@ -283,21 +408,30 @@ class EditMembershipForm(TermsForm):
     )
 
     def __init__(self, member: Member, data: Any = None) -> None:
-        upcoming = member.membership_starts_on is not None
+        self.upcoming = member.is_upcoming
         self.member = member
-        started = member.membership_starts_on if upcoming else member.join_date
+        self.first_name = member.greeting_name.split(" ")[0]
+        now = EditValues.of(member)
         super().__init__(
             data,
             initial={
                 **self.initial_terms(member),
-                "starts_on": started,
+                "starts": self.AFTER_ORIENTATION if now.after_orientation else self.ON_DATE,
+                "starts_on": now.starts_on,
                 "note": member.notes,
-                "opened": self._dump(EditValues.of(member)),
+                "opened": self._dump(now),
             },
         )
-        self.fields["starts_on"].label = "Membership Starts" if upcoming else "Started"
-        # Old records have no start date, and an edit of their price must not make an admin invent one.
-        self.fields["starts_on"].required = started is not None
+        self.booked = member.orientation_start.live_booking if now.after_orientation else None
+        if self.upcoming:
+            cast(OpenSlotField, self.fields["slot"]).offer_to(member)
+        else:
+            del self.fields["starts"]
+            self.after_orientation = False
+            # Old records have no start date, and an edit of their price must not make an admin invent one.
+            self.fields["starts_on"].required = now.starts_on is not None
+        if self.booked is not None or not self.upcoming:
+            del self.fields["slot"]
 
     @staticmethod
     def _dump(values: EditValues) -> str:
@@ -307,6 +441,7 @@ class EditMembershipForm(TermsForm):
                 "own_price": _price_text(values.own_price),
                 "starts_on": values.starts_on.isoformat() if values.starts_on is not None else "",
                 "note": values.note,
+                "after_orientation": values.after_orientation,
             }
         )
 
@@ -325,7 +460,12 @@ class EditMembershipForm(TermsForm):
             own_price=Decimal(opened["own_price"]) if opened["own_price"] else None,
             starts_on=date.fromisoformat(opened["starts_on"]) if opened["starts_on"] else None,
             note=opened["note"],
+            # A window opened before #1895 shipped says nothing about it, and then nobody waited on one.
+            after_orientation=bool(opened.get("after_orientation")),
         )
+        if self.opened_with.after_orientation and not self.upcoming:
+            self.errors.pop("starts_on", None)
+            raise ValidationError(f"{self.member.staff_label} is no longer an upcoming member. {_REOPEN}")
         if cleaned.get("note") == self.opened_with.note.replace("\r\n", "\n").strip():
             cleaned["note"] = self.opened_with.note  # Only spacing the browser dropped, which is no edit.
         return cleaned
@@ -335,6 +475,7 @@ class EditMembershipForm(TermsForm):
 
         Raises:
             EditClashError: Somebody else changed the same field; :meth:`show_clashes` puts that on the form.
+            OrientationError: The orientation picked cannot be booked any more.
         """
         return memberships.edit(
             self.member,
@@ -343,6 +484,8 @@ class EditMembershipForm(TermsForm):
             note=self.cleaned_data["note"],
             by=by,
             opened=self.opened_with,
+            after_orientation=self.after_orientation,
+            slot=self.cleaned_data["slot"],
         )
 
     def show_clashes(self, error: EditClashError) -> None:
@@ -358,24 +501,32 @@ class EditMembershipForm(TermsForm):
                 "paid": COMPED if now.own_price == 0 else OUTSIDE,
                 "own_price": "" if now.own_price == 0 else _price_text(now.own_price),
             },
-            "starts_on": {"starts_on": day.isoformat() if day is not None else ""},
+            "starts_on": {
+                "starts": self.AFTER_ORIENTATION if now.after_orientation else self.ON_DATE,
+                "starts_on": day.isoformat() if day is not None else "",
+            },
             "note": {"note": now.note},
         }
         comped = self.cleaned_data["paid"] == COMPED
         data = {name: self.data.get(name, "") for name in self.fields}
+        # A date and an orientation are one choice: changing either keeps what this admin picked for both.
+        changed = {"starts_on" if name == "after_orientation" else name for name in error.changed}
         for name, values in current.items():
-            if name not in error.changed:
+            if name not in changed:
                 data.update(values)
         self.data = {**data, "opened": self._dump(now)}
+        no_day = "after an orientation" if now.after_orientation else "no date"
         shown = {
             "plan": now.plan.choice_label if now.plan is not None else "No Plan",
             "own_price": _price_shown(now.own_price),
-            "starts_on": f"{day:%b} {day.day}, {day.year}" if day is not None else "no date",
+            "starts_on": f"{day:%b} {day.day}, {day.year}" if day is not None else no_day,
             "note": f'"{now.note}"' if now.note else "an empty note",
         }
         for name in sorted(error.clashes):
-            # A comped member's price box is hidden, so the message goes by Paid.
-            self.add_error("paid" if name == "own_price" and comped else name, _clash_message(shown[name]))
+            # A comped member's price box is hidden, so the message goes by Paid; so is the date after an orientation.
+            hidden = {"own_price": comped, "starts_on": self.after_orientation}
+            beside = {"own_price": "paid", "starts_on": "starts"}
+            self.add_error(beside[name] if hidden.get(name) else name, _clash_message(shown[name]))
 
 
 class CancelMembershipForm(forms.Form):

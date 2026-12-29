@@ -1,14 +1,16 @@
 {% comment %}
 The Bookings tab's Add a Member window body (#626, #1893): Someone on File (the house member picker,
-inquiryMemberPicker, over the active members, found by name or email) or Someone New (a visitor's name
-and email), then the slot. It posts over htmx, so a refusal draws this form again inside the open
+inquiryMemberPicker, over the upcoming members first (#1895) then the active ones, found by name or email) or
+Someone New (a visitor's name and email), then the slot. Picking an upcoming member who waits for an orientation says
+what booking it starts. It posts over htmx, so a refusal draws this form again inside the open
 window with each problem beside its field. Context: add_member_form, paid_slot_prices_json (slot pk to
 price at that time, for the paid note) and bookings_next (where the view lands after).
 {% endcomment %}
 {% with form=add_member_form %}
 <form method="post" action="{% url 'hub_orientation_add_member' %}" class="hub-form pl-bookings-add" novalidate data-add-member-form
       hx-post="{% url 'hub_orientation_add_member' %}" hx-target="#orientation-add-member-body" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']"
-      x-data='{ who: "{{ form.who }}", prices: {{ paid_slot_prices_json }}, sel: "{{ form.slot.value|default_if_none:""|escapejs }}" }'
+      x-data='{ who: "{{ form.who }}", prices: {{ paid_slot_prices_json }}, sel: "{{ form.slot.value|default_if_none:""|escapejs }}", starts: "" }'
+      @member-picker-named="starts = $event.detail.note"
       @change="if ($event.target.name === 'slot') sel = $event.target.value">
   {% csrf_token %}
   <input type="hidden" name="next" value="{{ bookings_next }}">
@@ -21,6 +23,9 @@ price at that time, for the paid note) and bookings_next (where the view lands a
     <div class="pl-member-picker" x-data="inquiryMemberPicker" @input="filter()" @keydown="onKey($event)" data-member-picker>
       {% include "components/form_field.html" with field=form.member %}
       <ul id="{{ form.MEMBER_LIST_ID }}" class="pl-member-picker__list" role="listbox" aria-label="People" @click="pick($event)" data-member-picker-list>
+        {% if form.upcoming_options %}<li class="pl-member-picker__heading" role="presentation" data-member-picker-heading="upcoming">Upcoming Members</li>
+        {% for label, note in form.upcoming_options %}<li id="{{ form.MEMBER_LIST_ID }}-upcoming-{{ forloop.counter }}" class="pl-member-picker__option" role="option" aria-selected="false" data-member-option="{{ label }}" data-member-group="upcoming" data-member-note="{{ note }}">{{ label }}</li>{% endfor %}
+        <li class="pl-member-picker__heading" role="presentation" data-member-picker-heading="">Members</li>{% endif %}
         {% for label, email in form.member_options %}<li id="{{ form.MEMBER_LIST_ID }}-{{ forloop.counter }}" class="pl-member-picker__option" role="option" aria-selected="false" data-member-option="{{ label }}"{% if email %} data-member-search="{{ email }}"{% endif %}>{{ label }}</li>{% endfor %}
       </ul>
       <p class="pl-member-picker__none" data-member-picker-none hidden>Nobody matches.</p>
@@ -31,6 +36,7 @@ price at that time, for the paid note) and bookings_next (where the view lands a
     {% include "components/form_field.html" with field=form.email %}
   </div>
   {% include "components/form_field.html" with field=form.slot %}
+  <p class="pl-bookings-add__note" x-show="who === 'file' && starts" x-text="starts" role="status" x-cloak data-add-member-starts></p>
   <p class="hub-text-muted pl-bookings-add__note" x-show="prices[sel]" x-cloak>
     The price for this time: <span x-text="prices[sel]"></span>. Nobody you add here is charged.
   </p>

@@ -1069,6 +1069,11 @@ urlpatterns = [
         name="hub_admin_membership_edit",
     ),
     path(
+        "manage/memberships/<int:pk>/book/",
+        membership_views.hub_admin_membership_book,
+        name="hub_admin_membership_book",
+    ),
+    path(
         "manage/memberships/<int:pk>/cancel/",
         membership_views.hub_admin_membership_cancel,
         name="hub_admin_membership_cancel",

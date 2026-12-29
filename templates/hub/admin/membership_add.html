@@ -11,15 +11,15 @@ form with "existing" set to them.
 <h1 class="hub-page-title">Manage Memberships</h1>
 <div class="hub-card pl-memberships-card">
   <h2 class="hub-detail-label">Add New Member</h2>
-  <form method="post" x-data="{ paid: '{{ form.paid.value|escapejs }}' }" class="pl-memberships-form pl-memberships-form--page" data-pl-busy-submit data-membership-form="add">
+  <form method="post" x-data="{ paid: '{{ form.paid.value|escapejs }}', starts: '{{ form.after_orientation|yesno:'orientation,date' }}', first: '{{ form.first_name|escapejs }}' }" @input="if ($event.target.name === 'full_legal_name') first = $event.target.value.trim().split(' ')[0]" class="pl-memberships-form pl-memberships-form--page" data-pl-busy-submit data-membership-form="add">
     {% csrf_token %}
     {% if form.on_file %}
     <div class="pl-memberships-on-file" role="alert" data-membership-on-file>
       {% if form.can_start %}
-      <p><strong>{{ form.on_file.staff_label }}</strong> is already on file with this email, as {% if form.on_file.status == "former" %}a former member{% elif form.on_file.status == "invited" %}someone invited who has not joined yet{% else %}a guest{% endif %}. Start their membership with the terms below instead? They keep the name on file.</p>
+      <p><strong>{{ form.on_file.staff_label }}</strong> is already on file with this email, as {% if form.on_file.status == "former" %}a former member{% elif form.on_file.status == "invited" %}someone invited who has not joined yet{% else %}a guest{% endif %}. <span x-text="starts === 'date' ? 'Start their membership with the terms below instead?' : 'Make them an upcoming member with the terms below instead?'">{% if form.after_orientation %}Make them an upcoming member with the terms below instead?{% else %}Start their membership with the terms below instead?{% endif %}</span> They keep the name on file.</p>
       <input type="hidden" name="existing" value="{{ form.on_file.pk }}">
-      {% elif form.on_file.membership_starts_on %}
-      <p><strong>{{ form.on_file.staff_label }}</strong> already starts on {{ form.on_file.membership_starts_on|date:"M j, Y" }}. Change that under Starting Soon on <a href="{% url 'hub_admin_memberships' %}">Manage Memberships</a>.</p>
+      {% elif form.on_file.is_upcoming %}
+      <p><strong>{{ form.on_file.staff_label }}</strong> already {% if form.on_file.membership_starts_on %}starts on {{ form.on_file.membership_starts_on|date:"M j, Y" }}{% else %}starts after an orientation{% endif %}. Change that under Upcoming Members on <a href="{% url 'hub_admin_memberships' %}">Manage Memberships</a>.</p>
       {% else %}
       <p>This email already belongs to a member, <a href="{% url 'hub_admin_member_edit' form.on_file.pk %}">{{ form.on_file.staff_label }}</a>.</p>
       {% endif %}
@@ -32,9 +32,9 @@ form with "existing" set to them.
       {% include "components/form_field.html" with field=form.email %}
       {% include "hub/admin/_membership_terms.html" %}
     </div>
-    <div class="pl-memberships-form__starts">{% include "components/form_field.html" with field=form.starts_on field_hint="Today makes them a member at once. A later day lists them under Starting Soon until it comes." %}</div>
+    {% include "hub/admin/_membership_start.html" %}
     <div class="pl-modal__actions">
-      <button type="submit" class="hub-btn hub-btn--primary" data-pl-busy>{% if form.on_file and form.can_start %}Start Their Membership{% else %}Add New Member{% endif %}</button>
+      <button type="submit" class="hub-btn hub-btn--primary" data-pl-busy x-text="starts === 'date' ? '{% if form.on_file and form.can_start %}Start Their Membership{% else %}Add New Member{% endif %}' : 'Add Upcoming Member'">{% if form.after_orientation %}Add Upcoming Member{% elif form.on_file and form.can_start %}Start Their Membership{% else %}Add New Member{% endif %}</button>
       <a href="{% url 'hub_admin_memberships' %}" class="hub-btn hub-btn--ghost">Cancel</a>
     </div>
   </form>

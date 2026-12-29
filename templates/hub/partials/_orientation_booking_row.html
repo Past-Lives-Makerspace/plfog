@@ -14,6 +14,8 @@ is_staff_view (the staff columns) and viewer_has_refund_authority (the Paid colu
   <td{% if is_staff_view %} data-label="Orientation"{% endif %} class="pl-bookings-table__orientation">
     <span class="pl-bookings-table__name">{{ b.orientation_type.name }}</span>
     <span class="pl-bookings-table__owner">{{ b.orientation_type.owner_name }}</span>
+    {% if row.can_manage %}{% if b.starts_membership %}<span class="pl-bookings-table__owner" data-booking-starts-membership>Membership starts when marked oriented</span>
+    {% elif b.started_membership_at %}<span class="pl-bookings-table__owner" data-booking-started-membership>{% if row.can_view_member %}<a href="{% url 'hub_admin_memberships' %}?status=all&amp;q={{ b.member.primary_email|urlencode }}">Membership started</a>{% else %}Membership started{% endif %}</span>{% endif %}{% endif %}
   </td>
   {% if is_staff_view %}
   <td data-label="Run By">{% if b.slot.orienter %}{{ b.slot.orienter.staff_label }}{% else %}Any orientor{% endif %}</td>
@@ -21,6 +23,7 @@ is_staff_view (the staff columns) and viewer_has_refund_authority (the Paid colu
   <td{% if is_staff_view %} data-label="Status"{% endif %} class="pl-bookings-table__status">
     <span class="hub-pill {% if b.status == 'confirmed' %}hub-pill--ok{% elif b.status == 'requested' or b.status == 'pending_payment' %}hub-pill--warn{% elif b.status == 'no_show' %}hub-pill--danger{% else %}hub-pill--neutral{% endif %}" data-booking-status="{{ b.status }}">{{ b.get_status_display }}</span>
     {% if b.is_completed %}<span class="hub-pill hub-pill--ok" data-booking-oriented>Oriented</span>{% endif %}
+    {% if row.can_manage and b.needs_mark_oriented %}<span class="hub-pill hub-pill--warn" data-booking-needs-mark>Needs Mark Oriented</span>{% endif %}
     {% if b.has_open_proposal %}<span class="hub-pill hub-pill--warn" data-booking-proposal>New time asked</span>{% endif %}
     {% if row.fee_unpaid %}<span class="hub-pill hub-pill--danger" data-booking-fee>Fee unpaid</span>{% endif %}
     {% if b.is_bill %}{% if is_staff_view or b.bill_state == "cancelled" %}

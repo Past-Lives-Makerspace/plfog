@@ -5752,6 +5752,9 @@ class OrientationAddMemberForm(forms.Form):
     ``who`` is the window's switch: Someone on File picks an active member from the house member
     picker (``inquiryMemberPicker``), Someone New takes a visitor's name and email (#1893). Only the
     chosen side is required or checked; what was typed on the other is kept and ignored.
+
+    The upcoming members come first in the list (#1895): picking one who waits for an orientation ties
+    their membership to the booking. Someone New never does, whoever the email turns out to belong to.
     """
 
     ON_FILE = "file"
@@ -5805,18 +5808,33 @@ class OrientationAddMemberForm(forms.Form):
             self.fields[unused].required = False
         if slot_queryset is not None:
             cast(forms.ModelChoiceField, self.fields["slot"]).queryset = slot_queryset
-        labels = member_picker_labels(
+        upcoming = list(Member.objects.upcoming_members().without_hidden())
+        upcoming_pks = {member.pk for member in upcoming}
+        members = (
             Member.objects.filter(status=Member.Status.ACTIVE)
             .without_hidden()
             .select_related("user")
             .prefetch_related(_primary_email_prefetch("user__emailaddress_set"))
-            .order_by("full_legal_name", "pk"),
-            # An account with no name yet still needs a row a person can read and pick.
-            name_of=lambda member: member.staff_label or f"Member #{member.pk}",
+            .order_by("full_legal_name", "pk")
         )
+
+        def name_of(member: Member) -> str:
+            # An account with no name yet still needs a row a person can read and pick.
+            name = member.staff_label or f"Member #{member.pk}"
+            # An upcoming member is on no directory, so only an admin sees or searches their email.
+            return f"{name}, {member.primary_email}" if shows_every_email and member.pk in upcoming_pks else name
+
+        labels = member_picker_labels([*upcoming, *members], name_of=name_of)
+        self._members_by_label = member_picker_lookup(labels)
+        #: (label, what picking them says) for each upcoming member, listed above everyone else.
+        self.upcoming_options = [
+            (label, self._start_note(member)) for label, member in list(labels.items())[: len(upcoming)]
+        ]
+        if member_pk is not None:
+            self.initial["member"] = next((label for label, member in labels.items() if member.pk == member_pk), "")
         # Someone the directory leaves out shares no address with other members, whatever their other settings.
         listed = set() if shows_every_email else set(Member.objects.directory_visible().values_list("pk", flat=True))
-        #: (label, the address the search matches as well as the name) for each row of the list.
+        #: (label, the address the search matches as well as the name) for each member in the list.
         self.member_options = [
             (
                 label,
@@ -5824,11 +5842,20 @@ class OrientationAddMemberForm(forms.Form):
                 if shows_every_email or (member.pk in listed and member.is_public("email"))
                 else "",
             )
-            for label, member in labels.items()
+            for label, member in list(labels.items())[len(upcoming) :]
         ]
-        self._members_by_label = member_picker_lookup(labels)
-        if member_pk is not None:
-            self.initial["member"] = next((label for label, member in labels.items() if member.pk == member_pk), "")
+
+    @staticmethod
+    def _start_note(member: Member) -> str:
+        """What booking this upcoming member does to their membership, or "" when it does nothing.
+
+        Nothing about their plan, price or how it is paid: a lead reads this too.
+        """
+        if not member.waits_for_orientation or member.orientation_start.live_booking is not None:
+            return ""
+        first = member.greeting_name.split(" ")[0]
+        whose = f"{first}'s" if first else "Their"
+        return f"{whose} membership starts when this orientation is marked oriented."
 
     def clean(self) -> dict[str, Any]:
         cleaned: dict[str, Any] = super().clean() or {}
@@ -5856,8 +5883,11 @@ class OrientationAddMemberForm(forms.Form):
                 member = self.cleaned_data["member"]
                 # by_staff: a staffer seating a member by hand is not the member booking their
                 # own way around an unpaid late fee (#456), so that one guard stands aside.
-                orientations.request_orientation(slot, member, by_staff=True, actor=actor)
-                return f"Added {member.staff_label}. We emailed them."
+                booking = orientations.request_orientation(
+                    slot, member, by_staff=True, actor=actor, for_membership=True
+                )
+                starts = " Their membership starts when it is marked oriented." if booking.starts_membership else ""
+                return f"Added {member.staff_label}. We emailed them.{starts}"
             added = orientations.request_orientation_by_email(
                 slot, name=self.cleaned_data["name"], email=self.cleaned_data["email"], actor=actor
             )

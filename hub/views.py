@@ -2909,6 +2909,7 @@ def _respond_page(request: HttpRequest, booking: Any, *, message_form: Any = Non
         .first()
     )
     from hub.forms import OrientationMoveForm
+    from membership.permissions import is_effective_staff
 
     ctx = _get_hub_context(request)
     return render(
@@ -2931,6 +2932,7 @@ def _respond_page(request: HttpRequest, booking: Any, *, message_form: Any = Non
             "move_form": OrientationMoveForm(booking=booking, auto_id="id_move_%s") if booking.is_movable else None,
             "refund_state": booking.refund_state if booking.amount_paid_cents else "none",
             "viewer_has_refund_authority": has_refund_authority(request),
+            "viewer_is_admin": is_effective_staff(request),
             "late_fee": late_fee,
             "late_fee_waive_form": LateFeeWaiveForm(fee=late_fee) if late_fee is not None else None,
             "can_waive_fee": late_fee is not None and late_fees.can_waive(request, late_fee),
@@ -3743,10 +3745,11 @@ def orientation_toggle_completed(request: HttpRequest, booking_pk: int) -> HttpR
     flipping one means two staff clicking Mark Oriented at once both get what they asked for;
     anything else is a 400. Marking oriented sends the member the follow-up email the nightly
     sweep sends (#1813), once per booking however often it is undone and marked again; a bill
-    stays silent. Lands on ``next`` when it is a local path, else the Bookings tab.
+    stays silent. It also starts the membership an admin tied to the booking (#1895); undoing it never ends
+    that, and lands on the booking's page, which says so. Lands on ``next`` when it is a local path, else the Bookings tab.
     """
     from membership.models import OrientationBooking, OrientationError
-    from membership.orientations import send_thankyou_email
+    from membership.orientations import mark_oriented
 
     booking = get_object_or_404(
         OrientationBooking.objects.select_related("guild", "member", "orientation_type__equipment"), pk=booking_pk
@@ -3758,22 +3761,24 @@ def orientation_toggle_completed(request: HttpRequest, booking_pk: int) -> HttpR
     if wanted not in ("0", "1"):
         return HttpResponseBadRequest("Say completed=1 or completed=0.")
     completed = wanted == "1"
-    if completed and not booking.is_completed and booking.status != OrientationBooking.Status.CONFIRMED:
-        # Only a confirmed booking happened (#1128): a request may still hold an uncharged card,
-        # and the sweep would release it, orienting the member for free. A bill is confirmed.
-        messages.error(request, "Only a confirmed orientation can be marked oriented. Confirm it first.")
-    elif completed and not booking.is_completed:
+    name = booking.member.staff_label
+    if completed:
         try:
-            booking.mark_completed()
+            marking = mark_oriented(booking, by=cast(User, request.user))
         except OrientationError as exc:
-            # A confirmed booking still holding an uncharged card (#1128, a deploy rollover race).
             messages.error(request, str(exc))
         else:
-            send_thankyou_email(booking)
-            messages.success(request, f"Marked {booking.member.staff_label} as oriented.")
-    elif not completed and booking.is_completed:
+            if marking.is_new:
+                started = " Their membership started today." if marking.started_membership else ""
+                messages.success(request, f"Marked {name} as oriented.{started}")
+            if marking.refusal:
+                messages.error(request, f"Their membership did not start. {marking.refusal}")
+    elif booking.is_completed:
         booking.uncomplete()
-        messages.success(request, f"{booking.member.staff_label} is no longer marked oriented.")
+        if booking.started_membership_at is not None and booking.member.has_membership:
+            messages.success(request, f"{name} is no longer marked oriented. Their membership has started and stays.")
+            return redirect("hub_orientation_respond", booking_pk=booking.pk)
+        messages.success(request, f"{name} is no longer marked oriented.")
     return redirect(_safe_next(request, _orientation_bookings_tab()))
 
 

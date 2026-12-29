@@ -12,5 +12,8 @@
     .pl-orient-booking__card { padding: 1.25rem; }
 }
 
+/* The request page's line about the membership this orientation starts or started (#1895). */
+.pl-orient-respond-membership { margin-top: 0.75rem; }
+
 /* The request page's Messages card, matching its other cards' padding and gap. */
 .pl-orient-respond-messages { padding: 1.5rem; margin-bottom: 1.5rem; }

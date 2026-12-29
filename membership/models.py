@@ -475,16 +475,30 @@ class MemberQuerySet(models.QuerySet):
     def memberships(self) -> MemberQuerySet:
         """Everyone who is or was a member, for Manage Memberships (#1894), with what each of its rows reads.
 
-        Someone waiting for a later start is in :meth:`starting_soon` instead, a returning former member too.
+        Someone waiting to start is in :meth:`upcoming_members` instead, a returning former member too.
         """
-        return self.filter(
-            status__in=Member.MEMBER_STATUSES, membership_starts_on=None, deleted_at=None
-        ).for_membership_rows()
+        waiting = Q(membership_starts_on__isnull=False) | Q(orientation_start__isnull=False)
+        has_one = Q(status__in=Member.MEMBERSHIP_STATUSES)
+        return self.filter(has_one | ~waiting, status__in=Member.MEMBER_STATUSES, deleted_at=None).for_membership_rows()
 
-    def starting_soon(self) -> MemberQuerySet:
-        """The people whose membership starts on a later day, soonest first (#1894)."""
-        waiting = self.filter(membership_starts_on__isnull=False, deleted_at=None).for_membership_rows()
-        return waiting.order_by("membership_starts_on", "full_legal_name")
+    def upcoming_members(self) -> MemberQuerySet:
+        """The people whose membership starts on a later day or once they are oriented, by name (#1894, #1895).
+
+        Each comes with the orientation tied to their membership and what its row reads.
+        """
+        waiting = Q(membership_starts_on__isnull=False) | Q(orientation_start__isnull=False)
+        return (
+            self.filter(waiting, deleted_at=None)
+            .exclude(status__in=Member.MEMBERSHIP_STATUSES)
+            .for_membership_rows()
+            .select_related(
+                "orientation_start__booking__member",
+                "orientation_start__booking__slot",
+                "orientation_start__booking__orientation_type__guild",
+                "orientation_start__booking__orientation_type__equipment",
+            )
+            .order_by("full_legal_name", "pk")
+        )
 
     def for_membership_rows(self) -> MemberQuerySet:
         """Each member's plan and primary email in a fixed number of queries."""
@@ -3225,13 +3239,25 @@ class Member(HeroCropMixin):
     MEMBER_STATUSES: ClassVar[frozenset[str]] = frozenset({Status.ACTIVE, Status.FORMER, Status.SUSPENDED})
     #: The statuses kept out of the members portal (:func:`core.member_lockout.lockout_reason`).
     LOCKED_OUT_STATUSES: ClassVar[frozenset[str]] = frozenset({Status.FORMER, Status.GUEST, Status.SUSPENDED})
+    #: The statuses of someone who holds a membership now (#1894).
+    MEMBERSHIP_STATUSES: ClassVar[frozenset[str]] = frozenset({Status.ACTIVE, Status.SUSPENDED})
     #: The statuses of someone who holds no membership: a guest account, or a member who left (#1893).
     NONMEMBER_STATUSES: ClassVar[frozenset[str]] = frozenset({Status.GUEST, Status.FORMER})
 
     @property
     def has_membership(self) -> bool:
         """Whether they hold a membership now: Active, or suspended from it (#1894)."""
-        return self.status in (self.Status.ACTIVE, self.Status.SUSPENDED)
+        return self.status in self.MEMBERSHIP_STATUSES
+
+    @property
+    def waits_for_orientation(self) -> bool:
+        """Whether their membership starts once their orientation is marked oriented (#1895)."""
+        return getattr(self, "orientation_start", None) is not None
+
+    @property
+    def is_upcoming(self) -> bool:
+        """Whether a membership is set to start for them: on a later day, or after an orientation (#1895)."""
+        return self.membership_starts_on is not None or self.waits_for_orientation
 
     @property
     def typed_leaving_reason(self) -> str:
@@ -3292,22 +3318,24 @@ class Member(HeroCropMixin):
         return self.status == self.Status.ACTIVE
 
     def _settle_membership_dates(self, save_kwargs: dict[str, Any], *, moved: bool) -> None:
-        """Drop a last day or a later start that a status change made anywhere else has overtaken (#1894).
+        """Drop a last day or a start still to come that a status change made anywhere else has overtaken (#1894).
 
         Someone Former has nothing left to end, so a last day kept would cut them off again after a
-        return; someone already Active has nothing left to start.
+        return; someone Active or Suspended has a membership already, so nothing is left to start (#1895).
         """
-        overtaken: dict[str, str] = {
-            self.Status.FORMER: "membership_ends_on",
-            self.Status.ACTIVE: "membership_starts_on",
-        }
-        field = overtaken.get(self.status) if moved else None
-        if field is None or getattr(self, field) is None:
+        if not moved:
             return
-        setattr(self, field, None)
-        self.membership_undo = {}
-        if save_kwargs.get("update_fields") is not None:
-            save_kwargs["update_fields"] = {*save_kwargs["update_fields"], field, "membership_undo"}
+        changed: set[str] = set()
+        if self.status == self.Status.FORMER and self.membership_ends_on is not None:
+            self.membership_ends_on = None
+            self.membership_undo = {}
+            changed = {"membership_ends_on", "membership_undo"}
+        elif self.has_membership and self.is_upcoming:
+            from membership.memberships import leave_upcoming
+
+            changed = leave_upcoming(self, keep_terms=self.status == self.Status.ACTIVE)
+        if changed and save_kwargs.get("update_fields") is not None:
+            save_kwargs["update_fields"] = {*save_kwargs["update_fields"], *changed}
 
     def _turning_former(self, update_fields: Iterable[str] | None) -> bool:
         """Whether this save moves an existing member from another status to Former.
@@ -18431,6 +18459,11 @@ class OrientationSlotQuerySet(models.QuerySet):
             orientation_type__uses_equipment=equipment, starts_at__lt=ends_at, ends_at__gt=starts_at
         )
 
+    def with_free_seat(self) -> OrientationSlotQuerySet:
+        """The :meth:`bookable` slots with a seat left, each with the seats checkouts in progress hold (#1895)."""
+        counted = self.bookable().with_seat_holding_count().with_pending_hold_count()
+        return counted.filter(seat_holding_count__lt=F("seats"))
+
     def with_booking_history_count(self) -> OrientationSlotQuerySet:
         """Annotate each slot with ``booking_history_count`` — booking rows of ANY status.
 
@@ -19216,6 +19249,14 @@ class OrientationBooking(models.Model):
     )
 
     # --- What it cost beside the regular price (#1856), recorded when the booking is made -------
+    started_membership_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When marking this booking oriented started its member's membership (#1895). Undoing Mark Oriented "
+            "keeps both the membership and this."
+        ),
+    )
     regular_price_cents = models.PositiveIntegerField(
         null=True,
         blank=True,
@@ -19300,6 +19341,26 @@ class OrientationBooking(models.Model):
     def is_upcoming(self) -> bool:
         """Still live (requested/confirmed) and the slot is in the future."""
         return self.status in (self.Status.REQUESTED, self.Status.CONFIRMED) and self.slot.starts_at >= timezone.now()
+
+    @property
+    def is_awaiting_orientation(self) -> bool:
+        """Whether the orientation may still happen: requested or confirmed, and nobody marked it oriented."""
+        return self.status in (self.Status.REQUESTED, self.Status.CONFIRMED) and not self.is_completed
+
+    @property
+    def starts_membership(self) -> bool:
+        """Whether marking this booking oriented starts its member's membership (#1895)."""
+        return (
+            getattr(self, "membership_start", None) is not None
+            and self.is_awaiting_orientation
+            and not self.member.has_membership
+            and self.member.deleted_at is None
+        )
+
+    @property
+    def needs_mark_oriented(self) -> bool:
+        """Whether a membership waits on this booking and its time has passed: only a person can settle it (#1895)."""
+        return self.starts_membership and self.status == self.Status.CONFIRMED and self.slot.ends_at <= timezone.now()
 
     def _refuse_checkout_hold(self) -> None:
         """Guard every lifecycle transition against a live ``PENDING_PAYMENT`` hold.
@@ -20217,6 +20278,62 @@ class OrientationBooking(models.Model):
         if first is None or first.author_id != self.member.user_id or first.created_at > activity.created_at:
             return ""
         return first.body
+
+
+class OrientationStartQuerySet(models.QuerySet):
+    def waiting(self) -> OrientationStartQuerySet:
+        """The ones that can still start: their person is here and holds no membership yet."""
+        return self.filter(member__deleted_at=None).exclude(member__status__in=Member.MEMBERSHIP_STATUSES)
+
+
+class OrientationStart(models.Model):
+    """Someone an admin set to become a member once one orientation is marked oriented (#1895).
+
+    The row is the "waiting" and ``booking`` the one orientation that ends it. What becomes of that
+    booking is read from the booking itself (:attr:`live_booking`), so a no-show, a decline or a cancel,
+    whoever made it, puts the person back to no orientation with nothing else to update, and a move keeps
+    the tie. Written only by :mod:`membership.memberships`, under the person's row lock, and gone once
+    they start or are taken off the list. The plan and price they start with are on :class:`Member`.
+    """
+
+    member = models.OneToOneField(
+        Member,
+        on_delete=models.CASCADE,
+        related_name="orientation_start",
+        help_text="Who becomes a member when the orientation is marked oriented.",
+    )
+    booking = models.OneToOneField(
+        OrientationBooking,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="membership_start",
+        help_text="The orientation that starts the membership. Blank until one is booked.",
+    )
+    added_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="The admin who set this up.",
+    )
+    added_at = models.DateTimeField(auto_now_add=True, help_text="When it was set up.")
+
+    objects = OrientationStartQuerySet.as_manager()
+
+    class Meta:
+        verbose_name = "Membership waiting on an orientation"
+        verbose_name_plural = "Memberships waiting on an orientation"
+
+    def __str__(self) -> str:
+        return f"{self.member}, a member once oriented"
+
+    @property
+    def live_booking(self) -> OrientationBooking | None:
+        """The tied orientation while it may still happen, else None."""
+        booking = self.booking
+        return booking if booking is not None and booking.is_awaiting_orientation else None
 
 
 class OrientationBookingMessage(ThreadMessage):
