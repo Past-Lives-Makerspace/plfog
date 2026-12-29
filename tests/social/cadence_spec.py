@@ -617,3 +617,19 @@ def describe_the_retired_month_redraw():
         redraw_class_months.call()
 
         assert built == []
+
+
+def describe_redrawing_the_months():
+    def it_frees_memory_after_each_month_it_draws(monkeypatch):
+        # One run drew every month's newsletter and catalog in a single 512 MiB worker (2026-12-23).
+        from social import newsletter, tasks
+
+        monkeypatch.setattr(newsletter, "build", lambda year, month: "built")
+        monkeypatch.setattr(class_posts, "file_catalog", lambda year, month: "skipped")
+        monkeypatch.setattr(class_posts, "open_catalog_months", lambda: set())
+        freed: list[str] = []
+        monkeypatch.setattr(tasks, "release_memory", lambda: freed.append("freed"))
+
+        lines = tasks._redraw_months({(2027, 1), (2027, 2)})
+
+        assert len(lines) == 4 and freed == ["freed"] * 4  # after each newsletter and each catalog

@@ -15,6 +15,7 @@ The approved source: plm/org/marketing/newsletters/2026-12-class-catalog (build.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from PIL import Image, ImageDraw, ImageFont
@@ -60,6 +61,10 @@ class AnyTimeClass:
     link: str
 
 
+#: What a saved piece holds instead of its pixels (:meth:`Piece.release`).
+_RELEASED = Image.new("RGB", (1, 1))
+
+
 @dataclass
 class Piece:
     """One picture in the email: its image (2x), the link it carries (only a button has one) and its words."""
@@ -71,6 +76,10 @@ class Piece:
 
     def __post_init__(self) -> None:
         self.css_width = self.image.width / SCALE
+
+    def release(self) -> None:
+        """Let go of the pixels once the picture is saved; its width, link and words stay for the email."""
+        self.image = _RELEASED
 
 
 def _px_font(kind: str, px: float) -> ImageFont.FreeTypeFont:
@@ -97,11 +106,22 @@ def _linen(height: int, offset: int) -> Image.Image:
 class _Page:
     """Draws sections down one continuous linen page and cuts each into its own picture."""
 
-    def __init__(self) -> None:
+    def __init__(self, sink: Callable[[list[Piece]], None] | None = None) -> None:
         self.offset = 0
         self.rows: list[list[Piece]] = []
+        self.sink = sink
+
+    def flush(self) -> None:
+        """Hand every finished row to the sink and forget it. A row is finished once the next one starts: its
+        caller draws on a section's canvas right after asking for it. Without a sink the rows are kept."""
+        if self.sink is None:
+            return
+        for row in self.rows:
+            self.sink(row)
+        self.rows = []
 
     def section(self, height: int, alt: str = "") -> tuple[Image.Image, ImageDraw.ImageDraw]:
+        self.flush()
         canvas = _linen(height, self.offset)
         self.offset += height
         self.rows.append([Piece(canvas, alt=alt)])
@@ -109,6 +129,7 @@ class _Page:
 
     def button(self, label: str, link: str, alt: str, centred: bool = False, height: int = 84) -> None:
         """A row of [linen | button | linen]; only the button links."""
+        self.flush()
         font = _px_font("text", 30)
         width = round(font.getlength(label)) + 2 * 40
         left = (PX - width) // 2 if centred else MARGIN
@@ -226,9 +247,15 @@ def sections(
     chapters: list[tuple[str, list[NewsletterClass]]],
     catalog_url: str,
     any_time: list[AnyTimeClass] | None = None,
+    sink: Callable[[list[Piece]], None] | None = None,
 ) -> list[list[Piece]]:
-    """The whole email as rows of pictures, top to bottom; the Book any time classes after the dated ones."""
-    page = _Page()
+    """The whole email as rows of pictures, top to bottom; the Book any time classes after the dated ones.
+
+    With ``sink``, each row goes to it as soon as it is drawn and none is kept (the list comes back empty), so a
+    month's email never holds all its pictures at once: the 512 MiB worker was killed partway through the
+    January 2027 email (bugs/2026-12-23-newsletter-held-every-picture).
+    """
+    page = _Page(sink)
     names = ", ".join(c.title for _g, cs in chapters for c in cs)
     cover = chapter_cover(month_name, chapters)
     page.rows.append([Piece(cover, alt=f"Past Lives Makerspace: {month_name} classes. {names}")])
@@ -259,6 +286,7 @@ def sections(
     address = "Past Lives Makerspace · 2808 SE 9th Ave, Portland"
     canvas, draw = page.section(40 + 44 + 48, alt=address)
     _write(draw, PX / 2, 40, [address], _px_font("text", 26), 26, 1.5, MUTED, centre=True)
+    page.flush()
     return page.rows
 
 
