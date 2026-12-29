@@ -353,6 +353,14 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
 
+# Whose API token also works on every portal page and button (#1899, core/portal_token.py): user ids,
+# separated by commas. Each must be an admin at the time of the call too. Blank means nobody. It lives in
+# the environment, not in Site Settings, so no admin and no leaked token can widen it. Anything but
+# numbers refuses to boot.
+PORTAL_TOKEN_USER_IDS: frozenset[int] = frozenset(
+    int(user_id) for user_id in os.environ.get("PORTAL_TOKEN_USER_IDS", "").split(",") if user_id.strip()
+)
+
 #: The guide to building a frontend on the API, linked from the docs page (#1791).
 API_GUIDE_URL = "https://github.com/Past-Lives-Makerspace/plfog/blob/main/docs/api/README.md"
 
@@ -396,6 +404,9 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    # A named admin's API token on a portal page (#1899). Directly inside the session, so the surface, CSRF, sign
+    # in, lockout and agreement below all see the token's person, and the answer to a token never saves a session.
+    "core.portal_token.PortalTokenMiddleware",
     "django.middleware.common.CommonMiddleware",
     "core.middleware.SurfaceMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",

@@ -2925,6 +2925,60 @@ class PageViewWeek(models.Model):
         return written
 
 
+class PortalTokenCall(models.Model):
+    """One call to a portal page made with an API token, written by ``core.portal_token`` (#1899).
+
+    The record of what an agent did as a person. It holds no submitted value, no token and no query
+    string, and a path segment that is itself a credential is stored as ``[token]``.
+    """
+
+    PATH_LIMIT: ClassVar[int] = 500
+    METHOD_LIMIT: ClassVar[int] = 10
+    VIEW_NAME_LIMIT: ClassVar[int] = 200
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="Whose token made the call. Blank once that account is deleted.",
+    )
+    view_name = models.CharField(
+        max_length=VIEW_NAME_LIMIT, blank=True, help_text="The Django view name; blank when the address has no page."
+    )
+    method = models.CharField(max_length=METHOD_LIMIT, help_text="The HTTP method, like GET or POST.")
+    path = models.CharField(max_length=PATH_LIMIT, help_text="The address called, without its query string.")
+    status = models.PositiveSmallIntegerField(
+        null=True, blank=True, help_text="The answer's HTTP status; blank when the call never got to answer."
+    )
+    called_at = models.DateTimeField(default=timezone.now, db_index=True, help_text="When the call arrived.")
+
+    class Meta:
+        ordering = ["-called_at", "-pk"]
+
+    def __str__(self) -> str:
+        return f"{self.method} {self.path} @ {self.called_at:%Y-%m-%d %H:%M}"
+
+    @classmethod
+    def record(cls, user: User, *, view_name: str, method: str, path: str, status: int | None) -> PortalTokenCall:
+        """Write a call's row. An accepted call has no ``status`` yet: :meth:`finish` adds it."""
+        from core.error_alerts import redact_path
+
+        return cls.objects.create(
+            user=user,
+            view_name=view_name[: cls.VIEW_NAME_LIMIT],
+            method=method[: cls.METHOD_LIMIT],
+            path=redact_path(path)[: cls.PATH_LIMIT],
+            status=status,
+        )
+
+    def finish(self, *, view_name: str, status: int) -> None:
+        """Add how the call ended, and the view that really ran (the tours host serves its own at ``/``)."""
+        self.view_name = view_name[: self.VIEW_NAME_LIMIT]
+        self.status = status
+        self.save(update_fields=["view_name", "status"])
+
+
 class NotificationQuerySet(models.QuerySet["Notification"]):
     """Querysets for the member Notifications page — filters live here, not in the view."""
 
