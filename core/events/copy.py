@@ -3079,7 +3079,7 @@ _CURATED: dict[str, EventCopy] = {
     ),
     # billing.fine_paid: the receipt for a fine paid through Stripe Checkout (#1676).
     "billing.fine_paid": EventCopy(
-        placeholders=("member_name", "guild_name", "fine_tier", "fine_amount", "fine_url", "paid_amount", "paid_on"),
+        placeholders=("member_name", "guild_name", "fine_tier", "fine_amount", "fine_url", "paid_amount", "paid_line"),
         sample_context={
             "member_name": "Robin Vale",
             "guild_name": "Wood Shop",
@@ -3087,24 +3087,59 @@ _CURATED: dict[str, EventCopy] = {
             "fine_amount": "$50.00",
             "fine_url": "https://pastlives.example/fines/12/",
             "paid_amount": "$50.00",
-            "paid_on": "Wednesday, December 30 at 3:15 PM",
+            "paid_line": "You paid $50.00 for your fine on Wednesday, December 30 at 3:15 PM. Thank you.",
         },
         channels={
             Channel.IN_APP: ChannelCopy(
                 subject="We got your {{ paid_amount }} payment",
-                body_text="You paid {{ paid_amount }} for your fine. Thank you.",
+                body_text="{{ paid_line }}",
             ),
             Channel.EMAIL: ChannelCopy(
                 subject="Receipt for your fine",
                 body_text=(
                     "Hi {{ member_name }},\n\n"
-                    "You paid {{ paid_amount }} for your fine on {{ paid_on }}. Thank you.\n\n"
+                    "{{ paid_line }}\n\n"
                     "For: {{ fine_tier }}, {{ guild_name }}\n\n"
                     "See the fine: {{ fine_url }}\n\nPast Lives Makerspace"
                 ),
                 body_html=(
                     "<p>Hi {{ member_name }},</p>"
-                    "<p>You paid <strong>{{ paid_amount }}</strong> for your fine on {{ paid_on }}. Thank you.</p>"
+                    "<p>{{ paid_line }}</p>"
+                    "<p>For: {{ fine_tier }}, {{ guild_name }}</p>"
+                    '<p><a href="{{ fine_url }}">See the fine</a></p>'
+                ),
+            ),
+        },
+    ),
+    # billing.fine_refunded: money for a fine went back to the card (#1676). refund_issued says "View your booking".
+    "billing.fine_refunded": EventCopy(
+        placeholders=("member_name", "guild_name", "fine_tier", "fine_amount", "fine_url", "refund_amount"),
+        sample_context={
+            "member_name": "Robin Vale",
+            "guild_name": "Wood Shop",
+            "fine_tier": "Tier 2: Labor",
+            "fine_amount": "$50.00",
+            "fine_url": "https://pastlives.example/fines/12/",
+            "refund_amount": "$50.00",
+        },
+        channels={
+            Channel.IN_APP: ChannelCopy(
+                subject="We refunded {{ refund_amount }}",
+                body_text="We refunded {{ refund_amount }} of what you paid for your fine.",
+            ),
+            Channel.EMAIL: ChannelCopy(
+                subject="Refund for your fine",
+                body_text=(
+                    "Hi {{ member_name }},\n\n"
+                    "We refunded {{ refund_amount }} of what you paid for your fine. It usually reaches your card in "
+                    "5 to 10 business days.\n\n"
+                    "For: {{ fine_tier }}, {{ guild_name }}\n\n"
+                    "See the fine: {{ fine_url }}\n\nPast Lives Makerspace"
+                ),
+                body_html=(
+                    "<p>Hi {{ member_name }},</p>"
+                    "<p>We refunded <strong>{{ refund_amount }}</strong> of what you paid for your fine. It usually "
+                    "reaches your card in 5 to 10 business days.</p>"
                     "<p>For: {{ fine_tier }}, {{ guild_name }}</p>"
                     '<p><a href="{{ fine_url }}">See the fine</a></p>'
                 ),

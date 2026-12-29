@@ -95,6 +95,9 @@ class PaymentRow:
     tab_pk: int | None = None  # tab rows keep the existing tab-detail modal opener
     stripe_url: str = ""  # muted "Stripe" link on tab rows, "Refund in Stripe" on certificate rows
     pending_age: str = ""  # e.g. "2 h" when status == "refund_pending"
+    # Fine rows (#1676): the refused refunds still owed, each with its own Retry Refund. A fine has no refund form to
+    # open, since its money only goes back by changing the fine.
+    retry_refund_pks: tuple[int, ...] = ()
     item_url: str = ""  # orientation, reservation and late fee rows: the owner page the item text links to
     booking_url: str = ""  # orientation rows: the linked booking's respond page
     # Cubby rows (#1294): a cubby refund is a Stripe refund id on the payment, not a PaymentRefund row.
@@ -140,18 +143,6 @@ class PaymentRow:
         if self.amount_hidden:
             return []
         return [r for r in self.refund_rows if r.status == PaymentRefundModel.Status.SUCCEEDED]
-
-    @property
-    def failed_refunds(self) -> list[PaymentRefund]:
-        """The refunds a fine's Retry Refund sends again (#1676); none unless the row reads Refund failed.
-
-        A fine has no refund form to open, since its money only goes back by changing the fine.
-        """
-        from billing.models import PaymentRefund as PaymentRefundModel
-
-        if self.status != "refund_failed":
-            return []
-        return [r for r in self.refund_rows if r.status == PaymentRefundModel.Status.FAILED]
 
     @property
     def collected_cents(self) -> int:
@@ -552,6 +543,7 @@ def _fine_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: PaymentsSco
                 date=cast(datetime, fine.paid_at),
                 refund_rows=refunds,
                 pending_age=pending_age,
+                retry_refund_pks=tuple(owed.refund.pk for owed in fine.failed_refunds),
                 item_url=reverse("hub_fine", args=[fine.pk]) if may_open else "",
             )
         )

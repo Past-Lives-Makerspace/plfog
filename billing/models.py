@@ -5124,6 +5124,14 @@ def _fine_photo_path(instance: Fine, filename: str) -> str:
     return f"fines/{uuid4().hex}{uuid4().hex}.jpg"
 
 
+@dataclass(frozen=True)
+class OwedRefund:
+    """A fine's refund Stripe refused, and how much of it the member is still owed (:attr:`Fine.failed_refunds`)."""
+
+    refund: PaymentRefund
+    cents: int
+
+
 class FineQuerySet(models.QuerySet["Fine"]):
     """Queries over the fines."""
 
@@ -5332,6 +5340,11 @@ class Fine(models.Model):
 
     # Whether the email about the move just made went out; set by billing.fines on the row it returns, never stored.
     told: bool = False
+    # What that move did with the member's money, set the same way: cents sent back, whether Stripe refused to, and
+    # what the receipt says of a payment it recorded.
+    sent_back: int = 0
+    refund_refused: bool = False
+    paid_line: str = ""
 
     class Meta:
         ordering = ["-created_at", "-pk"]
@@ -5483,13 +5496,16 @@ class Fine(models.Model):
 
     @property
     def can_change(self) -> bool:
-        """Whether it may still be reduced or voided after its invoice, paid or not."""
-        return self.invoiced_at is not None and not self.is_void
+        """Whether it stands and so may still be reduced or voided: invoiced or not, paid or not.
+
+        That is from the moment its 48 hours end uncontested, or once it was upheld or reduced.
+        """
+        return self.awaits_invoice() or (self.invoiced_at is not None and not self.is_void)
 
     @property
     def is_payable(self) -> bool:
         """Whether the member can pay it now: invoiced, not paid, not voided."""
-        return self.can_change and not self.is_paid
+        return self.invoiced_at is not None and not self.is_void and not self.is_paid
 
     @property
     def payment_label(self) -> str:
@@ -5510,13 +5526,10 @@ class Fine(models.Model):
         return 0 if self.is_void or self.is_cancelled else dollars_to_cents(self.amount)
 
     @property
-    def excess_cents(self) -> int:
-        """What was paid past what the fine now comes to, that no refund row covers yet.
-
-        A FAILED refund counts as covered: it is still owed, and Retry sends that same row again, so issuing
-        a second one for it could send the money back twice.
-        """
-        return max(0, self.paid_cents - self.owed_cents - sum(refund.amount_cents for refund in self.refunds.all()))
+    def due_back_cents(self) -> int:
+        """What the member is owed back now: paid, less what the fine comes to, less every refund that went or is going."""
+        sent = sum(r.amount_cents for r in self.refunds.all() if r.status != PaymentRefund.Status.FAILED)
+        return max(0, self.paid_cents - self.owed_cents - sent)
 
     # --- Refund engine surface (billing.refunds.RefundableSource) -----------
 
@@ -5534,11 +5547,19 @@ class Fine(models.Model):
         return self.paid_cents - self.amount_refunded_cents
 
     @property
-    def failed_refunds(self) -> list[PaymentRefund]:
-        """The refunds Stripe refused that the member is still owed, newest first; none once the money went back another way."""
-        if self.refundable_cents <= self.owed_cents:
-            return []
-        return [r for r in self.refunds.all() if r.status == PaymentRefund.Status.FAILED]
+    def failed_refunds(self) -> list[OwedRefund]:
+        """The refunds Stripe refused, newest first, each with what is still owed of it and Retry would send.
+
+        Together never more than :attr:`due_back_cents`: once the money went back another way, a refund made in
+        the Stripe dashboard say, a refused one is owed less, or nothing and is not listed.
+        """
+        left = self.due_back_cents
+        found: list[OwedRefund] = []
+        for refund in self.refunds.all():
+            if refund.status == PaymentRefund.Status.FAILED and left:
+                found.append(OwedRefund(refund, min(refund.amount_cents, left)))
+                left -= found[-1].cents
+        return found
 
     @property
     def refund_state(self) -> str:

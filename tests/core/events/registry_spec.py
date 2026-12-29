@@ -74,6 +74,7 @@ _BRAND_NEW_KEYS = {
     "billing.fine_invoice",
     "billing.fine_paid",
     "billing.fine_changed",
+    "billing.fine_refunded",
     "billing.payout_failed_admin",
     "billing.payouts_invite",
     "billing.payout_reversal_failed_admin",

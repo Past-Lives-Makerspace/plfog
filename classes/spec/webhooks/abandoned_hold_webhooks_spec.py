@@ -363,11 +363,13 @@ def describe_the_billing_fan_in():
             billing_handlers.handle_late_fee_checkout_expired,
         ]
 
-    def it_registers_the_classes_handler_for_async_failures():
+    def it_registers_the_classes_and_fine_handlers_for_async_failures():
         from billing import views as billing_views
+        from billing import webhook_handlers as billing_handlers
 
         assert billing_views._CHECKOUT_ASYNC_FAILED_HANDLERS == [
-            classes_handlers.handle_checkout_session_async_payment_failed
+            classes_handlers.handle_checkout_session_async_payment_failed,
+            billing_handlers.handle_fine_checkout_payment_failed,
         ]
 
     def it_routes_the_async_events_in_the_webhook_map():

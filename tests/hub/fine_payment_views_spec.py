@@ -11,7 +11,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.urls import reverse
 
-from billing import fines
+from billing import fines, refunds
 from billing.models import Fine
 from membership.models import AdminCapability, Member
 from membership.services.account_deletion import delete_own_account
@@ -117,8 +117,44 @@ def describe_paying():
     def it_refuses_a_fine_that_is_not_invoiced(fake, due):
         assert "nothing to pay" in _said(_as(due.member).post(_url("hub_fine_pay", due)))
 
+    def it_says_a_payment_after_a_void_comes_back(fake, invoiced):
+        client = _as(invoiced.member)
+        client.post(_url("hub_fine_pay", invoiced))
+        fake.process("cs_1")
+        fines.decide(invoiced, by=_executor(), decision="void", note="No.")
+        fake.pay("cs_1")
+        said = _said(client.get(_url("hub_fine_return", invoiced)))
+        assert "voided before your payment came in" in said and "Thank you" not in said
+
 
 def describe_changing_it_after():
+    def it_is_offered_before_the_invoice_too(due):
+        executor = _executor()
+        assert "Reduce or Void This Fine" in _page(executor, due)
+        Fine.objects.update(status="sent")
+        said = _said(_as(executor).post(_url("hub_fine_decide", due), {"decision": "void", "note": "No."}))
+        assert "Decided. We emailed Finn Fined." in said and Fine.objects.get().is_void
+
+    def it_warns_the_officer_of_a_suspended_member_the_portal_locks_out(due):
+        Member.objects.filter(pk=due.member_id).update(status=Member.Status.SUSPENDED)
+        assert _as(due.member).get(_url("hub_fine", due))["Location"].startswith(reverse("account_locked"))
+        assert fines.invoice(due) == "unreachable"
+        assert "so the invoice can't reach them" in _page(due.issued_by, due)
+
+    def it_tells_the_decider_only_what_happened_after_a_dashboard_refund(fake, invoiced):
+        _pay_through(fake, invoiced)
+        executor = _executor()
+        fake.refusing = True
+        url = _url("hub_fine_decide", invoiced)
+        _as(executor).post(url, {"decision": "reduce", "amount": "10", "note": "Half."})
+        fake.refusing = False
+        fresh = Fine.objects.get()
+        refunds.reconcile_dashboard_refund(fresh, stripe_refund_id="re_d", amount_cents=1000, stripe_status="succeeded")
+        assert "data-fine-refund-failed" not in _page(executor, invoiced)
+        said = _said(_as(executor).post(url, {"decision": "void", "note": "None."}))
+        assert "Decided. We emailed Finn Fined." in said and "Stripe refused" not in said.split("Decided.")[-1]
+        assert fake.refunds == [("pi_cs_1", 1000)]
+
     def it_offers_the_decider_reduce_or_void(fake, invoiced):
         executor = _executor()
         page = _page(executor, invoiced)

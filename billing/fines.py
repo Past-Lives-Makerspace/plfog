@@ -9,7 +9,7 @@ the state read again after it is held::
     sent --cancel--> cancelled, before the deadline and only while nobody contested it
     draft --submit--> awaiting approval --approve--> approved --send--> sent
     sent past its deadline, or decided and not voided --invoice--> invoiced --mark_paid--> paid
-    invoiced, paid or not --decide--> decided (reduce or void)
+    standing (its 48 hours over, or decided and not voided), invoiced or not, paid or not --decide--> decided (reduce or void)
 
 A fine stands only once its notice email went out: :func:`submit` stamps ``sent_at`` in the transaction
 that sent it, and a send that fails leaves the row unsent. The 48 hours run from ``sent_at``.
@@ -29,7 +29,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 
 import stripe
@@ -47,6 +47,7 @@ from core.files import delete_files_after_commit
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from django.contrib.auth.models import User
     from django.db.models import QuerySet
     from django.http import HttpRequest
 
@@ -378,7 +379,7 @@ def _is_effective_approver(request: HttpRequest, fine: Fine) -> bool:
 
 
 def can_decide(request: HttpRequest, fine: Fine) -> bool:
-    """True when this request may decide ``fine`` now: it is contested or invoiced, and they are one of :func:`deciders`.
+    """True when this request may decide ``fine`` now: it is contested or stands, and they are one of :func:`deciders`.
 
     An admin deciding for want of a Guild Executor must be one in effect, so a preview as a member can't.
     """
@@ -524,10 +525,20 @@ def writer_may_edit(fine: Fine) -> bool:
     return authorities(*_guilds(fine)).filter(pk=fine.issued_by_id).exists()
 
 
-def is_reachable(member: Member) -> bool:
-    """Whether an email reaches ``member`` and they can sign in to act on it: not a deleted or an inactive account."""
+def has_working_email(member: Member) -> bool:
+    """Whether an email reaches ``member``: not a deleted or an inactive account."""
     user = member.user
     return member.deleted_at is None and user is not None and user.is_active and bool(user.email.strip())
+
+
+def is_reachable(member: Member) -> bool:
+    """Whether ``member`` gets an email and can open the fine's page from it to contest or pay.
+
+    Someone suspended or no longer a member is sent to the lockout page instead (:func:`core.member_lockout.lockout_reason`).
+    """
+    from core.member_lockout import lockout_reason
+
+    return has_working_email(member) and lockout_reason(cast("User", member.user)) is None
 
 
 def _check_ready(fine: Fine) -> None:
@@ -776,13 +787,13 @@ def decide(fine: Fine, *, by: Member, decision: str, note: str, amount: Decimal 
     lines on record; nothing is owed on it. One that stands is invoiced right after; an invoice that fails
     to go out is the hourly job's to send (:func:`send_due_invoices`), never a reason to undo the decision.
 
-    An invoiced fine can still be reduced or voided, paid or not. Its open Checkout is closed first, so the
+    A fine that stands can still be reduced or voided, invoiced or not, paid or not. Its open Checkout is closed first, so the
     old amount can't be paid, and whatever was paid past the new amount is refunded in the same transaction:
     a crash after Stripe sent the refund leaves the old decision standing, and deciding again finds the
     refund already on the ledger from Stripe's webhook.
 
     Raises:
-        FineError: It is not contested or invoiced, ``by`` may not decide it, or ``amount`` is no reduction.
+        FineError: It is not contested and does not stand, ``by`` may not decide it, or ``amount`` is no reduction.
     """
     paid_just_now = False
     with transaction.atomic():
@@ -799,6 +810,8 @@ def decide(fine: Fine, *, by: Member, decision: str, note: str, amount: Decimal 
             raise FineError(problem)
         if locked.is_payable:
             paid_just_now = _close_checkout(locked)
+        # Read before the change: a refused refund whose money went back another way is owed nothing more.
+        still_failing = sum(owed.cents for owed in locked.failed_refunds)
         if decision == Fine.Decision.REDUCE:
             assert amount is not None  # reduction_problem refuses a missing one
             _reduce(locked, amount)
@@ -810,7 +823,7 @@ def decide(fine: Fine, *, by: Member, decision: str, note: str, amount: Decimal 
         locked.save(
             update_fields=["status", "amount", "decision", "decision_note", "decided_by", "decided_at", "updated_at"]
         )
-        sent_back = _refund_excess(locked, by=by, reason=note)
+        _refund_excess(locked, covered=still_failing, by=by, reason=note)
     if paid_just_now:
         _send_receipt(locked)
     if changing:
@@ -819,11 +832,13 @@ def decide(fine: Fine, *, by: Member, decision: str, note: str, amount: Decimal 
             locked,
             to=None,
             outcome_line=outcome_line(locked),
-            money_line=_money_line(locked, sent_back),
+            money_line=_money_line(locked),
             period=f"changed:{locked.decided_at:%Y%m%dT%H%M%S%f}",
         )
-        return locked
-    locked.told = _tell("billing.fine_decided", locked, to=None, outcome_line=outcome_line(locked), period="decided")
+    else:
+        locked.told = _tell(
+            "billing.fine_decided", locked, to=None, outcome_line=outcome_line(locked), period="decided"
+        )
     if locked.awaits_invoice():
         invoice(locked)
         locked.refresh_from_db()
@@ -847,13 +862,28 @@ def outcome_line(fine: Fine) -> str:
     return "Your fine stands." if fine.is_paid else f"Your fine stands. You owe {fine.amount_display}."
 
 
-def _money_line(fine: Fine, sent_back: int) -> str:
-    """What a change after the invoice means for the member's money, in one sentence; ``sent_back`` is its refund."""
-    if sent_back:
-        return f"You already paid it, so {_dollars(sent_back)} goes back to your card."
+def _money_line(fine: Fine) -> str:
+    """What a change to a fine that stood means for the member's money, right after it was made."""
     if fine.is_paid:
-        return "There is nothing more to pay."
-    return "The invoice we sent you no longer applies." if fine.is_void else f"You now owe {fine.amount_display}."
+        back = _back_line(fine)
+        return f"You already paid it, so {back}" if back else "There is nothing more to pay."
+    invoiced = fine.invoiced_at is not None
+    if fine.is_void:
+        return "The invoice we sent you no longer applies." if invoiced else "We won't send you an invoice."
+    return f"You now owe {fine.amount_display}{'' if invoiced else ', and we will email you an invoice'}."
+
+
+def _back_line(fine: Fine) -> str:
+    """The end of a sentence on what goes back to the member: what this move sent, and what Stripe has refused.
+
+    Empty when nothing does.
+    """
+    owed = sum(owed.cents for owed in fine.failed_refunds)
+    late = "The refund didn't go through yet, and we'll send it again."
+    if fine.sent_back:
+        sent = f"{_dollars(fine.sent_back)} goes back to your card."
+        return f"{sent} We still owe you {_dollars(owed)} more. {late}" if owed else sent
+    return f"we owe you {_dollars(owed)} back. {late}" if owed else ""
 
 
 # --- Invoice -----------------------------------------------------------------------------
@@ -873,7 +903,8 @@ class InvoiceRun:
 def invoice_context(fine: Fine) -> dict[str, Any]:
     """What the invoice email says: the notice's facts, and why the fine stands."""
     if fine.is_reduced:
-        standing = f"The fine you contested was reduced from {fine.original_amount_display} to {fine.amount_display}."
+        which = "The fine you contested" if fine.contested_at is not None else "Your fine"
+        standing = f"{which} was reduced from {fine.original_amount_display} to {fine.amount_display}."
     elif fine.decision:
         standing = "The fine you contested was upheld."
     else:
@@ -1019,13 +1050,26 @@ def _close_checkout(locked: Fine) -> bool:
 
 
 def _settle(locked: Fine, payment_intent: str, session_id: str, cents: int) -> None:
-    """Stamp a locked, unpaid fine paid with what Stripe took, and send back anything past what it now comes to."""
+    """Stamp a locked, unpaid fine paid with what Stripe took, and send back anything past what it now comes to.
+
+    What the receipt says is worked out here, as things stood when the payment landed.
+    """
     locked.paid_at = timezone.now()
     locked.paid_cents = cents
     locked.stripe_payment_id = payment_intent
     locked.stripe_session_id = session_id
     locked.save(update_fields=["paid_at", "paid_cents", "stripe_payment_id", "stripe_session_id", "updated_at"])
-    _refund_excess(locked, by=None, reason="Paid after the fine was reduced or voided.")
+    _refund_excess(locked, covered=0, by=None, reason="Paid after the fine was reduced or voided.")
+    when = when_text(locked.paid_at)
+    back = _back_line(locked)
+    if locked.is_void:
+        locked.paid_line = (
+            f"Your {locked.paid_display} payment came in on {when}, after this fine was voided, so {back}"
+        )
+    elif back:
+        locked.paid_line = f"You paid {locked.paid_display} on {when}, after this fine was reduced to {locked.amount_display}, so {back}"
+    else:
+        locked.paid_line = f"You paid {locked.paid_display} for your fine on {when}. Thank you."
 
 
 def mark_paid(
@@ -1076,36 +1120,42 @@ def reconcile(fine: Fine) -> bool:
     return True
 
 
-def _refund_excess(locked: Fine, *, by: Member | None, reason: str) -> int:
-    """Refund what the locked fine was paid past what it now comes to, through the shared refund service; the cents.
+def _refund_excess(locked: Fine, *, covered: int, by: Member | None, reason: str) -> None:
+    """Refund what the locked fine now owes back, through the shared refund service.
 
-    A refund Stripe refuses stays on the ledger as FAILED, with Retry, and the Billing Administrators are told:
-    whoever decided the fine may not be able to refund.
+    ``covered`` is what earlier refused refunds still owe, which their own Retry sends. The fine's ``sent_back`` is
+    then what went, or is on its way; or its ``refund_refused`` is True. A refund Stripe refuses stays on the ledger
+    as FAILED, with Retry, and the Billing Administrators are told: whoever decided the fine may not be able to refund.
     """
     from billing import refunds
 
-    cents = locked.excess_cents
+    cents = max(0, locked.due_back_cents - covered)
     if not cents:
-        return 0
+        return
     try:
         refunds.issue_refund(locked, amount_cents=cents, reason=reason, actor=None if by is None else by.user)
     except RefundError:
         logger.exception("Fine %s: Stripe refused its %s refund.", locked.pk, _dollars(cents))
         failed = PaymentRefund.objects.filter(fine=locked, status=PaymentRefund.Status.FAILED).latest("pk")
+        locked.refund_refused = True
         transaction.on_commit(lambda: refunds.alert_refund_failed(failed))
-    return cents
+    else:
+        locked.sent_back = cents
 
 
 def _send_receipt(fine: Fine) -> None:
     """The member's receipt for what they paid, once."""
-    assert fine.paid_at is not None
+    _tell("billing.fine_paid", fine, to=None, paid_amount=fine.paid_display, paid_line=fine.paid_line, period="paid")
+
+
+def send_refund_receipt(refund: PaymentRefund) -> None:
+    """Tell the member a refund of their fine went, once per refund; the refund service calls it."""
     _tell(
-        "billing.fine_paid",
-        fine,
+        "billing.fine_refunded",
+        cast(Fine, refund.fine),
         to=None,
-        paid_amount=fine.paid_display,
-        paid_on=when_text(fine.paid_at),
-        period="paid",
+        refund_amount=_dollars(refund.amount_cents),
+        period=f"refund:{refund.pk}",
     )
 
 
@@ -1116,7 +1166,8 @@ def _tell(event_key: str, fine: Fine, *, to: QuerySet[Member] | None, period: st
     """Emit one of the fine's copy mode events: to the fined member, or to exactly the members in ``to``.
 
     The move it reports is already committed, so a failure here is logged and never undoes it. A member
-    whose account is deleted or inactive is sent nothing: their old address reaches nobody.
+    whose account is deleted or inactive is sent nothing: their old address reaches nobody. One locked out of the
+    portal still is, since what happened to their fine or their money is theirs to know.
 
     Returns:
         Whether anybody's email went out.
@@ -1124,7 +1175,7 @@ def _tell(event_key: str, fine: Fine, *, to: QuerySet[Member] | None, period: st
     from core.events.emit import emit
     from core.events.registry import Channel
 
-    if to is None and not is_reachable(fine.member):
+    if to is None and not has_working_email(fine.member):
         return False
     context = {
         "user": fine.member.user,

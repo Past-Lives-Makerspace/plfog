@@ -197,6 +197,14 @@ def describe_payments():
         assert "data-payments-fine-retry" not in client.get(table).content.decode()
         assert _fine_rows(client)[0].status == "refunded"
 
+    def it_offers_no_retry_once_the_money_went_back_another_way(fake, wood, executor):
+        fine = _paid(guild=wood)
+        fake.refusing = True
+        _change(fine, executor)
+        refunds.reconcile_dashboard_refund(fine, stripe_refund_id="re_d", amount_cents=2000, stripe_status="succeeded")
+        [row] = _fine_rows(_holder())
+        assert (row.status, row.retry_refund_pks) == ("refunded", ())
+
     def it_lands_the_failed_refund_alert_on_the_row(fake, wood, executor, django_capture_on_commit_callbacks):
         billing = _person("Bill Ing")
         for capability in (AdminCapability.Capability.BILLING_APPROVER, AdminCapability.Capability.REFUNDS):

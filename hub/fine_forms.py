@@ -322,7 +322,7 @@ class ContestForm(forms.Form):
 
 
 class DecisionForm(forms.Form):
-    """Uphold, reduce or void a contested fine, and say why. An invoiced one already stands, so it is reduced or voided."""
+    """Uphold, reduce or void a contested fine, and say why. One that stands is only reduced or voided."""
 
     decision = forms.ChoiceField(
         label="Decision",

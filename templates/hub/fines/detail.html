@@ -53,10 +53,10 @@ flag; each POST checks again. A GET never charges: Pay posts, and answers with a
     {% if awaits_invoice and not is_fined and not is_reachable %}
     <div class="pl-fine-callout" data-fine-unreachable>{{ fine.member.finance_name }} has no working account and email, so the invoice can't reach them.</div>
     {% endif %}
-    {% for refund in fine.failed_refunds %}
+    {% for owed in fine.failed_refunds %}
     <div class="pl-fine-callout" data-fine-refund-failed>
-      {% if is_fined %}<strong>We owe you a {{ refund.amount_cents|cents_as_dollars }} refund.</strong> It didn't go through, and we'll send it again.{% else %}<strong>The {{ refund.amount_cents|cents_as_dollars }} refund didn't go through.</strong> {{ refund.failure_reason }}
-      {% if can_retry_refund %}<form class="pl-fine-actions" hx-post="{% url 'billing_payment_refund_retry' refund.pk %}" hx-swap="none" x-data @refund-done.window="window.location.reload()">{% csrf_token %}<button type="submit" class="pl-btn pl-btn--secondary" data-fine-refund-retry>Retry Refund</button></form>{% endif %}{% endif %}
+      {% if is_fined %}<strong>We owe you a {{ owed.cents|cents_as_dollars }} refund.</strong> It didn't go through, and we'll send it again.{% else %}<strong>The {{ owed.cents|cents_as_dollars }} refund didn't go through.</strong> {{ owed.refund.failure_reason }}
+      {% if can_retry_refund %}<form class="pl-fine-actions" hx-post="{% url 'billing_payment_refund_retry' owed.refund.pk %}" hx-swap="none" x-data @refund-done.window="window.location.reload()">{% csrf_token %}<button type="submit" class="pl-btn pl-btn--secondary" data-fine-refund-retry>Retry Refund</button></form>{% endif %}{% endif %}
     </div>
     {% endfor %}
 

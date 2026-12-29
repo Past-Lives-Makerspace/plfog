@@ -16,11 +16,12 @@ from django.core import mail
 from django.db import connection
 from django.utils import timezone
 
-from billing import fines
-from billing.models import Fine
+from billing import fines, refunds
+from billing.exceptions import RefundError
+from billing.models import Fine, PaymentRefund
 from billing.webhook_handlers import handle_fine_checkout_completed
 from tests.billing.fine_payments_spec import FakeStripe
-from tests.billing.fines_spec import _draft, _executor, _person
+from tests.billing.fines_spec import _draft, _executor, _labor, _person
 
 pytestmark = [pytest.mark.postgres_only, pytest.mark.django_db(transaction=True)]
 
@@ -182,7 +183,7 @@ def it_keeps_only_what_is_owed_when_a_payment_races_a_change(decision, keeps):
         )
     fine.refresh_from_db()
     assert said == ["", ""]
-    assert (fine.decision, fine.paid_cents, fine.excess_cents) == (decision, 2000, 0)
+    assert (fine.decision, fine.paid_cents, fine.due_back_cents) == (decision, 2000, 0)
     assert stripe.refunds == [("pi_cs_1", 2000 - keeps)]
 
 
@@ -195,3 +196,43 @@ def it_never_leaves_a_page_at_the_old_amount_when_pay_races_a_reduction():
         )
     still_open = [session["amount_total"] for session in stripe.sessions.values() if session["status"] == "open"]
     assert still_open in ([], [500])
+
+
+def it_never_sends_more_than_is_owed_when_a_retry_races_a_decision():
+    """A $50 refund was refused on a $100 fine; Retry and a void at once send the whole $100 and no more."""
+    executor, stripe = _executor(), FakeStripe()
+    fine = fines.submit(_labor("2"))
+    Fine.objects.update(contest_deadline=fine.sent_at)
+    with stripe.patched():
+        assert fines.invoice(Fine.objects.get()) == "sent"
+        fines.mark_paid(Fine.objects.get(), payment_intent="pi_r", session_id="cs_r", amount_total=10000)
+        stripe.refusing = True
+        failed = fines.decide(fine, by=executor, decision="reduce", note="Half.", amount=Decimal(50)).failed_refunds
+        stripe.refusing = False
+        said = _at_once(
+            lambda: refunds.retry_refund(PaymentRefund.objects.get(pk=failed[0].refund.pk)),
+            lambda: fines.decide(fine, by=executor, decision="void", note="None."),
+        )
+    fine.refresh_from_db()
+    assert said == ["", ""]
+    assert sum(cents for _intent, cents in stripe.refunds) == 10000
+    assert (fine.due_back_cents, fine.refund_state) == (0, "full")
+
+
+def it_sends_a_refused_refund_once_when_retried_twice_at_once():
+    executor, stripe, fine = _executor(), FakeStripe(), _payable()
+    with stripe.patched():
+        fines.mark_paid(fine, payment_intent="pi_r", session_id="cs_r", amount_total=2000)
+        stripe.refusing = True
+        [owed] = fines.decide(fine, by=executor, decision="void", note="None.").failed_refunds
+        stripe.refusing = False
+
+        def _retry() -> None:
+            try:
+                refunds.retry_refund(PaymentRefund.objects.get(pk=owed.refund.pk))
+            except RefundError as error:
+                raise fines.FineError(str(error)) from error
+
+        said = _at_once(_retry, _retry)
+    assert said == ["", "Only a failed refund can be retried."]
+    assert stripe.refunds == [("pi_r", 2000)]

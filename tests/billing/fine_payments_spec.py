@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -17,6 +18,7 @@ from django.core.management import CommandError, call_command
 from django.db import IntegrityError, transaction
 
 from billing import fines, refunds, stripe_fees
+from billing.exceptions import RefundError
 from billing.models import Credit, Fine, PaymentRefund, StripeFeeRecord, TabCharge, TabEntry
 from billing.stripe_utils import CheckoutSessionNotFound
 from billing.webhook_handlers import handle_fine_checkout_completed, handle_fine_checkout_payment_failed
@@ -41,6 +43,7 @@ class FakeStripe:
         self.opened: list[dict[str, Any]] = []
         self.refunds: list[tuple[str, int]] = []
         self.refusing = False
+        self.timing_out = False
         self.down = False
 
     def _answer(self) -> None:
@@ -80,7 +83,18 @@ class FakeStripe:
         if self.refusing:
             raise stripe.InvalidRequestError("Insufficient funds.", None)
         self.refunds.append((payment_intent_id, amount_cents))
+        if self.timing_out:
+            raise stripe.APIConnectionError("Timed out.")
         return {"id": f"re_{len(self.refunds)}", "status": "succeeded", "amount": amount_cents}
+
+    def list_refunds(self, *, payment_intent_id: str) -> list[dict[str, Any]]:
+        """Every refund that went, one whose answer timed out included."""
+        self._answer()
+        return [
+            {"id": f"re_{number}", "status": "succeeded", "amount": cents}
+            for number, (intent, cents) in enumerate(self.refunds, start=1)
+            if intent == payment_intent_id
+        ]
 
     def pay(self, session_id: str) -> dict[str, Any]:
         """The member pays on Stripe's page; the webhook event Stripe then sends."""
@@ -99,6 +113,7 @@ class FakeStripe:
             retrieve_checkout_session=self.retrieve,
             expire_checkout_session=self.expire,
             create_refund=self.refund,
+            list_refunds_for_payment_intent=self.list_refunds,
         )
 
 
@@ -475,14 +490,16 @@ def describe_a_change_after_the_invoice():
         refund = PaymentRefund.objects.get()
         assert (refund.fine, refund.source_object, refund.source_kind) == (fine, fine, "fine")
         assert (refund.status, refund.amount_cents, refund.initiated_by) == ("succeeded", back, executor.user)
-        assert (done.refund_state, done.paid_cents, done.excess_cents) == (state, 10000, 0)
+        assert (done.refund_state, done.paid_cents, done.due_back_cents) == (state, 10000, 0)
         assert list(PaymentRefund.objects.all().for_source(fine)) == [refund]
         assert "refund for" in str(refund)
-        assert sorted(_subjects()) == sorted(["Your fine was changed", mail.outbox[1].subject])
+        assert _subjects() == ["Your fine was changed", "Refund for your fine"]
         changed = next(m for m in mail.outbox if m.subject == "Your fine was changed")
         assert f"You already paid it, so ${back / 100:.2f} goes back to your card." in changed.body
         receipt = next(m for m in mail.outbox if m is not changed)
-        assert f"${back / 100:.2f}" in receipt.body and "Fine, Tier 2: Labor" in receipt.body
+        assert receipt.subject == "Refund for your fine" and "booking" not in receipt.body
+        assert f"We refunded ${back / 100:.2f} of what you paid for your fine." in receipt.body
+        assert "Tier 2: Labor" in receipt.body and f"See the fine: {fines.fine_url(fine)}" in receipt.body
 
     def it_refunds_a_payment_stripe_took_before_the_decision_landed(fake):
         executor, fine = _executor(), _invoiced()
@@ -503,7 +520,7 @@ def describe_a_change_after_the_invoice():
         fake.down = False
         handle_fine_checkout_completed(fake.pay("cs_1"))
         fine.refresh_from_db()
-        assert (fine.paid_cents, fine.excess_cents, fake.refunds) == (2000, 0, [("pi_cs_1", back)])
+        assert (fine.paid_cents, fine.due_back_cents, fake.refunds) == (2000, 0, [("pi_cs_1", back)])
 
     @pytest.mark.parametrize(("decision", "back"), [("reduce", 1500), ("void", 2000)])
     def it_can_change_while_a_payment_is_processing_and_refunds_the_rest_when_it_lands(fake, decision, back):
@@ -519,21 +536,21 @@ def describe_a_change_after_the_invoice():
         assert len(fake.opened) == 1
         handle_fine_checkout_completed(fake.pay("cs_1"))
         fine.refresh_from_db()
-        assert (fine.paid_cents, fine.excess_cents, fake.refunds) == (2000, 0, [("pi_cs_1", back)])
+        assert (fine.paid_cents, fine.due_back_cents, fake.refunds) == (2000, 0, [("pi_cs_1", back)])
 
     def it_keeps_a_refused_refund_for_retry_and_tells_billing(fake, django_capture_on_commit_callbacks):
         billing, executor, fine = _billing_admin(), _executor(), _hundred(fake)
         fake.refusing = True
         with django_capture_on_commit_callbacks(execute=True):
             done = fines.decide(fine, by=executor, decision="reduce", note="Less.", amount=D(60))
-        assert (done.amount, done.refund_state, [r.amount_cents for r in done.failed_refunds]) == (60, "failed", [4000])
+        assert (done.amount, done.refund_state, [owed.cents for owed in done.failed_refunds]) == (60, "failed", [4000])
         alert = next(m for m in mail.outbox if m.to == [billing.user.email])
         assert "tab=payments&source=fine&status=failed&start=" in alert.body.replace("&amp;", "&")
         fake.refusing = False
         # A void now sends back only the rest: the refused $40 is still Retry's to send.
         done = fines.decide(fine, by=executor, decision="void", note="None.")
         assert (fake.refunds, done.refund_state) == ([("pi_cs_1", 6000)], "failed")
-        refunds.retry_refund(done.failed_refunds[0])
+        refunds.retry_refund(done.failed_refunds[0].refund)
         fine.refresh_from_db()
         assert (sum(cents for _pi, cents in fake.refunds), fine.refund_state) == (10000, "full")
 
@@ -562,6 +579,233 @@ def describe_a_change_after_the_invoice():
         fines.decide(fine, by=executor, decision="void", note="None.")
         handle_refund_updated({"data": {"object": {"id": "re_1", "status": "failed", "failure_reason": "closed"}}})
         assert Fine.objects.get().refund_state == "failed"
+
+
+def _dashboard_refund(fine: Fine, cents: int, *, refund_id: str = "re_dash") -> None:
+    """Someone refunds ``cents`` of the fine's payment by hand in the Stripe dashboard."""
+    item = {"id": refund_id, "amount": cents, "status": "succeeded"}
+    charge = {"payment_intent": fine.stripe_payment_id, "amount_refunded": cents, "refunds": {"data": [item]}}
+    handle_charge_refunded({"data": {"object": charge}})
+
+
+def describe_a_refused_refund_settled_another_way():
+    @pytest.fixture
+    def settled(fake) -> Fine:
+        """A paid $100 fine cut to $50, whose $50 refund Stripe refused and someone then made in the dashboard."""
+        fine = _hundred(fake)
+        fake.refusing = True
+        fines.decide(fine, by=_executor(), decision="reduce", note="Half.", amount=D(50))
+        fake.refusing = False
+        _dashboard_refund(fine, 5000)
+        mail.outbox.clear()
+        return Fine.objects.get(pk=fine.pk)
+
+    def it_is_owed_nothing_more_and_offers_no_retry(settled):
+        assert (settled.due_back_cents, settled.failed_refunds, settled.refund_state) == (0, [], "partial")
+
+    def it_refuses_a_retry_of_it(fake, settled):
+        failed = settled.refunds.get(status="failed")
+        with pytest.raises(RefundError, match="already went back another way, so nothing was sent"):
+            refunds.retry_refund(failed)
+        assert not fake.refunds
+        failed.refresh_from_db()
+        assert (failed.status, failed.attempt) == ("failed", 1)
+
+    @pytest.mark.parametrize(("decision", "amount", "back"), [("reduce", D(20), 3000), ("void", None, 5000)])
+    def it_does_not_count_against_a_later_change(
+        fake, settled, django_capture_on_commit_callbacks, decision, amount, back
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            done = fines.decide(settled, by=fines.executors().get(), decision=decision, note="More.", amount=amount)
+        assert fake.refunds == [("pi_cs_1", back)]
+        assert (done.sent_back, done.refund_refused, done.due_back_cents, done.failed_refunds) == (back, False, 0, [])
+        assert _subjects() == ["Your fine was changed", "Refund for your fine"]
+        assert f"so ${back / 100:.2f} goes back to your card." in mail.outbox[0].body
+        with pytest.raises(RefundError, match="nothing was sent"):
+            refunds.retry_refund(done.refunds.get(status="failed"))
+        assert len(fake.refunds) == 1
+
+    def it_offers_only_the_new_one_when_that_is_refused_too(fake, settled):
+        fake.refusing = True
+        done = fines.decide(settled, by=fines.executors().get(), decision="reduce", note="More.", amount=D(20))
+        assert (done.refund_refused, done.sent_back) == (True, 0)
+        [owed] = done.failed_refunds
+        assert (owed.cents, owed.refund) == (3000, done.refunds.first())
+        assert (
+            "we owe you $30.00 back. The refund didn't go through yet, and we'll send it again." in mail.outbox[0].body
+        )
+
+    def it_retries_only_the_rest_after_a_smaller_dashboard_refund(fake):
+        fine = _hundred(fake)
+        fake.refusing = True
+        fines.decide(fine, by=_executor(), decision="void", note="None.")
+        fake.refusing = False
+        _dashboard_refund(fine, 4000)
+        fine.refresh_from_db()
+        [owed] = fine.failed_refunds
+        assert (owed.refund.amount_cents, owed.cents) == (10000, 6000)
+        refunds.retry_refund(owed.refund)
+        assert fake.refunds == [("pi_cs_1", 6000)]
+        assert (fine.refund_state, fine.due_back_cents, fine.amount_refunded_cents) == ("full", 0, 10000)
+
+    def it_says_what_is_still_owed_beside_what_went(fake):
+        executor, fine = _executor(), _hundred(fake)
+        fake.refusing = True
+        fines.decide(fine, by=executor, decision="reduce", note="Half.", amount=D(50))
+        fake.refusing = False
+        fines.decide(fine, by=executor, decision="void", note="None.")
+        assert (
+            "so $50.00 goes back to your card. We still owe you $50.00 more. The refund didn't go through yet"
+            in mail.outbox[-1].body
+        )
+
+    def it_finds_one_that_went_through_after_timing_out(fake, django_capture_on_commit_callbacks):
+        fine = _hundred(fake)
+        fake.timing_out = True
+        done = fines.decide(fine, by=_executor(), decision="void", note="None.")
+        assert (done.refund_refused, len(fake.refunds)) == (True, 1)
+        fake.timing_out = False
+        mail.outbox.clear()
+        with (
+            django_capture_on_commit_callbacks(execute=True),
+            pytest.raises(RefundError, match="already went back another way"),
+        ):
+            refunds.retry_refund(done.failed_refunds[0].refund)
+        assert len(fake.refunds) == 1  # Stripe was asked, and had it
+        assert (fine.refund_state, fine.amount_refunded_cents) == ("full", 10000)
+        assert _subjects() == ["Refund for your fine"]
+
+    def it_skips_one_stripe_says_failed_and_sends_nothing_when_stripe_is_down(fake):
+        fine = _hundred(fake)
+        fake.refusing = True
+        done = fines.decide(fine, by=_executor(), decision="void", note="None.")
+        fake.refusing, fake.down = False, True
+        with pytest.raises(RefundError, match="Stripe could not be reached"):
+            refunds.retry_refund(done.failed_refunds[0].refund)
+        assert not fake.refunds and done.refunds.get().status == "failed"
+        fake.down = False
+        listed = [{"id": "re_x", "status": "failed", "amount": 10000}]
+        with patch("billing.stripe_utils.list_refunds_for_payment_intent", return_value=listed):
+            refunds.retry_refund(done.failed_refunds[0].refund)
+        assert fake.refunds == [("pi_cs_1", 10000)]
+
+    def it_leaves_every_other_payments_retry_as_it_was(fake):
+        """A late fee's Retry sends its whole row and asks Stripe nothing first, even with less left to refund."""
+        from billing.models import LateCancellationFee
+        from tests.billing.factories import LateCancellationFeeFactory, PaymentRefundFactory
+        from tests.membership.factories import OrientationBookingFactory
+
+        fee = LateCancellationFeeFactory(
+            orientation_booking=OrientationBookingFactory(),
+            status=LateCancellationFee.Status.PAID,
+            stripe_payment_id="pi_fee",
+            paid_at=NOW,
+        )
+        PaymentRefundFactory(registration=None, late_fee=fee, amount_cents=1000, status="succeeded")
+        failed = PaymentRefundFactory(
+            registration=None, late_fee=fee, amount_cents=1500, status="failed", stripe_refund_id=""
+        )
+        with patch("billing.stripe_utils.list_refunds_for_payment_intent") as asked:
+            refunds.retry_refund(failed)
+        asked.assert_not_called()
+        failed.refresh_from_db()
+        assert (fake.refunds, failed.amount_cents, failed.attempt) == ([("pi_fee", 1500)], 1500, 2)
+
+
+def describe_a_member_locked_out_of_the_portal():
+    @pytest.mark.parametrize("status", [Member.Status.SUSPENDED, Member.Status.FORMER])
+    def it_is_not_invoiced_until_they_are_back(status):
+        fine = _sent()
+        mail.outbox.clear()
+        Member.objects.filter(pk=fine.member_id).update(status=status)
+        with _at(ENDED):
+            assert fines.send_due_invoices() == fines.InvoiceRun(sent=0, failed=0, unreachable=1)
+            assert not mail.outbox and Fine.objects.get().invoiced_at is None
+            Member.objects.filter(pk=fine.member_id).update(status=Member.Status.ACTIVE)
+            assert fines.send_due_invoices().sent == 1
+
+    def it_is_still_emailed_what_happened_to_their_fine():
+        fine = _invoiced()
+        Member.objects.filter(pk=fine.member_id).update(status=Member.Status.SUSPENDED)
+        assert fines.decide(Fine.objects.get(), by=_executor(), decision="void", note="None.").told is True
+        assert _subjects() == ["Your fine was changed"]
+
+    def it_cannot_be_sent_a_notice():
+        fine = _draft()
+        Member.objects.filter(pk=fine.member_id).update(status=Member.Status.SUSPENDED)
+        with pytest.raises(fines.FineError, match="the notice can't reach them"):
+            fines.submit(Fine.objects.get())
+
+
+def describe_a_change_before_the_invoice():
+    @pytest.mark.parametrize(
+        ("early", "allowed"), [(timedelta(microseconds=1), False), (timedelta(0), True), (-timedelta(days=9), True)]
+    )
+    def it_opens_the_moment_the_48_hours_end_and_contest_and_cancel_close(early, allowed):
+        executor, fine = _executor(), _sent()
+        with _at(ENDED - early):
+            assert fine.can_change is allowed
+            if not allowed:
+                with pytest.raises(fines.FineError, match="not waiting for a decision"):
+                    fines.decide(fine, by=executor, decision="void", note="None.")
+                return
+            with pytest.raises(fines.FineError, match="48 hours to contest this fine are over"):
+                fines.contest(fine, text="Not me.")
+            with pytest.raises(fines.FineError, match="only be cancelled in the 48 hours"):
+                fines.cancel(fine, by=fine.issued_by)
+            with pytest.raises(fines.FineError, match="can't decide"):
+                fines.decide(fine, by=fine.issued_by, decision="void", note="None.")
+            mail.outbox.clear()
+            done = fines.decide(fine, by=executor, decision="void", note="None.")
+            assert (done.is_void, done.invoiced_at, fines.send_due_invoices().sent) == (True, None, 0)
+        assert "You owe nothing. We won't send you an invoice." in mail.outbox[0].body
+
+    def it_invoices_the_lower_amount_when_reduced():
+        executor, fine = _executor(), _sent()
+        mail.outbox.clear()
+        with _at(ENDED):
+            done = fines.decide(fine, by=executor, decision="reduce", note="Less.", amount=D(5))
+        assert (done.invoiced_at, done.is_payable) == (ENDED, True)
+        assert _subjects() == ["Your fine was changed", "Invoice for your $5.00 fine"]
+        assert "You now owe $5.00, and we will email you an invoice." in mail.outbox[0].body
+        assert "Your fine was reduced from $20.00 to $5.00." in mail.outbox[1].body
+        assert "contested" not in mail.outbox[1].body
+
+    def it_covers_a_member_no_invoice_can_reach():
+        executor, fine = _executor(), _sent()
+        delete_own_account(fine.member)
+        with _at(ENDED + timedelta(days=30)):
+            assert fines.send_due_invoices().unreachable == 1
+            assert fines.decide(Fine.objects.get(), by=executor, decision="void", note="Gone.").is_void
+
+
+def describe_a_payment_that_lands_after_a_change():
+    @pytest.mark.parametrize(
+        ("decision", "refusing", "says"),
+        [
+            ("void", False, "after this fine was voided, so $20.00 goes back to your card."),
+            ("void", True, "after this fine was voided, so we owe you $20.00 back. The refund didn't go through yet"),
+            ("reduce", False, "after this fine was reduced to $5.00, so $15.00 goes back to your card."),
+        ],
+    )
+    def it_says_so_in_the_receipt(fake, decision, refusing, says):
+        executor, fine = _executor(), _invoiced()
+        fines.start_checkout(fine)
+        fake.process("cs_1")  # so the change can't close it
+        fines.decide(fine, by=executor, decision=decision, note="No.", amount=D(5) if decision == "reduce" else None)
+        mail.outbox.clear()
+        fake.refusing = refusing
+        handle_fine_checkout_completed(fake.pay("cs_1"))
+        [receipt] = [message for message in mail.outbox if message.subject == "Receipt for your fine"]
+        for body in (receipt.body, html.unescape(receipt.alternatives[0][0])):
+            assert says in body and "Thank you" not in body
+
+    def it_still_thanks_a_payment_that_landed_before_the_decision(fake):
+        executor, fine = _executor(), _invoiced()
+        fines.start_checkout(fine)
+        fake.pay("cs_1")
+        fines.decide(fine, by=executor, decision="void", note="No.")
+        assert "You paid $20.00 for your fine on" in mail.outbox[0].body and "Thank you." in mail.outbox[0].body
 
 
 def describe_the_database():

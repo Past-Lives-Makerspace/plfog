@@ -739,6 +739,7 @@ def describe_padlocked_rows():
         "billing.fine_invoice": "Billing",
         "billing.fine_paid": "Billing",
         "billing.fine_changed": "Billing",
+        "billing.fine_refunded": "Billing",
         # A permission someone turned on for the member (#1163): a duty they must know they hold.
         "permission.granted": "Membership",
         # A class short of its minimum a day before registration closes (#1182).

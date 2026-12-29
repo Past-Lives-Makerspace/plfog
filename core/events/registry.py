@@ -551,7 +551,8 @@ BILLING_FINE_CANCELLED = "billing.fine_cancelled"  # a fine you were sent was ta
 BILLING_FINE_DECIDED = "billing.fine_decided"  # the fine you contested was upheld, reduced or voided (#1676)
 BILLING_FINE_INVOICE = "billing.fine_invoice"  # the invoice for a fine that stands, with its Pay button (#1676)
 BILLING_FINE_PAID = "billing.fine_paid"  # the receipt for a fine you paid (#1676)
-BILLING_FINE_CHANGED = "billing.fine_changed"  # your fine was reduced or voided after its invoice (#1676)
+BILLING_FINE_CHANGED = "billing.fine_changed"  # your fine was reduced or voided after its 48 hours (#1676)
+BILLING_FINE_REFUNDED = "billing.fine_refunded"  # money you paid for a fine went back to your card (#1676)
 BILLING_PAYOUT_FAILED_ADMIN = "billing.payout_failed_admin"  # Stripe rejected a payout transfer (#662)
 BILLING_PAYOUTS_INVITE = "billing.payouts_invite"  # a payee's first owed share: set up payouts (#662)
 BILLING_PAYOUT_REVERSAL_FAILED_ADMIN = "billing.payout_reversal_failed_admin"  # a share take back failed (#662)
@@ -1372,7 +1373,16 @@ _NEW_EVENTS: list[EventType] = [
     EventType(
         key=BILLING_FINE_CHANGED,
         label="Fine reduced or voided",
-        description="A fine you were invoiced for was reduced or voided.",
+        description="A fine you owed or paid was reduced or voided.",
+        category="Billing",
+        recipient=Recipients.SINGLE_USER,
+        channels=(_IN_APP_ON, _EMAIL_FORCED),
+        activity_kind=None,
+    ),
+    EventType(
+        key=BILLING_FINE_REFUNDED,
+        label="Fine refunded",
+        description="Money you paid for a fine went back to your card.",
         category="Billing",
         recipient=Recipients.SINGLE_USER,
         channels=(_IN_APP_ON, _EMAIL_FORCED),

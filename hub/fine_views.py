@@ -409,7 +409,7 @@ def hub_fine_cancel(request: HttpRequest, pk: int) -> HttpResponse:
     name = cancelled.member.display_name
     if cancelled.told:
         messages.success(request, f"Cancelled. We emailed {name} that they owe nothing.")
-    elif not fines.is_reachable(cancelled.member):
+    elif not fines.has_working_email(cancelled.member):
         messages.success(
             request,
             f"Cancelled. {cancelled.member.finance_name} has no working account and email, so nobody was emailed.",
@@ -439,7 +439,7 @@ def hub_fine_contest(request: HttpRequest, pk: int) -> HttpResponse:
 @login_required
 @require_POST
 def hub_fine_decide(request: HttpRequest, pk: int) -> HttpResponse:
-    """The Guild Executor, or an admin when nobody holds that title, settles a contested fine or changes an invoiced one."""
+    """The Guild Executor, or an admin when nobody holds that title, settles a contested fine or changes one that stands."""
     fine = _visible_fine(request, pk)
     if not fines.can_decide(request, fine):
         if fine.status == Fine.Status.DECIDED:
@@ -465,7 +465,7 @@ def hub_fine_decide(request: HttpRequest, pk: int) -> HttpResponse:
         messages.success(request, f"Decided. We {'emailed' if decided.told else 'could not email'} {name}.")
         if decided.awaits_invoice():
             messages.warning(request, "The invoice did not go out. We try again every hour.")
-        if decided.failed_refunds:
+        if decided.refund_refused:
             messages.error(request, "Stripe refused the refund. We told the Billing Administrators.")
     return redirect("hub_fine", pk=pk)
 
@@ -502,6 +502,9 @@ def hub_fine_return(request: HttpRequest, pk: int) -> HttpResponse:
     """
     fine = _own_fine(request, pk)
     if fines.reconcile(fine):
-        messages.success(request, "Paid. Thank you. Your receipt is on its way.")
+        if fine.is_void:
+            messages.info(request, "This fine was voided before your payment came in, so you get that money back.")
+        else:
+            messages.success(request, "Paid. Thank you. Your receipt is on its way.")
         return redirect("hub_fine", pk=pk)
     return _fine_page(request, fine, payment_pending=True)
