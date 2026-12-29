@@ -39,6 +39,18 @@ class _MemberChoice(forms.ModelChoiceField):
         return str(obj.staff_label)
 
 
+class _Words(forms.CharField):
+    """What a person typed, its line breaks one character each.
+
+    A browser counts a line break as one against ``maxlength`` and posts it as two, so the limit is checked
+    on the text as the browser counted it.
+    """
+
+    def to_python(self, value: Any) -> Any:
+        text = super().to_python(value) or ""
+        return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 class FineForm(forms.ModelForm):
     """Write or edit an unsent fine, for a member the viewer may act on and a guild they may fine for.
 
@@ -93,6 +105,7 @@ class FineForm(forms.ModelForm):
         ]
         field_classes = {
             "member": _MemberChoice,
+            "description": _Words,
             "labor_payee": _MemberChoice,
             "parts_payee": _MemberChoice,
             "source_of_authority": _MemberChoice,
@@ -172,11 +185,8 @@ class FineForm(forms.ModelForm):
 
     def _offer_authorities(self) -> None:
         """Every officer of a guild on offer, and the admins; :meth:`clean` holds the pick to the chosen guild."""
-        pks = set(fines.authorities(None).values_list("pk", flat=True))
-        for guild in self._guilds:
-            pks.update(fines.authorities(guild).values_list("pk", flat=True))
         field = self.fields["source_of_authority"]
-        field.queryset = Member.objects.filter(pk__in=pks).order_by("full_legal_name")  # type: ignore[attr-defined]
+        field.queryset = fines.authorities(*self._guilds).order_by("full_legal_name")  # type: ignore[attr-defined]
         field.empty_label = "Choose who"  # type: ignore[attr-defined]
 
     def _offer_guilds(self) -> None:
@@ -253,7 +263,7 @@ class FineForm(forms.ModelForm):
             return
         if member is not None and authority == member:
             self.add_error("source_of_authority", "The member being fined can't be the source of authority.")
-        elif not fines.authorities(cleaned["guild"]).filter(pk=authority.pk).exists():
+        elif not fines.authorities(*([cleaned["guild"]] if cleaned["guild"] else [])).filter(pk=authority.pk).exists():
             self.add_error("source_of_authority", "Pick an officer of that guild, or an admin.")
 
     def lines(self, cleaned: dict[str, Any] | None = None) -> list[fines.Line]:
@@ -289,6 +299,8 @@ class FineForm(forms.ModelForm):
         The model's own validation is skipped: a draft may be incomplete, and :mod:`billing.fines` holds the rules.
         """
         self.instance = construct_instance(self, self.instance, self._meta.fields, self._meta.exclude)
+        # construct_instance leaves a field with a default alone when the post never named it.
+        self.instance.named_fine = self.cleaned_data.get("named_fine", "")
         if self.sending and "tier" in self.cleaned_data:
             for name in fines.missing(self.instance):
                 if self.cleaned_data.get(name) is None and name not in self.errors:
@@ -301,7 +313,7 @@ class FineForm(forms.ModelForm):
 class ContestForm(forms.Form):
     """Why the member contests their fine."""
 
-    text = forms.CharField(
+    text = _Words(
         label="Why are you contesting it?",
         max_length=TEXT_LIMIT,
         widget=forms.Textarea(attrs={"rows": 5}),
@@ -328,7 +340,7 @@ class DecisionForm(forms.Form):
         decimal_places=2,
         widget=forms.NumberInput(attrs={"min": "0.01", "step": "0.01", "inputmode": "decimal"}),
     )
-    note = forms.CharField(
+    note = _Words(
         label="Why",
         max_length=TEXT_LIMIT,
         widget=forms.Textarea(attrs={"rows": 4}),

@@ -19,6 +19,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils.cache import patch_cache_control
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
@@ -131,7 +132,10 @@ def _save(request: HttpRequest, form: FineForm) -> HttpResponse:
         return redirect("hub_home") if form.instance.pk is None else redirect("hub_fine", pk=form.instance.pk)
     except IntegrityError:
         # The same form posted twice at once: the other post made the fine and is sending it.
-        twin = Fine.objects.filter(form_key=form.cleaned_data["form_key"], issued_by=form.writer).first()
+        # An edit makes no row, so its error is never that.
+        twin = None
+        if form.instance.pk is None:
+            twin = Fine.objects.filter(form_key=form.cleaned_data["form_key"], issued_by=form.writer).first()
         if twin is None:
             raise
         return redirect("hub_fine", pk=twin.pk)
@@ -154,7 +158,11 @@ def _say(request: HttpRequest, move: Callable[[], Fine]) -> None:
         messages.error(request, str(error))
         return
     if moved.status == Fine.Status.AWAITING_APPROVAL:
-        messages.info(request, "An admin has to approve this fine before the notice goes out. We emailed them.")
+        needs = "Another admin has to approve this fine before the notice goes out."
+        if moved.told:
+            messages.info(request, f"{needs} We emailed them.")
+        else:
+            messages.warning(request, f"{needs} We couldn't email one, so nobody has been asked yet.")
     else:
         messages.success(request, f"The notice was sent to {moved.member.display_name}.")
 
@@ -266,13 +274,20 @@ def hub_fine_history(request: HttpRequest) -> HttpResponse:
     return _private(render(request, "hub/fines/_history.html", _history(member)))
 
 
-def _fine_page(request: HttpRequest, fine: Fine, *, decision_form: DecisionForm | None = None) -> HttpResponse:
+def _fine_page(
+    request: HttpRequest,
+    fine: Fine,
+    *,
+    decision_form: DecisionForm | None = None,
+    refused_contest: ContestForm | None = None,
+) -> HttpResponse:
+    """The fine's page; after a refused post, with that form, its errors and everything typed in it."""
     from hub.views import _get_hub_context
 
     own = getattr(request.user, "member", None)
     is_fined = own is not None and own.pk == fine.member_id
     deciding = fines.can_decide(request, fine)
-    return _private(
+    response = _private(
         render(
             request,
             "hub/fines/detail.html",
@@ -284,7 +299,8 @@ def _fine_page(request: HttpRequest, fine: Fine, *, decision_form: DecisionForm 
                 "sent_on": "" if fine.sent_at is None else fines.when_text(fine.sent_at),
                 "is_fined": is_fined,
                 "contest_open": fine.contest_open(),
-                "contest_form": ContestForm() if is_fined and fine.contest_open() else None,
+                "contest_form": refused_contest or (ContestForm() if is_fined and fine.contest_open() else None),
+                "contest_refused": refused_contest is not None,
                 "outcome_line": fines.outcome_line(fine) if fine.decision else "",
                 "splits": [] if is_fined else fine.splits.select_related("guild", "member"),
                 "missing": list(fines.missing(fine).values()) if fine.is_unsent else [],
@@ -298,6 +314,9 @@ def _fine_page(request: HttpRequest, fine: Fine, *, decision_form: DecisionForm 
             },
         )
     )
+    if request.method == "POST":
+        response["HX-Push-Url"] = reverse("hub_fine", args=[fine.pk])  # the post's own URL answers no reload
+    return response
 
 
 @login_required
@@ -368,14 +387,13 @@ def hub_fine_contest(request: HttpRequest, pk: int) -> HttpResponse:
         raise PermissionDenied
     form = ContestForm(request.POST)
     if not form.is_valid():
-        messages.error(request, "Say why you're contesting it, in up to 2,000 characters.")
-        return redirect("hub_fine", pk=pk)
+        return _fine_page(request, fine, refused_contest=form)
     try:
         fines.contest(fine, text=form.cleaned_data["text"])
     except fines.FineError as error:
-        messages.error(request, str(error))
-    else:
-        messages.success(request, "You contested this fine. You owe nothing until it is decided, and we'll email you.")
+        form.add_error(None, str(error))
+        return _fine_page(request, _visible_fine(request, pk), refused_contest=form)
+    messages.success(request, "You contested this fine. You owe nothing until it is decided, and we'll email you.")
     return redirect("hub_fine", pk=pk)
 
 
@@ -394,7 +412,7 @@ def hub_fine_decide(request: HttpRequest, pk: int) -> HttpResponse:
         return _fine_page(request, fine, decision_form=form)
     picked = form.cleaned_data
     try:
-        fines.decide(
+        decided = fines.decide(
             fine,
             by=_own_member(request),
             decision=picked["decision"],
@@ -404,5 +422,6 @@ def hub_fine_decide(request: HttpRequest, pk: int) -> HttpResponse:
     except fines.FineError as error:
         messages.error(request, str(error))
     else:
-        messages.success(request, f"Decided. We emailed {fine.member.display_name}.")
+        name = decided.member.display_name
+        messages.success(request, f"Decided. We {'emailed' if decided.told else 'could not email'} {name}.")
     return redirect("hub_fine", pk=pk)

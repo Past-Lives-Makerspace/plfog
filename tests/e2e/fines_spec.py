@@ -120,7 +120,16 @@ def describe_a_fine():
         page.goto(f"{live_server.url}{reverse('hub_fine', args=[fine.pk])}")
         _look(page, "member")
         page.get_by_role("button", name="Contest This Fine").click()
-        page.get_by_label("Why are you contesting it?").fill("I checked it with the metal detector first.")
+        box = page.get_by_label("Why are you contesting it?")
+        # Refused: the window comes back open with the words still in it, on the fine's own address.
+        Fine.objects.update(contest_deadline=fine.sent_at)
+        box.fill("Line one.\nLine two.")
+        page.get_by_role("button", name="Contest", exact=True).click()
+        page.get_by_text("The 48 hours to contest this fine are over.").wait_for()
+        assert box.is_visible() and box.input_value() == "Line one.\nLine two."
+        page.wait_for_url(f"**{reverse('hub_fine', args=[fine.pk])}")
+        Fine.objects.update(contest_deadline=fine.contest_deadline)
+        box.fill("I checked it with the metal detector first.")
         _look(page, "contest")
         page.get_by_role("button", name="Contest", exact=True).click()
         page.locator("[data-fine-status='contested']").wait_for()

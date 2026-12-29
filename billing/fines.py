@@ -263,15 +263,16 @@ def approvers(fine: Fine) -> QuerySet[Member]:
     return _admins().exclude(pk__in=barred)
 
 
-def authorities(guild: Guild | None) -> QuerySet[Member]:
-    """Who may be named the source of authority: the guild's officers, or an admin."""
+def authorities(*guilds: Guild) -> QuerySet[Member]:
+    """Who may be named the source of authority for any of ``guilds``: their officers, or an admin.
+
+    With none, for a fine with no guild space involved, only an admin.
+    """
     from membership.models import Member
     from membership.permissions import fining_officers
 
-    if guild is None:
-        return _admins()
     return Member.objects.active().filter(
-        Q(pk__in=fining_officers(guild).values("pk")) | Q(pk__in=_admins().values("pk"))
+        Q(pk__in=fining_officers(*guilds).values("pk")) | Q(pk__in=_admins().values("pk"))
     )
 
 
@@ -485,10 +486,38 @@ def approval_reasons(fine: Fine) -> list[str]:
     return reasons
 
 
+def _guilds(fine: Fine) -> list[Guild]:
+    return [] if fine.guild is None else [fine.guild]
+
+
+def _check_ready(fine: Fine) -> None:
+    """Refuse a fine whose notice can't go out as it stands, saying what to change.
+
+    The people on it are read again here, since a draft may wait for weeks.
+
+    Raises:
+        FineError: Something is missing, the member can't get the notice, or someone named no longer may be.
+    """
+    gaps = missing(fine)
+    if gaps:
+        raise FineError(f"Before it can be sent, add {' and '.join(gaps.values())}.")
+    member, user = fine.member, fine.member.user
+    if member.deleted_at is not None or user is None or not user.is_active or not user.email.strip():
+        raise FineError(f"{member.finance_name} has no working account and email, so the notice can't reach them.")
+    authority = fine.source_of_authority
+    if not authorities(*_guilds(fine)).filter(pk=authority.pk).exists():
+        standing = "an admin" if fine.guild is None else f"an officer of {fine.guild.name} or an admin"
+        raise FineError(f"{authority.finance_name} is no longer {standing}. Change the source of authority.")
+    for payee, field in ((fine.labor_payee, "who did the work"), (fine.parts_payee, "who paid for the parts")):
+        if payee is not None and (payee.deleted_at is not None or payee.status != payee.Status.ACTIVE):
+            raise FineError(f"{payee.finance_name} is no longer an active member. Change {field}.")
+
+
 def submit(fine: Fine) -> Fine:
     """Send ``fine``'s notice, or ask an admin to approve it first when it needs that.
 
-    The caller has checked :func:`can_edit` or :func:`can_approve`. The row stays locked while the email
+    The caller has checked :func:`can_send` or :func:`can_approve` on ``fine`` as they hold it, so a row
+    saved since then is refused: nobody sends words they have not read. The row stays locked while the email
     goes out, so a second submit waits and then finds it sent. ``sent_at`` is written only when the email
     was accepted, with the 48 hours counted from it.
 
@@ -496,8 +525,8 @@ def submit(fine: Fine) -> Fine:
         The fine as it now stands: SENT, or AWAITING_APPROVAL.
 
     Raises:
-        FineError: Something is missing, it was already sent or is waiting, or the notice could not be
-            emailed, in which case nothing about the fine changed.
+        FineError: It is not ready (:func:`_check_ready`), it changed, was already sent or is waiting, or the
+            notice could not be emailed. Nothing about the fine changed.
     """
     with transaction.atomic():
         locked = _locked(fine)
@@ -505,13 +534,9 @@ def submit(fine: Fine) -> Fine:
             raise FineError("This fine was already sent.")
         if locked.status == Fine.Status.AWAITING_APPROVAL:
             raise FineError("This fine is waiting for an admin's approval.")
-        gaps = missing(locked)
-        if gaps:
-            raise FineError(f"Before it can be sent, add {' and '.join(gaps.values())}.")
-        if locked.member.user is None or not locked.member.user.email.strip():
-            raise FineError(
-                f"{locked.member.display_name} has no account with an email address, so the notice can't reach them."
-            )
+        if version(locked) != version(fine):
+            raise FineError("This fine changed before it could be sent, so nothing was sent. Read it again.")
+        _check_ready(locked)
         if locked.status == Fine.Status.DRAFT and approval_reasons(locked):
             locked.status = Fine.Status.AWAITING_APPROVAL
             locked.save(update_fields=["status", "updated_at"])
@@ -522,7 +547,7 @@ def submit(fine: Fine) -> Fine:
     if not delivered:
         raise FineError("The notice email could not be sent, so this fine does not stand yet. Try again in a minute.")
     if locked.status == Fine.Status.AWAITING_APPROVAL:
-        _ask_for_approval(locked)
+        locked.told = _ask_for_approval(locked)
     return locked
 
 
@@ -538,7 +563,8 @@ def approve(fine: Fine, *, by: Member, seen: str) -> Fine:
     admin sends it again.
 
     Raises:
-        FineError: It is not waiting, ``by`` may not approve it, or the notice could not be sent.
+        FineError: It is not waiting or not ready, ``by`` may not approve it, it changed since they read it
+            (before the approval or right after it), or the notice could not be sent.
     """
     with transaction.atomic():
         locked = _locked(fine)
@@ -548,6 +574,7 @@ def approve(fine: Fine, *, by: Member, seen: str) -> Fine:
             raise FineError("Another admin has to approve this fine.")
         if version(locked) != seen:
             raise FineError("This fine changed since you opened it. Read it again, then approve it.")
+        _check_ready(locked)
         locked.status = Fine.Status.APPROVED
         locked.approved_by = by
         locked.approved_at = timezone.now()
@@ -684,7 +711,7 @@ def decide(fine: Fine, *, by: Member, decision: str, note: str, amount: Decimal 
         locked.save(
             update_fields=["status", "amount", "decision", "decision_note", "decided_by", "decided_at", "updated_at"]
         )
-    _tell("billing.fine_decided", locked, to=None, outcome_line=outcome_line(locked), period="decided")
+    locked.told = _tell("billing.fine_decided", locked, to=None, outcome_line=outcome_line(locked), period="decided")
     return locked
 
 
@@ -708,12 +735,16 @@ def outcome_line(fine: Fine) -> str:
 # --- Emails ------------------------------------------------------------------------------
 
 
-def _tell(event_key: str, fine: Fine, *, to: QuerySet[Member] | None, period: str, **extra: str) -> None:
+def _tell(event_key: str, fine: Fine, *, to: QuerySet[Member] | None, period: str, **extra: str) -> bool:
     """Emit one of the fine's copy mode events: to the fined member, or to exactly the members in ``to``.
 
     The move it reports is already committed, so a failure here is logged and never undoes it.
+
+    Returns:
+        Whether anybody's email went out.
     """
     from core.events.emit import emit
+    from core.events.registry import Channel
 
     context = {
         "user": fine.member.user,
@@ -726,7 +757,7 @@ def _tell(event_key: str, fine: Fine, *, to: QuerySet[Member] | None, period: st
         **extra,
     }
     try:
-        emit(
+        result = emit(
             event_key,
             target=fine,
             context=context,
@@ -736,11 +767,13 @@ def _tell(event_key: str, fine: Fine, *, to: QuerySet[Member] | None, period: st
         )
     except Exception:
         logger.exception("Fine %s: could not send %s.", fine.pk, event_key)
+        return False
+    return any(channel == Channel.EMAIL for _user, channel in result.delivered)
 
 
-def _ask_for_approval(fine: Fine) -> None:
-    """Email the admins who may approve ``fine``; again after an edit, once per time it is asked."""
-    _tell(
+def _ask_for_approval(fine: Fine) -> bool:
+    """Email the admins who may approve ``fine``, again after an edit; whether any of them was emailed."""
+    return _tell(
         "billing.fine_needs_approval",
         fine,
         to=approvers(fine),

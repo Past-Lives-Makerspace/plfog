@@ -105,7 +105,7 @@ class Migration(migrations.Migration):
                     models.DecimalField(
                         decimal_places=2,
                         default=Decimal("0.00"),
-                        help_text="What the member owes now, in dollars. Always the sum of the split lines.",
+                        help_text="What the fine comes to, in dollars, after any reduction. A voided fine keeps it and owes nothing.",
                         max_digits=10,
                     ),
                 ),

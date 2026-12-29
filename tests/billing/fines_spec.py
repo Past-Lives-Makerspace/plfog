@@ -17,7 +17,8 @@ from django.test.utils import CaptureQueriesContext
 from billing import fines
 from billing.models import Fine, FineSplit
 from core.models import EventDelivery, Notification, TransactionalEmailLog
-from membership.models import Member
+from membership.models import GuildStaffMembership, Member
+from membership.services.account_deletion import delete_own_account
 from tests.billing.factories import FineFactory
 from tests.membership.factories import (
     GuildFactory,
@@ -58,6 +59,8 @@ def _draft(*, amount: str | None = "20", **fields: Any) -> Fine:
     fine = FineFactory.build(**{"guild": None, **values, "source_of_authority": values["issued_by"]})
     if "guild" not in fields:
         fine.guild = GuildFactory()
+    if fine.guild is not None:  # whoever writes one is an officer of that guild
+        GuildStaffMembership.objects.get_or_create(guild=fine.guild, member=fine.issued_by, role="treasurer")
     return fines.save_draft(fine, nuisance_amount=None if fine.tier != 1 or amount is None else D(amount))
 
 
@@ -305,12 +308,54 @@ def describe_submit():
     def it_refuses_a_member_no_email_can_reach():
         fine = _draft()
         User.objects.filter(pk=fine.member.user_id).update(email="")
-        with pytest.raises(fines.FineError, match="no account with an email address"):
+        with pytest.raises(fines.FineError, match="no working account and email"):
             fines.submit(fine)
         Member.objects.filter(pk=fine.member_id).update(user=None)
-        with pytest.raises(fines.FineError, match="no account with an email address"):
+        with pytest.raises(fines.FineError, match="no working account and email"):
             fines.submit(fine)
         assert Fine.objects.get().sent_at is None
+
+    def it_refuses_a_deleted_member_and_an_inactive_account():
+        gone, locked_out = _draft(), _draft()
+        delete_own_account(gone.member)
+        User.objects.filter(pk=locked_out.member.user_id).update(is_active=False)
+        for fine in (gone, locked_out):
+            with pytest.raises(fines.FineError, match="no working account and email"):
+                fines.submit(Fine.objects.get(pk=fine.pk))
+        assert set(Fine.objects.values_list("status", "sent_at")) == {("draft", None)}
+        assert not mail.outbox
+
+    def it_reads_the_source_of_authority_again():
+        fine = _draft()
+        GuildStaffMembership.objects.filter(member=fine.issued_by).update(role="orienter")
+        with pytest.raises(fines.FineError, match="no longer an officer of .* Change the source of authority"):
+            fines.submit(fine)
+        admin = _person("Ad Min", admin=True)
+        unguilded = _draft(guild=None, issued_by=admin)
+        Member.objects.filter(pk=admin.pk).update(fog_role=Member.FogRole.MEMBER)
+        with pytest.raises(fines.FineError, match="no longer an admin. Change the source of authority"):
+            fines.submit(unguilded)
+        assert not mail.outbox
+
+    @pytest.mark.parametrize(
+        ("field", "words"),
+        [("labor_payee", "Change who did the work"), ("parts_payee", "Change who paid for the parts")],
+    )
+    def it_reads_the_payees_again(field, words):
+        payees = {name: _person(name) for name in ("labor_payee", "parts_payee")}
+        fine = _draft(tier=4, named_fine="sawstop", **payees)
+        Member.objects.filter(pk=payees[field].pk).update(status=Member.Status.FORMER)
+        with pytest.raises(fines.FineError, match=f"no longer an active member. {words}"):
+            fines.submit(Fine.objects.get(pk=fine.pk))
+        assert Fine.objects.get().sent_at is None
+
+    def it_refuses_a_row_saved_since_the_caller_read_it():
+        fine = _draft()
+        stale = Fine.objects.get(pk=fine.pk)
+        fines.save_draft(fine, nuisance_amount=D(50))
+        with pytest.raises(fines.FineError, match="changed before it could be sent"):
+            fines.submit(stale)
+        assert not mail.outbox
 
     @pytest.mark.parametrize(
         ("fields", "words"),
@@ -424,6 +469,40 @@ def describe_approval():
         fines.submit(fines.save_draft(fine))
         with pytest.raises(fines.FineError, match="changed since you opened it"):
             fines.approve(fine, by=admin, seen=seen)
+
+    def it_sends_nothing_an_admin_never_saw_when_an_edit_lands_right_after_the_approval():
+        admin = _person("Ad Min", admin=True)
+        fine = fines.submit(_labor("5"))
+        real_submit = fines.submit
+
+        def _edited_first(approved: Fine) -> Fine:
+            edited = Fine.objects.get(pk=fine.pk)
+            edited.description, edited.labor_hours = "Words nobody approved.", D(1)
+            fines.save_draft(edited)
+            return real_submit(approved)
+
+        mail.outbox.clear()
+        with patch("billing.fines.submit", side_effect=_edited_first):
+            with pytest.raises(fines.FineError, match="changed before it could be sent"):
+                fines.approve(fine, by=admin, seen=fines.version(fine))
+        fine.refresh_from_db()
+        assert (fine.status, fine.approved_by, fine.sent_at) == ("draft", None, None)
+        assert not mail.outbox
+
+    def it_is_not_given_to_a_fine_that_cannot_reach_its_member():
+        admin = _person("Ad Min", admin=True)
+        fine = fines.submit(_labor("5"))
+        delete_own_account(fine.member)
+        fine = Fine.objects.get()
+        with pytest.raises(fines.FineError, match="no working account and email"):
+            fines.approve(fine, by=admin, seen=fines.version(fine))
+        fine.refresh_from_db()
+        assert (fine.status, fine.approved_by, fine.sent_at) == ("awaiting_approval", None, None)
+
+    def it_says_whether_anybody_was_asked():
+        assert fines.submit(_labor("5")).told is False
+        _person("Ad Min", admin=True)
+        assert fines.submit(_labor("5")).told is True
 
     def it_keeps_the_approval_when_the_notice_fails():
         admin = _person("Ad Min", admin=True)

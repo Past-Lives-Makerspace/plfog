@@ -60,7 +60,7 @@ also see the split and the buttons they may use. The view decides every flag; ea
     {% url 'hub_fine_photo' fine.pk as photo_url %}
     <button type="button" class="pl-fine-photo" {% photo_viewer photo_url %} aria-label="Open the photo"><img src="{{ photo_url }}" alt="Photo of what happened" class="pl-fine-photo__img"></button>
     {% endif %}
-    {% if contest_form %}
+    {% if contest_form and contest_open %}
     <div class="pl-fine-actions">
       <button type="button" class="pl-btn pl-btn--primary" @click="$dispatch('open-modal', 'fine-contest')" data-fine-contest>Contest This Fine</button>
     </div>
@@ -101,7 +101,8 @@ also see the split and the buttons they may use. The view decides every flag; ea
   </section>
   {% endif %}
 </div>
-{% if contest_form %}{% include "components/modal.html" with modal_id="fine-contest" modal_title="Contest This Fine" modal_body_include="hub/fines/_contest_form.html" %}{% endif %}
+{% if contest_form %}{% include "components/modal.html" with modal_id="fine-contest" modal_title="Contest This Fine" modal_body_include="hub/fines/_contest_form.html" %}
+{% if contest_refused %}<div x-data x-init="$nextTick(() => $dispatch('open-modal', 'fine-contest'))" data-fine-contest-refused></div>{% endif %}{% endif %}
 {% if can_approve %}{% url 'hub_fine_approve' fine.pk as approve_url %}{% include "components/confirm_modal.html" with confirm_id="fine-approve" confirm_title="Approve This Fine?" confirm_message="The notice goes out by email now, and the member's 48 hours start." confirm_action_url=approve_url confirm_button_text="Approve and Send" confirm_button_style="primary" confirm_field_name="seen" confirm_field_value=seen confirm_busy_label="Sending..." %}{% endif %}
 {% if can_send and not missing %}{% url 'hub_fine_send' fine.pk as send_url %}{% include "components/confirm_modal.html" with confirm_id="fine-send" confirm_title="Send the Notice?" confirm_message="It goes out by email and can't be edited after. If an admin has to approve it first, we ask them." confirm_action_url=send_url confirm_button_text="Send the Notice" confirm_button_style="primary" confirm_busy_label="Sending..." %}{% endif %}
 {% if can_delete %}{% url 'hub_fine_delete' fine.pk as delete_url %}{% include "components/confirm_modal.html" with confirm_id="fine-delete" confirm_title="Delete This Fine?" confirm_message="Nothing was sent, so the member never hears of it. This can't be undone." confirm_action_url=delete_url confirm_button_text="Delete" confirm_busy_label="Deleting..." %}{% endif %}

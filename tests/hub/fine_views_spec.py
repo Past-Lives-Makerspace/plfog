@@ -17,8 +17,9 @@ from django.contrib.auth.models import User
 from django.core import mail
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import IntegrityError
+from django.db import IntegrityError, connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import get_resolver, reverse
 from django.utils import timezone
 from PIL import Image
@@ -176,6 +177,23 @@ def describe_who_may_fine():
     def it_asks_a_visitor_to_sign_in():
         assert "/login" in Client().get(NEW)["Location"]
 
+    def it_never_lets_an_officer_fine_themselves():
+        guild = GuildFactory()
+        officer = _officer(guild)
+        authority = _officer(guild)
+        assert "member" in _errors(_as(officer).post(NEW, _data(officer, guild, authority)))
+        assert not Fine.objects.exists()
+
+    @pytest.mark.parametrize("field", ["labor_payee", "parts_payee"])
+    def it_pays_only_members_the_officer_can_act_on(field):
+        guild, hidden = GuildFactory(), _person("Hid Den", listed=False)
+        officer, target = _officer(guild), _person("Tar Get")
+        payees = {"labor_payee": officer.pk, "parts_payee": officer.pk, field: hidden.pk}
+        data = _data(target, guild, officer, tier="4", named_fine="sawstop", **payees)
+        assert set(_errors(_as(officer).post(NEW, data))) == {field}
+        GuildMembershipFactory(guild=guild, member=hidden)
+        assert _as(officer).post(NEW, data).status_code == 302
+
     def it_reaches_only_members_the_officer_can_act_on():
         guild, hidden = GuildFactory(), _person("Hid Den", listed=False)
         officer = _officer(guild)
@@ -203,6 +221,29 @@ def describe_the_form():
         page = shop[3].get(NEW).content.decode()
         hints = re.findall(r'pl-radio-option__hint">([^<]+)<', page)
         assert hints == list(FineForm.TIER_HINTS.values())
+
+    def it_counts_a_line_break_in_the_description_once(shop):
+        guild, officer, target, client = shop
+        words = "\n".join(["x" * 99] * 20)
+        client.post(NEW, _data(target, guild, officer, description=words.replace("\n", "\r\n")))
+        assert Fine.objects.get().description == words
+
+    def it_costs_the_same_queries_for_any_number_of_guilds():
+        def _queries(guild_count: int) -> list[int]:
+            officer = _person("Olive Officer")
+            for _ in range(guild_count):
+                GuildStaffMembershipFactory(guild=GuildFactory(), member=officer, role=Role.TREASURER)
+            guild = officer.staffed_guilds.first()
+            client, data = _as(officer), _data(_person("Tar Get"), guild, officer)
+            counts = []
+            for ask in (lambda: client.get(NEW), lambda: client.post(reverse("hub_fine_preview"), data)):
+                ask()  # the first request of a session writes more
+                with CaptureQueriesContext(connection) as queries:
+                    ask()
+                counts.append(len(queries))
+            return counts
+
+        assert _queries(2) == _queries(7)
 
     def it_sends_a_fine(shop):
         guild, officer, target, client = shop
@@ -349,6 +390,12 @@ def describe_the_live_amount():
         assert "The parts are not in this yet" in _ask(client, _data(target, guild, officer, tier="3"))
         assert not Fine.objects.exists()
 
+    def it_answers_only_someone_who_may_fine():
+        guild = GuildFactory()
+        for person in (_person("Plain Member"), _officer(guild, Role.ORIENTER)):
+            response = _as(person).post(reverse("hub_fine_preview"), _data(_person("Tar Get"), guild, person))
+            assert response.status_code == 403
+
     def it_waits_for_a_guild_and_a_tier():
         guild = GuildFactory()
         body = _ask(_as(_officer(guild)), {})
@@ -401,6 +448,26 @@ def describe_editing():
         )
         assert "tier" in _errors(response)
 
+    @pytest.mark.parametrize("own_key", [True, False])
+    def it_moves_off_a_named_fine_even_when_the_post_leaves_it_out(own_key):
+        guild = GuildFactory()
+        officer = _officer(guild)
+        fine = _draft(officer, guild, tier=4, named_fine="dumpster")
+        data = _data(fine.member, guild, officer, action="draft")
+        if own_key:
+            data["form_key"] = str(fine.form_key)
+        assert "Saved as a draft" in _said(_as(officer).post(reverse("hub_fine_edit", args=[fine.pk]), data))
+        fine.refresh_from_db()
+        assert (fine.tier, fine.named_fine, fine.amount) == (1, "", 20)
+
+    def it_never_reads_a_database_error_on_an_edit_as_a_double_submit():
+        guild = GuildFactory()
+        officer = _officer(guild)
+        fine = _draft(officer, guild)
+        data = _data(fine.member, guild, officer, form_key=str(fine.form_key))
+        with patch("billing.fines.save_draft", side_effect=IntegrityError("other")), pytest.raises(IntegrityError):
+            _as(officer).post(reverse("hub_fine_edit", args=[fine.pk]), data)
+
     def it_says_so_when_it_was_sent_from_another_tab():
         guild = GuildFactory()
         officer = _officer(guild)
@@ -437,13 +504,13 @@ def describe_who_sees_a_fine():
             assert _as(fined).get(reverse("hub_fine", args=[fine.pk])).status_code == 404
 
     def it_is_closed_to_an_admin_previewing_as_a_member():
-        fine = fines.submit(_draft(_officer(GuildFactory()), None))
+        fine = fines.submit(_draft(_person("Wri Ter", admin=True), None))
         client = _as(_person("Ad Min", admin=True))
         _preview_as(client, "member")
         assert client.get(reverse("hub_fine", args=[fine.pk])).status_code == 404
 
     def it_is_closed_to_an_admin_previewing_as_a_guest():
-        fine = fines.submit(_draft(_officer(GuildFactory()), None))
+        fine = fines.submit(_draft(_person("Wri Ter", admin=True), None))
         client = _as(_person("Ad Min", admin=True))
         _preview_as(client, "guest")
         assert client.get(reverse("hub_fine", args=[fine.pk])).status_code == 404
@@ -530,7 +597,8 @@ def describe_sending_approving_and_deleting():
         writer = _person("Wri Ter", admin=True)
         fine = _draft(writer, guild, tier=2, labor_hours=Decimal(1), labor_payee=writer)
         page, approve = (reverse(name, args=[fine.pk]) for name in ("hub_fine", "hub_fine_approve"))
-        assert "has to approve" in _said(_as(writer).post(reverse("hub_fine_send", args=[fine.pk])))
+        said = _said(_as(writer).post(reverse("hub_fine_send", args=[fine.pk])))
+        assert "nobody has been asked yet" in said and "We emailed" not in said  # its writer is the only admin
         assert "data-fine-approve" not in _as(writer).get(page).content.decode()
         fine.refresh_from_db()
         seen = {"seen": fines.version(fine)}
@@ -551,6 +619,27 @@ def describe_sending_approving_and_deleting():
         assert "the notice did not go out" in client.get(reverse("hub_fine", args=[fine.pk])).content.decode()
         client.post(reverse("hub_fine_send", args=[fine.pk]))
         assert Fine.objects.get().status == "sent"
+
+    def it_says_the_admins_were_emailed_when_they_were():
+        guild = GuildFactory()
+        _person("Ad Min", admin=True)
+        officer = _officer(guild)
+        fine = _draft(officer, guild, tier=2, labor_hours=Decimal(1), labor_payee=officer)
+        assert "We emailed them." in _said(_as(officer).post(reverse("hub_fine_send", args=[fine.pk])))
+
+    def it_lets_only_the_writer_or_an_admin_who_could_approve_it_resend_an_approved_fine():
+        guild = GuildFactory()
+        officer = _officer(guild)
+        paid, admin = _person("Paid Admin", admin=True), _person("Ad Min", admin=True)
+        fine = _draft(officer, guild, tier=2, labor_hours=Decimal(1), labor_payee=paid)
+        Fine.objects.update(status="approved", approved_by=admin, approved_at=timezone.now())
+        page, send = (reverse(name, args=[fine.pk]) for name in ("hub_fine", "hub_fine_send"))
+        for person in (_officer(guild), paid):
+            assert "data-fine-send" not in _as(person).get(page).content.decode()
+            assert _as(person).post(send).status_code == 403
+        for person in (officer, admin):
+            assert "data-fine-send" in _as(person).get(page).content.decode()
+        assert "The notice was sent" in _said(_as(officer).post(send))
 
     def it_deletes_a_draft_for_its_writer_or_an_admin():
         guild = GuildFactory()
@@ -577,18 +666,44 @@ def describe_contesting():
         url, page = (reverse(name, args=[fine.pk]) for name in ("hub_fine_contest", "hub_fine"))
         assert _as(officer).post(url, {"text": "x"}).status_code == 403
         client = _as(fine.member)
-        assert "Say why" in _said(client.post(url, {"text": " "}))
+        assert client.post(url, {"text": " "}).context["contest_form"].errors == {"text": ["This field is required."]}
         with patch("django.utils.timezone.now", return_value=fine.contest_deadline):
             late = client.get(page)
             assert late.context["contest_form"] is None
             assert "data-fine-contest" not in late.content.decode()
             assert "so this fine stands" in late.content.decode()
         Fine.objects.update(contest_deadline=timezone.now() - timedelta(seconds=1))
-        assert "are over" in _said(client.post(url, {"text": "Not me."}))
+        late = client.post(url, {"text": "I wrote all this in time."})
+        body = late.content.decode()
+        assert late.context["contest_form"].non_field_errors() == ["The 48 hours to contest this fine are over."]
+        assert "are over" in body and "I wrote all this in time." in body
+        assert "data-fine-contest-refused" in body and "data-fine-contest>" not in body
+        assert late["HX-Push-Url"] == page
+        assert Fine.objects.get().status == "sent"
         Fine.objects.update(contest_deadline=fine.contest_deadline)
         assert "You contested this fine" in _said(client.post(url, {"text": "Not me."}))
         assert Fine.objects.get().status == "contested"
         assert "data-fine-contest" not in client.get(page).content.decode()
+
+    def it_counts_a_line_break_once_as_the_browser_does():
+        guild = GuildFactory()
+        fine = fines.submit(_draft(_officer(guild), guild))
+        client, url = _as(fine.member), reverse("hub_fine_contest", args=[fine.pk])
+        typed = "\n".join(["x" * 99] * 20)  # 1,999 characters over 20 lines, posted as 2,018
+        too_long = client.post(url, {"text": (typed + "yy").replace("\n", "\r\n")})
+        body = too_long.content.decode().replace("\r\n", "\n")  # as a browser reads the page
+        assert "data-fine-contest-refused" in body and typed + "yy" in body
+        assert "at most 2000 characters" in body
+        assert client.post(url, {"text": typed.replace("\n", "\r\n")}).status_code == 302
+        assert Fine.objects.get().contest_text == typed
+
+    def it_keeps_the_words_of_a_second_contest():
+        guild = GuildFactory()
+        fine = fines.submit(_draft(_officer(guild), guild))
+        client, url = _as(fine.member), reverse("hub_fine_contest", args=[fine.pk])
+        client.post(url, {"text": "First."})
+        again = client.post(url, {"text": "Better words."}).content.decode()
+        assert "You already contested this fine." in again and "Better words." in again
 
 
 def describe_deciding():
@@ -615,8 +730,22 @@ def describe_deciding():
         contested.refresh_from_db()
         assert (contested.decision, contested.amount, contested.decided_by) == ("reduce", 10, executor)
         assert contested.decided_at is not None
+        assert bad["HX-Push-Url"] == page
         assert "already decided" in _said(client.post(url, voiding))
         assert "Your fine was reduced from $20.00 to $10.00." in _as(contested.member).get(page).content.decode()
+
+    def it_counts_a_line_break_in_the_note_once(contested):
+        note = "\n".join(["x" * 99] * 20)
+        url = reverse("hub_fine_decide", args=[contested.pk])
+        _as(_executor()).post(url, {"decision": "void", "note": note.replace("\n", "\r\n")})
+        contested.refresh_from_db()
+        assert contested.decision_note == note
+
+    def it_says_so_when_the_member_was_not_emailed(contested):
+        url = reverse("hub_fine_decide", args=[contested.pk])
+        with patch("core.events.emit.emit", side_effect=RuntimeError("boom")):
+            said = _said(_as(_executor()).post(url, {"decision": "void", "note": "No."}))
+        assert "could not email" in said
 
     def it_falls_to_the_admins_and_follows_their_preview(contested):
         client = _as(_person("Ad Min", admin=True))

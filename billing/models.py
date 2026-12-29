@@ -5181,7 +5181,7 @@ class Fine(models.Model):
         max_digits=10,
         decimal_places=2,
         default=_ZERO,
-        help_text="What the member owes now, in dollars. Always the sum of the split lines.",
+        help_text="What the fine comes to, in dollars, after any reduction. A voided fine keeps it and owes nothing.",
     )
     original_amount = models.DecimalField(
         max_digits=10,
@@ -5231,6 +5231,9 @@ class Fine(models.Model):
     updated_at = models.DateTimeField(auto_now=True, help_text="When the row last changed.")
 
     objects = FineQuerySet.as_manager()
+
+    # Whether the email about the move just made went out; set by billing.fines on the row it returns, never stored.
+    told: bool = False
 
     class Meta:
         ordering = ["-created_at", "-pk"]

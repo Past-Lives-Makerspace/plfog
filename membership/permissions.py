@@ -117,15 +117,16 @@ def can_manage_cubbies(request: HttpRequest, guild: Guild) -> bool:
     return member is not None and (guild.guild_lead_id == member.pk or guild.is_staffed_by(member))
 
 
-def fining_officers(guild: Guild) -> QuerySet[Member]:
-    """The guild's officers under the fines policy (#1676): its lead, Co-Leads, Secretary and Treasurer.
+def fining_officers(*guilds: Guild) -> QuerySet[Member]:
+    """The guilds' officers under the fines policy (#1676): each lead, Co-Lead, Secretary and Treasurer.
 
     Narrower than :func:`can_manage_cubbies`: an Orientor, or staff with a custom title, is not one.
     """
     from membership.models import GuildStaffMembership, Member
 
-    rows = GuildStaffMembership.objects.filter(guild=guild, role__in=_fining_roles())
-    return Member.objects.filter(Q(pk=guild.guild_lead_id) | Q(pk__in=rows.values("member")))
+    rows = GuildStaffMembership.objects.filter(guild__in=guilds, role__in=_fining_roles())
+    leads = [guild.guild_lead_id for guild in guilds if guild.guild_lead_id is not None]
+    return Member.objects.filter(Q(pk__in=leads) | Q(pk__in=rows.values("member")))
 
 
 def _fining_roles() -> tuple[str, ...]:

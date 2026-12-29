@@ -60,6 +60,8 @@ Built to Fines & Remediation Charges Policy v1.0.0. Part 1 is the fine, its noti
 - `submit` sends the notice (`billing.fine_notice`, email only) inside the transaction that stamps `sent_at`. A refused email leaves the fine unsent; `ck_fine_sent_is_stamped` holds every later status to a send time.
 - The member may contest strictly before `contest_deadline` (`sent_at` + 48h); at exactly 48 hours the window is closed. Billing an uncontested fine must lock the row and find it still SENT at or after the deadline.
 - An admin approves an incident (same member, guild and `incident_date`, voids left out) over $200 in total, and any fine paying its writer for labor. Never the writer, the paid worker or the fined member (`approvers`); an approval names the version it saw, and an edit takes it back.
+- `amount` stays on a voided fine as its record, so anything that bills, sums or reports what is owed reads `Fine.objects.not_void()`. Part 2 must.
+- `submit` reads the people again (`_check_ready`): the member's account works, the source of authority still has standing, the payees are active. It also refuses a row saved since the caller read it. An approved fine whose notice failed may be sent again by its writer or an admin who could have approved it (`can_send`).
 - Contested fines go to whoever holds the leadership listing title Guild Executor (`deciders`), else the admins; never the fined member.
 - `can_view`: the fined member once sent, the guild's officers (`membership.permissions.fining_officers`), the source of authority, the Guild Executor, admins; a 404 to anyone else. The media bucket is public, so a photo's key is random and only `hub_fine_photo` serves it: never render `fine.photo.url`.
 
