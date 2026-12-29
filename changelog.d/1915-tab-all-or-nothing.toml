@@ -1,2 +1,8 @@
 bump = "patch"
-audience = "internal"
+audience = "members"
+date = "2026-12-28"
+title = "A cart over your tab limit adds nothing"
+changes = [
+  "When the items you add on a guild page go over your tab limit, none of them is added and you see why.",
+  "Before this fix, the items that fit stayed on your tab.",
+]
