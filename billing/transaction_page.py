@@ -889,6 +889,8 @@ def _fine_notes(line: TransactionLine, source: _Source) -> dict[RecipientKey, st
     for key, cents in line.shares.items():
         mine = cents - (line.held_cents if key[0] == RecipientKind.PL.value else 0)
         part = f"{_part_of(mine, whole)} of {dollars(whole)}" if whole else "Nothing of the fine stands"
+        if line.held_cents and key[0] == RecipientKind.PL.value:
+            part += f", and {dollars(line.held_cents)} held for {line.payer_name}"
         notes[key] = ". ".join(filter(None, [", ".join(named.get(key, [])), part]))
     return notes
 
@@ -1340,7 +1342,9 @@ def _refund_words(found: _Found, refund: PaymentRefund) -> str:
                 if refund.card_cents
                 else "went back as credit"
             )
-    by = _by(refund.initiated_by) if found.everything else ""
+    # On a fine, who sent it and why is what was decided on it, for whoever may open the fine (#1676).
+    tells_why = refund.fine_id is None or bool(cast(PaymentRow, found.row).item_url)
+    by = _by(refund.initiated_by) if found.everything and tells_why else ""
     if refund.status == PaymentRefund.Status.PENDING:
         return f"{what} was sent{by}. Stripe has not finished it"
     if refund.status == PaymentRefund.Status.FAILED:
@@ -1351,8 +1355,7 @@ def _refund_words(found: _Found, refund: PaymentRefund) -> str:
         return words
     if refund.source == PaymentRefund.Source.STRIPE_DASHBOARD:
         words += ", made in Stripe"
-    # On a fine the reason is what was decided on it, for whoever may open the fine (#1676).
-    if refund.reason and (refund.fine_id is None or cast(PaymentRow, found.row).item_url):
+    if refund.reason and tells_why:
         words += f". Reason: {refund.reason}"
     if refund.share_reversal_error:
         words += f". Stripe refused to take the share back ({refund.share_reversal_error}), so Past Lives covered it"

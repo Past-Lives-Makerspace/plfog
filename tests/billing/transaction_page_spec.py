@@ -1906,7 +1906,23 @@ def describe_a_fine():
         assert page.amount("keeps") == "Past Lives keeps −$4.59"
         assert before != page.amount("keeps")
         assert "Nothing of the fine stands" in page.text
+        assert "Nothing of the fine stands, and $148.00 held for Quinn Ellery" in page.text
         assert all("Nothing to pay" in row for row in page.payouts)
+
+    @pytest.mark.parametrize(
+        ("left", "note"), [(74, "14.5% of $74.00"), (None, "Nothing of the fine stands")], ids=["reduced", "voided"]
+    )
+    def it_reads_an_officers_part_of_what_stands_while_a_refund_is_refused(
+        client: Client, world: World, _stripe: FakeStripe, left: int | None, note: str
+    ):
+        _stripe.refusing = True
+        fine = _change(world, left)
+        _officer(client, world)
+        page = Page(client, fine)
+        (share,) = [amount for amount in page.page.amounts if amount.key == "share"]
+        assert share.label == world.wood.name
+        assert share.note.endswith(note)
+        assert "held for" not in _everything(client, fine)
 
     def it_offers_only_what_its_row_does(client: Client, world: World, holder: User, _stripe: FakeStripe):
         client.force_login(holder)
@@ -1938,7 +1954,8 @@ def describe_a_fine():
         page = Page(client, fine)
         assert page.amount("paid") == "Quinn Ellery paid by card $148.00"
         whole = _everything(client, fine)
-        for told in (link, "notice went out", "invoice went out", "was reduced", "Shared blame"):
+        decider = fine.decided_by.finance_name
+        for told in (link, "notice went out", "invoice went out", "was reduced", "Shared blame", decider):
             assert told not in whole, told
 
     def it_opens_to_an_officer_with_their_guild_s_share_alone(client: Client, world: World):

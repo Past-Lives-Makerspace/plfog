@@ -373,7 +373,6 @@ class PaymentsScope:
             stripe_balance_payment_intent_id="",
             stripe_fee_cents=None,
             stripe_net_cents=None,
-            held_cents=0,
         )
 
     def purchase_line(self, entry_pk: int, charge_line: TransactionLine) -> TransactionLine | None:
