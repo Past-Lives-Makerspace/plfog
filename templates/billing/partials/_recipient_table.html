@@ -27,7 +27,7 @@
       {% with transactions_url=dashboard_url|add:"?tab=transactions&recipient="|add:alloc.param|add:"&"|add:reconciliation_query pk_str=alloc.recipient_id|stringformat:"s" %}
       <tr data-recon-row="{{ alloc.param }}">
         <td class="pl-tx-table__name">
-          {{ alloc.label }}
+          {% if alloc.statement_url %}<a href="{{ alloc.statement_url }}?{{ reconciliation_query }}" class="pl-tx-open"{% if first_table and forloop.first %} data-guidance-target="reconciliation.statement"{% endif %} data-recipient-statement>{{ alloc.label }}</a>{% else %}{{ alloc.label }}{% endif %}
           {% if alloc.payout_badge %}<span class="pl-tx-sub" data-payee-payout-state>{% if alloc.payout_badge.tone == "warn" or alloc.payout_badge.tone == "fail" %}<span class="pl-status-badge pl-status-badge--{{ alloc.payout_badge.tone }}">{{ alloc.payout_badge.label }}</span>{% else %}{{ alloc.payout_badge.label }}{% endif %}</span>{% endif %}
           {% if alloc.tour_credit_texts %}<span class="pl-tx-sub" data-recon-tour-credit>Includes {{ alloc.tour_credit_texts|length }} tour or referral credit{{ alloc.tour_credit_texts|pluralize }}</span>{% endif %}
         </td>
@@ -47,16 +47,10 @@
         <td class="pl-tx-num" data-label="Paid by hand" data-recon-paid-by-hand>{{ alloc.paid_by_hand_cents|cents_as_dollars }}</td>
         {% endif %}
         <td class="pl-tx-actions">
-          {% if alloc.transaction_count or alloc.owed_now_cents and not reconciliation_scoped %}
+          {% if alloc.statement_url or alloc.transaction_count %}
           {% with mark_id="mark-row-paid-"|add:kind.value|add:"-"|add:pk_str %}
           <span{% if forloop.first and alloc.owed_now_cents %} data-guidance-target="reconciliation.mark-paid"{% endif %}>{% include "components/row_actions.html" with menu_include="billing/partials/_recipient_menu.html" menu_label="Actions for "|add:alloc.label menu_script_off=True %}</span>
-          {% if alloc.owed_now_cents and not reconciliation_scoped %}
-          {% url 'billing_reconciliation_mark_row_paid' kind.value alloc.recipient_id as mark_url %}
-          {# JS mode: a teleported hx-post form is not wired by htmx after the table refresh swaps it in. #}
-          {% with mark_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: Object.assign("|add:reconciliation_window_vals|add:", {lines: '"|add:alloc.owed_keys_param|add:"'})})" %}
-          {% include "components/confirm_modal.html" with confirm_id=mark_id confirm_title="Mark all paid by hand?" confirm_body_include="billing/partials/_reconciliation_mark_all_confirm.html" confirm_js=mark_js confirm_button_text="All Paid by Hand" confirm_button_style="primary" %}
-          {% endwith %}
-          {% endif %}
+          {% if alloc.owed_now_cents and not reconciliation_scoped %}{% include "billing/partials/_recipient_confirm.html" %}{% endif %}
           {% endwith %}
           {% endif %}
         </td>

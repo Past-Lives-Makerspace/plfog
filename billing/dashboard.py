@@ -82,8 +82,9 @@ class DashboardPeriod:
 def period_bar(
     period: DashboardPeriod, *, key: str, tab: str, filters: dict[str, str], csv_url: str, print_url: str = ""
 ) -> dict[str, Any]:
-    """What ``components/report/period_bar.html`` needs on one tab: the tab and its filters travel with the dates."""
-    carried = [("tab", tab), *filters.items()]
+    """What ``components/report/period_bar.html`` needs on one tab: the tab and its filters travel with the dates. A page
+    of its own has no ``tab``."""
+    carried = [*([("tab", tab)] if tab else []), *filters.items()]
     return {
         "report_key": key,
         "form": period.form,
@@ -115,6 +116,12 @@ def _payments(count: int) -> str:
     return f"{count:,} payment{'' if count == 1 else 's'}"
 
 
+def kept_words(result: ReconciliationResult) -> str:
+    """Why Past Lives covered what payees hold above their shares: a refund, or a split changed since they were paid."""
+    refunded = all(line.refunded_cents for line in result.paid_over_lines)
+    return "kept after refunds" if refunded else "kept above their shares"
+
+
 def reconciliation_tiles(result: ReconciliationResult) -> list[MoneyTile]:
     """Reconciliation's four figures for a holder of Financials, each read from the engine and its audit report."""
     from billing.reconciliation import RecipientKind
@@ -123,6 +130,8 @@ def reconciliation_tiles(result: ReconciliationResult) -> list[MoneyTile]:
     keeps = (
         f"{signed_dollars(result.pl_total_cents)} less {signed_dollars(audit.fee_from_past_lives_cents)} Stripe fees"
     )
+    if result.paid_over_cents:
+        keeps += f", less {signed_dollars(result.paid_over_cents)} {kept_words(result)}"
     unread = audit.fee_unread_count
     if unread:
         keeps += f". {unread} fee{'' if unread == 1 else 's'} not read yet"

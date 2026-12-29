@@ -1166,7 +1166,7 @@ def describe_the_address_bar():
             ("guild", 7),
             None,
         ]
-        assert set(PAYOUTS) == {"owed", "due", "sent", "retrying", "hand", "credit"}
+        assert set(PAYOUTS) == {"owed", "due", "sent", "retrying", "hand", "credit", "later"}
 
     def it_changes_one_filter_and_keeps_the_rest(world: World):
         filters = Filters.from_params({"recipient": "pl", "search": "moon mug"})

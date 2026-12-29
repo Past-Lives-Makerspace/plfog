@@ -2,12 +2,12 @@
 {% with line=row.line %}{% with pk_str=line.source_pk|stringformat:"s" %}
 {% for part in row.payout_parts %}{% if part.payout.owed %}{% with ids=line.source_kind|add:"-"|add:pk_str|add:"-"|add:part.payee_param %}
 {% url 'billing_reconciliation_mark_paid' line.source_kind line.source_pk as mark_url %}
-{% with mark_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: {payee: '"|add:part.payee_param|add:"'}})" %}
-{% include "components/confirm_modal.html" with confirm_id="tx-paid-"|add:ids confirm_title="Mark this share paid by hand?" confirm_message="It leaves Owed now and counts in Paid by hand. Nobody is told, and nothing is sent." confirm_js=mark_js confirm_button_text="Paid by Hand" confirm_button_style="primary" %}
+{% with mark_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: {payee: '"|add:part.payee_param|add:"', cents: '"|add:part.cents_param|add:"'}})" %}
+{% include "components/confirm_modal.html" with confirm_id="tx-paid-"|add:ids confirm_title="Mark this share paid by hand?" confirm_body_include="billing/partials/_transaction_paid_confirm.html" confirm_js=mark_js confirm_button_text="Paid by Hand" confirm_button_style="primary" %}
 {% endwith %}
 {% if line.source_kind == "tour_credit" %}
-{% with credit_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: {payee: '"|add:part.payee_param|add:"', paid_as: 'credit'}})" %}
-{% include "components/confirm_modal.html" with confirm_id="tx-credit-"|add:ids confirm_title="Mark this credit paid by credit?" confirm_message="It leaves Owed now and counts in Paid by credit, not in Paid by hand, since no money leaves Past Lives. Nobody is told, and nothing is sent." confirm_js=credit_js confirm_button_text="Paid by Credit" confirm_button_style="primary" %}
+{% with credit_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: {payee: '"|add:part.payee_param|add:"', cents: '"|add:part.cents_param|add:"', paid_as: 'credit'}})" %}
+{% include "components/confirm_modal.html" with confirm_id="tx-credit-"|add:ids confirm_title="Mark this credit paid by credit?" confirm_body_include="billing/partials/_transaction_paid_confirm.html" as_credit=True confirm_js=credit_js confirm_button_text="Paid by Credit" confirm_button_style="primary" %}
 {% endwith %}
 {% if part.payout.can_send %}
 {% url 'billing_reconciliation_send_credits' part.payee_pk as send_url %}

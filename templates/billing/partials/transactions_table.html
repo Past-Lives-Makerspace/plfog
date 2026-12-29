@@ -49,7 +49,7 @@ filters and page. Every link and form names the dates and filters itself, so not
   {% if transactions.filters.recipient %}
   <div class="pl-tx-filter" data-transactions-summary>
     <span><strong>{{ transactions.rows|length }} transaction{{ transactions.rows|length|pluralize }} for {{ transactions.recipient_label }}</strong>, {{ transactions.total }} in total</span>
-    <a href="{{ dashboard_url }}?{{ transactions.without_recipient }}" data-transactions-clear-recipient>Clear</a>
+    <span class="pl-tx-filter__links">{% if transactions.statement_url %}<a href="{{ transactions.statement_url }}?{{ reconciliation_query }}" data-open-statement>Open Statement</a>{% endif %}<a href="{{ dashboard_url }}?{{ transactions.without_recipient }}" data-transactions-clear-recipient>Clear</a></span>
   </div>
   {% if transactions.left_out %}
   <p class="pl-tx-line" data-transactions-left-out>{{ transactions.left_out }} more {{ transactions.left_out|pluralize:"is,are" }} not counted here: paid earlier, omitted or refunded in full. <a href="{{ dashboard_url }}?{{ transactions.with_everything }}">Show {{ transactions.left_out|pluralize:"It,Them" }}</a></p>

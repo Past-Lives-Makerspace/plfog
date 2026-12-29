@@ -1,0 +1,821 @@
+"""#1897 part 3: a statement per guild and person, which explains every figure on their Reconciliation row.
+
+The seeded makerspace (``ledger_world``) holds every kind of source, recipient and payout state; the specs open the
+statement of every row, as each kind of viewer, and add it up again.
+"""
+
+from __future__ import annotations
+
+import html
+import re
+from datetime import UTC, datetime
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from django.contrib.auth.models import User
+from django.db import connection
+from django.test import Client
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+
+from billing.dashboard import reconciliation_tiles
+from billing.models import Payout, PayoutAccount, ReconciliationSnapshot, StripeFeeRecord, TransactionAdjustment
+from billing.payouts import mark_paid_by_hand
+from billing.reconciliation import (
+    ReconciliationResult,
+    RecipientAllocation,
+    RecipientKind,
+    build_reconciliation,
+    reconciliation_csv_text,
+)
+from billing.spec.financials import give_financials
+from classes.templatetags.classes_tags import signed_dollars as dollars
+from membership.models import Member
+from tests.billing.factories import PaymentRefundFactory
+from tests.billing.ledger_world import World, _Builder, add_settled_states, build_world, person
+from tests.membership.factories import MemberFactory
+
+pytestmark = pytest.mark.django_db
+
+NOW = datetime(2026, 12, 20, 18, 0, tzinfo=UTC)
+_ADDRESSES = ("billing_statement", "billing_statement_pane", "billing_statement_print")
+_DASHBOARD = "/billing/admin/dashboard/"
+#: Each state's row on a statement and the Reconciliation column it must equal; the rest have no column.
+_COLUMNS = {
+    "sent": "stripe_cents",
+    "owed": "owed_now_cents",
+    "due": "not_due_cents",
+    "retrying": "retrying_cents",
+    "hand": "paid_by_hand_cents",
+}
+
+
+@pytest.fixture(autouse=True)
+def _frozen_now():
+    with patch("django.utils.timezone.now", return_value=NOW):
+        yield
+
+
+@pytest.fixture
+def month(db: Any) -> World:
+    return build_world(NOW)
+
+
+@pytest.fixture
+def holder(client: Client, month: World) -> User:
+    user = give_financials(
+        User.objects.create_superuser(username="keeper", password="pass", email="keeper@example.com")
+    )
+    client.force_login(user)
+    return user
+
+
+@pytest.fixture
+def world(month: World, holder: User) -> World:
+    month.rows |= add_settled_states(month, holder)
+    return month
+
+
+def _login(client: Client, member: Member) -> Member:
+    """Sign ``member`` in, giving them an account when they have none."""
+    if member.user is None:
+        username = f"viewer{member.pk}"
+        user = User.objects.create_user(username=username, password="pass", email=f"{username}@example.com")
+        Member.objects.filter(user=user).delete()
+        Member.objects.filter(pk=member.pk).update(user=user, status=Member.Status.ACTIVE)
+        member.refresh_from_db()
+    assert member.user is not None
+    client.force_login(member.user)
+    return member
+
+
+def _lead(client: Client, guild: Any) -> Member:
+    guild.guild_lead = MemberFactory(full_legal_name="Lee Dunmore", preferred_name="")
+    guild.save(update_fields=["guild_lead"])
+    return _login(client, guild.guild_lead)
+
+
+def _words(markup: str) -> str:
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", markup))).strip()
+
+
+def _pence(value: str) -> int:
+    """The cents ``value`` ("−$1,234.50") says."""
+    sign = -1 if value.startswith("−") else 1
+    return sign * round(float(value.lstrip("−").lstrip("$").replace(",", "")) * 100)
+
+
+class Page:
+    """One statement as its viewer reads it."""
+
+    def __init__(self, client: Client, recipient: str, params: dict[str, Any], name: str = "billing_statement") -> None:
+        response = client.get(reverse(name, args=[recipient]), params)
+        assert response.status_code == 200, (recipient, name, response.status_code)
+        self.statement = response.context["statement"]
+        self.raw = response.content.decode()
+        self.html = self.raw.split("data-statement=", 1)[-1].split('id="modal-txn-adjust"', 1)[0]
+        self.text = _words(self.html)
+
+    @staticmethod
+    def _amounts(card: Any) -> dict[str, int]:
+        return {amount.key: _pence(amount.value) for amount in card.amounts if amount.key != "source"}
+
+    @property
+    def adds_up(self) -> dict[str, int]:
+        return self._amounts(self.statement.adds_up)
+
+    @property
+    def sources(self) -> list[str]:
+        """Each line of How It Adds Up as it reads: what, why, how much."""
+        return [
+            " | ".join(filter(None, [amount.label, amount.note, amount.value]))
+            for amount in self.statement.adds_up.amounts
+            if amount.key == "source"
+        ]
+
+    @property
+    def where(self) -> dict[str, int]:
+        return self._amounts(self.statement.where)
+
+    def note(self, key: str) -> str:
+        return next(amount.note for amount in self.statement.where.amounts if amount.key == key)
+
+    @property
+    def rows(self) -> list[str]:
+        return re.findall(r'data-statement-row="([^"]+)"', self.html)
+
+    def items(self) -> list[str]:
+        """What the statement's own Actions offer."""
+        menu = self.html.split('class="pl-tx-top__actions"', 1)[1].split("</header>", 1)[0].split("<script>", 1)[0]
+        return [_words(item) for item in re.findall(r'role="menuitem"[^>]*>(.*?)</(?:a|button)>', menu, re.S)]
+
+
+def _result(world: World) -> ReconciliationResult:
+    return build_reconciliation(window=world.window)
+
+
+def _holds(page: Page, alloc: RecipientAllocation) -> None:
+    """Every figure of ``alloc``'s row is on its statement, and each card's lines add up to the row's Amount."""
+    who = (alloc.kind.value, alloc.label)
+    assert page.statement.alloc.total_cents == alloc.total_cents, who
+    assert page.adds_up["total"] == alloc.total_cents, who
+    assert sum(_pence(source.rsplit(" | ", 1)[1]) for source in page.sources) == alloc.total_cents, who
+    counted = [row.row for row in page.statement.rows if not row.row.earlier and row.row.line.counts_for(row.row.key)]
+    assert len(counted) == alloc.transaction_count, who
+    assert sum(row.share_cents for row in counted) == alloc.total_cents, who
+    if alloc.kind is RecipientKind.GUILD:
+        assert page.adds_up["voting"] == alloc.voting_cents, who
+        assert page.adds_up["combined"] == alloc.combined_cents, who
+    if not alloc.kind.is_producer:
+        return
+    where = page.where
+    where |= {"retrying": where.pop("on_its_way")} if "on_its_way" in where else {}
+    for state, column in _COLUMNS.items():
+        assert where.get(state, 0) == getattr(alloc, column), (*who, state)
+    assert where.pop("total") == alloc.total_cents, who
+    assert sum(where.values()) == alloc.total_cents, who  # the states, less the shares from before these dates
+
+
+def describe_every_row_of_every_table():
+    def it_explains_every_figure_to_the_cent(client: Client, world: World):
+        result = _result(world)
+        seen = set()
+        for kind, rows in result.groups.items():
+            for alloc in rows:
+                page = Page(client, alloc.param, world.params)
+                _holds(page, alloc)
+                assert alloc.label in page.text
+                seen.add(kind)
+        assert seen == set(RecipientKind)
+
+    def it_opens_from_every_name_with_the_figures_of_its_row(client: Client, world: World):
+        table = client.get(_DASHBOARD, {"tab": "reconciliation", **world.params})
+        links = re.findall(
+            r'<a href="([^"]+)" class="pl-tx-open"[^>]*data-recipient-statement>', table.content.decode()
+        )
+        rows = [row for _kind, _heading, rows in table.context["reconciliation_tables"] for row in rows]
+        assert len(links) == len(rows) > 8
+        for link, row in zip(links, rows, strict=True):
+            statement = client.get(html.unescape(link)).context["statement"]
+            assert (statement.name, statement.alloc) == (row.label, row)
+
+    def it_links_each_state_to_exactly_the_transactions_it_counts(client: Client, world: World, monkeypatch: Any):
+        monkeypatch.setattr("billing.dashboard.PER_PAGE", 200)
+        checked = set()
+        for member, kind in (
+            (world.by_hand, "instructor"),
+            (world.automatic, "instructor"),
+            (world.orientor, "orientator"),
+            (world.guide, "tour_credit"),
+        ):
+            page = Page(client, f"{kind}:{member.pk}", world.params)
+            for amount in page.statement.where.amounts:
+                if amount.slot is None:
+                    continue
+                ledger = client.get(amount.url).context["transactions"]
+                assert (len(ledger.rows), ledger.total_cents) == (
+                    int(amount.note.split(" ", 1)[0]),
+                    _pence(amount.value),
+                ), (member, amount.key)
+                checked.add(amount.key)
+        assert checked == {*_COLUMNS, "credit"}
+
+    def it_lists_every_transaction_the_print_sheet_too(client: Client, world: World, monkeypatch: Any):
+        monkeypatch.setattr("billing.dashboard.PER_PAGE", 5)
+        key = f"instructor:{world.by_hand.pk}"
+        page = Page(client, key, world.params)
+        drawn = [row for number in (1, 2, 3) for row in Page(client, key, {**world.params, "page": number}).rows]
+        assert len(page.rows) == 5
+        assert len(drawn) == len(set(drawn)) == len(page.statement.rows) > 10
+        assert Page(client, key, world.params, "billing_statement_print").rows == drawn
+        assert "Next" in page.text
+
+
+def describe_how_it_adds_up():
+    def it_reads_an_orientor_s_row_as_the_owner_asked(client: Client, month: World, holder: User):
+        month.rows["second"] = _Builder(NOW, "z").tour_credit(month.orientor, "Quinn Ash", recorded=5)
+        page = Page(client, f"orientator:{month.orientor.pk}", month.params)
+        assert page.statement.adds_up.title == "How $152.50 Adds Up"
+        assert page.sources == [
+            "70% of 1 orientation payment | People paid $75.00 | $52.50",
+            "2 tour credits at $50.00 each | Paid by Past Lives, not out of anyone's payment | $100.00",
+        ]
+        assert "Orientation, Metalworkers and Blacksmithing Guild Orientation #" in page.text
+        assert "Orientor. December 5 to December 20, 2026. Paid by hand" in page.text
+        assert "Total for these dates $152.50" in page.text
+
+    def it_groups_by_source_and_percent_and_names_an_adjusted_payment(client: Client, world: World):
+        sources = Page(client, f"instructor:{world.by_hand.pk}", world.params).sources
+        assert "50% of 1 class payment | People paid $100.00. Adjusted by hand: Forge Safety | $50.00" in sources
+        assert any(source.startswith("An even part of the instructors' 70% of 2 class payments") for source in sources)
+        [plain] = [source for source in sources if source.startswith("70% of")]
+        assert "$25.00 refunded" in plain
+
+    def it_says_whose_part_past_lives_took_and_that_a_tab_has_many_splits(client: Client, world: World):
+        sources = Page(client, "pl", world.params).sources
+        assert any(
+            source.startswith("30% of 1 class payment") and "the 10% for a guild, because none is set" in source
+            for source in sources
+        )
+        assert any(source.startswith("Past Lives' part of 2 piece sales") for source in sources)
+        assert "Share of 1 tab payment | People paid $80.00. Each item on a tab has its own split | $20.00" in sources
+
+    def it_says_a_shared_piece_is_split_between_its_artists(client: Client, world: World):
+        sale = world.rows["piece"]
+        sale.artist_shares.update(share_percent=60)
+        sale.artist_shares.create(member=world.guide, share_percent=40)
+        [source] = Page(client, f"artist:{world.guide.pk}", world.params).sources[:1]
+        assert source.startswith("A part of the artists' ")
+        assert "The card fee came off first" in source
+
+    @pytest.mark.parametrize("frozen", [False, True])
+    def it_adds_a_guild_s_voting_funds_on_their_own_line(client: Client, world: World, frozen: bool):
+        with patch(
+            "billing.reconciliation.resolve_voting",
+            return_value=({world.metal.pk: 42000}, not frozen, NOW.date() if frozen else None, None),
+        ):
+            page = Page(client, f"guild:{world.metal.pk}", world.params)
+            [alloc] = [a for a in _result(world).groups[RecipientKind.GUILD] if a.recipient_id == world.metal.pk]
+            _holds(page, alloc)
+        assert page.adds_up["voting"] == 42000
+        why = "As frozen in the snapshot taken December 20, 2026" if frozen else "Projected from the votes"
+        assert why in page.text
+        assert page.statement.adds_up.title == f"How {dollars(alloc.combined_cents)} Adds Up"
+        assert page.statement.where.title == "How It Is Paid"
+        assert "keeps no record of one being paid" in page.text
+
+
+def describe_where_it_is_now():
+    def it_takes_the_shares_from_before_these_dates_off_again(client: Client, month: World, holder: User):
+        page = Page(client, f"instructor:{month.by_hand.pk}", month.params)
+        assert page.where["earlier"] == -7000
+        assert page.note("earlier") == "1 transaction, counted above and not in the total"
+        assert f"class:{month.rows['earlier'].pk}" in page.rows
+        assert "Paid earlier, fell due in these dates" in page.text
+        assert page.note("due").endswith(", next Dec 28")
+
+    def it_warns_never_to_pay_a_retrying_share_by_hand(client: Client, world: World):
+        page = Page(client, f"instructor:{world.automatic.pk}", world.params)
+        assert page.note("retrying") == "1 transaction. Do not pay it by hand"
+
+    def it_says_a_share_fell_due_after_these_dates_and_was_paid_since(client: Client, month: World, holder: User):
+        """A class paid for in these dates whose share falls due after them is in no column of the row."""
+        window = {"start": "2026-12-05", "end": "2026-12-13"}
+        key = f"instructor:{month.by_hand.pk}"
+        assert Page(client, f"orientator:{month.orientor.pk}", window).note("later") == "1 transaction"
+        before = Page(client, key, window)
+        assert before.note("later").endswith(", $70.00 of it paid since")  # Dovetail Joints
+        mark_paid_by_hand([("class", month.rows["owed"].pk, month.by_hand.pk)], by=None, now=NOW)
+        after = Page(client, key, window)
+        assert after.where == before.where
+        assert after.note("later").endswith(", $140.00 of it paid since")
+        ledger = client.get(
+            next(amount.url for amount in after.statement.where.amounts if amount.key == "later")
+        ).context["transactions"]
+        assert ledger.total_cents == after.where["later"]
+        assert sum(after.where.values()) == 2 * after.where["total"]
+
+    def it_shows_a_credit_marked_paid_by_credit(client: Client, world: World):
+        assert Page(client, f"tour_credit:{world.guide.pk}", world.params).where["credit"] == 5000
+
+
+def describe_who_pays_stripe():
+    def it_totals_the_fees_read_and_counts_the_ones_that_are_not(client: Client, month: World, holder: User):
+        page = Page(client, f"instructor:{month.automatic.pk}", month.params)
+        assert "Alexandria Reyes's share is worked out before the fee." in page.text
+        counted = [row.row.line for row in page.statement.rows if not row.row.earlier]
+        read = sum(line.stripe_fee_cents or 0 for line in counted)
+        assert f"The card fees read on these payments came to {dollars(read)}. 1 more is not read yet." in page.text
+        assert "That bill covers everyone together" in page.text
+
+    def it_says_what_a_piece_s_fee_cost_its_artist(client: Client, month: World, holder: User):
+        page = Page(client, f"artist:{month.artist.pk}", month.params)
+        sale = month.rows["piece"]
+        [(_artist, share)] = sale.split().artists
+        [(_artist, whole)] = sale.split(fee_cents=0).artists
+        assert whole > share
+        assert f"It took {dollars(whole - share)} out of Mika Thornbury's part." in page.text
+        assert "worked out before the fee" not in page.text
+        assert "Off before the split" in page.text
+        assert f"{dollars(whole - share)} out of the artists' parts." in Page(client, "pl", month.params).text
+
+    def it_says_there_is_no_fee_when_nobody_paid(client: Client, world: World):
+        page = Page(client, f"tour_credit:{world.guide.pk}", world.params)
+        assert "Nobody made a payment for this, so there is no Stripe card fee." in page.text
+
+    def it_says_each_row_s_fee(client: Client, world: World):
+        rows = {row.row.line.source_pk: row.fee for row in Page(client, "pl", world.params).statement.rows}
+        assert rows[world.rows["owed"].pk] == "$3.20"
+        assert rows[world.rows["automatic"].pk] == "Not read yet"
+        assert rows[world.rows["cash"].pk] == "None"
+
+
+def describe_a_person_with_more_than_one_role():
+    def it_links_their_other_statement_for_the_same_dates(client: Client, world: World):
+        _Builder(NOW, "z").orientation(world.metal, world.by_hand, paid=8, held=4)
+        teaching = Page(client, f"instructor:{world.by_hand.pk}", world.params)
+        [other] = teaching.statement.others
+        assert other.text == "Orientor, $52.50"
+        back = client.get(other.url).context["statement"]
+        assert back.role == "Orientor"
+        assert back.dates == teaching.statement.dates
+        assert back.others[0].text == f"Instructor, {dollars(teaching.statement.alloc.total_cents)}"
+
+    def it_opens_the_row_that_holds_a_member_s_credits(client: Client, world: World):
+        held = Page(client, f"tour_credit:{world.orientor.pk}", world.params)
+        assert held.statement.role == "Orientor"
+        assert held.statement.alloc.total_cents == 10250
+        before = {"start": "2026-11-01", "end": "2026-11-30"}
+        alone = Page(client, f"tour_credit:{world.orientor.pk}", before)
+        assert (alone.statement.role, alone.statement.is_empty) == ("Tour and referral credits", True)
+
+
+def describe_past_lives():
+    def it_says_what_it_keeps_a_line_at_a_time(client: Client, world: World):
+        page = Page(client, "pl", world.params)
+        where = page.where
+        keeps = where.pop("keeps")
+        assert sum(where.values()) == keeps
+        tile = next(tile for tile in reconciliation_tiles(_result(world)) if tile.key == "keeps")
+        assert tile.value == dollars(keeps)
+        assert where["kept"] == -3500
+        assert page.note("fee") == "$2.80 more came off piece sales before the split. 4 fees are not read yet"
+        assert "Kept after refunds, covered by Past Lives Copper Bowls −$35.00" in page.text
+        assert "Tour and referral credits came to $200.00 in these dates." in page.text
+
+    def it_leaves_the_kept_line_out_when_nothing_was_kept(client: Client, month: World, holder: User):
+        page = Page(client, "pl", month.params)
+        assert "kept" not in page.where
+        assert "less $0.00" not in reconciliation_tiles(_result(month))[2].note
+
+    def it_says_nothing_of_credits_when_there_were_none(client: Client, month: World, holder: User):
+        type(month.rows["own_credit"]).objects.all().delete()
+        assert "Tour and referral credits came to" not in Page(client, "pl", month.params).text
+
+
+def describe_the_month_s_past_lives_keeps():
+    """The tile left out money a payee kept above their share; a transaction's page took it off."""
+
+    def _keeps(world: World) -> int:
+        return _result(world).audit_report().past_lives_keeps_cents
+
+    def _page_keeps(client: Client, world: World) -> int:
+        """What the pages of the month's payments say Past Lives keeps, added up."""
+        total = 0
+        for line in _result(world).lines:
+            if line.omitted or line.pre_cms or line.source_kind == "tour_credit":
+                continue
+            url = reverse("billing_transaction", args=[line.source_kind, line.source_pk])
+            [keeps] = [amount for amount in client.get(url).context["page"].amounts if amount.key == "keeps"]
+            total += _pence(keeps.value)
+        return total
+
+    def it_is_the_sum_of_the_transactions_own_pages(client: Client, world: World):
+        assert _result(world).paid_over_cents == 3500
+        assert _keeps(world) == _page_keeps(client, world)
+
+    def it_still_is_once_a_refund_cost_a_piece_sale_more(client: Client, world: World):
+        StripeFeeRecord.objects.filter(stripe_payment_intent_id=world.rows["piece"].stripe_payment_intent_id).update(
+            refund_fee_cents=25
+        )
+        assert _keeps(world) == _page_keeps(client, world)
+
+    def it_says_why_in_the_note(world: World):
+        note = reconciliation_tiles(_result(world))[2].note
+        assert " Stripe fees, less $35.00 kept after refunds" in note
+        TransactionAdjustment.objects.create(
+            source_kind="class",
+            source_pk=world.rows["marked"].pk,
+            override_percents={"instructor": "50", "guild": "30", "pl": "20"},
+        )
+        assert "kept above their shares" in reconciliation_tiles(_result(world))[2].note
+
+    def it_changes_no_other_total_no_snapshot_and_no_csv(world: World):
+        def reads() -> tuple[Any, ...]:
+            result = _result(world)
+            tiles = [(tile.key, tile.value) for tile in reconciliation_tiles(result) if tile.key != "keeps"]
+            return tiles, reconciliation_csv_text(result), result.to_snapshot_dict()
+
+        before, kept = reads(), _keeps(world)
+        with patch("billing.payouts.paid_out", return_value={}):
+            assert reads() == before
+            assert _keeps(world) == kept + 3500
+
+    def it_reads_it_in_a_fixed_number_of_queries(world: World):
+        def count() -> int:
+            result = _result(world)
+            with CaptureQueriesContext(connection) as queries:
+                assert result.paid_over_cents
+            return len(queries)
+
+        before = count()
+        builder = _Builder(NOW, "y")
+        for number in range(3):
+            row = builder.signup(f"More {number}", world.metal, [world.automatic], paid=9, held=6)
+            Payout.objects.create(
+                registration=row,
+                payee=world.automatic,
+                amount_cents=9000,
+                due_at=NOW,
+                status=Payout.Status.SENT,
+                sent_at=NOW,
+            )
+        assert count() == before == 2
+
+
+def describe_paying_by_hand():
+    def _url(world: World) -> str:
+        return reverse("billing_reconciliation_mark_paid", args=["class", world.rows["owed"].pk])
+
+    def _refund(world: World) -> None:
+        PaymentRefundFactory(registration=world.rows["owed"], amount_cents=5000, status="succeeded")
+
+    def it_names_the_person_and_the_amount_in_every_confirm(client: Client, month: World, holder: User):
+        statement = Page(client, f"instructor:{month.by_hand.pk}", month.params).html
+        page = client.get(reverse("billing_transaction", args=["class", month.rows["owed"].pk])).content.decode()
+        for markup in (statement, page):
+            confirms = [_words(found) for found in re.findall(r"<p[^>]*data-share-confirm>(.*?)</p>", markup, re.S)]
+            assert any(
+                words.startswith("Mark Casey Montgomery-Lundqvist 's $70.00 paid by hand?") for words in confirms
+            )
+        guide = Page(client, f"tour_credit:{month.guide.pk}", month.params).html
+        named = [_words(found) for found in re.findall(r"<p[^>]*data-share-confirm>(.*?)</p>", guide, re.S)]
+        assert any(words.startswith("Mark Robin Vale 's $50.00 paid by credit?") for words in named)
+
+    def it_marks_the_share_it_named(client: Client, month: World, holder: User):
+        response = client.post(_url(month), {"payee": month.by_hand.pk, "cents": 7000})
+        assert "Marked paid by hand." in response["HX-Trigger"]
+        assert Payout.objects.get(registration=month.rows["owed"]).amount_cents == 7000
+
+    def it_refuses_a_share_that_changed_since_the_page_loaded(client: Client, month: World, holder: User):
+        _refund(month)
+        response = client.post(_url(month), {"payee": month.by_hand.pk, "cents": 7000})
+        assert "The amount changed since the page loaded, so nothing was marked." in response["HX-Trigger"]
+        assert "reconciliation-changed" in response["HX-Trigger"]
+        assert not Payout.objects.filter(registration=month.rows["owed"]).exists()
+
+    def it_refuses_a_whole_row_whose_total_changed(client: Client, month: World, holder: User):
+        [row] = [r for r in _result(month).groups[RecipientKind.INSTRUCTOR] if r.recipient_id == month.by_hand.pk]
+        url = reverse("billing_reconciliation_mark_row_paid", args=["instructor", month.by_hand.pk])
+        post = {**month.params, "lines": row.owed_keys_param, "cents": row.owed_now_cents}
+        _refund(month)
+        assert "The amount changed" in client.post(url, post)["HX-Trigger"]
+        assert not Payout.objects.filter(registration=month.rows["owed"]).exists()
+
+    def it_refuses_a_post_that_names_no_amount(client: Client, month: World, holder: User):
+        for cents in ({}, {"cents": "x"}, {"cents": "-1"}):
+            assert client.post(_url(month), {"payee": month.by_hand.pk, **cents}).status_code == 400
+
+
+def describe_the_actions():
+    def it_offers_what_the_row_and_its_credits_offer(client: Client, month: World, holder: User):
+        def items(recipient: str) -> list[str]:
+            return Page(client, recipient, month.params).items()
+
+        credits = ["Paid by Hand", "Paid by Credit"]
+        assert items("pl") == items(f"guild:{month.metal.pk}") == ["View Transactions"]
+        assert items(f"instructor:{month.by_hand.pk}") == ["View Transactions", "All Paid by Hand"]
+        both = ["View Transactions", "All Paid by Hand", *(f"Credits: {item}" for item in credits)]
+        assert items(f"orientator:{month.orientor.pk}") == both
+        assert items(f"tour_credit:{month.guide.pk}") == ["View Transactions", *credits]
+        PayoutAccount.objects.create(
+            member=month.guide, stripe_account_id="acct_g", livemode=False, status="active", active_since=NOW
+        )
+        assert items(f"tour_credit:{month.guide.pk}") == ["View Transactions", "Send through Stripe", *credits]
+
+    def it_draws_each_row_s_own_menu(client: Client, month: World, holder: User):
+        page = Page(client, f"instructor:{month.by_hand.pk}", month.params)
+        row = page.html.split(f'data-statement-row="class:{month.rows["marked"].pk}"', 1)[1].split("</tr>", 1)[0]
+        items = [_words(item) for item in re.findall(r'role="menuitem"[^>]*>(.*?)</(?:a|button)>', row, re.S)]
+        assert items == ["View Details", "Undo Paid by Hand", "Adjust Split"]
+
+    def it_moves_the_figures_once_the_row_is_marked(client: Client, month: World, holder: User):
+        key = f"orientator:{month.orientor.pk}"
+        page = Page(client, key, month.params)
+        assert f'hx-get="{reverse("billing_statement_pane", args=[key])}?start=' in page.html
+        assert 'hx-trigger="reconciliation-changed from:body"' in page.html
+        alloc = page.statement.alloc
+        response = client.post(
+            reverse("billing_reconciliation_mark_row_paid", args=["orientator", month.orientor.pk]),
+            {**month.params, "lines": alloc.owed_keys_param, "cents": alloc.owed_now_cents},
+        )
+        assert "reconciliation-changed" in response["HX-Trigger"]
+        pane = Page(client, key, month.params, "billing_statement_pane")
+        assert "<html" not in pane.raw
+        assert (pane.where["hand"], "owed" in pane.where) == (alloc.owed_now_cents, False)
+
+    def it_is_first_in_every_row_s_menu(client: Client, month: World, holder: User):
+        for tab in ("reconciliation", "credits"):
+            content = client.get(_DASHBOARD, {"tab": tab, **month.params}).content.decode()
+            menus = re.findall(r'role="menu"[^>]*>\s*(?:<!--.*?-->)?\s*<(?:a|button)([^>]*)>', content)
+            assert menus
+            assert all("data-open-statement" in first for first in menus), tab
+
+
+def describe_the_way_in_and_back():
+    def it_opens_from_credits_and_from_the_transactions_bar(client: Client, month: World, holder: User):
+        credits = client.get(_DASHBOARD, {"tab": "credits", **month.params}).content.decode()
+        for member, role in ((month.guide, "Tour and referral credits"), (month.orientor, "Orientor")):
+            [link] = re.findall(
+                rf'<a href="(/billing/admin/statements/tour_credit:{member.pk}/[^"]*)" class="pl-tx-open"', credits
+            )
+            assert client.get(html.unescape(link)).context["statement"].role == role
+        key = f"guild:{month.wood.pk}"
+        bar = client.get(_DASHBOARD, {"tab": "transactions", "recipient": key, **month.params}).content.decode()
+        bar = bar.split("data-transactions-summary", 1)[1].split("</div>", 1)[0]
+        [link] = re.findall(r'<a href="([^"]*)" data-open-statement>Open Statement</a>', bar)
+        statement = client.get(html.unescape(link)).context["statement"]
+        assert (statement.name, statement.dates) == (month.wood.name, "December 5 to December 20, 2026")
+        nobody = client.get(_DASHBOARD, {"tab": "transactions", "recipient": "guild:999999"}).content.decode()
+        assert "data-open-statement" not in nobody
+
+    def it_opens_from_the_people_on_a_transaction_s_page(client: Client, month: World, holder: User):
+        page = client.get(reverse("billing_transaction", args=["class", month.rows["split"].pk]))
+        links = re.findall(r'<a href="(/billing/admin/statements/[^"]*)">([^<]*)</a>', page.content.decode())
+        both = {f"instructor:{month.by_hand.pk}", f"instructor:{month.automatic.pk}"}
+        assert {link.split("/")[4] for link, _words_ in links} == {*both, f"guild:{month.metal.pk}", "pl"}
+        assert len(links) == 6  # each instructor in the money and in the payouts
+        assert all(link.endswith("?month=2026-12") and client.get(link).status_code == 200 for link, _words_ in links)
+        sheet = client.get(reverse("billing_transaction_print", args=["class", month.rows["split"].pk]))
+        assert "/statements/" not in sheet.content.decode()
+
+    def it_goes_up_to_the_tab_that_lists_the_row(client: Client, month: World, holder: User):
+        for recipient, tab in (("pl", "reconciliation"), (f"tour_credit:{month.guide.pk}", "credits")):
+            response = client.get(reverse("billing_statement", args=[recipient]), month.params)
+            back = re.search(r'<a href="([^"]*)" class="pl-back"', response.content.decode())
+            assert back is not None
+            assert html.unescape(back[1]) == f"{_DASHBOARD}?tab={tab}&start=2026-12-05&end=2026-12-20"
+
+    def it_keeps_the_period_bar_s_dates(client: Client, month: World, holder: User):
+        page = Page(client, "pl", {"month": "2026-11"})
+        assert "November 1 to November 30, 2026" in page.text
+        assert 'href="?month=2026-12"' in page.html
+        assert "Download CSV" not in page.text
+
+
+def describe_someone_with_nothing_in_these_dates():
+    def it_opens_and_says_so(client: Client, month: World, holder: User):
+        page = Page(client, f"manager:{month.automatic.pk}", month.params)
+        assert page.statement.is_empty
+        assert "There is nothing for Alexandria Reyes in these dates." in page.text
+        assert (
+            "Equipment manager. December 5 to December 20, 2026. Automatic payouts on since Oct 11, 2026" in page.text
+        )
+        assert page.statement.others[0].text.startswith("Instructor, $")
+        assert "Actions ▾" not in page.text
+        sheet = Page(client, f"guild:{month.metal.pk}", {"month": "2026-02"}, "billing_statement_print")
+        assert "There is nothing for" in sheet.text
+
+    def it_still_shows_a_guild_its_voting_funds(client: Client, month: World, holder: User):
+        with patch("billing.reconciliation.resolve_voting", return_value=({month.metal.pk: 100}, True, None, None)):
+            page = Page(client, f"guild:{month.metal.pk}", {"month": "2026-02"})
+        assert not page.statement.is_empty
+        assert page.adds_up == {"total": 0, "voting": 100, "combined": 100}
+        assert page.rows == []
+
+    def it_says_what_is_left_out_of_the_count(client: Client, month: World, holder: User):
+        page = Page(client, f"instructor:{month.by_hand.pk}", month.params)
+        assert "3 more are not counted: omitted, refunded in full or paid on the old class site." in page.text
+        ledger = client.get(page.statement.left_out_url).context["transactions"]
+        assert len(ledger.rows) == len(page.statement.rows) + 3
+
+
+def describe_the_print_sheet():
+    def it_holds_the_same_facts_with_no_buttons_or_links(client: Client, world: World):
+        for alloc in [row for rows in _result(world).groups.values() for row in rows]:
+            page = Page(client, alloc.param, world.params)
+            sheet = Page(client, alloc.param, world.params, "billing_statement_print")
+            assert "data-statement-print-page" in sheet.raw
+            assert "<button" not in sheet.raw and "<a " not in sheet.raw
+            assert "window.print()" in sheet.raw
+            assert (sheet.adds_up, sheet.where) == (page.adds_up, page.where)
+            for amount in [*page.statement.adds_up.amounts, *page.statement.where.amounts]:
+                assert _words(html.escape(amount.label)) in sheet.text, amount
+                assert amount.value in sheet.text, amount
+            assert len(sheet.rows) == len(page.statement.rows)
+
+
+def _scoped_result(client: Client, world: World) -> ReconciliationResult:
+    """The Reports of whoever is signed in."""
+    response = client.get("/billing/admin/reconciliation/table/", world.params)
+    result: ReconciliationResult = response.context["reconciliation"]
+    return result
+
+
+def _whole(client: Client, recipient: str, world: World) -> str:
+    """All three responses, whole: the page, its refresh and its print sheet."""
+    return "".join(Page(client, recipient, world.params, name).raw for name in _ADDRESSES)
+
+
+def describe_someone_who_sees_only_their_own():
+    #: What nobody without Financials may read on any of the three responses.
+    treasurer = (
+        "pi_ledger",
+        "tr_ledger",
+        "po_ledger",
+        "re_ledger",
+        "keeper@example.com",
+        "Past Lives keeps",
+        "Stripe fee",
+        "card fees read",
+        "Do not pay",
+        "retrying",
+        "data-recon-mark",
+        "Insufficient funds",
+        "guild unset",
+        "payout=",
+    )
+
+    def _viewers(client: Client, world: World) -> dict[str, tuple[Member, set[str]]]:
+        """Each kind of viewer and the statements that are theirs."""
+        lead = _lead(client, world.metal)
+        both = _lead(client, world.wood)  # leads one guild and teaches in the other
+        world.rows["adjusted"].class_offering.set_instructors([world.by_hand, both])
+        return {
+            "lead": (lead, {f"guild:{world.metal.pk}"}),
+            "lead who teaches": (both, {f"guild:{world.wood.pk}", f"instructor:{both.pk}"}),
+            "instructor": (world.automatic, {f"instructor:{world.automatic.pk}"}),
+            "guide": (world.guide, {f"tour_credit:{world.guide.pk}"}),
+            "orientor": (world.orientor, {f"orientator:{world.orientor.pk}"}),
+        }
+
+    def it_equals_their_reports_row_and_tells_them_nothing_of_anyone_else(client: Client, world: World):
+        viewers = _viewers(client, world)
+        everyone = [
+            *Member.objects.filter(
+                pk__in={
+                    row.recipient_id for kind, rows in _result(world).groups.items() if kind.is_producer for row in rows
+                }
+            )
+        ]
+        for who, (viewer, statements) in viewers.items():
+            _login(client, viewer)
+            result = _scoped_result(client, world)
+            rows = {row.param: row for rows in result.groups.values() for row in rows if row.opens}
+            assert set(rows) == statements, who
+            for recipient, row in rows.items():
+                _holds(Page(client, recipient, world.params), row)
+                whole = _whole(client, recipient, world)
+                for secret in treasurer:
+                    assert secret not in whole, (who, recipient, secret)
+                for other in everyone:
+                    if other.pk != viewer.pk:
+                        assert other.finance_name not in _words(whole), (who, recipient, other)
+
+    def it_hides_another_instructor_s_part_and_state(client: Client, world: World):
+        _login(client, world.automatic)
+        page = Page(client, f"instructor:{world.automatic.pk}", world.params)
+        assert any(source.startswith("Your part of the instructors' share of 2") for source in page.sources)
+        assert "On its way through Stripe" in page.text
+        assert page.where["on_its_way"] == 7000
+        whole = _whole(client, f"instructor:{world.automatic.pk}", world)
+        assert "70%" in whole  # of the classes they teach alone
+        assert "even part" not in whole
+        assert "Past Lives pays any Stripe card fee. It never comes out of your share." in whole
+        assert page.items() == ["View Transactions"]
+        assert all(amount.url == "" for amount in page.statement.where.amounts)
+
+    def it_lists_a_lead_s_tab_purchases_and_no_payout(client: Client, world: World):
+        _lead(client, world.metal)
+        page = Page(client, f"guild:{world.metal.pk}", world.params)
+        [tab] = [source for source in page.sources if "on a tab" in source]
+        assert tab == "Share of 2 tab purchases | People paid $30.00. Each item on a tab has its own split | $30.00"
+        assert "$80.00" not in page.text
+        assert all(row.badge is None for row in page.statement.rows)
+
+    def it_never_links_a_name_that_would_not_open(client: Client, world: World):
+        """A cubby's payee is on the Reports of the guild's lead, but the statement is that person's own."""
+        _lead(client, world.wood)
+        table = client.get(_DASHBOARD, {"tab": "reconciliation", **world.params}).content.decode()
+        assert "Jordan Pike" in table
+        links = {html.unescape(link) for link in re.findall(r'"(/billing/admin/statements/[^"]*)"', table)}
+        assert links and all(client.get(link).status_code == 200 for link in links)
+        [payee] = _result(world).groups[RecipientKind.CUBBY_PAYEE]
+        assert not any(payee.param in link for link in links)
+        assert client.get(reverse("billing_statement", args=[payee.param])).status_code == 404
+        bar = client.get(_DASHBOARD, {"tab": "transactions", "recipient": payee.param, **world.params})
+        assert "data-open-statement" not in bar.content.decode()
+        for page in ("cubby", "orientation"):
+            kind = {"cubby": "cubby", "orientation": "orientation"}[page]
+            response = client.get(reverse("billing_transaction", args=[kind, world.rows[page].pk]))
+            for link in re.findall(r'"(/billing/admin/statements/[^"]*)"', response.content.decode()):
+                assert client.get(html.unescape(link)).status_code == 200, link
+
+    def it_opens_a_cubby_payee_their_own(client: Client, world: World):
+        payee = Member.objects.get(full_legal_name="Jordan Pike")
+        world.wood.guild_lead = payee
+        world.wood.save(update_fields=["guild_lead"])
+        _login(client, payee)
+        [row] = _scoped_result(client, world).groups[RecipientKind.CUBBY_PAYEE]
+        _holds(Page(client, row.param, world.params), row)
+
+    def it_says_reports_holds_nothing_when_it_does(client: Client, world: World):
+        _login(client, world.automatic)
+        page = Page(client, f"manager:{world.automatic.pk}", world.params)
+        assert "Reports holds nothing for Alexandria Reyes in these dates." in page.text
+
+    def it_gives_an_admin_without_financials_their_own_and_no_more(client: Client, world: World):
+        user = User.objects.create_superuser(username="desk", password="pass", email="desk@example.com")
+        client.force_login(user)
+        world.metal.guild_lead = user.member  # type: ignore[attr-defined]
+        world.metal.save(update_fields=["guild_lead"])
+        assert Page(client, f"guild:{world.metal.pk}", world.params).items() == ["View Transactions"]
+        for recipient in ("pl", f"guild:{world.wood.pk}", f"instructor:{world.by_hand.pk}"):
+            assert client.get(reverse("billing_statement", args=[recipient])).status_code == 404
+
+
+def describe_an_address_that_opens_nothing():
+    @pytest.mark.parametrize("name", _ADDRESSES)
+    def it_answers_404_alike_for_a_missing_one_and_someone_else_s(client: Client, world: World, name: str):
+        def refused(recipient: str) -> None:
+            response = client.get(reverse(name, args=[recipient]), world.params)
+            assert response.status_code == 404, recipient
+
+        for recipient in ("guild:999999", "instructor:999999", "nonsense", "nobody:1", "pl:1", "instructor:"):
+            refused(recipient)
+        others = ["pl", f"guild:{world.wood.pk}", f"instructor:{world.by_hand.pk}", f"tour_credit:{world.guide.pk}"]
+        _lead(client, world.metal)
+        for recipient in ("guild:999999", *others):
+            refused(recipient)
+        _login(client, person("Plain Member"))
+        for recipient in (*others, f"instructor:{Member.objects.get(full_legal_name='Plain Member').pk}"):
+            refused(recipient)
+        client.logout()
+        assert client.get(reverse(name, args=["pl"])).status_code == 302
+
+
+def describe_the_queries():
+    def _count(client: Client, recipient: str, world: World) -> int:
+        with CaptureQueriesContext(connection) as queries:
+            Page(client, recipient, world.params)
+        return len(queries)
+
+    def it_reads_no_more_for_a_longer_month(client: Client, world: World):
+        recipients = [
+            "pl",
+            f"guild:{world.metal.pk}",
+            f"instructor:{world.by_hand.pk}",
+            f"tour_credit:{world.guide.pk}",
+        ]
+        for recipient in recipients:
+            _count(client, recipient, world)  # settings and content types cached
+        before = [_count(client, recipient, world) for recipient in recipients]
+        builder = _Builder(NOW, "y")
+        for number in range(3):
+            builder.signup(f"More {number}", world.metal, [world.by_hand, world.automatic], paid=9, held=6)
+            builder.sale(world.artist, f"Mug {number}", sold=6)
+            builder.tour_credit(world.guide, f"Sage Holm {number}", recorded=5)
+        assert [_count(client, recipient, world) for recipient in recipients] == before
+
+
+def describe_a_frozen_month():
+    def it_reads_the_voting_funds_the_snapshot_froze(client: Client, month: World, holder: User):
+        with patch("billing.reconciliation._project_voting") as project:
+            project.return_value.cents_by_guild = {month.metal.pk: 4200}
+            project.return_value.to_dict.return_value = None
+            window = {"period_start": datetime(2026, 11, 1).date(), "period_end": datetime(2026, 11, 30).date()}
+            ReconciliationSnapshot.take(**window)
+        page = Page(client, f"guild:{month.metal.pk}", {"month": "2026-11"})
+        assert page.adds_up["voting"] == 4200
+        assert "As frozen in the snapshot taken December 20, 2026" in page.text

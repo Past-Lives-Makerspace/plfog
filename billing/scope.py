@@ -186,6 +186,17 @@ class PaymentsScope:
             keys.add(("fine_payee", self.member_id))
         return frozenset(keys)
 
+    def opens_statement(self, key: RecipientKey) -> bool:
+        """Whether the viewer may open the statement of the recipient ``key`` (#1897), on Reports: anyone's for a holder
+        of Financials, else their guilds' and their own, whichever way they are paid. A cubby's payee is listed to their
+        guild's leads, but the statement is that person's."""
+        kind, pk = key
+        if self.everything:
+            return True
+        if self.is_empty or pk is None:
+            return False
+        return pk in self.guild_ids if kind == "guild" else pk == self.member_id
+
     def _filter(self, kind: str) -> Q | None:
         """The filter for one source's model, or None when this scope matches none of its rows."""
         if kind == "class":
@@ -331,6 +342,8 @@ class PaymentsScope:
         ]
         note_tour_credits(groups, lines, due_earlier)
         groups[RecipientKind.PL] = []
+        for alloc in (alloc for rows in groups.values() for alloc in rows):
+            alloc.opens = self.opens_statement((alloc.kind.value, alloc.recipient_id))
         pre_cms = [line for line in lines if line.pre_cms]
         counted = [line for line in lines if not line.omitted and not line.pre_cms]
         return replace(

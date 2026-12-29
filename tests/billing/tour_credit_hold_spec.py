@@ -868,8 +868,8 @@ def describe_the_page():
         earner = _connected()
         by_hand, by_credit = _credit(earner), _credit(earner)
         urls = [reverse("billing_reconciliation_mark_paid", args=["tour_credit", c.pk]) for c in (by_hand, by_credit)]
-        assert "Marked paid by hand." in client.post(urls[0], {"payee": earner.pk}).headers["HX-Trigger"]
-        posted = client.post(urls[1], {"payee": earner.pk, "paid_as": "credit"})
+        assert "Marked paid by hand." in client.post(urls[0], {"payee": earner.pk, "cents": 5000}).headers["HX-Trigger"]
+        posted = client.post(urls[1], {"payee": earner.pk, "cents": 5000, "paid_as": "credit"})
         assert "Marked paid by credit." in posted.headers["HX-Trigger"]
         assert (_payout(by_hand).paid_as, _payout(by_credit).paid_as) == (Payout.PaidAs.CASH, CREDIT)
 

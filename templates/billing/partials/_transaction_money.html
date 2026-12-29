@@ -1,14 +1,14 @@
-{% load classes_tags %}{# Where the Money Goes (#1897), on the page and its print sheet: the split bar, each amount with why it is that, then who pays Stripe. Needs page. A segment's size is the one inline value (FRONTEND.md, Report Pages). #}
+{% load classes_tags %}{# Where the Money Goes (#1897), on the page and its print sheet: the split bar, each amount with why it is that, then who pays Stripe. Needs page: a transaction's, or one of a statement's cards, whose rows are keyed to the bar in place of a legend (keyed). A segment's size is the one inline value (FRONTEND.md, Report Pages). #}
 {% if page.split %}
 <div class="{% if not in_print %}pl-report {% endif %}pl-tx-split">
   <div class="pl-report-split__bar" role="img" aria-label="{{ page.split_words }}">{% for part in page.split %}<span class="pl-report-split__seg pl-report--{{ part.slot }}" style="--pl-grow: {{ part.cents }}"></span>{% endfor %}</div>
-  <ul class="pl-report-split__legend">{% for part in page.split %}<li class="pl-report-split__key pl-report--{{ part.slot }}">{{ part.label }}</li>{% endfor %}</ul>
+  {% if not keyed %}<ul class="pl-report-split__legend">{% for part in page.split %}<li class="pl-report-split__key pl-report--{{ part.slot }}">{{ part.label }}</li>{% endfor %}</ul>{% endif %}
 </div>
 {% endif %}
 {% if page.amounts %}
 <table class="pl-tx-sum">
   {% for amount in page.amounts %}
-  <tr{% if amount.strong %} class="pl-tx-sum__total"{% endif %} data-amount="{{ amount.key }}"><th scope="row">{{ amount.label }}{% if amount.note %}<span class="pl-tx-sub">{{ amount.note }}</span>{% endif %}</th><td>{{ amount.value }}</td></tr>
+  <tr{% if amount.strong %} class="pl-tx-sum__total"{% endif %} data-amount="{{ amount.key }}"><th scope="row">{% if keyed and page.split and amount.slot is not None %}<span class="pl-report-split__key pl-report--{{ amount.slot }}">{% include "billing/partials/_transaction_value.html" with value=amount text=amount.label %}</span>{% else %}{% include "billing/partials/_transaction_value.html" with value=amount text=amount.label %}{% endif %}{% if amount.note %}<span class="pl-tx-sub">{{ amount.note }}</span>{% endif %}</th><td>{{ amount.value }}</td></tr>
   {% endfor %}
 </table>
 {% endif %}

@@ -62,6 +62,9 @@ urlpatterns = [
     path("admin/transactions/<str:kind>/<int:pk>/", views.transaction_detail, name="billing_transaction"),
     path("admin/transactions/<str:kind>/<int:pk>/pane/", views.transaction_pane, name="billing_transaction_pane"),
     path("admin/transactions/<str:kind>/<int:pk>/print/", views.transaction_print, name="billing_transaction_print"),
+    path("admin/statements/<str:recipient>/", views.statement_detail, name="billing_statement"),
+    path("admin/statements/<str:recipient>/pane/", views.statement_pane, name="billing_statement_pane"),
+    path("admin/statements/<str:recipient>/print/", views.statement_print, name="billing_statement_print"),
     path("admin/credits/table/", views.credits_table, name="billing_admin_credits_table"),
     path("admin/reconciliation/table/", views.reconciliation_table, name="billing_admin_reconciliation_table"),
     path(

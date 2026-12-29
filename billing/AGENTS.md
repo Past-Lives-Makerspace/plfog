@@ -43,6 +43,7 @@ Stripe money: tabs, refunds, late fees, fines, orientation bills, payouts (Conne
 | `payments_panel.py` | The Payments tab: `build_payments_ledger`, its CSV |
 | `transactions_panel.py` | The Transactions tab (#1897): `Filters`, `build_transactions`, its CSV. Lists the engine's lines and works out nothing |
 | `transaction_page.py` | A transaction's own page (#1897): `build_transaction_page`, one page object for the page, its refresh and its print sheet |
+| `statement_page.py` | A guild's or person's statement (#1897): `build_statement`, one object for the page, its refresh and its print sheet |
 | `ledger_search.py` | `LedgerSearch`: the one search rule of Payments and Transactions |
 | `tour_credits.py` | Tour and referral credits (#1311): `record_tour_credits` (the task `Member.save` queues the first time a row is Active, read off `Member.became_member_at`), `due_credits`, `find_tour` (email or account, else full name or phone), `find_referrer` (exactly one active member), `credit_member` |
 | `exceptions.py` | `TabLockedError`, `NoPaymentMethodError`, `TabLimitExceededError` |
@@ -92,7 +93,7 @@ Built to Fines & Remediation Charges Policy v1.0.0. Paid from an emailed invoice
 - Owed now groups by when a share fell due (`due_earlier_lines`); revenue columns group by payment date.
 - A share paid by hand whose date is corrected into dates a snapshot already froze is owed from the first day after them (`owed_from`, `owed_after_snapshot`, #993); the next snapshot pins it, so it counts once.
 - `ReconciliationSnapshot.take` refuses dates not yet over (`SnapshotTooEarlyError`), freezes the ledger first, then reads.
-- Paid by hand: `mark_paid_by_hand` refuses all unless every share is `LineState.OWED`; it sets `paid_by_hand_at` / `paid_by_hand_by` on a row that stays OWED_MANUALLY, and `amount_cents` to what Owed now asked at that moment (#1897), so the row says what was handed over. Mark all paid is refused if Owed now changed since the confirm. Undo clears both fields.
+- Paid by hand: `mark_paid_by_hand` refuses all unless every share is `LineState.OWED`; it sets `paid_by_hand_at` / `paid_by_hand_by` on a row that stays OWED_MANUALLY, and `amount_cents` to what Owed now asked at that moment (#1897), so the row says what was handed over. Every confirm posts the amount it named (`cents`), and a share or a total that changed since is refused (`ShareChangedError`); Mark all paid is refused too if the shares in Owed now changed. Undo clears both fields.
 - Gift credit: a class paid with credit pays payees the full share when every credit part names a certificate (credit with no certificate owes the share by hand). `Payout.transfer_parts` splits it; credit parts are sent from the certificate's charge with key `payout-<pk>-g<certificate>-a<attempt>`, and `GiftCertificate.transfer_room_cents` (under its row lock) never lets a certificate's transfers pass its amount (`CertificateOverdrawnError`). A share part of which landed is never owed by hand.
 - Two card charges (#1702): a class signup that also paid a balance through a Payment Link (`balance_payment_id`) splits its card part by what each charge still holds (`card_charges_left`), the balance charge first; that part names its own charge, key `payout-<pk>-b-a<attempt>`, `payment_intent` metadata, reversal key suffix `-b`. Reconciliation adds both charges' fee records; the fee job's find pass lists `balance_payment_id` too.
 - Refund of a paid share, a fine's aside: both refund forms require a choice (`RefundShareDecisionForm`). `settle_refund_share` reverses this refund's portion of each sent share (key `payout-reversal-<refund pk>-<payout pk>`, looked up first since keys expire), one `ShareReversal` each, so a retry reverses only the rest. A refusal falls back to Past Lives covering it, one alert.
@@ -123,7 +124,7 @@ Built to Fines & Remediation Charges Policy v1.0.0. Paid from an emailed invoice
 
 - A Transactions or Credits number opens exactly the rows it counts: `counted_on` is the one rule, shared by the count (`TransactionLine.counts_for`, `tour_credit_rows`) and the filter. A scoped viewer's guild row counts their purchases, not tab charges, for the same reason. Never write a second test for "counts".
 - With a Payout filter the rows are every share in that state in these dates, whenever paid, so their total is that column's.
-- Past Lives keeps is `AuditReport.past_lives_keeps_cents`: its part less Stripe's fees, a piece sale's fee not taken twice.
+- Past Lives keeps is `AuditReport.past_lives_keeps_cents`: its part less Stripe's fees, a piece sale's fee not taken twice, and less what payees kept above their shares (`paid_over_lines`, read only when asked). It is the sum of what those payments' own pages say; no other total, snapshot or CSV takes the kept money off.
 - How someone else is paid is the treasurer's to read. `scope_reconciliation` takes other people's payout states and the notes off a scoped viewer's lines and lists a line paid earlier only for its own payee, and `build_transactions` drops their Payout filter: a row that came and went with it would tell them.
 - Take Snapshot takes a month that is over or any From and To (`TakeSnapshotForm`); `ReconciliationSnapshot.take` refuses dates not over yet, and the refusal comes back in the modal.
 - Every text cell of the three CSVs goes through `core.csv_cells.neutralise_formula`; figures do not.
@@ -138,8 +139,19 @@ Built to Fines & Remediation Charges Policy v1.0.0. Paid from an emailed invoice
 - `Sight` settles who sees what before anything is put in words: everything (Financials), theirs (`PaymentsScope.own_line` takes other people's shares and Stripe's figures off the line), or no amounts (#1892). Missing and out of scope are the same 404.
 - A fine's page (#1676) tells what came before its payment, and why it changed, only to someone who may open the fine (`PaymentRow.item_url`). Someone already paid shows what they were paid, "Already paid and kept", and `TransactionLine.covered` is how much of it Past Lives covered. That is in their share and out of Past Lives', so `paid_over` is nothing for a fine. Every refund of a fine carries `PL_COVERS`, so the refund itself never says a share was kept.
 - What Happened holds only dates the database has. What it knows happened with no date (a second card charge, a cubby refund) reads No date. What it says of the day comes from the source's status (`_class_events`, `_orientation_event`, `_reservation_events`): nothing records that an orientation was held.
-- `TransactionLine.paid_out` is what each payee was really paid and still holds (`payouts.paid_out`), and `paid_over` what is above their share, which the page takes off Past Lives keeps. Only `transaction_line` fills it: no month total counts it.
+- `TransactionLine.paid_out` is what each payee was really paid and still holds (`payouts.paid_out`), and `paid_over` what is above their share, which the page takes off Past Lives keeps. `transaction_line` fills it, and `ReconciliationResult.paid_over_lines` for the month's Past Lives keeps.
 - The Actions menu is the row menus themselves (`_transaction_menu.html`, `_payment_menu.html` with `on_page`), so an item is added there, once.
+
+## A statement per guild and person (#1897)
+
+`billing_statement` is `/billing/admin/statements/<recipient>/` (`recipient_param`: `instructor:12`, `pl`), with `pane/` and `print/`, for the dates in the query. It explains one Reconciliation row.
+
+- It works nothing out. The rows are `build_transactions`' own, each payout state's are the ones its Payout filter lists, the fees are the audit report's, and the totals are the row's. `tests/billing/statement_page_spec.py` adds every row of a month up again.
+- `PAYOUTS` holds every share of a counted line exactly once, so the states add up to Amount plus the shares from before these dates that fell due in them, which come off on a line of their own. A new `LineState` must land in one of them.
+- A member's tour and referral credits are held in their first producer row, so `tour_credit:<member>` opens that row's statement (`ReconciliationResult.holding`).
+- `PaymentsScope.opens_statement` is the one gate: anyone's for a holder of Financials, else their guilds' and their own, 404 otherwise, before any money is read. `RecipientAllocation.statement_url` and the other links are blank for one that would not open.
+- A guild's share has no payout state: nothing sends it and nothing records it paid.
+- Its Actions and its rows' are the tabs' own menus (`_recipient_menu.html`, `_reconciliation_tour_credit_menu.html`, `_transaction_menu.html`) and confirms.
 
 ## Who sees Payments and Reports
 

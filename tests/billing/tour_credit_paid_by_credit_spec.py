@@ -185,7 +185,7 @@ def describe_the_page():
         user = _admin(client)
         earner = _member("Wren Halvorsen")
         credit = _credit(earner)
-        data = {**_QUERY, "lines": f"tour_credit:{credit.pk}", "paid_as": "credit"}
+        data = {**_QUERY, "lines": f"tour_credit:{credit.pk}", "cents": 5000, "paid_as": "credit"}
         response = client.post(_mark_url("tour_credit", earner), data)
         assert response.status_code == 204
         assert "Marked 1 credit paid by credit." in response.headers["HX-Trigger"]

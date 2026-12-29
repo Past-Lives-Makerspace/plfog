@@ -49,7 +49,7 @@ from billing.payments_panel import (
     payment_row,
 )
 from billing.payouts import _SOURCE_FIELDS, PAYOUT_DELAY, LineState, PayoutBadge, producer_accounts
-from billing.reconciliation import PL_LABEL, PieceFee, RecipientKind, piece_sales, transaction_line
+from billing.reconciliation import PL_LABEL, PieceFee, RecipientKind, piece_sales, statement_url, transaction_line
 from billing.scope import PaymentsScope
 from billing.stripe_fees import FEE_READING_STARTS
 from billing.transactions_panel import TransactionRow
@@ -94,6 +94,9 @@ _PAYOUTS_BILL = (
     "not recorded here."
 )
 
+#: Who pays Stripe, to someone who sees only their own share.
+NOT_YOUR_FEE = "Past Lives pays any Stripe card fee. It never comes out of your share."
+
 
 class Sight(Enum):
     """How much of a transaction a viewer may see."""
@@ -105,13 +108,16 @@ class Sight(Enum):
 
 @dataclass(frozen=True)
 class Amount:
-    """One row of Where the Money Goes. ``value`` is money or a word for what is not known."""
+    """One row of Where the Money Goes, or of a statement's cards (#1897). ``value`` is money or a word for what is not
+    known; ``url`` links the label, and ``slot`` keys it to its part of the split bar."""
 
     key: str
     label: str
     value: str
     note: str = ""
     strong: bool = False
+    url: str = ""
+    slot: int | None = None
 
 
 @dataclass(frozen=True)
@@ -121,6 +127,11 @@ class Segment:
     slot: int
     label: str
     cents: int
+
+
+def split_words(split: list[Segment]) -> str:
+    """The split bar for someone who cannot see it."""
+    return ", ".join(f"{part.label} {dollars(part.cents)}" for part in split)
 
 
 @dataclass(frozen=True)
@@ -155,6 +166,7 @@ class PersonPaid:
     why: str = ""
     notes: list[str] = field(default_factory=list)
     transfers: list[Link] = field(default_factory=list)
+    url: str = ""  # their statement for the month
 
 
 @dataclass(frozen=True)
@@ -205,8 +217,7 @@ class TransactionPage:
 
     @property
     def split_words(self) -> str:
-        """The split bar for someone who cannot see it."""
-        return ", ".join(f"{part.label} {dollars(part.cents)}" for part in self.split)
+        return split_words(self.split)
 
     @property
     def payouts_title(self) -> str:
@@ -854,7 +865,7 @@ def _share_notes(found: _Found, source: _Source) -> dict[RecipientKey, str]:
     )
     for key in line.shares:
         if key[0] == RecipientKind.PL.value:
-            notes[key] = _past_lives_note(found, line, base)
+            notes[key] = _past_lives_note(line, base)
         elif RecipientKind(key[0]).is_producer and found.payees > 1 and not found.everything:
             # The whole percent beside their own share would tell them everyone else's.
             notes[key] = f"Your part of the {_ROLES[key[0]][2]}' share"
@@ -900,16 +911,25 @@ def _part_of(cents: int, whole: int) -> str:
     return _percent(Decimal(round(cents * 1000 / whole)) / 10) if whole else "0%"
 
 
-def _past_lives_note(found: _Found, line: TransactionLine, base: str) -> str:
-    """Past Lives' percent, and whose it took because nobody is set to be paid it."""
+def _past_lives_note(line: TransactionLine, base: str) -> str:
+    percent, why = past_lives_percent(line)
+    return ". ".join(filter(None, [f"{percent} of {base}", why]))
+
+
+def past_lives_percent(line: TransactionLine) -> tuple[str, str]:
+    """Past Lives' percent of a split line, and why when it took one because nobody is set to be paid it."""
     held = {key[0] for key in line.shares}
     unset = [role for role in line.percents if role not in held and role != "pl" and line.percents[role]]
-    percent = line.percents["pl"] + sum(line.percents[role] for role in unset)
-    note = f"{_percent(percent)} of {base}"
+    percent = _percent(line.percents["pl"] + sum(line.percents[role] for role in unset))
     if not unset:
-        return note
+        return percent, ""
     extra = " and ".join(f"{_percent(line.percents[role])} for {_ROLES[role][1]}" for role in unset)
-    return f"{note}. That is its own {_percent(line.percents['pl'])} and the {extra}, because none is set"
+    return percent, f"That is its own {_percent(line.percents['pl'])} and the {extra}, because none is set"
+
+
+def _share_amount(found: _Found, source: _Source, key: RecipientKey, note: str) -> Amount:
+    cents = cast("TransactionLine", found.line).shares[key]
+    return Amount("share", _share_label(found, source, key), dollars(cents), note, url=_statement_url(found, key))
 
 
 def _share_label(found: _Found, source: _Source, key: RecipientKey) -> str:
@@ -921,6 +941,17 @@ def _share_label(found: _Found, source: _Source, key: RecipientKey) -> str:
     if kind == RecipientKind.CUBBY_PAYEE.value and key not in found.people:
         return source.guild
     return f"{line.labels[key]}, {_ROLES[kind][0]}"
+
+
+def _statement_url(found: _Found, key: RecipientKey) -> str:
+    """The statement of the recipient of a share for the transaction's month (#1897), "" for one not the viewer's."""
+    if not found.scope.opens_statement(key):
+        return ""
+    return f"{statement_url(key)}?{urlencode({'month': _month(found)})}"
+
+
+def _month(found: _Found) -> str:
+    return f"{timezone.localtime(found.date):%Y-%m}"
 
 
 def _ordered(shares: dict[RecipientKey, int]) -> list[RecipientKey]:
@@ -961,7 +992,13 @@ def _credit_money(found: _Found) -> _Money:
         why += " It was taken as credit on a membership, so no money left Past Lives."
     return _Money(
         [
-            Amount("share", label, dollars(cents), f"A fixed {dollars(cents)} for each new member"),
+            Amount(
+                "share",
+                label,
+                dollars(cents),
+                f"A fixed {dollars(cents)} for each new member",
+                url=_statement_url(found, key),
+            ),
             Amount("keeps", "Cost to Past Lives", dollars(cents), strong=True),
         ],
         notices=[why],
@@ -996,13 +1033,10 @@ def _their_money(found: _Found, source: _Source) -> _Money:
         why = "The old class site took it" if line.pre_cms else "It is left out of Reports"
         return _Money([*amounts, Amount("yours", "Your share", "None", f"{why}, so no share is worked out")])
     notes = _share_notes(found, source)
-    amounts += [
-        Amount("share", _share_label(found, source, key), dollars(line.shares[key]), notes[key])
-        for key in _ordered(line.shares)
-    ]
+    amounts += [_share_amount(found, source, key, notes[key]) for key in _ordered(line.shares)]
     note = "" if line.shares else "None of this payment is yours"
     amounts.append(Amount("yours", "Your share", dollars(line.viewer_share_cents), note, strong=True))
-    return _Money(amounts, notices=["Past Lives pays any Stripe card fee. It never comes out of your share."])
+    return _Money(amounts, notices=[NOT_YOUR_FEE])
 
 
 def _unsplit_money(found: _Found, source: _Source, records: dict[str, StripeFeeRecord]) -> _Money:
@@ -1067,9 +1101,7 @@ def _whole_money(found: _Found, source: _Source, records: dict[str, StripeFeeRec
         return _piece_money(found, source, amounts, fee)
     notes = _share_notes(found, source)
     keys = _ordered(line.shares)
-    amounts += [
-        Amount("share", _share_label(found, source, key), dollars(line.shares[key]), notes[key]) for key in keys
-    ]
+    amounts += [_share_amount(found, source, key, notes[key]) for key in keys]
     past_lives = next((line.shares[key] for key in keys if key[0] == RecipientKind.PL.value), 0)
     amounts += [_fee_amount(fee), *_kept_amounts(line)]
     if line.held_cents:
@@ -1084,21 +1116,19 @@ def _piece_money(found: _Found, source: _Source, amounts: list[Amount], fee: _Fe
     line = cast("TransactionLine", found.line)
     sale = source.piece
     taken = PieceFee.of(sale, sale.split(sale.refunded_cents).fee_cents)
+    # What a refund added to or took off the fee since: Past Lives' alone, as in the month's Past Lives keeps.
+    since = 0 if fee.cents is None else fee.cents - taken.taken_cents
     first = Amount(
         "fee",
         "Stripe's card fee",
-        dollars(-taken.taken_cents),
+        dollars(-taken.taken_cents - since),
         "An estimate until Stripe's fee is read" if fee.cents is None else fee.note,
     )
     notes = _share_notes(found, source)
     keys = _ordered(line.shares)
-    shares = [
-        Amount("share", _share_label(found, source, key), dollars(line.shares[key]), notes[key])
-        for key in keys
-        if key[0] != RecipientKind.PL.value
-    ]
+    shares = [_share_amount(found, source, key, notes[key]) for key in keys if key[0] != RecipientKind.PL.value]
     (past_lives,) = (key for key in keys if key[0] == RecipientKind.PL.value)
-    left = line.shares[past_lives] - sum(line.paid_over.values())
+    left = line.shares[past_lives] - sum(line.paid_over.values()) - since
     # Its percent is said only when that is what it kept: a fee above the fixed one or a kept share comes off it.
     note = notes[past_lives] if left == sale.split(sale.refunded_cents).past_lives_cents else ""
     keeps = Amount("keeps", "Past Lives keeps", dollars(left), note, strong=True)
@@ -1242,6 +1272,7 @@ def _person(
         why=_why(found, line, payout, accounts),
         notes=notes,
         transfers=_transfers(payout) if found.everything and payout is not None else [],
+        url=_statement_url(found, key),
     )
 
 
@@ -1648,7 +1679,7 @@ def _badges(found: _Found, people: list[PersonPaid]) -> list[PayoutBadge]:
 def _parent_url(found: _Found) -> str:
     """The tab and month that list it, for Back with no page behind it."""
     tab = "payments" if found.line is None else "transactions"
-    query = urlencode({"tab": tab, "month": f"{timezone.localtime(found.date):%Y-%m}"})
+    query = urlencode({"tab": tab, "month": _month(found)})
     return f"{reverse('billing_admin_dashboard')}?{query}"
 
 

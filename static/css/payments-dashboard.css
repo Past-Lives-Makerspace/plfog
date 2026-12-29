@@ -252,6 +252,16 @@
   .pl-tx-top__actions .pl-btn { width: 100%; min-height: 48px; justify-content: center; }
 }
 
+/* A guild's or person's statement (#1897) is made of the same pieces: its cards are .pl-tx-sum tables, the one of payout
+   states keyed to the split bar above it, and grey is the bar's part that is none of the six colours' state. */
+.pl-report .pl-report--0 { --pl-c: var(--hub-text-muted); }
+.pl-report.pl-tx-says { gap: 0; }
+.pl-tx-says .pl-tx-notice { font-size: 0.9375rem; color: var(--hub-text); }
+.pl-tx-title + .pl-tx-notice--spaced, .pl-report.pl-tx-says > .pl-tx-notice--spaced:first-child { margin-top: 0; }
+.pl-tx-sum a { color: var(--hub-link); }
+.pl-tx-filter__links { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
+.pl-tx-table .pl-tx-table__fee { max-width: 9rem; }
+
 /* #1490 part 5: the Gift Credit card, report pieces (reports.css) inside the tab's card. */
 .pl-recon-gift { padding: 1.5rem; }
 .pl-recon-gift .pl-report-tiles { margin-top: 1.5rem; }

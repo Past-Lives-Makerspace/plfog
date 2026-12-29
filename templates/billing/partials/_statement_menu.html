@@ -1,0 +1,4 @@
+{# Actions on a statement (#1897): its Reconciliation row's items, then those of the tour and referral credits it holds, by those rows' own menus. A row of credits alone needs only theirs. Needs statement, transactions_url and the ids of the confirms. #}
+{% if statement.settles_credits_alone %}<a href="{{ transactions_url }}" class="pl-row-menu__item" role="menuitem" data-recon-view-transactions>View Transactions</a>
+{% else %}{% include "billing/partials/_recipient_menu.html" with alloc=statement.alloc on_page=True %}{% endif %}
+{% if statement.credits.owed_cents %}{% include "billing/partials/_reconciliation_tour_credit_menu.html" with mark_id=credits_mark_id credits_named=statement.credits_named %}{% endif %}

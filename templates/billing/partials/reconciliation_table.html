@@ -38,7 +38,7 @@ their own (#1897).
 {# #905: the payout badges come from the same rule as the columns, so this line holds. #}
 <p class="pl-tx-notice" data-recon-pay-lead>Pay by hand only the shares marked Owed now on the Transactions tab. Owed now counts every share that fell due in these dates, whenever it was paid; a share whose class, orientation or reservation has not happened yet is Not yet due. Stripe pays the rest. Never pay a Stripe retrying share by hand: Stripe keeps retrying it. A tour or referral credit waits for you to choose money or credit.</p>
 {% endifchanged %}{% endif %}
-{% include "billing/partials/_recipient_table.html" %}
+{% include "billing/partials/_recipient_table.html" with first_table=forloop.first %}
 {% endfor %}
 {% if reconciliation_empty %}
 <div class="hub-card pl-tx-card pl-tx-empty" data-recon-empty="{{ reconciliation_empty }}">

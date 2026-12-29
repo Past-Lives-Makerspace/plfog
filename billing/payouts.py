@@ -1855,8 +1855,17 @@ class ShareNotOwedError(ValueError):
     """A share asked to be marked paid by hand is not in Owed now (not yet due, Stripe's, or already paid)."""
 
 
+class ShareChangedError(ShareNotOwedError):
+    """A share is owed, but not the amount the confirm named (#1897)."""
+
+
 def mark_paid_by_hand(
-    keys: Iterable[ShareKey], *, by: Any, now: datetime | None = None, paid_as: str = Payout.PaidAs.CASH
+    keys: Iterable[ShareKey],
+    *,
+    by: Any,
+    now: datetime | None = None,
+    paid_as: str = Payout.PaidAs.CASH,
+    confirmed_cents: int | None = None,
 ) -> int:
     """Mark the producer shares ``keys`` (``(source_kind, source_pk, payee_pk)``, #780) paid by hand, all or none
     (#1249), as ``paid_as``: cash, or credit on a membership for tour and referral credits only (#1774).
@@ -1870,8 +1879,12 @@ def mark_paid_by_hand(
     change cannot slip in between. Returns how many shares were marked. A fixed number of
     queries for any number of shares.
 
+    ``confirmed_cents`` is what the confirm said the shares come to: the row records the amount handed over, so one that
+    a refund or a new split changed since is refused (#1897).
+
     Raises:
         ShareNotOwedError: a share in ``keys`` is not in Owed now; nothing changed.
+        ShareChangedError: they are, and no longer come to ``confirmed_cents``; nothing changed.
         KeyError: a ``source_kind`` is not a producer line kind.
         ValueError: ``paid_as`` is credit and a share in ``keys`` is not a tour or referral credit.
     """
@@ -1902,6 +1915,10 @@ def mark_paid_by_hand(
         ]
         if {(earning.kind, earning.source.pk, earning.payee.pk) for earning in owed} != wanted:
             raise ShareNotOwedError("Only a share in Owed now can be marked paid by hand.")
+        if confirmed_cents is not None and sum(earning.share_cents for earning in owed) != confirmed_cents:
+            raise ShareChangedError(
+                "The amount changed since the page loaded, so nothing was marked. Check the new one."
+            )
         recorded = {earning.payout.pk: earning for earning in owed if earning.payout is not None}
         locked = list(Payout.objects.select_for_update(of=("self",)).filter(pk__in=recorded))
         for payout in locked:
@@ -2305,18 +2322,26 @@ def _reverse_part(refund: Any, payout: Payout, part: ReversiblePart, cents: int,
         return None
 
 
-def paid_out(source_kind: str, source_pk: int) -> dict[Member, int]:
-    """What each payee of one payment was paid and still holds, in cents (#1897): sent or paid by hand, less what refunds
-    took back. Of a share sent in parts (#1490 part 5) that is not all sent, the parts that landed, but only while each
-    has an amount on record: the first charge's has none until the share is SENT, so that payee is left out.
+def paid_out(sources: Iterable[tuple[str, int]]) -> dict[ShareKey, int]:
+    """What each payee of these payments (``(source_kind, source_pk)``) was paid and still holds, in cents (#1897), in two
+    queries for any number of them: sent or paid by hand, less what refunds took back. Of a share sent in parts (#1490
+    part 5) that is not all sent, the parts that landed, but only while each has an amount on record: the first charge's
+    has none until the share is SENT, so that payee is left out.
     """
-    held: dict[Member, int] = {}
-    rows = Payout.objects.filter(**{_SOURCE_FIELDS[source_kind]: source_pk}).select_related("payee")
-    for payout in rows.prefetch_related("credit_transfers").order_by("pk"):
+    pks: dict[str, list[int]] = {}
+    for kind, pk in sources:
+        pks.setdefault(kind, []).append(pk)
+    wanted = Q(pk__in=[])
+    for kind, found in pks.items():
+        wanted |= Q(**{f"{_SOURCE_FIELDS[kind]}__in": found})
+    held: dict[ShareKey, int] = {}
+    for payout in Payout.objects.filter(wanted).prefetch_related("credit_transfers").order_by("pk"):
+        ids = ((kind, getattr(payout, f"{field}_id")) for kind, field in _SOURCE_FIELDS.items())
+        kind, pk = next((kind, pk) for kind, pk in ids if pk is not None)
         if payout.status in _SENT_STATUSES or payout.is_paid_by_hand:
-            held[payout.payee] = payout.amount_cents - payout.reversed_cents
+            held[(kind, pk, payout.payee_id)] = payout.amount_cents - payout.reversed_cents
         elif not payout.stripe_transfer_id:
-            held[payout.payee] = sum(part.amount_cents for part in payout.credit_transfers.all())
+            held[(kind, pk, payout.payee_id)] = sum(part.amount_cents for part in payout.credit_transfers.all())
     return held
 
 

@@ -1061,7 +1061,6 @@ def describe_what_was_handed_over():
                 result.pl_total_cents,
                 result.producers_total_cents,
                 result.owed_now_total_cents + result.paid_by_hand_total_cents,
-                result.audit_report().past_lives_keeps_cents,
             )
             return totals, reconciliation_csv_text(result), result.to_snapshot_dict()
 
@@ -1418,7 +1417,8 @@ def describe_the_actions():
         client.force_login(holder)
         row = world.rows["owed"]
         response = client.post(
-            reverse("billing_reconciliation_mark_paid", args=["class", row.pk]), {"payee": world.by_hand.pk}
+            reverse("billing_reconciliation_mark_paid", args=["class", row.pk]),
+            {"payee": world.by_hand.pk, "cents": 7000},
         )
         assert "reconciliation-changed" in response["HX-Trigger"]
         page = Page(client, row)

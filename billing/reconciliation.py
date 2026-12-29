@@ -180,11 +180,17 @@ class PayoutPart:
     payee_pk: int
     label: str
     payout: LinePayout
+    cents: int
 
     @property
     def payee_param(self) -> str:
         """``payee_pk`` as a template joins it into an id or a post."""
         return str(self.payee_pk)
+
+    @property
+    def cents_param(self) -> str:
+        """``cents`` as Paid by Hand posts back what its confirm named (#1897)."""
+        return str(self.cents)
 
 
 @dataclass(frozen=True)
@@ -240,9 +246,13 @@ class TransactionLine:
     override_ignored: bool = False
     # Why its payee kept a share already sent, the last part of ``note`` (``kept_share_notes``, #662).
     kept_note: str = ""
-    # One transaction read for its own page only (``transaction_line``): what each payee was paid and still holds, which
-    # a refund or an adjustment since can leave above their share. No month reads it, so no month total counts it.
+    # What each payee was paid and still holds, which a refund or an adjustment since can leave above their share. Read
+    # for a transaction's own page (``transaction_line``) and for what Past Lives keeps of a month (``paid_over_lines``);
+    # a month's other lines have none, and no other total counts it.
     paid_out: dict[RecipientKey, int] = field(default_factory=dict)
+    # A piece sale only: what the fixed card fee took out of each artist's part (#1484). Every other split is of the full
+    # price, so a fee costs nobody in it but Past Lives (#1897).
+    fee_borne: dict[RecipientKey, int] = field(default_factory=dict)
 
     @property
     def paid_over(self) -> dict[RecipientKey, int]:
@@ -296,7 +306,10 @@ class TransactionLine:
     @property
     def payout_parts(self) -> list[PayoutPart]:
         """Each producer share with its payee and state, in the order the line credits them (#780)."""
-        return [PayoutPart(cast(int, key[1]), self.labels[key], state) for key, state in self.payouts.items()]
+        return [
+            PayoutPart(cast(int, key[1]), self.labels[key], state, self.shares[key])
+            for key, state in self.payouts.items()
+        ]
 
     @property
     def is_split(self) -> bool:
@@ -341,6 +354,13 @@ class RecipientAllocation:
     # A snapshot row that froze its Owed now, Not yet due and Sent through Stripe (#985 on), so the audit report can
     # check today's transactions against them (#986). Live rows and rows frozen before #985 are False.
     status_frozen: bool = False
+    # Whether the viewer may open its statement (``PaymentsScope.opens_statement``, #1897).
+    opens: bool = True
+
+    @property
+    def statement_url(self) -> str:
+        """Its statement's address, "" for a viewer who may not open it (#1897)."""
+        return statement_url((self.kind.value, self.recipient_id)) if self.opens else ""
 
     @property
     def param(self) -> str:
@@ -370,6 +390,11 @@ class TourCreditRow:
     credit_cents: int = 0
     owed_keys: list[AdjustmentKey] = field(default_factory=list)
     can_send: bool = False  # Stripe can pay them now, so the owed credits offer Send through Stripe (#1896)
+
+    @property
+    def statement_url(self) -> str:
+        """The member's statement (#1897), which opens the row that holds their credits (``holding``)."""
+        return statement_url((RecipientKind.TOUR_CREDIT.value, self.member_pk))
 
     @property
     def owed_keys_param(self) -> str:
@@ -551,6 +576,25 @@ class ReconciliationResult:
     @property
     def pl_total_cents(self) -> int:
         return sum(alloc.total_cents for alloc in self.groups[RecipientKind.PL])
+
+    @cached_property
+    def paid_over_lines(self) -> list[TransactionLine]:
+        """The payments in these dates one of whose payees holds more than their share (``TransactionLine.paid_over``),
+        which Past Lives covered, in two queries (#1897). Only what Past Lives keeps is less for it."""
+        counted = [line for line in self.lines if not line.omitted and not line.pre_cms]
+        return [line for line in _with_paid_out(counted) if line.paid_over]
+
+    @property
+    def paid_over_cents(self) -> int:
+        return sum(sum(line.paid_over.values()) for line in self.paid_over_lines)
+
+    def holding(self, recipient: RecipientKey) -> RecipientKey:
+        """The recipient whose row holds ``recipient``'s money: itself, or for a member's tour and referral credits the
+        producer row they are held in while there is one (``_fold_tour_credits``, #1897)."""
+        if recipient[0] != RecipientKind.TOUR_CREDIT.value:
+            return recipient
+        credits = (line for line in [*self.lines, *self.due_earlier_lines] if line.source_kind == "tour_credit")
+        return next((key for line in credits for key in line.shares if key[1] == recipient[1]), recipient)
 
     @property
     def voting_total_cents(self) -> int:
@@ -1158,11 +1202,14 @@ def _piece_line(sale: Any) -> TransactionLine:
     shares: dict[RecipientKey, int] = {pl_key: past_lives}
     labels: dict[RecipientKey, str] = {pl_key: PL_LABEL}
     parts = [f"{PL_LABEL} {_dollars(past_lives)}"]
+    before_fee = {row.pk: cents for row, cents in sale.split(refunded, fee_cents=0).artists}
+    fee_borne: dict[RecipientKey, int] = {}
     for row, cents in split.artists:
         key: RecipientKey = ("artist", row.member_id)
         shares[key] = cents
         labels[key] = row.member.finance_name
         parts.append(f"{row.member.finance_name} {_dollars(cents)}")
+        fee_borne[key] = before_fee[row.pk] - cents
     note = f"Card fee {_dollars(split.fee_cents)} (2.9% + 30c), Past Lives {sale.past_lives_percent}% of the rest"
     if fee.difference:
         note += f"; {fee.difference}"
@@ -1181,6 +1228,7 @@ def _piece_line(sale: Any) -> TransactionLine:
         stripe_payment_intent_id=sale.stripe_payment_intent_id,
         credit_cents=sale.credit_cents,
         percents={"artist": _HUNDRED - sale.past_lives_percent, "pl": Decimal(sale.past_lives_percent)},
+        fee_borne=fee_borne,
     )
 
 
@@ -1896,25 +1944,37 @@ def transaction_line(source_kind: str, source_pk: int, *, now: datetime | None =
     }[source_kind]()
     mine = [line for line in attach_stripe_fees(lines) if line.source_pk == source_pk]
     attached, _accounts = _attach_payouts(_with_kept_shares(mine), timezone.now() if now is None else now)
-    return _with_paid_out(attached[0]) if attached else None
+    return _with_paid_out(attached)[0] if attached else None
 
 
-def _with_paid_out(line: TransactionLine) -> TransactionLine:
-    """``line`` with what its payees were paid and still hold (``billing.payouts.paid_out``).
+def _with_paid_out(lines: list[TransactionLine]) -> list[TransactionLine]:
+    """``lines`` with what their payees were paid and still hold (``billing.payouts.paid_out``).
 
     An orientation moved after its share was recorded names another Orientor; the engine reads that one share as paid,
     so it stands against the one the line names now.
     """
     from billing.payouts import _SOURCE_FIELDS, paid_out
 
-    if line.source_kind not in _SOURCE_FIELDS:  # a kind no payout comes from
-        return line
+    # Not a kind no payout comes from, which has none to read.
+    paid = [
+        line
+        for line in lines
+        if line.source_kind in _SOURCE_FIELDS
+        and not line.pre_cms
+        and any(key[0] in _PRODUCER_KINDS for key in line.shares)
+    ]
+    held: dict[AdjustmentKey, dict[int, int]] = {}
+    for (kind, pk, payee_pk), cents in paid_out((line.source_kind, line.source_pk) for line in paid).items():
+        held.setdefault((kind, pk), {})[payee_pk] = cents
+    return [_holding(line, held.get((line.source_kind, line.source_pk), {})) for line in lines]
+
+
+def _holding(line: TransactionLine, held: dict[int, int]) -> TransactionLine:
+    """``line`` with ``held``, cents by payee pk, against the shares it names."""
     producers = {key[1]: key for key in line.shares if key[0] in _PRODUCER_KINDS}
-    if not producers or line.pre_cms:
-        return line
     only = next(iter(producers.values())) if len(producers) == 1 else None
-    held = {producers.get(payee.pk, only): cents for payee, cents in paid_out(line.source_kind, line.source_pk).items()}
-    return replace(line, paid_out={key: cents for key, cents in held.items() if key is not None})
+    keyed = {producers.get(payee_pk, only): cents for payee_pk, cents in held.items()}
+    return replace(line, paid_out={key: cents for key, cents in keyed.items() if key is not None})
 
 
 def _due_earlier_lines(
@@ -2077,7 +2137,13 @@ def parse_line_keys(raw: str) -> set[AdjustmentKey]:
 
 
 def mark_row_paid_by_hand(
-    window: PanelWindow, recipient: RecipientKey, confirmed: set[AdjustmentKey], *, by: Any, paid_as: str | None = None
+    window: PanelWindow,
+    recipient: RecipientKey,
+    confirmed: set[AdjustmentKey],
+    *,
+    by: Any,
+    paid_as: str | None = None,
+    confirmed_cents: int | None = None,
 ) -> int:
     """Mark paid by hand every share the producer row ``recipient`` counts in ``window``'s Owed now (#1249), as
     ``paid_as`` (``Payout.PaidAs``, cash when None): the Tour and Referral Credits card can mark them paid by credit
@@ -2085,7 +2151,7 @@ def mark_row_paid_by_hand(
 
     The lines are read again now and must be exactly ``confirmed``, the ones the confirm named
     with its total: a share that fell due, or was marked, since the page loaded refuses the whole
-    row. Returns how many shares were marked.
+    row, and so does a total that is no longer ``confirmed_cents`` (#1897). Returns how many shares were marked.
 
     Raises:
         billing.payouts.ShareNotOwedError: the row counts nothing in Owed now, or not what was confirmed.
@@ -2108,7 +2174,9 @@ def mark_row_paid_by_hand(
     if keys != confirmed:
         raise ShareNotOwedError("Owed now changed since the page loaded, so nothing was marked. Check the new total.")
     payee_pk = cast(int, recipient[1])
-    return mark_paid_by_hand({(kind, pk, payee_pk) for kind, pk in keys}, by=by, paid_as=paid_as)
+    return mark_paid_by_hand(
+        {(kind, pk, payee_pk) for kind, pk in keys}, by=by, paid_as=paid_as, confirmed_cents=confirmed_cents
+    )
 
 
 def on_row(line: TransactionLine, key: RecipientKey, recipient: RecipientKey) -> bool:
@@ -2142,6 +2210,13 @@ def recipient_param(key: RecipientKey) -> str:
     """A recipient as a query string names it: "instructor:12", or "pl" for Past Lives."""
     kind, pk = key
     return kind if pk is None else f"{kind}:{pk}"
+
+
+def statement_url(key: RecipientKey) -> str:
+    """The page that explains a recipient's row (``billing.statement_page``, #1897)."""
+    from django.urls import reverse
+
+    return reverse("billing_statement", args=[recipient_param(key)])
 
 
 def parse_recipient(raw: str) -> RecipientKey | None:
@@ -2966,8 +3041,9 @@ class AuditReport:
 
     @property
     def past_lives_keeps_cents(self) -> int:
-        """Past Lives' part less the Stripe fees it pays; a fee not read yet is not in it (``fee_unread_count``)."""
-        return self.result.pl_total_cents - self.fee_from_past_lives_cents
+        """Past Lives' part less the Stripe fees it pays and what payees kept above their shares, which it covered; a fee
+        not read yet is not in it (``fee_unread_count``). It is what those transactions' own pages add up to."""
+        return self.result.pl_total_cents - self.fee_from_past_lives_cents - self.result.paid_over_cents
 
     @property
     def fee_unread_count(self) -> int:

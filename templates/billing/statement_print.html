@@ -1,0 +1,50 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{ statement.name }}, statement · Past Lives</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{% static 'css/payments-dashboard.css' %}">
+<link rel="stylesheet" href="{% static 'css/reports.css' %}">
+<link rel="stylesheet" href="{% static 'css/transaction-print.css' %}">
+</head>
+<body class="pl-report-print-body">
+{% comment %}
+A statement's Print / Save as PDF (#1897, report standard): the page's own sections, and every transaction in these dates,
+on forced light Letter sheets with no buttons, links or site navigation. It opens the print dialog on load.
+{% endcomment %}
+<main class="pl-report-sheet pl-report pl-tx-sheet" data-statement-print-page>
+  <header class="pl-report-sheet__top">
+    <div><div class="pl-report-sheet__org">Past Lives Makerspace</div><h1 class="pl-report-sheet__title">Statement: {{ statement.name }}</h1></div>
+    <div class="pl-report-sheet__period"><strong>{{ statement.dates }}</strong>{{ statement.role }}{% if statement.setup %}<br>{{ statement.setup }}{% endif %}</div>
+  </header>
+  {% if statement.is_empty %}
+  <p class="pl-report-sheet__section">{% if reconciliation_scoped %}Reports holds nothing{% else %}There is nothing{% endif %} for {{ statement.name }} in these dates.</p>
+  {% else %}
+  <div class="pl-report-sheet__cols">
+    <section class="pl-report-sheet__section">
+      <h2 class="pl-report-sheet__h pl-report-sheet__h--plain">{{ statement.adds_up.title }}</h2>
+      {% include "billing/partials/_transaction_money.html" with page=statement.adds_up in_print=True %}
+    </section>
+    <section class="pl-report-sheet__section">
+      <h2 class="pl-report-sheet__h pl-report-sheet__h--plain">{{ statement.where.title }}</h2>
+      {% include "billing/partials/_transaction_money.html" with page=statement.where keyed=True in_print=True %}
+    </section>
+  </div>
+  <section class="pl-report-sheet__section">
+    <h2 class="pl-report-sheet__h pl-report-sheet__h--plain">{{ statement.who_pays.title }}</h2>
+    {% include "billing/partials/_transaction_money.html" with page=statement.who_pays in_print=True %}
+  </section>
+  {% if statement.rows %}
+  <section class="pl-report-sheet__section pl-report-sheet__section--rows">
+    <h2 class="pl-report-sheet__h pl-report-sheet__h--plain">Every Transaction</h2>
+    {% include "billing/partials/_statement_rows.html" with rows=statement.rows table_class="pl-tx-sheet__table pl-tx-sheet__table--rows" in_print=True %}
+  </section>
+  {% endif %}
+  {% endif %}
+  <footer class="pl-report-sheet__foot"><span>Shares and fees are as they stood when printed.</span><span>Printed {{ printed_on|date:"F j, Y" }}</span></footer>
+</main>
+<script>window.addEventListener("load", function () { window.print(); });</script>
+</body>
+</html>
