@@ -224,7 +224,6 @@ def notify_admins_tour_credit_owed(payout: Payout) -> None:
         context={
             "earner_name": payout.payee.staff_label,
             "line_text": credit.line_text,
-            "amount": f"${payout.amount_cents / 100:.2f}",
             "admin_url": _member_url(url),
         },
         url=url,

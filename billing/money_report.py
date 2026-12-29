@@ -34,6 +34,10 @@ class MoneyReportNotDeliveredError(Exception):
     """Some recipients' copies failed to send; each failure is in the Email Log. Raised so the task alerts."""
 
 
+class MoneyReportNoRecipientsError(Exception):
+    """Nobody holds Financials, so the month's report has nobody to go to (#1892). Raised so the task alerts."""
+
+
 def report_recipients() -> list[str]:
     """The email address of every holder of Financials (#1892), each person once, in one query.
 
@@ -182,14 +186,31 @@ class MoneyReport:
 def send_money_report(snapshot_id: int) -> None:
     """Email ``snapshot_id``'s money report to every holder of Financials, once per month.
 
-    Claimed first (:meth:`MoneyReportSend.claim`, by the month), so a second enqueue, a rerun, or the month's
-    automatic snapshot deleted and taken again sends nothing. Each copy sends on its own: one address failing still sends the rest, and then the task fails so
-    the Webmasters are alerted, the failed copies standing in the Email Log.
+    The month is claimed (:meth:`MoneyReportSend.claim`) before the first copy goes, so a second enqueue, a rerun,
+    or the month's automatic snapshot deleted and taken again sends nothing. Each copy sends on its own: one
+    address failing still sends the rest, and then the task fails so the Webmasters are alerted, the failed
+    copies standing in the Email Log.
+
+    With nobody to send to (#1892) the month is left unclaimed and the task fails the same way. The 15 minute
+    ``take_reconciliation_snapshot`` job enqueues it again while the just ended month is unclaimed, so it goes
+    out by itself once someone holds Financials.
+
+    Raises:
+        MoneyReportNoRecipientsError: Nobody holds Financials, or no holder has an email address.
+        MoneyReportNotDeliveredError: Some copies did not send.
     """
     from billing.models import MoneyReportSend, ReconciliationSnapshot
     from core.email import send
 
     snapshot = ReconciliationSnapshot.objects.get(pk=snapshot_id)
+    if MoneyReportSend.objects.filter(period_start=snapshot.period_start).exists():
+        return
+    recipients = report_recipients()
+    if not recipients:
+        raise MoneyReportNoRecipientsError(
+            f"Nobody holds Financials, so the {snapshot.period_start:%B %Y} money report has not gone out. Give someone "
+            "Financials on their Permissions tab and it sends within 15 minutes, until the next month ends."
+        )
     if not MoneyReportSend.claim(snapshot.period_start):
         return
     report = MoneyReport.for_snapshot(snapshot)
@@ -197,7 +218,6 @@ def send_money_report(snapshot_id: int) -> None:
     context = report.email_context(pdf_attached=pdf_attached)
     text_body = render_to_string("billing/email/monthly_money_report.txt", context)
     html_body = render_to_string("billing/email/monthly_money_report.html", context)
-    recipients = report_recipients()
     failed = 0
     for address in recipients:
         log = send(

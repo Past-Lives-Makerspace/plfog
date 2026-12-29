@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.utils.safestring import mark_safe
 from unfold.admin import ModelAdmin, TabularInline
 
+from . import financials
 from .forms import MemberAdminForm
 from .models import (
     AdminCapability,
@@ -114,6 +115,20 @@ class MemberAdmin(ModelAdmin):
     search_fields = ["full_legal_name", "preferred_name", "_pre_signup_email"]
     list_per_page = 100
     ordering = ["full_legal_name"]
+
+    def get_readonly_fields(self, request: HttpRequest, obj: Member | None = None) -> tuple[str, ...]:
+        """The linked account is fixed on a member with a Financials grant (#1892), except for whoever may change it.
+
+        Moving a holder's member onto another account would hand that account Financials.
+        """
+        base = tuple(super().get_readonly_fields(request, obj))
+        if (
+            obj is not None
+            and obj.has_admin_capability(AdminCapability.Capability.FINANCIALS)
+            and not financials.may_change(request.user)
+        ):
+            return (*base, "user")
+        return base
 
     def get_inline_instances(self, request: HttpRequest, obj: Member | None = None) -> list:
         """Hide the MemberEmail staging inline once the member has a linked user.

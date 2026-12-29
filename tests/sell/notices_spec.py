@@ -141,7 +141,7 @@ def describe_a_sale():
         bell = Notification.objects.get(trigger=SOLD_ADMIN)
         assert bell.user == bea.user
         assert bell.title == "A piece sold: Speckled Moon Mug"
-        assert bell.body == "A Shopper bought Speckled Moon Mug by Wren and Ada for $28.00."
+        assert bell.body == "A Shopper bought Speckled Moon Mug by Wren and Ada."
         assert bell.url == f"/p/{piece.uuid}/"  # the members host sends it on to the public host
         assert not [message for message in mail.outbox if message.to == ["bea.billing@example.com"]]
 

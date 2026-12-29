@@ -94,7 +94,6 @@ def describe_send_bill():
         assert row.payload == {
             "orientation_type": "Service Lathe",
             "owner": booking.orientation_type.owner_name,
-            "amount_cents": 4000,
             "note": "Cash promised",
         }
 

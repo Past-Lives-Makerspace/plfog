@@ -259,6 +259,20 @@ def describe_deleting_the_last_holders_account():
         assert financials.may_change(boss)
 
 
+def describe_a_member_with_no_account():
+    def it_cannot_be_given_it_so_no_later_account_inherits_it():
+        holder = give_financials(_user("holder"))
+        waiting = Member.objects.create(
+            full_legal_name="Ottilie Marsh",
+            status=Member.Status.INVITED,
+            _pre_signup_email="ottilie@example.com",
+            membership_plan=MembershipPlanFactory(),
+        )
+        with pytest.raises(financials.FinancialsGrantError, match="needs an account"):
+            waiting.set_admin_capability(FINANCIALS, True, granted_by=holder)
+        assert not waiting.admin_capabilities.exists()
+
+
 def describe_the_permissions_tab():
     def _save(client: Client, target: User, **checked: str):
         url = reverse("hub_admin_member_edit", args=[target.member.pk])  # type: ignore[attr-defined]
@@ -365,6 +379,31 @@ def describe_the_django_admin():
         client.post(_url("changelist"), chosen)
         assert _held(holder) == {"financials"}
         assert _held(boss) == set()
+
+    def it_cannot_move_a_holders_member_onto_another_account(client: Client):
+        holder, boss = give_financials(_user("holder")), _user("boss", admin=True)
+        client.force_login(boss)
+        own, theirs = boss.member, holder.member  # type: ignore[attr-defined]
+        for member, user in ((own, ""), (theirs, boss.pk)):
+            url = reverse("admin:membership_member_change", args=[member.pk])
+            form = client.get(url).context["adminform"].form
+            data = {name: value for name, value in form.initial.items() if value is not None}
+            client.post(url, {**data, "user": user, "notes": "saved"})
+        theirs.refresh_from_db()
+        assert (theirs.user_id, theirs.notes) == (holder.pk, "saved")  # the rest of the page still saves
+        assert not financials.is_holder(boss)
+
+    def it_lets_a_holder_move_one(client: Client):
+        holder = give_financials(_user("holder", admin=True))
+        client.force_login(holder)
+        url = reverse("admin:membership_member_change", args=[holder.member.pk])  # type: ignore[attr-defined]
+        assert "user" in client.get(url).context["adminform"].form.fields
+
+    def it_leaves_everyone_elses_account_editable(client: Client):
+        give_financials(_user("holder"))
+        client.force_login(_user("boss", admin=True))
+        url = reverse("admin:membership_member_change", args=[_user("plain").member.pk])  # type: ignore[attr-defined]
+        assert "user" in client.get(url).context["adminform"].form.fields
 
     def it_still_handles_the_other_permissions(client: Client):
         boss, target = _user("boss", admin=True), _user("target")

@@ -2292,7 +2292,7 @@ class LateCancellationFee(models.Model):
             SiteActivity.Kind.LATE_FEE_REFUNDED,
             actor=actor,
             target=self,
-            payload={"amount_cents": self.amount_cents, "item": self.item_label, "reason": reason},
+            payload={"item": self.item_label, "reason": reason},
         )
 
     def issue_refund(
@@ -4489,10 +4489,10 @@ class Credit(models.Model):
         return hours_label(abs(self.amount)) if self.is_hours else dollars_label(abs(self.amount))
 
     def describe_activity(self, activity: SiteActivity) -> ActivityLine:
-        """The Activity Feed's line for a credit row (#1490 part 3): how much, to whom and, for hours, on what.
+        """The Activity Feed's line for a credit row (#1490 part 3): to whom and, for hours, how many and on what.
 
         "Credit given: 2 hrs on the ShopBot CNC to Robin Vale" with the manager's note, and "Gift
-        certificate redeemed: $50.00 added to Robin Vale's credit". Never the code.
+        certificate redeemed: added to Robin Vale's credit". Never the code or a dollar amount (#1892).
         """
         return self._activity_line(activity, cast("Member", self.member).staff_label)
 
@@ -4505,7 +4505,7 @@ class Credit(models.Model):
         from core.models import ActivityLine, SiteActivity
 
         if activity.kind == SiteActivity.Kind.GIFT_CERTIFICATE_REDEEMED:
-            subject = f"{self.size_label} added to {member_name}'s credit"
+            subject = f"added to {member_name}'s credit"
         else:
             subject = f"{self.size_label} on the {cast('Equipment', self.equipment).name} to {member_name}"
         return ActivityLine(headline=f"{activity.get_kind_display()}: {subject}", note=self.note)
@@ -4718,14 +4718,14 @@ class GiftCertificate(models.Model):
         return self.buyer_first_name
 
     def describe_activity(self, activity: SiteActivity) -> ActivityLine:
-        """The Activity Feed's line for a purchase (#1490 part 3): "Gift certificate bought: $50 for Sam Okafor".
+        """The Activity Feed's line for a purchase (#1490 part 3): "Gift certificate bought for Sam Okafor".
 
-        The buyer is named beside it: the member when signed in, else the name they typed. Never the code.
+        The buyer is named beside it: the member when signed in, else the name they typed. Never the code or the amount (#1892).
         """
         from core.models import ActivityLine
 
         return ActivityLine(
-            headline=f"{activity.get_kind_display()}: {self.amount_display} for {self.recipient_name}",
+            headline=f"{activity.get_kind_display()} for {self.recipient_name}",
             actor_name=self.buyer_name,
         )
 
@@ -4733,9 +4733,7 @@ class GiftCertificate(models.Model):
         """:meth:`describe_activity` for the Discord activity log: first names only (#1330)."""
         from core.models import ActivityLine
 
-        return ActivityLine(
-            headline=f"{activity.get_kind_display()}: {self.amount_display} for {self.recipient_first_name}"
-        )
+        return ActivityLine(headline=f"{activity.get_kind_display()} for {self.recipient_first_name}")
 
     @property
     def activity_url(self) -> str:

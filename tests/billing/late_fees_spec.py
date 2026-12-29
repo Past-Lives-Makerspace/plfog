@@ -99,7 +99,7 @@ def describe_charge_if_late():
         row = SiteActivity.objects.get(kind=SiteActivity.Kind.LATE_FEE_CHARGED)
         assert row.actor == member.user
         assert row.target == fee
-        assert row.payload == {"amount_cents": 1500, "item": fee.item_label}
+        assert row.payload == {"item": fee.item_label}
 
     def it_charges_a_late_self_cancel_of_a_guild_orientation_booking():
         _site()
@@ -282,7 +282,7 @@ def describe_mark_paid():
         assert fee.paid_at is not None
         row = SiteActivity.objects.get(kind=SiteActivity.Kind.LATE_FEE_PAID)
         assert row.actor == fee.member.user
-        assert row.payload["amount_cents"] == 1500
+        assert "amount_cents" not in row.payload
         receipt = mail.outbox[0]
         assert receipt.to == [fee.member.primary_email]
         assert receipt.subject == "Your late cancellation fee is paid"
@@ -634,7 +634,7 @@ def describe_waive():
         row = SiteActivity.objects.get(kind=SiteActivity.Kind.LATE_FEE_WAIVED)
         assert row.actor == admin
         assert row.target == fee
-        assert row.payload == {"amount_cents": 1500, "item": fee.item_label, "reason": "Family emergency"}
+        assert row.payload == {"item": fee.item_label, "reason": "Family emergency"}
         sent = [m for m in mail.outbox if m.subject == "Your late cancellation fee was waived"]
         assert len(sent) == 1
         body = sent[0].body

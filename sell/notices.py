@@ -165,7 +165,8 @@ def notify_sold(sale_id: int) -> None:
         SELL_PIECE_SOLD_ADMIN,
         target=sale,
         title=f"A piece sold: {sale.piece.title}",
-        body=f"A Shopper bought {sale.piece.title} by {sale.piece.public_artist_names} for {price}.",
+        # No price: only a holder of Financials sees what a sale took (#1892).
+        body=f"A Shopper bought {sale.piece.title} by {sale.piece.public_artist_names}.",
         url=sale.piece.public_url,
         period=period,
         log_activity=False,

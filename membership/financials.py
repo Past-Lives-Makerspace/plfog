@@ -92,10 +92,13 @@ def check_change(member: Member, *, grant: bool, by: AbstractBaseUser | None) ->
     Call it after :func:`lock`, in the same transaction as the write.
 
     Raises:
-        FinancialsGrantError: ``by`` may not change it, or ``member`` is the last holder.
+        FinancialsGrantError: ``by`` may not change it, ``member`` has no account to use it with (whoever later
+            linked one would be handed Financials), or ``member`` is the last holder.
     """
     if not may_change(by):
         raise FinancialsGrantError(LOCKED_MESSAGE)
+    if grant and member.user_id is None:
+        raise FinancialsGrantError(f"{member.display_name} needs an account before they can have Financials.")
     if not grant and holders().filter(pk=member.pk).exists() and not holders().exclude(pk=member.pk).exists():
         raise FinancialsGrantError(
             f"{member.display_name} is the last person with Financials. Give it to someone else first."
