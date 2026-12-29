@@ -15,8 +15,10 @@ the moment it sells and never waits on Stripe's fee. Its due date is 48 hours af
 never moves.
 
 A tour or referral credit (#1311) earns its earner a fixed $50 with no payment behind it: an ``Earning``
-of kind ``tour_credit``, due 48 hours after it is recorded. Its transfer names no charge, so it is paid
-from the platform's Stripe balance (``Payout.send``).
+of kind ``tour_credit``, due 48 hours after it is recorded. Stripe never sends one on its own (#1896): it waits in
+Owed now until an admin marks it paid by hand or by credit, or chooses Send through Stripe
+(``send_credits_through_stripe``). Its transfer names no charge, so it is paid from the platform's Stripe balance
+(``Payout.send``).
 
 ``BillingSettings.connect_enabled`` is the one switch; while it is off nothing here shows and
 nothing is sent. No charge path reads that switch.
@@ -57,6 +59,7 @@ from billing.models import (
 if TYPE_CHECKING:
     from django.http import HttpRequest
 
+    from billing.models import PayoutQuerySet
     from billing.reconciliation import ReconciliationResult, ShareKey, TransactionLine
     from membership.models import Member
 
@@ -266,14 +269,15 @@ def goes_through_stripe(earning: Earning, account: PayoutAccount | None, payouts
     must have gone through plfog's Stripe, and the payee's account must have been on before the
     payment: a share paid for before they connected stays owed by hand.
 
-    A tour or referral credit (#1311) has no payment, so nothing has to have gone through Stripe: it is
-    funded from the platform's balance. ``paid_at`` is when it was recorded, so an earner who connects
-    after that is owed it by hand, as any payee is.
+    A tour or referral credit (#1311) never is, whatever its earner's account: it is owed until an admin
+    chooses (#1896). One they chose to send has a PENDING ``Payout``, and a recorded row's status is read
+    before this rule everywhere.
     """
     return (
-        payouts_since is not None
+        earning.kind != "tour_credit"
+        and payouts_since is not None
         and earning.due_at >= payouts_since
-        and (earning.kind == "tour_credit" or earning.paid_through_stripe)
+        and earning.paid_through_stripe
         and account is not None
         and account.active_since is not None
         and account.active_since <= earning.paid_at
@@ -574,7 +578,8 @@ def run_payouts(now: datetime | None = None) -> PayoutRun:
     row per booking, or per instructor of a registration, #780), so a rerun or an overlapping run
     cannot send it twice.
     Even while off, a PENDING share more than ``PAYOUT_SEND_WINDOW`` past due is given up and
-    owed by hand, so nothing waits unsent with nobody told.
+    owed by hand, so nothing waits unsent with nobody told. So is a credit an admin chose to send
+    (#1896) that Stripe rejected, that long after the choice: with payouts off nothing retries it.
     """
     from classes.models import Registration
     from membership.models import EquipmentReservation, OrientationBooking
@@ -586,8 +591,11 @@ def run_payouts(now: datetime | None = None) -> PayoutRun:
         take_back(refund_pk, now)
     for pk in list(_not_pre_cms(Payout.objects.stale(now).in_current_mode()).values_list("pk", flat=True)):
         _give_up_stale(pk, now, run)
+    _tell_admins_of_credits_now_due(now)
     since = _payouts_since()
     if since is None:
+        for pk in list(_rejected_choices(now).values_list("pk", flat=True)):
+            _give_up_rejected_choice(pk, now, run)
         return run
     window = {"due_base__lte": now - PAYOUT_DELAY, "due_base__gte": since - PAYOUT_DELAY}
     due = _earnings(
@@ -748,7 +756,7 @@ def _row_fields(
         "amount_cents": earning.share_cents,
         "due_at": earning.due_at,
         "status": Payout.Status.PENDING if through else Payout.Status.OWED_MANUALLY,
-        "owed_reason": Payout.OwedReason.NOT_APPLICABLE if through else _owed_reason(earning),
+        "owed_reason": Payout.OwedReason.NOT_APPLICABLE if through else _owed_reason(earning, account),
         "counted_as_stripe_in": counted_in if through else None,
     }
 
@@ -762,19 +770,45 @@ def _invite_if_unconnected(payout: Payout, account: PayoutAccount | None) -> Non
 
 
 def _tell_admins_if_credit_owed(payout: Payout) -> None:
-    """A tour credit recorded owed by hand goes in the Billing Administrators' 8 AM digest (#1311)."""
+    """A recorded tour credit goes in the Billing Administrators' 8 AM digest until they choose (#1311, #1896).
+
+    One a snapshot records before it falls due waits for ``_tell_admins_of_credits_now_due``.
+    """
     from billing.notifications import notify_admins_tour_credit_owed
 
-    if payout.tour_credit_id is not None and payout.status == Payout.Status.OWED_MANUALLY:
+    if payout.tour_credit_id is None or payout.status != Payout.Status.OWED_MANUALLY:
+        return
+    if payout.due_at <= timezone.now():
         notify_admins_tour_credit_owed(payout)
 
 
-def _owed_reason(earning: Earning) -> Payout.OwedReason:
+def _tell_admins_of_credits_now_due(now: datetime) -> None:
+    """Put in the digest each credit a snapshot recorded before it fell due (#1896), once it has: nothing can be
+    chosen before then, and the digest drops a line that is not open yet for good."""
+    from billing.notifications import notify_admins_tour_credit_owed, tour_credit_told
+
+    waiting = Payout.objects.filter(
+        tour_credit__isnull=False,
+        status=Payout.Status.OWED_MANUALLY,
+        paid_by_hand_at__isnull=True,
+        due_at__lte=now,
+        created_at__lt=F("due_at"),
+    ).select_related("payee", "tour_credit__new_member")
+    for payout in waiting:
+        if not tour_credit_told(payout):
+            notify_admins_tour_credit_owed(payout)
+
+
+def _owed_reason(earning: Earning, account: PayoutAccount | None) -> Payout.OwedReason:
     """Why a share Stripe does not send is owed by hand: the payment never went through Stripe, or the payee was not on.
 
-    A tour credit (#1311) has no payment, so only the payee can be why.
+    A tour credit (#1311) has no payment. It waits for an admin's choice (#1896), unless its earner has not finished
+    Stripe signup: then it says so, which is what sends them the invite.
     """
-    if earning.kind != "tour_credit" and not earning.paid_through_stripe:
+    if earning.kind == "tour_credit":
+        connected = account is not None and account.is_connected
+        return Payout.OwedReason.AWAITING_CHOICE if connected else Payout.OwedReason.NOT_CONNECTED
+    if not earning.paid_through_stripe:
         return Payout.OwedReason.NOT_THROUGH_STRIPE
     return Payout.OwedReason.NOT_CONNECTED
 
@@ -822,14 +856,15 @@ def _send_one(pk: int, now: datetime, snapshots: list[tuple[Any, Any]], run: Pay
 def _retry_failed(payout: Payout, snapshots: list[tuple[Any, Any]], run: PayoutRun) -> bool:
     """Retry a rejected transfer under the caller's lock; False when it is not retried this run.
 
-    A share paid in snapshotted dates is given up instead. One with nothing left to pay (a refund, or a
-    class with no session left, #993) is never owed by hand: ``_hold`` records it NOTHING_DUE. Only a
-    refused lookup goes on to the give up or the refresh, as before.
+    A share paid in snapshotted dates is given up instead; a credit an admin chose to send (#1896) is retried
+    until a snapshot covers the day they chose, since it may have waited past its own month's. One with
+    nothing left to pay (a refund, or a class with no session left, #993) is never owed by hand: ``_hold``
+    records it NOTHING_DUE. Only a refused lookup goes on to the give up or the refresh, as before.
     """
     earnings = _current_earnings(payout)
     if not earnings and _hold(payout, None, run) is not _Held.REFUSED:
         return False
-    if in_snapshot(payout.paid_on, snapshots):
+    if in_snapshot(payout.stripe_chosen_at or payout.paid_on, snapshots):
         with contextlib.suppress(*_UNANSWERED):  # no answer from Stripe: try again next run
             if payout.give_up():
                 run.gave_up += 1
@@ -862,16 +897,35 @@ def _give_up_stale(pk: int, now: datetime, run: PayoutRun) -> None:
                 payout.alert_unsendable()
             if held is not _Held.REFUSED:
                 return
+        since = "falling due" if payout.stripe_chosen_at is None else "being chosen"
         if payout.failure_reason and payout.failure_reason != PAYOUT_LOOKUP_UNREACHABLE:
-            reason = f"Not sent within 3 days of falling due. Stripe's last answer: {payout.failure_reason}"
+            reason = f"Not sent within 3 days of {since}. Stripe's last answer: {payout.failure_reason}"
         else:
-            reason = "Not sent within 3 days of falling due: payouts were off."
+            reason = f"Not sent within 3 days of {since}: payouts were off."
         try:
             if payout.give_up(reason):
                 run.gave_up += 1
         except _UNANSWERED:
             # The lookup got no answer, so it cannot be owed by hand yet; flag it and alert once.
             payout.alert_unsendable()
+
+
+def _rejected_choices(now: datetime) -> PayoutQuerySet:
+    """Credits an admin chose to send (#1896) that Stripe rejected, ``PAYOUT_SEND_WINDOW`` past the choice."""
+    return Payout.objects.filter(
+        status=Payout.Status.FAILED, stripe_chosen_at__lt=now - PAYOUT_SEND_WINDOW
+    ).in_current_mode()
+
+
+def _give_up_rejected_choice(pk: int, now: datetime, run: PayoutRun) -> None:
+    """Put a rejected credit back in Owed now, under its row lock, unless an earlier transfer landed (#1896)."""
+    with transaction.atomic():
+        payout = _rejected_choices(now).select_for_update(skip_locked=True, of=("self",)).filter(pk=pk).first()
+        if payout is None:
+            return
+        with contextlib.suppress(*_UNANSWERED):  # no answer from Stripe: try again next run
+            if payout.give_up():
+                run.gave_up += 1
 
 
 def _moved_later(payout: Payout, earnings: list[Earning], now: datetime) -> datetime | None:
@@ -976,6 +1030,7 @@ def freeze_split(snapshot: ReconciliationSnapshot, window: Any) -> None:
     sent). So does every share paid earlier that fell due in ``window`` (#985), which this
     snapshot's Owed now pulls in. A transfer of either still FAILED at this moment is given up
     and owed by hand in this snapshot's dates, so it stops retrying and nobody is left to pay it.
+    So is one of a tour credit an admin chose to send in ``window`` (#1896), whichever month it is owed in.
     The snapshot's results are then read from these rows, so nothing can contradict them later.
     """
     from membership.models import OrientationBooking
@@ -999,21 +1054,27 @@ def freeze_split(snapshot: ReconciliationSnapshot, window: Any) -> None:
     recorded = [earning for earning in paid_in if earning.payout is not None]
     for parts in by_payment(paid_in):
         record_together([earning for earning in parts if earning.payout is None], accounts, since, snapshot)
-    for earning in recorded:
-        payout = cast(Payout, earning.payout)
+    unsent = Q(status__in=[Payout.Status.FAILED, Payout.Status.PENDING])
+    for payout in _locked(unsent & Q(pk__in=[cast(Payout, earning.payout).pk for earning in recorded])):
         if payout.status == Payout.Status.FAILED:
             # No lookup: its last attempt was refused outright and every earlier one was refused
             # or replayed after a lookup, so no transfer exists; the snapshot counts it as owed.
             payout.give_up(lookup=False, by_snapshot=True)
-        elif payout.status == Payout.Status.PENDING:
+        else:
             payout.counted_as_stripe_in = snapshot
             payout.save(update_fields=["counted_as_stripe_in"])
     for parts in by_payment(earlier):
         record_together([earning for earning in parts if earning.payout is None], accounts, since)
-    for earning in earlier:
-        row = earning.payout
-        if row is not None and row.status == Payout.Status.FAILED:
-            row.give_up(lookup=False, by_snapshot=True)
+    fell_due = Q(pk__in=[earning.payout.pk for earning in earlier if earning.payout is not None])
+    chosen = Q(stripe_chosen_at__gte=window.start_dt, stripe_chosen_at__lt=window.end_dt)
+    for payout in _locked(Q(status=Payout.Status.FAILED) & (fell_due | chosen)):
+        payout.give_up(lookup=False, by_snapshot=True)
+
+
+def _locked(rows: Q) -> QuerySet[Payout]:
+    """The payouts matching ``rows``, locked. The send job may be retrying one as a snapshot is taken: this waits for it
+    and matches the row again, so one just sent is left alone and never owed by hand as well."""
+    return Payout.objects.select_for_update(of=("self",)).filter(rows).order_by("pk")
 
 
 def _fell_due_in(window: Any) -> list[Earning]:
@@ -1161,7 +1222,7 @@ class EarningRow:
 
     item: str
     taught_on: Any
-    state: str  # "upcoming" | "sent" | "owed" | "taken_back" | "not_owed"
+    state: str  # "upcoming" | "sent" | "owed" | "waiting" | "paid" | "taken_back" | "not_owed"
     label: str
     badge: str  # the pl-status-badge modifier
     amount_cents: int = 0
@@ -1185,17 +1246,32 @@ class EarningRow:
 
 @dataclass
 class EarningsList:
-    """The Payouts tab's earnings card: rows, newest taught first, and the three totals."""
+    """The Payouts tab's earnings card: rows, newest taught first, and the totals. ``waiting_cents`` is tour and
+    referral credits nobody has chosen how to pay yet (#1896)."""
 
     rows: list[EarningRow]
     upcoming_cents: int
     sent_this_month_cents: int
     owed_cents: int
+    waiting_cents: int = 0
+
+
+def _held_credit_state(payout: Payout | None) -> tuple[str, str, str]:
+    """(state, label, badge) for a tour or referral credit Stripe does not have (#1896): waiting, or how it was settled.
+
+    It names no day and no bank: an admin has not chosen yet.
+    """
+    if payout is None or payout.paid_by_hand_at is None:
+        return "waiting", "Not paid yet", "muted"
+    how = "Paid by credit" if payout.is_paid_by_credit else "Paid by hand"
+    return "paid", f"{how} {_short_day(payout.paid_by_hand_at)}", "ok"
 
 
 def _state(earning: Earning, account: PayoutAccount | None, since: datetime | None) -> tuple[str, str, str]:
     """(state, label, badge) for one earning as its payee sees it."""
     payout = earning.payout
+    if earning.kind == "tour_credit" and (payout is None or payout.status == Payout.Status.OWED_MANUALLY):
+        return _held_credit_state(payout)
     if payout is None:
         if goes_through_stripe(earning, account, since):
             return (
@@ -1266,7 +1342,7 @@ def payee_earnings(member: Member, now: datetime | None = None) -> EarningsList:
     account = PayoutAccount.for_member(member)
     since = _payouts_since()
     rows: dict[tuple[Any, ...], EarningRow] = {}
-    upcoming = sent_this_month = owed = 0
+    upcoming = sent_this_month = owed = waiting = 0
     this_month = timezone.localtime(now).strftime("%Y-%m")
     for earning in earnings:
         if earning.payee.pk != member.pk:
@@ -1287,6 +1363,8 @@ def payee_earnings(member: Member, now: datetime | None = None) -> EarningsList:
                 upcoming += amount
             elif state == "owed":
                 owed += amount
+            elif state == "waiting":
+                waiting += amount
         if (
             not earning.pre_cms
             and payout is not None
@@ -1296,7 +1374,7 @@ def payee_earnings(member: Member, now: datetime | None = None) -> EarningsList:
             if timezone.localtime(payout.sent_at).strftime("%Y-%m") == this_month:
                 sent_this_month += payout.amount_cents - payout.reversed_cents  # what the payee keeps
     ordered = sorted(rows.values(), key=lambda row: (row.taught_on, row.item), reverse=True)
-    return EarningsList(ordered, upcoming, sent_this_month, owed)
+    return EarningsList(ordered, upcoming, sent_this_month, owed, waiting)
 
 
 @dataclass(frozen=True)
@@ -1419,6 +1497,9 @@ class LinePayout:
     due_at: datetime | None = None
     owed_at: datetime | None = None
     paid_by_hand_at: datetime | None = None
+    can_send: bool = False
+    """An unsettled tour or referral credit whose earner Stripe can pay now, so an OWED line offers Send through
+    Stripe (#1896, ``credit_can_be_sent``)."""
 
     @property
     def through_stripe(self) -> bool:
@@ -1578,7 +1659,8 @@ def line_payouts(
     periods = snapshotted_by_due()
     states: dict[ShareKey, LinePayout] = {}
     for earning in earnings:
-        state = _line_state(earning, accounts.get(earning.payee.pk), since, now)
+        account = accounts.get(earning.payee.pk)
+        state = _line_state(earning, account, since, now)
         payout = earning.payout
         states[(earning.kind, earning.source.pk, earning.payee.pk)] = LinePayout(
             state,
@@ -1586,6 +1668,7 @@ def line_payouts(
             earning.due_at,
             _owed_at(earning, periods),
             None if payout is None else payout.paid_by_hand_at,
+            can_send=earning.kind == "tour_credit" and state == LineState.OWED and credit_can_be_sent(account, since),
         )
     return states
 
@@ -1601,6 +1684,21 @@ def _owed_at(earning: Earning, periods: list[tuple[date, date]]) -> datetime:
     if payout is not None and payout.owed_since is not None:
         return payout.owed_since
     return owed_from(earning.due_at, periods)
+
+
+def credit_month(credit_pk: int, now: datetime | None = None) -> tuple[date, date]:
+    """The calendar month whose Reconciliation lists a tour or referral credit (#1896), up to today when it is this one.
+
+    While it is owed, and once marked paid, that is the month its Owed now counts it in (``_owed_at``). One not due
+    yet, or that Stripe has, is listed with the credits recorded the same month.
+    """
+    now = timezone.now() if now is None else now
+    (earning,) = _earnings([], [], tour_credits=_tour_credits().filter(pk=credit_pk))
+    owed = _line_state(earning, None, None, now) in (LineState.OWED, LineState.PAID_BY_HAND, LineState.PAID_BY_CREDIT)
+    day = timezone.localdate(_owed_at(earning, snapshotted_by_due()) if owed else earning.paid_at)
+    start = day.replace(day=1)
+    last = (start + timedelta(days=31)).replace(day=1) - timedelta(days=1)
+    return start, min(last, timezone.localdate(now))
 
 
 def _line_state(earning: Earning, account: PayoutAccount | None, since: datetime | None, now: datetime) -> LineState:
@@ -1739,7 +1837,7 @@ def _rows_to_make(
                     amount_cents=earning.share_cents,
                     due_at=earning.due_at,
                     status=Payout.Status.OWED_MANUALLY,
-                    owed_reason=_owed_reason(earning),
+                    owed_reason=_owed_reason(earning, accounts.get(earning.payee.pk)),
                 )
                 payout.mark_paid_by_hand(by=by, at=now, due_at=earning.due_at, paid_as=paid_as)
             else:
@@ -1747,6 +1845,61 @@ def _rows_to_make(
                 siblings.append(payout)
             rows.append(payout)
     return rows, siblings
+
+
+def credit_can_be_sent(account: PayoutAccount | None, payouts_since: datetime | None) -> bool:
+    """True when an admin may choose Send through Stripe for a credit (#1896): payouts are on and its earner's
+    account is active now, whenever it was connected."""
+    return payouts_since is not None and account is not None and account.status == PayoutAccount.Status.ACTIVE
+
+
+class CreditNotSendableError(ValueError):
+    """A tour or referral credit asked to be sent through Stripe whose earner Stripe cannot pay now (#1896)."""
+
+
+def send_credits_through_stripe(
+    credit_pks: Iterable[int], *, payee_pk: int, by: Any, now: datetime | None = None
+) -> int:
+    """Hand ``payee_pk``'s tour and referral credits ``credit_pks`` to the send job, all or none (#1896).
+
+    Nothing calls Stripe here: each row turns PENDING and the next ``run_payouts`` sends it. Each credit is read again
+    at ``now`` and must be in Owed now, then its row is locked and checked again, so one just sent, or marked paid by
+    hand or by credit, is refused. A credit with no row yet gets it now. Returns how many were chosen.
+
+    Raises:
+        CreditNotSendableError: payouts are off, or the earner has no active account; nothing changed.
+        ShareNotOwedError: ``credit_pks`` is empty, or one is not theirs or not in Owed now; nothing changed.
+    """
+    now = timezone.now() if now is None else now
+    wanted = set(credit_pks)
+    changed = "Owed now changed since the page loaded, so nothing was sent."
+    with transaction.atomic():
+        account = producer_accounts([payee_pk]).get(payee_pk)
+        since = _payouts_since()
+        if not credit_can_be_sent(account, since):
+            raise CreditNotSendableError("Automatic payouts are not on for this person, so nothing was sent.")
+        owed = {
+            earning.source.pk: earning
+            for earning in _earnings([], [], tour_credits=_tour_credits().filter(pk__in=wanted, earner_id=payee_pk))
+            if _line_state(earning, account, since, now) == LineState.OWED
+        }
+        if not wanted or set(owed) != wanted:
+            raise ShareNotOwedError(changed)
+        recorded = [earning.payout.pk for earning in owed.values() if earning.payout is not None]
+        rows = list(Payout.objects.select_for_update(of=("self",)).filter(pk__in=recorded).order_by("pk"))
+        rows += [
+            Payout(tour_credit=earning.source, **_row_fields(earning, account, since))
+            for earning in owed.values()
+            if earning.payout is None
+        ]
+        for payout in rows:
+            try:
+                payout.choose_stripe(by=by, at=now)
+                payout.save()
+            except (ValueError, IntegrityError):
+                # Settled or chosen, or recorded by the send job, since it was read: nothing is sent.
+                raise ShareNotOwedError(changed) from None
+    return len(rows)
 
 
 def undo_paid_by_hand(source_kind: str, source_pk: int, payee_pk: int) -> None:

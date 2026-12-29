@@ -1,8 +1,8 @@
 """#1311 part 2: a tour or referral credit paid as a ``Payout`` and shown to its earner.
 
 A credit is an ``Earning`` of kind ``tour_credit``: its earner's fixed $50, due 48 hours after it is
-recorded, sent through Stripe from the platform's balance (no charge behind it) when the earner is
-connected, else owed by hand and put in the Billing Administrators' 8 AM digest until it is paid.
+recorded, owed and in the Billing Administrators' 8 AM digest until an admin settles it or sends it through
+Stripe (#1896, tests/billing/tour_credit_hold_spec.py), from the platform's balance (no charge behind it).
 Names are made up.
 """
 
@@ -79,6 +79,11 @@ def _credit(
     return credit
 
 
+def _choose_stripe(credit: TourCredit) -> None:
+    """Record the due credit, then choose Send through Stripe for it (#1896), as an admin does."""
+    assert payouts.send_credits_through_stripe([credit.pk], payee_pk=credit.earner_id, by=None, now=NOW) == 1
+
+
 class _Stripe:
     """The Stripe calls a send makes, mocked; ``refuse`` makes every transfer a definite refusal."""
 
@@ -139,36 +144,38 @@ def describe_the_line_text():
 
 
 def describe_the_one_rule():
-    def it_needs_no_payment_through_stripe_but_keeps_every_other_condition():
+    def it_never_sends_a_credit_on_its_own_whatever_the_earners_account():
         _turn_on()
         earner = _member("Wren Halvorsen")
         credit = _credit(earner)
         (earning,) = payouts._earnings([], [], tour_credits=payouts._tour_credits().filter(pk=credit.pk))
         since = NOW - timedelta(days=30)
-        assert payouts.goes_through_stripe(earning, _connect(earner), since) is True
+        assert payouts.goes_through_stripe(earning, _connect(earner), since) is False
         assert payouts.goes_through_stripe(earning, None, since) is False
-        assert payouts.goes_through_stripe(earning, _connect(_member("Other")), None) is False
 
-    def it_owes_by_hand_a_credit_recorded_before_the_earner_connected():
+    def it_says_why_a_credit_is_owed():
         _turn_on()
         earner = _member("Wren Halvorsen")
         credit = _credit(earner)
-        account = _connect(earner, since=NOW - timedelta(days=1))
         (earning,) = payouts._earnings([], [], tour_credits=payouts._tour_credits().filter(pk=credit.pk))
-        assert payouts.goes_through_stripe(earning, account, NOW - timedelta(days=30)) is False
-        assert payouts._owed_reason(earning) == Payout.OwedReason.NOT_CONNECTED
+        account = _connect(earner, since=NOW - timedelta(days=1))
+        assert payouts._owed_reason(earning, account) == Payout.OwedReason.AWAITING_CHOICE
+        account.status = PayoutAccount.Status.NEEDS_INFO
+        assert payouts._owed_reason(earning, account) == Payout.OwedReason.NOT_CONNECTED
+        assert payouts._owed_reason(earning, None) == Payout.OwedReason.NOT_CONNECTED
 
 
 def describe_the_send_run():
-    def it_sends_a_due_credit_from_the_platform_balance_and_shows_sent():
+    def it_sends_a_chosen_credit_from_the_platform_balance_and_shows_sent():
         _turn_on()
         earner = _member("Wren Halvorsen")
         _connect(earner)
         credit = _credit(earner)
+        _choose_stripe(credit)
         with _Stripe() as fake:
             run = payouts.run_payouts(NOW)
         payout = Payout.objects.get(tour_credit=credit)
-        assert (run.created, run.sent) == (1, 1)
+        assert (run.created, run.sent) == (0, 1)
         assert payout.status == Payout.Status.SENT
         assert payout.payee == earner and payout.amount_cents == 5000
         assert payout.source == credit and payout.source_kind == "tour_credit" and payout.paid_on == credit.created_at
@@ -187,7 +194,7 @@ def describe_the_send_run():
         with _Stripe() as fake:
             run = payouts.run_payouts(NOW)
         assert run.created == 0 and fake.transfers == []
-        assert [row.state for row in payouts.payee_earnings(earner, NOW).rows] == ["upcoming"]
+        assert [row.state for row in payouts.payee_earnings(earner, NOW).rows] == ["waiting"]
 
     def it_records_a_credit_owed_by_hand_for_an_unconnected_earner_and_tells_the_billing_admins():
         _turn_on()
@@ -205,7 +212,7 @@ def describe_the_send_run():
         assert row.target_ref == f"user:{biller.user_id}"
         assert row.period == f"tour_credit_owed:{credit.pk}"
         assert "Tour credit: toured Olivia V., joined Nov 30" in row.body
-        assert row.url.endswith(f"#tour-credit-{credit.pk}")
+        assert row.url == reverse("billing_reconciliation_tour_credit", args=[credit.pk])
 
     def it_drops_the_digest_line_once_the_credit_is_marked_paid():
         _turn_on()
@@ -234,6 +241,7 @@ def describe_the_send_run():
         earner = _member("Wren Halvorsen")
         _connect(earner)
         credit = _credit(earner)
+        _choose_stripe(credit)
         short = stripe.InvalidRequestError(
             "Insufficient funds in your Stripe balance.", None, code="balance_insufficient"
         )
@@ -256,6 +264,7 @@ def describe_the_send_run():
         earner = _member("Wren Halvorsen")
         _connect(earner)
         credit = _credit(earner)
+        _choose_stripe(credit)
         short = stripe.InvalidRequestError(
             "Insufficient funds in your Stripe balance.", None, code="balance_insufficient"
         )
@@ -265,7 +274,7 @@ def describe_the_send_run():
         with _Stripe():
             assert payout.give_up("Stripe kept refusing it.", lookup=False) is True
         assert payout.status == Payout.Status.OWED_MANUALLY
-        assert [row.period for row in _digest_rows()] == [f"tour_credit_owed:{credit.pk}"]
+        assert [row.request_ref for row in _digest_rows()] == [f"tour_credit_owed:{credit.pk}"]
 
     def it_names_the_credit_in_the_admins_alert():
         _turn_on()
@@ -279,6 +288,7 @@ def describe_the_send_run():
         earner = _member("Wren Halvorsen")
         _connect(earner)
         credit = _credit(earner)
+        _choose_stripe(credit)
         with _Stripe():
             payouts.run_payouts(NOW)
         payouts.flag_refunds_past_a_send(Payout.objects.get(tour_credit=credit))  # nothing to read, nothing raised
@@ -288,6 +298,7 @@ def describe_the_send_run():
         earner = _member("Wren Halvorsen")
         _connect(earner)
         credit = _credit(earner)
+        _choose_stripe(credit)
         with _Stripe():
             payouts.run_payouts(NOW)
         payout = Payout.objects.get(tour_credit=credit)
@@ -301,7 +312,7 @@ def describe_the_earner():
         _credit(earner)
         assert payouts.has_earning(earner) is True
 
-    def it_shows_the_credit_on_settings_payouts_owed_and_then_paid(client: Client):
+    def it_shows_the_credit_on_settings_payouts_not_paid_yet_and_then_sent(client: Client):
         _turn_on()
         user = User.objects.create_user(username="wren", password="pass", email="wren@example.com")
         earner: Member = user.member  # type: ignore[attr-defined]
@@ -310,7 +321,8 @@ def describe_the_earner():
         url = f"{reverse('hub_user_settings')}?tab=payouts"
         content = client.get(url).content.decode()
         assert "Referral credit: referred Olivia V." in content
-        assert "Paid at month end" in content
+        assert "Not paid yet" in content
+        assert "Paid at month end" not in content
         with _Stripe():
             payouts.run_payouts(NOW)
         _connect(earner, since=NOW - timedelta(days=10))

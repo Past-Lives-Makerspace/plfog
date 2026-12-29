@@ -365,6 +365,7 @@ appends and runs it on the first boosted arrival here (FRONTEND.md, Scripts unde
                       {% endwith %}
                     {% endif %}
                     {% if sibling.spot_people_note %}<span class="cp-detail__other-date-people">{{ sibling.spot_people_note }}</span>{% endif %}
+                    {% if dates_differ_in_price %}<span class="cp-detail__other-date-price" data-date-price>{{ sibling.sale_price_label }}</span>{% endif %}
                     {# None is a flexible run: no seat cap, no pill (#545). #}
                     {% if sibling.spots_left is not None %}
                     <span class="cls-spots {{ sibling.spots_left|spots_class }}">

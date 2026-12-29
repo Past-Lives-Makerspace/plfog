@@ -539,6 +539,8 @@ def _class_detail_context(request: HttpRequest, offering: ClassOffering) -> dict
         "fewest_places": offering.fewest_places,
         "related_offerings": related_offerings,
         "sibling_offerings": sibling_offerings,
+        # Each date has its own price, and the rail shows only the soonest one's (#1898).
+        "dates_differ_in_price": len({sibling.sale_price_label for sibling in sibling_offerings}) > 1,
         # The single run layout: a preview always speaks for the run it previews. The class page
         # switches to the several dates layout in ``_render_class_page``.
         "several_dates": False,

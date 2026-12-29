@@ -241,6 +241,9 @@ def class_form(offering: ClassOffering | None, body: Mapping[str, Any]) -> Class
         data["eventbrite_enabled"] = False
     _as_slugs(data)
     data.update(_class_changes(offering, body))
+    if "price_scope" in data:
+        # The route names one class, so its price is that one's (#1898).
+        data["price_scope"] = ClassOfferingForm.ONE_DATE
     form = ClassOfferingForm(data, instance=offering)
     for name in SLUG_FIELDS:
         # Matched by slug, so a pk or an unknown slug is no choice and the form refuses it.

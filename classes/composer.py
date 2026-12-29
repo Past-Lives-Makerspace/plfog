@@ -51,6 +51,7 @@ COMPOSER_STEPS: tuple[ComposerStep, ...] = (
             "add_instructor",
             "description",
             "price_cents",
+            "price_scope",
         ),
         readiness_labels=("Description",),
     ),
