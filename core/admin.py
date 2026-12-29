@@ -11,7 +11,7 @@ from django_tasks_db.admin import DBTaskResultAdmin as PackageTaskResultAdmin
 from django_tasks_db.models import DBTaskResult
 from unfold.admin import ModelAdmin
 
-from .models import CalendarFeed, SiteConfiguration
+from .models import CalendarFeed, PortalTokenCall, SiteConfiguration
 
 
 class _SiteConfigurationAdminForm(dj_forms.ModelForm):
@@ -177,3 +177,23 @@ class DBTaskResultAdmin(PackageTaskResultAdmin, ModelAdmin):
 
     def has_delete_permission(self, request: HttpRequest, obj: DBTaskResult | None = None) -> bool:
         return request.user.is_superuser
+
+
+@admin.register(PortalTokenCall)
+class PortalTokenCallAdmin(ModelAdmin):
+    """What was done in the portal with an API token (#1899). Read only for everyone."""
+
+    list_display = ["called_at", "user", "method", "path", "view_name", "status"]
+    list_filter = ["method", "status"]
+    list_select_related = ["user"]
+    search_fields = ["path", "view_name"]
+    date_hierarchy = "called_at"
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: PortalTokenCall | None = None) -> bool:
+        return False
+
+    def has_delete_permission(self, request: HttpRequest, obj: PortalTokenCall | None = None) -> bool:
+        return False

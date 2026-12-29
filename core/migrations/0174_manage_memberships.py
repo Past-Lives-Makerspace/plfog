@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("core", "0172_feature_access"),
+        ("core", "0173_portal_token_call"),
     ]
 
     operations = [
