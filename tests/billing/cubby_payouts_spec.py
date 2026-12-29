@@ -39,6 +39,7 @@ from billing.reconciliation import (
     build_reconciliation,
     result_from_snapshot,
 )
+from billing.spec.financials import give_financials
 from membership.models import CubbyPayment, Member
 from tests.billing.factories import StripeAccountFactory
 from tests.membership.factories import (
@@ -166,7 +167,9 @@ def describe_the_cubby_split():
         assert form.errors["cubby_pl_percent"] == ["Cubby percentages must add up to 100 (currently 105)."]
 
     def it_shows_the_pair_on_the_settings_tab(client: Client):
-        User.objects.create_superuser(username="splitadmin", password="pass", email="splitadmin@example.com")
+        give_financials(
+            User.objects.create_superuser(username="splitadmin", password="pass", email="splitadmin@example.com")
+        )
         client.login(username="splitadmin", password="pass")
         content = client.get("/billing/admin/dashboard/?tab=settings").content.decode()
         assert "Cubby Splits (= 100%)" in content
@@ -238,7 +241,9 @@ def describe_reconciliation():
         assert [row.total_cents for row in rebuilt.groups[RecipientKind.CUBBY_PAYEE]] == [1700]
 
     def it_lets_an_admin_adjust_a_cubby_line(client: Client):
-        User.objects.create_superuser(username="adjadmin", password="pass", email="adjadmin@example.com")
+        give_financials(
+            User.objects.create_superuser(username="adjadmin", password="pass", email="adjadmin@example.com")
+        )
         client.login(username="adjadmin", password="pass")
         payment = _payment(_payee(), amount=2000)
         form = client.get(reverse("billing_reconciliation_adjust_form", args=["cubby", payment.pk]))
@@ -365,7 +370,9 @@ def describe_payouts():
         assert _payout_item(payout) == "Cubby Q7 rent, Thornbury Kiln Guild"
 
     def it_labels_a_cubby_payout_needing_attention_on_reconciliation(client: Client):
-        User.objects.create_superuser(username="attnadmin", password="pass", email="attnadmin@example.com")
+        give_financials(
+            User.objects.create_superuser(username="attnadmin", password="pass", email="attnadmin@example.com")
+        )
         client.login(username="attnadmin", password="pass")
         payment = _payment(_payee())
         Payout.objects.create(

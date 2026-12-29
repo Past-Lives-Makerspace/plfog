@@ -2308,7 +2308,7 @@ class LateCancellationFee(models.Model):
             SiteActivity.Kind.LATE_FEE_REFUNDED,
             actor=actor,
             target=self,
-            payload={"amount_cents": self.amount_cents, "item": self.item_label, "reason": reason},
+            payload={"item": self.item_label, "reason": reason},
         )
 
     def issue_refund(
@@ -2566,8 +2566,15 @@ class PayoutQuerySet(models.QuerySet["Payout"]):
         )
 
     def stale(self, now: datetime) -> PayoutQuerySet:
-        """PENDING rows more than ``PAYOUT_SEND_WINDOW`` past due, for any reason: they are given up."""
-        return self.filter(status=Payout.Status.PENDING, due_at__lt=now - PAYOUT_SEND_WINDOW)
+        """PENDING rows more than ``PAYOUT_SEND_WINDOW`` past due, for any reason: they are given up.
+
+        A tour or referral credit an admin chose to send (#1896) counts from the choice: it may have been due for weeks.
+        """
+        cutoff = now - PAYOUT_SEND_WINDOW
+        return self.filter(
+            Q(stripe_chosen_at__isnull=True, due_at__lt=cutoff) | Q(stripe_chosen_at__lt=cutoff),
+            status=Payout.Status.PENDING,
+        )
 
     def in_current_mode(self) -> PayoutQuerySet:
         """Rows never attempted, or attempted in the Stripe mode Testing Mode selects now.
@@ -2627,6 +2634,7 @@ class Payout(models.Model):
         NOT_CONNECTED = "not_connected", "Payouts were not on when this was paid for"
         NOT_THROUGH_STRIPE = "not_through_stripe", "Not paid through Stripe"
         TRANSFER_FAILED = "transfer_failed", "Stripe kept rejecting the transfer"
+        AWAITING_CHOICE = "awaiting_choice", "Waiting for an admin to choose how it is paid"
 
     class PaidAs(models.TextChoices):
         """How a share owed by hand was settled once marked (#1774): cash paid out, or credit on a membership."""
@@ -2797,6 +2805,23 @@ class Payout(models.Model):
             "while the share is unmarked."
         ),
     )
+    stripe_chosen_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When an admin last chose Send through Stripe for this tour or referral credit (#1896). Empty on one nobody "
+            "chose to send, and on one sent before the choice existed. The send window and the retries count from here, "
+            "not from when the credit fell due."
+        ),
+    )
+    stripe_chosen_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="payouts_chosen_for_stripe",
+        help_text="The admin who last chose Send through Stripe for this credit (#1896).",
+    )
     created_at = models.DateTimeField(
         auto_now_add=True, help_text="When this row was made: the share fell due, or a snapshot froze it."
     )
@@ -2849,15 +2874,43 @@ class Payout(models.Model):
     def undo_paid_by_hand(self) -> None:
         """Put a share marked paid by hand, or paid by credit (#1774), back in Owed now (#1249).
 
+        A tour or referral credit goes back in the Billing Administrators' 8 AM digest too (#1896).
+
         Raises:
             ValueError: the share is not marked paid by hand.
         """
+        from billing.notifications import notify_admins_tour_credit_owed
+
         if not self.is_paid_by_hand:
             raise ValueError(f"Payout {self.pk} is not marked paid by hand.")
         self.paid_by_hand_at = None
         self.paid_by_hand_by = None
         self.paid_as = self.PaidAs.CASH
         self.save(update_fields=["paid_by_hand_at", "paid_by_hand_by", "paid_as"])
+        if self.tour_credit_id is not None:
+            notify_admins_tour_credit_owed(self, again=timezone.now())
+
+    def choose_stripe(self, *, by: Any, at: datetime) -> None:
+        """Hand this owed tour or referral credit to the send job (#1896); the caller holds the row lock and saves.
+
+        One Stripe gave up on before starts a new attempt, and counts as tried, so ``send`` first looks for a transfer
+        an earlier attempt may have made: it is never paid twice.
+
+        Raises:
+            ValueError: the row is not an unpaid tour or referral credit owed by hand.
+        """
+        if self.tour_credit_id is None or self.status != self.Status.OWED_MANUALLY or self.is_paid_by_hand:
+            raise ValueError(f"Payout {self.pk} is not a tour or referral credit in Owed now.")
+        if self.owed_reason == self.OwedReason.TRANSFER_FAILED:
+            self.attempt += 1
+            self.attempted_at = self.attempted_at or at
+        self.status = self.Status.PENDING
+        self.owed_reason = self.OwedReason.NOT_APPLICABLE
+        self.failure_reason = ""
+        self.livemode = None
+        self.counted_as_stripe_in = None
+        self.stripe_chosen_at = at
+        self.stripe_chosen_by = by
 
     class Meta:
         ordering = ["-due_at"]
@@ -3361,7 +3414,8 @@ class Payout(models.Model):
         if self.tour_credit_id is not None:
             from billing.notifications import notify_admins_tour_credit_owed
 
-            notify_admins_tour_credit_owed(self)  # and in the 8 AM digest until it is paid (#1311)
+            # And in the 8 AM digest until it is paid (#1311), again if an admin had chosen Stripe for it (#1896).
+            notify_admins_tour_credit_owed(self, again=self.stripe_chosen_at)
         return True
 
 
@@ -4505,10 +4559,10 @@ class Credit(models.Model):
         return hours_label(abs(self.amount)) if self.is_hours else dollars_label(abs(self.amount))
 
     def describe_activity(self, activity: SiteActivity) -> ActivityLine:
-        """The Activity Feed's line for a credit row (#1490 part 3): how much, to whom and, for hours, on what.
+        """The Activity Feed's line for a credit row (#1490 part 3): to whom and, for hours, how many and on what.
 
         "Credit given: 2 hrs on the ShopBot CNC to Robin Vale" with the manager's note, and "Gift
-        certificate redeemed: $50.00 added to Robin Vale's credit". Never the code.
+        certificate redeemed: added to Robin Vale's credit". Never the code or a dollar amount (#1892).
         """
         return self._activity_line(activity, cast("Member", self.member).staff_label)
 
@@ -4521,7 +4575,7 @@ class Credit(models.Model):
         from core.models import ActivityLine, SiteActivity
 
         if activity.kind == SiteActivity.Kind.GIFT_CERTIFICATE_REDEEMED:
-            subject = f"{self.size_label} added to {member_name}'s credit"
+            subject = f"added to {member_name}'s credit"
         else:
             subject = f"{self.size_label} on the {cast('Equipment', self.equipment).name} to {member_name}"
         return ActivityLine(headline=f"{activity.get_kind_display()}: {subject}", note=self.note)
@@ -4734,14 +4788,14 @@ class GiftCertificate(models.Model):
         return self.buyer_first_name
 
     def describe_activity(self, activity: SiteActivity) -> ActivityLine:
-        """The Activity Feed's line for a purchase (#1490 part 3): "Gift certificate bought: $50 for Sam Okafor".
+        """The Activity Feed's line for a purchase (#1490 part 3): "Gift certificate bought for Sam Okafor".
 
-        The buyer is named beside it: the member when signed in, else the name they typed. Never the code.
+        The buyer is named beside it: the member when signed in, else the name they typed. Never the code or the amount (#1892).
         """
         from core.models import ActivityLine
 
         return ActivityLine(
-            headline=f"{activity.get_kind_display()}: {self.amount_display} for {self.recipient_name}",
+            headline=f"{activity.get_kind_display()} for {self.recipient_name}",
             actor_name=self.buyer_name,
         )
 
@@ -4749,9 +4803,7 @@ class GiftCertificate(models.Model):
         """:meth:`describe_activity` for the Discord activity log: first names only (#1330)."""
         from core.models import ActivityLine
 
-        return ActivityLine(
-            headline=f"{activity.get_kind_display()}: {self.amount_display} for {self.recipient_first_name}"
-        )
+        return ActivityLine(headline=f"{activity.get_kind_display()} for {self.recipient_first_name}")
 
     @property
     def activity_url(self) -> str:

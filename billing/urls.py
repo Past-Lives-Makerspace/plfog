@@ -100,6 +100,16 @@ urlpatterns = [
         name="billing_reconciliation_mark_row_paid",
     ),
     path(
+        "admin/reconciliation/tour-credit/<int:credit_pk>/",
+        views.reconciliation_tour_credit,
+        name="billing_reconciliation_tour_credit",
+    ),
+    path(
+        "admin/reconciliation/send-through-stripe/<int:member_pk>/",
+        views.reconciliation_send_credits,
+        name="billing_reconciliation_send_credits",
+    ),
+    path(
         "admin/reconciliation/snapshots/take/",
         views.reconciliation_snapshot_take,
         name="billing_reconciliation_snapshot_take",

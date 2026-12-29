@@ -228,6 +228,12 @@ body:has(.pl-modal-backdrop:not([style*="display: none"])) :is(.hub-feedback-fab
     box-shadow: 0 0 0 3px rgba(238, 180, 75, 0.3);
 }
 
+/* A switch the viewer may read but not change, e.g. Financials for an admin without it (#1892). */
+.pl-toggle input:disabled + .pl-toggle__slider {
+    cursor: default;
+    opacity: 0.4;
+}
+
 /* Compact toggle for dense grids (the notification matrix). */
 .pl-toggle--sm {
     width: 36px;
@@ -1949,6 +1955,9 @@ select[multiple] option:checked {
 }
 .pl-paid-note--warn { color: #fbbf24; }
 [data-theme="light"] .pl-paid-note--warn { color: #8a5b06; }
+
+/* A confirm's own body paragraph (confirm_body_include), spaced as confirm_message is. */
+.pl-confirm-lead { margin: 0 0 1.5rem; }
 
 /* Warn-toned line inside a confirm modal (over-capacity, in-flight payment). */
 .pl-confirm-warn {

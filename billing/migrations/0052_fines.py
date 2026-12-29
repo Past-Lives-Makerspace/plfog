@@ -10,7 +10,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("billing", "0050_moneyreportsend"),
+        ("billing", "0051_payout_stripe_chosen"),
         ("membership", "0338_guild_makes_class_posts"),
     ]
 

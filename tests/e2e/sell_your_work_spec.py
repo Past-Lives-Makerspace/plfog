@@ -27,6 +27,7 @@ from django.utils import timezone
 from PIL import Image, ImageDraw
 
 from billing.models import BillingSettings, Payout, StripeFeeRecord
+from billing.spec.financials import give_financials
 from membership.models import Member
 from sell import sales as sell_sales
 from sell.models import Piece, PiecePhoto, Sale, split_net
@@ -237,7 +238,8 @@ def describe_sell_your_work():
     def it_shows_an_admin_each_sale_on_payments_and_reconciliation(live_server, page, login_via_code, serve_media):
         artist = MemberFactory(full_legal_name="Marisol Quintrell", preferred_name="")
         teapot = _seed_sales(artist)
-        _sign_in(login_via_code, ADMIN_EMAIL, "Tobiah Fernsby", fog_role=Member.FogRole.ADMIN)
+        admin = _sign_in(login_via_code, ADMIN_EMAIL, "Tobiah Fernsby", fog_role=Member.FogRole.ADMIN)
+        give_financials(admin.user)  # Reconciliation is a holder of Financials' (#1892)
         page.set_viewport_size(DESKTOP)
 
         page.goto(f"{live_server.url}{reverse('billing_admin_dashboard')}?tab=payments&source=piece")

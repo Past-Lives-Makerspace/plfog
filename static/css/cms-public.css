@@ -1179,8 +1179,11 @@ a.cp-detail__cat-chip:hover { background: #f5ca6e; color: var(--color-navy); tex
 .cp-detail__other-date a:hover { border-color: var(--gold); background: var(--bg4); }
 .cp-detail__other-date-when { font-weight: 600; font-size: 15px; color: var(--text); min-width: 0; }
 .cp-detail__other-date-people { font-size: 13px; color: var(--text2); }
+/* Each date's own price, when the class's dates cost different amounts (#1898). */
+.cp-detail__other-date-price { font-weight: 700; font-size: 15px; color: var(--text); white-space: nowrap; margin-left: auto; }
 /* A series row lists every date and may wrap; the spots stay on one line at the right. */
 .cp-detail__other-date .cls-spots { white-space: nowrap; margin-left: auto; }
+.cp-detail__other-date .cp-detail__other-date-price ~ .cls-spots { margin-left: 0; }
 /* Each date signs up for itself (#1260): the action reads as a button at the row's end. */
 .cp-detail__other-date-cta {
   flex: none;

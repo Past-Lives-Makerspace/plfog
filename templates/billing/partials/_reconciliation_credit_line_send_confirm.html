@@ -1,0 +1,2 @@
+{% load classes_tags %}{# #1896: the Send through Stripe confirm body for one credit's Transaction Detail line; needs line and part. A credit line has one share. #}
+<p class="pl-confirm-lead" data-credit-line-send-confirm>Send <strong>{{ part.label }}</strong>'s <strong>{% for cents in line.shares.values %}{{ cents|cents_as_dollars }}{% endfor %}</strong> to their bank through Stripe? It leaves Owed now, and Stripe starts sending it within 15 minutes. This cannot be undone.</p>

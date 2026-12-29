@@ -556,7 +556,7 @@ BILLING_PAYOUT_FAILED_ADMIN = "billing.payout_failed_admin"  # Stripe rejected a
 BILLING_PAYOUTS_INVITE = "billing.payouts_invite"  # a payee's first owed share: set up payouts (#662)
 BILLING_PAYOUT_REVERSAL_FAILED_ADMIN = "billing.payout_reversal_failed_admin"  # a share take back failed (#662)
 BILLING_TOUR_CREDIT_EARNED = "billing.tour_credit_earned"  # someone you toured or referred joined: $50 (#1311)
-BILLING_TOUR_CREDIT_OWED_ADMIN = "billing.tour_credit_owed_admin"  # a $50 credit is owed by hand (#1311)
+BILLING_TOUR_CREDIT_OWED_ADMIN = "billing.tour_credit_owed_admin"  # a $50 credit awaits a choice (#1311, #1896)
 # Staff and admin emails that used to go out to a fixed address list (#524). The four
 # payment alerts keep their old trigger_kind strings as keys, so the email log reads as one series.
 CLASS_REGISTRATION_ADMIN_NOTICE = "class_registration_admin_notice"  # the Admins' copy of a new registration
@@ -1457,12 +1457,12 @@ _NEW_EVENTS: list[EventType] = [
         channels=(_IN_APP_ON, _EMAIL_ON),
         activity_kind=None,
     ),
-    # billing.tour_credit_owed_admin — a tour or referral credit is owed by hand (#1311): the earner has
-    # no payouts set up, or Stripe gave up. Billing Administrators, in the 8 AM digest until it is paid.
+    # billing.tour_credit_owed_admin — a tour or referral credit waits for an admin to choose how it is paid
+    # (#1311, #1896). Billing Administrators, in the 8 AM digest until it is settled or sent.
     EventType(
         key=BILLING_TOUR_CREDIT_OWED_ADMIN,
         label="Tour or referral credit owed (admin)",
-        description="A $50 tour or referral credit is owed by hand. It is listed each morning until it is paid.",
+        description="A $50 tour or referral credit waits for you to choose how it is paid. It is listed each morning until you do.",
         category="Billing",
         recipient=Recipients.BILLING_APPROVERS,
         channels=(_IN_APP_ON, _EMAIL_ON),
@@ -2321,7 +2321,7 @@ _DIGEST_EMAIL_EVENTS: frozenset[str] = frozenset(
         "equipment.reservation_made",
         # #1299: an orientation request nobody answered, for the guild lead and Co-Leads.
         "orientation.waiting_to_lead",
-        # #1311: a tour or referral credit owed by hand, every morning until it is marked paid.
+        # #1311: a tour or referral credit waiting for a choice, every morning until it is made (#1896).
         "billing.tour_credit_owed_admin",
     }
 )

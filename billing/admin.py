@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from django.contrib import admin
 from django.db.models import QuerySet
 from django.http import HttpRequest, HttpResponse
 from unfold.admin import ModelAdmin, TabularInline
 
-from .models import BillingSettings, Product, Tab, TabCharge, TabEntry
+from .models import BillingSettings, Product, ProductRevenueSplit, Tab, TabCharge, TabEntry
 
 
 # ---------------------------------------------------------------------------
@@ -180,3 +182,9 @@ class ProductAdmin(ModelAdmin):
     @admin.display(description="Guild", ordering="guild__name")
     def guild_name(self, obj: Product) -> str:
         return obj.guild.name
+
+    def get_deleted_objects(self, objs: Any, request: HttpRequest) -> tuple[Any, Any, set[Any], Any]:
+        """A product's splits go with it; they need Financials on their own page (#1892), never to delete a product."""
+        to_delete, model_count, perms_needed, protected = super().get_deleted_objects(objs, request)
+        perms_needed.discard(ProductRevenueSplit._meta.verbose_name)
+        return to_delete, model_count, perms_needed, protected

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
+from django.db.models import Q
 from django.http import HttpRequest
 from django.utils.functional import SimpleLazyObject
 
@@ -466,12 +467,18 @@ def _admin_capability_rows(request: HttpRequest, member: Member | None) -> list[
     it), and an empty list otherwise. ``checked`` reflects the current member's own held
     capabilities so the toggles start in the right state. ``description`` is the shared
     ``AdminCapability.DESCRIPTIONS`` line the member edit page also shows, rendered here as
-    the "?" tooltip beside each duty.
+    the "?" tooltip beside each duty. Financials (#1892) is listed only for an admin who may
+    change it: one who holds it, or anyone while no grant exists.
     """
     view_as = getattr(request, "view_as", None)
     if member is None or view_as is None or not view_as.actual_is_admin:
         return []
-    held = set(member.admin_capabilities.values_list("capability", flat=True))
+    # One query, since this runs on every hub page: this admin's own grants, and anyone's Financials.
+    grants = AdminCapability.objects.filter(
+        Q(member=member) | Q(capability=AdminCapability.Capability.FINANCIALS)
+    ).values_list("member_id", "capability")
+    held = {capability for member_id, capability in grants if member_id == member.pk}
+    someone_else_has_financials = any(member_id != member.pk for member_id, _capability in grants)
     return [
         {
             "value": value,
@@ -480,6 +487,7 @@ def _admin_capability_rows(request: HttpRequest, member: Member | None) -> list[
             "description": AdminCapability.DESCRIPTIONS[value],
         }
         for value, label in AdminCapability.Capability.choices
+        if value != AdminCapability.Capability.FINANCIALS or value in held or not someone_else_has_financials
     ]
 
 

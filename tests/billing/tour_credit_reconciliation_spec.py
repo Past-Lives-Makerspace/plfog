@@ -32,6 +32,7 @@ from billing.reconciliation import (
     stream_reconciliation_csv,
 )
 from billing.scope import PaymentsScope
+from billing.spec.financials import give_financials
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from classes.models import Registration
 from membership.models import Member, OrientationBooking
@@ -114,7 +115,9 @@ def _credit_line(result: ReconciliationResult, credit: TourCredit) -> Any:
 
 
 def _admin(client: Client) -> None:
-    User.objects.create_superuser(username="credit-boss", password="pass", email="credit-boss@example.com")
+    give_financials(
+        User.objects.create_superuser(username="credit-boss", password="pass", email="credit-boss@example.com")
+    )
     client.login(username="credit-boss", password="pass")
 
 
@@ -280,6 +283,7 @@ def describe_the_page():
         assert f'id="tour-credit-{credit.pk}"' in content
         assert 'pl-status-badge pl-status-badge--warn">$50.00' in content
         assert "data-tour-credit-mark-paid" in content
+        assert "data-tour-credit-send" not in content  # payouts are off
         assert reverse("billing_reconciliation_mark_row_paid", args=["tour_credit", earner.pk]) in content
         assert "data-recon-tour-credit" in content
 

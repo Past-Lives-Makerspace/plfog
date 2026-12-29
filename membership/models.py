@@ -1848,7 +1848,7 @@ class Member(HeroCropMixin):
         return self.admin_capabilities.filter(capability=capability).exists()
 
     def sync_admin_capabilities(
-        self, capabilities: list[str], *, granted_by: "User | None" = None, log_activity: bool = True
+        self, capabilities: list[str], *, granted_by: "User | None" = None, deleting_account: bool = False
     ) -> None:
         """Reconcile this member's admin capabilities to exactly ``capabilities``.
 
@@ -1857,23 +1857,43 @@ class Member(HeroCropMixin):
         admin member-edit form calls it with the posted checkbox set on every save. Each newly
         granted capability sends its own "You have been granted" email (#1163), unless it is their own.
         Each capability granted or removed writes its own permission row, naming ``granted_by``
-        (#1361), unless ``log_activity`` is off: account deletion's sweep, whose own
-        "Deleted account" row stands for it. Full Tour Guide brings Limited Tour Guide with it
+        (#1361). Full Tour Guide brings Limited Tour Guide with it
         (#1451, :meth:`AdminCapability.with_implied`), so a set naming Full alone keeps both.
+
+        Financials (#1892) changes only for whoever may change it (:mod:`membership.financials`):
+        a set that leaves out one this member holds keeps it when ``granted_by`` may not take it
+        away, so an admin saving the other duties never drops it.
+
+        ``deleting_account`` is account deletion's sweep: it takes everything, Financials
+        included, and writes no permission rows, since its own "Deleted account" row stands for them.
+
+        Raises:
+            FinancialsGrantError: Financials is being given by someone who may not, or taken from
+                its last holder. Nothing is saved.
         """
+        from membership import financials
         from membership.permission_grants import GRANTED, REMOVED, log_change, record
 
         desired = AdminCapability.with_implied(set(capabilities))
-        current = set(self.admin_capabilities.values_list("capability", flat=True))
-        to_remove = current - desired
-        if to_remove:
-            self.admin_capabilities.filter(capability__in=to_remove).delete()
-            PermissionSetup.withdraw(self, to_remove)
-        added = [c for c in AdminCapability.Capability.values if c in desired - current]
-        for capability in added:
-            self.admin_capabilities.create(capability=capability, granted_by=granted_by)
+        with transaction.atomic():
+            current = set(self.admin_capabilities.values_list("capability", flat=True))
+            guarded = AdminCapability.Capability.FINANCIALS
+            if guarded in current ^ desired and not deleting_account:
+                financials.lock()
+                current = set(self.admin_capabilities.values_list("capability", flat=True))
+                if guarded in current and not financials.may_change(granted_by):
+                    desired.add(guarded)
+                if guarded in current ^ desired:
+                    financials.check_change(self, grant=guarded in desired, by=granted_by)
+            to_remove = current - desired
+            if to_remove:
+                self.admin_capabilities.filter(capability__in=to_remove).delete()
+                PermissionSetup.withdraw(self, to_remove)
+            added = [c for c in AdminCapability.Capability.values if c in desired - current]
+            for capability in added:
+                self.admin_capabilities.create(capability=capability, granted_by=granted_by)
         record(self, added, granted_by=granted_by)
-        if log_activity:
+        if not deleting_account:
             for capability in added:
                 log_change(self, capability, GRANTED, by=granted_by)
             for capability in [c for c in AdminCapability.Capability.values if c in to_remove]:
@@ -1911,8 +1931,11 @@ class Member(HeroCropMixin):
         revoking Limited revokes Full too, so nobody holds Full alone.
 
         Raises:
+            FinancialsGrantError: Financials (#1892) is being changed by someone who may not, or
+                taken from its last holder (:mod:`membership.financials`).
             ValueError: If ``capability`` is not a known ``AdminCapability.Capability``.
         """
+        from membership import financials
         from membership.permission_grants import GRANTED, REMOVED, log_change, record
 
         if capability not in AdminCapability.Capability.values:
@@ -1922,19 +1945,24 @@ class Member(HeroCropMixin):
             self.set_admin_capability(limited, True, granted_by=granted_by, self_serve=self_serve)
         if not enabled and capability == limited:
             self.set_admin_capability(full, False, granted_by=granted_by)
-        if enabled:
-            _row, created = self.admin_capabilities.get_or_create(
-                capability=capability, defaults={"granted_by": granted_by}
-            )
-            if not created:
+        with transaction.atomic():
+            if capability == AdminCapability.Capability.FINANCIALS:
+                financials.lock()
+                if self.has_admin_capability(capability) != enabled:
+                    financials.check_change(self, grant=enabled, by=granted_by)
+            if enabled:
+                _row, created = self.admin_capabilities.get_or_create(
+                    capability=capability, defaults={"granted_by": granted_by}
+                )
+                if not created:
+                    return
+                record(self, [capability], granted_by=granted_by, self_serve=self_serve)
+                log_change(self, capability, GRANTED, by=granted_by, self_serve=self_serve)
+            elif self.admin_capabilities.filter(capability=capability).delete()[0]:
+                PermissionSetup.withdraw(self, [capability])
+                log_change(self, capability, REMOVED, by=granted_by)
+            else:
                 return
-            record(self, [capability], granted_by=granted_by, self_serve=self_serve)
-            log_change(self, capability, GRANTED, by=granted_by, self_serve=self_serve)
-        elif self.admin_capabilities.filter(capability=capability).delete()[0]:
-            PermissionSetup.withdraw(self, [capability])
-            log_change(self, capability, REMOVED, by=granted_by)
-        else:
-            return
         if capability == AdminCapability.Capability.TOUR_GUIDE:
             self.reconcile_discord_roles()
 
@@ -5222,7 +5250,10 @@ class AdminCapability(models.Model):
     registrations need refunds (via the ``refund_authority`` resolver: fog admins OR
     holders, the same set ``refund_authority_required`` admits); refund *failure* alerts
     still go to the Billing Administrators. ``BILLING_APPROVER`` additionally gates the
-    admin Payments dashboard views. ``WEBMASTER`` is alert-only: it routes the
+    admin Payments dashboard views, where every amount reads Hidden without ``FINANCIALS`` (#1892):
+    that one shows Past Lives' money on Payments and Reports, opens the money changing
+    Reconciliation actions and routes the monthly money report. The Admin role does not include it,
+    and only a holder gives it or takes it away (:mod:`membership.financials`). ``WEBMASTER`` is alert-only: it routes the
     ``automation.failed`` alert (:func:`core.scheduled_jobs.alert_webmasters`) and grants
     no action or page. ``EVENT_CREATOR`` is action-only: it opens the Calendar's event
     composer to a member whatever the member-event policy says, every event they add
@@ -5251,6 +5282,7 @@ class AdminCapability(models.Model):
         DISCOUNT_APPROVER = "discount_approver", "Discount Code Administrator"
         EVENTS_APPROVER = "events_approver", "Calendar Administrator"
         BILLING_APPROVER = "billing_approver", "Billing Administrator"
+        FINANCIALS = "financials", "Financials"
         REFUNDS = "refunds", "Refunds"
         EQUIPMENT = "equipment", "Equipment Administrator"
         SPACE_MANAGER = "space_manager", "Space Manager"
@@ -5277,7 +5309,12 @@ class AdminCapability(models.Model):
         Capability.DISCOUNT_APPROVER: "Approves discount codes, and gets discount-request emails.",
         Capability.EVENTS_APPROVER: "Reviews Calendar and meeting proposals, and gets those emails.",
         Capability.BILLING_APPROVER: (
-            "Sees the admin Payments dashboard and gets an alert when a member's automatic payment fails."
+            "Sees the admin Payments dashboard and gets an alert when a member's automatic payment fails. "
+            "Amounts read Hidden unless they also hold Financials."
+        ),
+        Capability.FINANCIALS: (
+            "Sees every amount on Payments and Reports, marks shares paid on Reconciliation, and gets the "
+            "monthly money report by email."
         ),
         Capability.REFUNDS: (
             "Sends Stripe refunds for class and orientation payments. Adds Refund buttons to payment pages "
@@ -5375,6 +5412,17 @@ class AdminCapability(models.Model):
             DESCRIPTIONS[Capability.BILLING_APPROVER],
             "Open the Payments Dashboard to see payments. Failed payment alerts arrive by email.",
             (GuidePage("Payments Dashboard", "billing_admin_dashboard"),),
+        ),
+        Capability.FINANCIALS: PermissionGuide(
+            Capability.FINANCIALS.label,
+            DESCRIPTIONS[Capability.FINANCIALS],
+            "Open the Payments Dashboard to see each payment and the totals. Its Reconciliation tab shows what "
+            "each guild, instructor and orientor is owed. Only people who hold Financials can give it to "
+            "someone else.",
+            (
+                GuidePage("Payments Dashboard", "billing_admin_dashboard"),
+                GuidePage("Reconciliation", "billing_admin_dashboard", "?tab=reconciliation"),
+            ),
         ),
         Capability.REFUNDS: PermissionGuide(
             Capability.REFUNDS.label,
@@ -5517,6 +5565,7 @@ class SetupPermission(models.TextChoices):
     DISCOUNT_APPROVER = "discount_approver", "Discount Code Administrator"
     EVENTS_APPROVER = "events_approver", "Calendar Administrator"
     BILLING_APPROVER = "billing_approver", "Billing Administrator"
+    FINANCIALS = "financials", "Financials"
     REFUNDS = "refunds", "Refunds"
     EQUIPMENT = "equipment", "Equipment Administrator"
     SPACE_MANAGER = "space_manager", "Space Manager"

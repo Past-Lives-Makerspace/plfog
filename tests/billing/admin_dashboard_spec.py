@@ -12,8 +12,14 @@ from django.contrib.messages import get_messages
 from django.test import Client
 
 from billing.models import BillingSettings, TabCharge
+from billing.spec.financials import give_financials
 from membership.models import AdminCapability
-from tests.billing.factories import BillingSettingsFactory, TabChargeFactory, TabEntryFactory, TabFactory
+from tests.billing.factories import (
+    BillingSettingsFactory,
+    TabChargeFactory,
+    TabEntryFactory,
+    TabFactory,
+)
 from tests.membership.factories import MemberFactory
 from tests.features import hide
 
@@ -22,6 +28,7 @@ pytestmark = pytest.mark.django_db
 
 def _create_superuser(client: Client) -> User:
     user = User.objects.create_superuser(username="admin", password="pass", email="admin@example.com")
+    give_financials(user)
     client.login(username="admin", password="pass")
     return user
 

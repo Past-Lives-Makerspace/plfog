@@ -112,7 +112,7 @@ from hub.event_media_views import event_media_context
 from hub.toast import trigger_toast
 from hub.calendar_entries import calendar_day
 from hub.calendar_window import CALENDAR_PAGE_SIZE, calendar_window, calendar_window_context
-from membership import staff_onboarding
+from membership import financials, staff_onboarding
 from membership.cycle import get_cycle_context
 from membership.vote_calculator import compute_live_standings, compute_new_votes_since
 from membership.models import (
@@ -5262,6 +5262,7 @@ def _tools_page_title(request: HttpRequest, member: Member | None) -> str | None
         or member.admin_capabilities.filter(
             capability__in=[
                 AdminCapability.Capability.BILLING_APPROVER,
+                AdminCapability.Capability.FINANCIALS,
                 AdminCapability.Capability.EVENTS_APPROVER,
             ]
         ).exists()
@@ -7059,10 +7060,10 @@ def tools_page(request: HttpRequest) -> ToolsPage | None:
     view_as = getattr(request, "view_as", None)
     previewing_admin = view_as is not None and view_as.actual_is_admin and not is_admin
     tool_payments = has_billing_admin_access(request) and not previewing_admin
-    # Reports opens Reconciliation, admin only on purpose since #250 ("money disbursement decisions are a strictly
-    # admin duty"), so a Billing Administrator who is not an admin gets no Reports tile here (#1294). One who
-    # leads, staffs or teaches still has the scoped Reports tile in that section.
-    tool_reports = is_admin
+    # Reports opens Reconciliation for a holder of Financials (#1892) and an admin's own share without it, so a
+    # Billing Administrator who is neither gets no Reports tile here (#1294). One who leads, staffs or teaches still
+    # has the scoped Reports tile in that section.
+    tool_reports = is_admin or (not previewing_admin and financials.is_holder(request.user))
     tool_manage_events = has_events_admin_access(request) and not previewing_admin
     selected = guild_tools.selected if guild_tools is not None else None
     tool_guild = selected is not None
@@ -10302,6 +10303,7 @@ def view_as_capability_set(request: HttpRequest) -> JsonResponse:
     access nor let a non-admin through (a non-admin, or an admin previewing down, gets 403).
     The capability is validated against ``AdminCapability.Capability.values`` (else 400) and
     only ever applied to the caller's OWN linked member; no target member id is accepted.
+    Financials (#1892) keeps its own rule: 403 with the reason when the caller may not change it.
     """
     view_as = getattr(request, "view_as", None)
     if view_as is None or not view_as.has_actual(ROLE_ADMIN):
@@ -10321,7 +10323,10 @@ def view_as_capability_set(request: HttpRequest) -> JsonResponse:
     if member is None:
         return JsonResponse({"error": "No member on this account."}, status=403)
 
-    member.set_admin_capability(capability, enabled, granted_by=cast(User, request.user))
+    try:
+        member.set_admin_capability(capability, enabled, granted_by=cast(User, request.user))
+    except financials.FinancialsGrantError as exc:
+        return JsonResponse({"error": str(exc)}, status=403)
 
     return JsonResponse({"ok": True, "capability": capability, "enabled": enabled})
 
@@ -10781,7 +10786,9 @@ def _render_member_edit(request: HttpRequest, member: Member, form: MemberAdminE
     )
     # Permissions tab: capability toggles (always) + this member's notification matrix
     # (only when they have a linked account to hold preferences on).
-    cap_form = MemberCapabilitiesForm(initial=MemberCapabilitiesForm.initial_for(member))
+    cap_form = MemberCapabilitiesForm(
+        initial=MemberCapabilitiesForm.initial_for(member), financials_locked=not financials.may_change(request.user)
+    )
     notif_matrix = notif_channels = notif_channel_labels = notif_page_channels = None
     if user is not None:
         notif_matrix = settings_matrix.build_matrix(user)
@@ -10850,10 +10857,18 @@ def admin_member_edit(request: HttpRequest, pk: int) -> HttpResponse:
     if request.method == "POST":
         form_id = request.POST.get("form_id")
         if form_id == "capabilities":
-            cap_form = MemberCapabilitiesForm(request.POST)
+            cap_form = MemberCapabilitiesForm(
+                request.POST,
+                initial=MemberCapabilitiesForm.initial_for(member),
+                financials_locked=not financials.may_change(request.user),
+            )
             if cap_form.is_valid():
-                member.sync_admin_capabilities(cap_form.selected(), granted_by=cast(User, request.user))
-                messages.success(request, "Saved admin capabilities.")
+                try:
+                    member.sync_admin_capabilities(cap_form.selected(), granted_by=cast(User, request.user))
+                except financials.FinancialsGrantError as exc:
+                    messages.error(request, f"Nothing was saved. {exc}")
+                else:
+                    messages.success(request, "Saved admin capabilities.")
             return redirect(permissions_url)
         if form_id == "notifications":
             target = member.user
