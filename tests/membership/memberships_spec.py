@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from importlib import import_module
 from unittest.mock import patch
 
 import pytest
+from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.utils import timezone
@@ -419,6 +421,51 @@ def describe_run_due():
         MemberFactory(membership_ends_on=_today() - timedelta(days=1))
         call_command("run_membership_dates")
         assert "Started 0, ended 1" in capsys.readouterr().out
+
+
+def describe_when_they_left():
+    def it_is_stamped_as_they_become_former_and_cleared_as_they_come_back():
+        member = MemberFactory()
+        before = timezone.now()
+        member.status = Member.Status.FORMER
+        member.save(update_fields=["status"])
+        member.refresh_from_db()
+        assert before <= member.left_at <= timezone.now()
+        stamp = member.left_at
+        member.save()  # Nothing moved.
+        member.status = Member.Status.SUSPENDED
+        member.save()
+        member.refresh_from_db()
+        assert member.left_at == stamp
+        member.status = Member.Status.ACTIVE
+        member.save(update_fields=["status"])
+        member.refresh_from_db()
+        assert member.left_at is None
+
+    def it_is_left_alone_by_a_save_that_does_not_write_the_status():
+        member = MemberFactory()
+        member.status = Member.Status.FORMER
+        member.save(update_fields=["phone"])
+        member.refresh_from_db()
+        assert member.left_at is None
+
+    def it_stands_on_a_row_loaded_without_its_status():
+        stamp = timezone.now() - timedelta(days=9)
+        pk = MemberFactory(status=Member.Status.FORMER, left_at=stamp).pk
+        Member.objects.defer("status").get(pk=pk).save()
+        assert Member.objects.get(pk=pk).left_at == stamp
+
+    def it_is_the_release_itself_for_those_already_gone():
+        """The migration's stamp, run on the rows it covers. Delete this once 0340 has run in production."""
+        migration = import_module("membership.migrations.0340_manage_memberships")
+        gone, here, guest = (MemberFactory(status=status) for status in ("former", "active", "guest"))
+        Member.objects.update(left_at=None)
+        migration.stamp_those_already_gone(apps, None)
+        stamped = Member.objects.exclude(left_at=None)
+        assert set(stamped) == {gone}
+        assert not {here, guest} & set(stamped)
+        migration.clear_the_stamps(apps, None)
+        assert not stamped.all().exists()
 
 
 def describe_what_a_member_pays():

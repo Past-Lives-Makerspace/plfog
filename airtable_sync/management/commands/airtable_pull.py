@@ -17,7 +17,7 @@ it was paused, because pausing is an admin's choice rather than a fault.
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from django.core.management.base import BaseCommand
@@ -44,11 +44,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger("airtable_sync")
 
 MODEL_CHOICES = ["plan", "member", "space", "all"]
-
-
-def _made_on(record: RecordDict) -> date:
-    """The Pacific day an Airtable record was made."""
-    return timezone.localdate(datetime.fromisoformat(record["createdTime"]))
 
 
 class Command(BaseCommand):
@@ -203,9 +198,14 @@ class Command(BaseCommand):
     def _relink_returned_members(self, at_records: list[RecordDict], read_at: datetime, dry_run: object) -> None:
         """Link whoever left and came back on a second Airtable record to that one, before any record is read in.
 
-        Their old record says Former and the new one Active, and it was made on or after the day they left, or
-        nobody knows that day. An older Active record is a stale duplicate, and following it would undo a
-        cancellation. Of several, the newest. What they still owe Airtable then goes to the new record.
+        Their old record says Former and an unlinked one with their email says Active. Of several, the newest.
+        What they still owe Airtable then goes to the new record.
+
+        - The portal still has them Active and owes Airtable no status: the ending was made in Airtable, which has
+          them Active on the other record, so that one is followed whatever its age.
+        - The portal has them Former: only a record made after ``left_at`` is a return. An older one is a stale
+          duplicate, and following it would undo an ending made here. With no ``left_at`` nobody can tell.
+        - Anything else is left for a person to sort out, with the warning a skipped record gets.
         """
         from membership.models import Member
 
@@ -222,10 +222,12 @@ class Command(BaseCommand):
                 email = member._pre_signup_email.strip().lower()
                 if old is None or not email:
                     continue
-                left = member.cancellation_date
-                if "cancellation_date" not in held_fields(member, read_at):
-                    left = member_from_airtable(old["fields"], record_id=old["id"])["cancellation_date"]
-                back = [rec for rec in free.get(email, []) if left is None or _made_on(rec) >= left]
+                back = free.get(email, [])
+                if member.status == Member.Status.FORMER and member.left_at is not None:
+                    left_at = member.left_at
+                    back = [rec for rec in back if datetime.fromisoformat(rec["createdTime"]) > left_at]
+                elif member.status != Member.Status.ACTIVE or "status" in held_fields(member, read_at):
+                    continue
                 if not back:
                     continue
                 newest = max(back, key=lambda rec: rec["createdTime"])
