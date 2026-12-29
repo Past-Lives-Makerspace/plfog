@@ -6,27 +6,34 @@ Every client here enforces CSRF, so a write that works proves the token skipped 
 from __future__ import annotations
 
 import logging
+import re
+from collections.abc import Iterator
 from decimal import Decimal
 from typing import Any
 from unittest.mock import patch
 
 import pytest
+from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
 from django.contrib.sessions.models import Session
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import DatabaseError
 from django.http import HttpRequest, HttpResponse
 from django.test import Client
-from django.urls import reverse
+from django.urls import URLResolver, get_resolver, reverse
 from rest_framework.authtoken.models import Token
 
 from billing.models import TabEntry
-from classes.factories import ClassOfferingFactory
+from classes.eventbrite_orders import EventbriteRefundRefusedError
+from classes.factories import ClassOfferingFactory, RegistrationFactory
+from classes.forms import PaymentRefundForm
+from classes.models import Registration
 from core.models import PortalTokenCall, SiteConfiguration
+from core.portal_token import ADMIN_EMAIL_WRITES, REFUSED_AREAS, REFUSED_WRITES
 from hub.view_as import ROLE_MEMBER, SESSION_ROLE_KEY
-from membership.models import Guild, GuildImage, GuildStaffMembership, Member
+from membership.models import Guild, GuildImage, GuildStaffMembership, Member, WikiReport
 from tests.billing.factories import ProductFactory
-from tests.membership.factories import GuildFactory, MemberFactory, acting_admin
+from tests.membership.factories import GuildFactory, MemberFactory, WikiPageFactory, acting_admin
 
 pytestmark = pytest.mark.django_db
 
@@ -339,6 +346,181 @@ def describe_the_refused_areas():
 
         assert response.status_code == 403
         assert "proof of who you are" in response.json()["errors"]["__all__"][0]
+
+
+def describe_a_token_never_becomes_a_login():
+    PASSWORD = "Example-pw-1899"
+
+    @pytest.fixture
+    def member_account() -> Any:
+        return _account(role=Member.FogRole.MEMBER)
+
+    def _address_of(user: Any) -> EmailAddress:
+        EmailAddress.objects.filter(user=user).delete()
+        EmailAddress.objects.create(user=user, email=f"first-{user.pk}@example.com", verified=True, primary=True)
+        return EmailAddress.objects.create(user=user, email=f"second-{user.pk}@example.com", verified=True)
+
+    def _change_emails(client: Client, who: str, pk: int, alias: EmailAddress) -> list[Any]:
+        """Every email write for one account: add, toggle verified off and on, set primary, remove."""
+        added = client.post(reverse(f"hub_admin_{who}_email_add", args=[pk]), {"email": f"new-{pk}@example.com"})
+        names = [
+            f"hub_admin_{who}_email_{action}"
+            for action in ("toggle_verified", "toggle_verified", "set_primary", "remove")
+        ]
+        return [added, *(client.post(reverse(name, args=[pk, alias.pk])) for name in names)]
+
+    def _emails(user: Any) -> list[Any]:
+        return list(EmailAddress.objects.filter(user=user).order_by("pk").values("email", "verified", "primary"))
+
+    @pytest.mark.parametrize("data", [{"password": PASSWORD}, {"action": "off"}])
+    def it_never_changes_a_password_sign_in(agent: Client, admin: Any, member_account: Any, data: dict[str, str]):
+        for user in (admin, member_account):
+            _address_of(user)
+            before = User.objects.get(pk=user.pk).password
+
+            response = agent.post(reverse("hub_admin_member_password_sign_in", args=[user.member.pk]), data)
+
+            assert response.status_code == 403
+            assert User.objects.get(pk=user.pk).password == before
+            assert not Member.objects.get(user=user).may_sign_in_with_password
+
+    @pytest.mark.parametrize("method", ["post", "put", "patch", "delete"])
+    @pytest.mark.parametrize("name", ["hub_own_password", "hub_own_password_remove", "hub_account_delete"])
+    def it_never_writes_to_its_own_password_or_deletes_the_account(agent: Client, admin: Any, name: str, method: str):
+        with patch("hub.own_password.did_recently_reauthenticate", return_value=True):
+            response = getattr(agent, method)(reverse(name))
+
+        assert response.status_code == 403
+        assert "by a person" in response.json()["errors"]["__all__"][0] or "by its owner" in response.content.decode()
+        assert User.objects.get(pk=admin.pk).is_active
+
+    @pytest.mark.parametrize("status", [Member.Status.ACTIVE, Member.Status.INVITED])
+    def it_never_changes_an_admins_emails(agent: Client, status: str):
+        target = _account(status=status)
+        alias = _address_of(target)
+        before = _emails(target)
+
+        responses = _change_emails(agent, "member", target.member.pk, alias)
+        responses += _change_emails(agent, "user", target.pk, alias)
+
+        assert [response.status_code for response in responses] == [403] * 10
+        assert _emails(target) == before
+
+    def it_refuses_an_invited_admin_who_has_no_account_yet(agent: Client):
+        invited = MemberFactory(fog_role=Member.FogRole.ADMIN, status=Member.Status.INVITED)
+
+        response = agent.post(reverse("hub_admin_member_email_add", args=[invited.pk]), {"email": "x@example.com"})
+
+        assert response.status_code == 403
+
+    def it_never_changes_a_superusers_emails(agent: Client, member_account: Any):
+        alone = acting_admin(with_member=False)
+        User.objects.filter(pk__in=[alone.pk, member_account.pk]).update(is_superuser=True)
+        alias = _address_of(alone)
+        before = _emails(alone)
+
+        responses = _change_emails(agent, "user", alone.pk, alias)
+        responses += _change_emails(agent, "member", member_account.member.pk, _address_of(member_account))
+
+        assert [response.status_code for response in responses] == [403] * 10
+        assert _emails(alone) == before
+
+    def it_still_changes_an_ordinary_accounts_emails(agent: Client, member_account: Any):
+        visitor = acting_admin(with_member=False)
+
+        responses = _change_emails(agent, "member", member_account.member.pk, _address_of(member_account))
+        responses += _change_emails(agent, "user", visitor.pk, _address_of(visitor))
+
+        assert [response.json()["ok"] for response in responses] == [True] * 10
+        assert EmailAddress.objects.filter(email=f"new-{member_account.member.pk}@example.com").exists()
+
+    #: Routes named for an email or a password that can change neither. Read the view before adding one here.
+    HARMLESS = {
+        "classes:stop_past_student_emails",
+        "classes:teach_class_emails",
+        "classes:teach_registrations_email",
+        "classes:admin_class_emails",
+        "polls:email_poll",
+        "polls:email_poll_link",
+        "polls:email_poll_address_link",
+        "hub_email_members_release",
+        "hub_guild_emails_save",
+        "hub_guild_welcome_test",
+        "hub_guild_welcome_preview",
+        "hub_guild_mailing_list_unsubscribe",
+        "hub_email_stop",
+        "hub_notification_email_set",
+        "hub_admin_notification_visual",
+    }
+
+    def it_sorts_every_password_and_email_route():
+        """A new one fails here until someone decides: refuse it in ``core.portal_token``, or list it as harmless."""
+        found = {
+            name or address
+            for address, name in _routes(get_resolver().url_patterns)
+            if re.search("password|email", f"{address} {name}", re.IGNORECASE)
+            and not f"/{address}".startswith((*REFUSED_AREAS, "/api/"))
+        }
+        refused = {name for name in {*REFUSED_WRITES, *ADMIN_EMAIL_WRITES} if re.search("password|email", name)}
+
+        assert found - refused - HARMLESS == set()
+        assert (refused | HARMLESS) - found == set()
+
+
+def _routes(patterns: Any, address: str = "", namespace: str = "") -> Iterator[tuple[str, str]]:
+    for pattern in patterns:
+        full = address + str(pattern.pattern).removeprefix("^")
+        if isinstance(pattern, URLResolver):
+            inner = f"{namespace}{pattern.namespace}:" if pattern.namespace else namespace
+            yield from _routes(pattern.url_patterns, full, inner)
+        else:
+            yield full, namespace + pattern.name if pattern.name else ""
+
+
+def describe_what_a_real_view_said():
+    def it_never_calls_a_refused_eventbrite_refund_done(agent: Client):
+        registration = RegistrationFactory(amount_paid_cents=5000)
+        refused = EventbriteRefundRefusedError("Eventbrite refused the refund.")
+
+        def valid(form: PaymentRefundForm) -> bool:
+            form.cleaned_data = {"reason": "Sick"}
+            return True
+
+        with (
+            patch.object(Registration, "is_eventbrite", True),
+            patch.object(PaymentRefundForm, "is_valid", valid),
+            patch("classes.eventbrite_orders.refund_registration", side_effect=refused),
+        ):
+            response = agent.post(reverse("classes:admin_registration_refund", args=[registration.pk]))
+
+        assert response.status_code == 200
+        assert response.json()["ok"] is None
+        assert "Eventbrite refused the refund." in response.json()["page"]["text"]
+
+    def it_does_not_know_after_an_info_message(agent: Client):
+        with patch("core.features.is_on", return_value=False):
+            response = agent.post(reverse("billing_admin_add_entry"), {"amount": "5.00"})
+
+        assert response.status_code == 200
+        assert response.json()["ok"] is None
+        assert response.json()["messages"][0]["level"] == "info"
+
+    def it_does_not_know_after_an_info_toast(agent: Client, admin: Any):
+        page = WikiPageFactory()
+        WikiReport.file(page=page, reporter=admin.member, reason="The photo is out of date")
+
+        response = agent.post(reverse("hub_wiki_report", args=[page.slug]), {"reason": "The photo is out of date"})
+
+        assert response.json()["ok"] is None
+        assert response.json()["messages"][0]["level"] == "info"
+
+    def it_is_refused_after_a_warning(agent: Client):
+        response = agent.post(reverse("hub_admin_voting_snapshot_take"), {"title": "January"})
+
+        assert response.status_code == 400
+        assert response.json()["ok"] is False
+        assert response.json()["messages"][0]["level"] == "warning"
+        assert "No votes yet" in response.json()["errors"]["__all__"][0]
 
 
 def describe_the_agreement():

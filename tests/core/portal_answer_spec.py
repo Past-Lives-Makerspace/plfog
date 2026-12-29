@@ -23,7 +23,7 @@ from django.http import (
 )
 from django.test import RequestFactory
 
-from core.form_refusals import install, watching
+from core.form_refusals import errors_by_field, install, watching
 from core.portal_answer import json_answer
 from hub.toast import trigger_toast
 
@@ -58,7 +58,7 @@ def _body(answer: HttpResponseBase) -> dict[str, Any]:
     assert isinstance(answer, JsonResponse)
     body: dict[str, Any] = json.loads(answer.content)
     assert body["status"] == answer.status_code
-    assert body["ok"] is (answer.status_code < 400)
+    assert (body["ok"] is False) is (answer.status_code >= 400)
     return body
 
 
@@ -182,12 +182,72 @@ def describe_pages():
         with patch("core.portal_answer.read_page", side_effect=RecursionError):
             body = _body(_answer(HttpResponse("<p>Charged</p>")))
 
-        assert body["ok"] is True
+        assert body["ok"] is None
         assert "page" not in body
         assert "Could not read a portal page" in caplog.text
 
     def it_is_never_cached():
         assert "no-store" in _answer(HttpResponse("<p>x</p>"))["Cache-Control"]
+
+
+def describe_ok():
+    @pytest.mark.parametrize(
+        ("levels", "moved_on", "drawn"),
+        [
+            ([], True, None),
+            (["success"], True, True),
+            (["success", "warning"], True, True),
+            (["success", "info"], True, True),
+            (["info"], None, None),
+            (["warning"], False, False),
+            (["warning", "info"], False, False),
+            (["error"], False, False),
+            (["success", "error"], False, False),
+        ],
+    )
+    def it_is_true_only_when_the_portal_said_so(levels: list[str], moved_on: bool | None, drawn: bool | None):
+        answers = {}
+        for name, response in {
+            "redirect": HttpResponseRedirect("/next/"),
+            "empty": HttpResponse(status=204),
+            "drawn": HttpResponse("<p>Your booking</p>"),
+        }.items():
+            request = _request()
+            for level in levels:
+                getattr(messages, level)(request, f"A {level}.")
+            answers[name] = _body(_answer(response, request))["ok"]
+
+        assert answers == {"redirect": moved_on, "empty": moved_on, "drawn": drawn}
+
+    def it_gives_the_words_of_a_page_that_confirms_nothing():
+        body = _body(_answer(HttpResponse("<p>Stripe is not set up.</p>")))
+
+        assert (body["ok"], body["status"]) == (None, 200)
+        assert body["page"]["text"] == "Stripe is not set up."
+
+    def it_says_a_warning_is_why():
+        request = _request()
+        messages.warning(request, "No votes yet.")
+
+        assert _body(_answer(HttpResponseRedirect("/next/"), request))["errors"] == {"__all__": ["No votes yet."]}
+
+    def it_lists_the_errors_of_a_form_that_did_not_matter():
+        request = _request()
+        messages.success(request, "Saved.")
+        with watching() as checked:
+            _Form({}).is_valid()
+
+        body = _body(_answer(HttpResponseRedirect("/next/"), request, checked=checked))
+
+        assert body["ok"] is True
+        assert body["errors"] == {"day": ["This field is required."]}
+
+    def it_does_not_judge_a_read():
+        request = _request("GET")
+        messages.info(request, "Draft restored.")
+        messages.warning(request, "Two rows skipped.")
+
+        assert _body(_answer(HttpResponse("<p>Page</p>"), request))["ok"] is True
 
 
 def describe_refused_forms():
@@ -214,6 +274,16 @@ def describe_refused_forms():
             "form-0-day": ["This field is required."],
             "__all__": ["Shares must add up to 100."],
         }
+
+    def it_skips_a_row_marked_for_deletion():
+        rows = forms.formset_factory(_Form, can_delete=True)
+        data = {"form-TOTAL_FORMS": "2", "form-INITIAL_FORMS": "2", "form-0-day": "", "form-0-DELETE": "on"}
+        with watching() as checked:
+            assert rows({**data, "form-1-day": "Mon"}).is_valid()
+            assert not rows({**data, "form-1-day": ""}).is_valid()
+
+        assert errors_by_field(checked[: len(checked) // 2]) == {}
+        assert errors_by_field(checked) == {"form-1-day": ["This field is required."]}
 
     def it_notes_a_form_once_and_never_an_unbound_one():
         with watching() as checked:

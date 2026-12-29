@@ -57,9 +57,22 @@ def _noting(full_clean: Callable[[Any], None]) -> Callable[[Any], None]:
 
 
 def errors_by_field(checked: list[Checked]) -> dict[str, list[str]]:
-    """The errors of ``checked`` by HTML field name; those about no one field are under ``__all__``."""
+    """The errors of ``checked`` by HTML field name; those about no one field are under ``__all__``.
+
+    A formset row marked for deletion is left out, as Django leaves it out of ``is_valid``.
+    """
     found: dict[str, list[str]] = {}
+    formsets = [each for each in checked if isinstance(each, BaseFormSet) and each.can_delete]
+    # Django's own question, asked of every row: ``deleted_forms`` answers only for a valid formset.
+    deleted = {
+        id(row)
+        for formset in formsets
+        for row in formset.forms
+        if formset._should_delete_form(row)  # type: ignore[attr-defined]  # Missing from the stubs.
+    }
     for form in list(checked):
+        if id(form) in deleted:
+            continue
         if isinstance(form, BaseFormSet):
             _add(found, NON_FIELD_ERRORS, form.non_form_errors())
             continue

@@ -20,7 +20,10 @@ What makes it safe:
   browser never adds this header by itself, which is what the CSRF check is there to tell apart.
 - The key is taken off the request before any other code sees it and held only under the name
   ``api_token_key``, which Sentry's scrubber filters (``hub/api_token.py``).
-- Areas in :data:`REFUSED_AREAS` stay closed: with them a token could become a login or a new token.
+- A token never becomes a login or a new token: :data:`REFUSED_AREAS` stay closed, and so do the
+  portal's own password pages (:data:`REFUSED_WRITES`) and an admin's sign in emails
+  (:data:`ADMIN_EMAIL_WRITES`). ``tests/core/portal_token_spec.py`` fails when a new password or email
+  route is not sorted into these or its list of harmless ones.
 
 Every call by a known account writes a :class:`core.models.PortalTokenCall`. An accepted call's row is
 written before the view runs, so it is there whatever the view does; without the row nothing runs.
@@ -37,10 +40,11 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.sessions.backends.signed_cookies import SessionStore
 from django.db import DatabaseError
+from django.db.models import Q
 from django.urls import Resolver404, resolve
 
 from core.form_refusals import watching
-from core.portal_answer import json_answer, refusal
+from core.portal_answer import SAFE_METHODS, json_answer, refusal
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -63,6 +67,21 @@ REFUSED_AREAS: dict[str, str] = {
     "/auth/": "Handing a sign in to another site is closed to tokens.",
     "/o/": "Single sign-on is closed to tokens.",
 }
+#: Views outside those areas that no token may write to, for any account.
+REFUSED_WRITES: dict[str, str] = {
+    "hub_own_password": "A password is set by a person in the portal, not by a token.",
+    "hub_own_password_remove": "A password is removed by a person in the portal, not by a token.",
+    "hub_admin_member_password_sign_in": "Password sign in is changed by a person in the portal, not by a token.",
+    # The caller's own account, so always an admin's: it takes the sign in emails and the password with it.
+    "hub_account_delete": "An account is deleted by its owner in the portal, not by a token.",
+}
+#: Views that change the sign in emails of the account they name. Open for a member, closed for an admin.
+ADMIN_EMAIL_WRITES: frozenset[str] = frozenset(
+    f"hub_admin_{who}_email_{what}"
+    for who in ("member", "user")
+    for what in ("add", "remove", "set_primary", "toggle_verified")
+)
+ADMIN_EMAILS_REFUSED = "An admin's sign in emails are changed by a person in the portal, not by a token."
 TOKEN_FORMS_REFUSED = "An API token is made, replaced or revoked by a person on Settings, not by a token."
 
 BAD_TOKEN = "Invalid token."
@@ -98,15 +117,18 @@ class PortalTokenMiddleware:
         return response
 
     def process_view(
-        self, request: HttpRequest, view_func: Callable[..., HttpResponseBase], view_args: Any, view_kwargs: Any
+        self,
+        request: HttpRequest,
+        view_func: Callable[..., HttpResponseBase],
+        view_args: Any,
+        view_kwargs: dict[str, Any],
     ) -> HttpResponseBase | None:
-        """Note that the request reached its view, and keep a token away from the token forms on Settings."""
+        """Note that the request reached its view, and refuse one that would turn the token into a login."""
         if not getattr(request, "by_portal_token", False):
             return None
         request.portal_view_ran = True  # type: ignore[attr-defined]
-        if _is_token_form(request):
-            return refusal(403, TOKEN_FORMS_REFUSED)
-        return None
+        reason = "" if request.method in SAFE_METHODS else _refused_write(request, view_kwargs)
+        return refusal(403, reason) if reason else None
 
     def _answer(self, request: HttpRequest, api_token_key: str) -> HttpResponseBase:
         try:
@@ -181,13 +203,35 @@ def _refusal_for(user: User, request: HttpRequest) -> HttpResponseBase | None:
     return None
 
 
+def _refused_write(request: HttpRequest, view_kwargs: dict[str, Any]) -> str:
+    """Why no token may make this write, by the view it reached; ``""`` when it may."""
+    view_name = request.resolver_match.view_name  # type: ignore[union-attr]  # Set before process_view.
+    if view_name in REFUSED_WRITES:
+        return REFUSED_WRITES[view_name]
+    if view_name in ADMIN_EMAIL_WRITES and _names_an_admin(view_kwargs):
+        return ADMIN_EMAILS_REFUSED
+    if view_name == "hub_user_settings" and _is_token_form(request):
+        return TOKEN_FORMS_REFUSED
+    return ""
+
+
+def _names_an_admin(view_kwargs: dict[str, Any]) -> bool:
+    """Whether the address names an admin: a superuser, or a member of any status with the admin role."""
+    from membership.models import Member
+
+    is_admin = Q(fog_role=Member.FogRole.ADMIN) | Q(user__is_superuser=True)
+    if "user_pk" not in view_kwargs:  # The member may have no account yet.
+        return Member.objects.filter(is_admin, pk=view_kwargs["pk"]).exists()
+    user_pk = view_kwargs["user_pk"]
+    if Member.objects.filter(is_admin, user_id=user_pk).exists():
+        return True
+    return get_user_model().objects.filter(pk=user_pk, is_superuser=True).exists()
+
+
 def _is_token_form(request: HttpRequest) -> bool:
     """Whether this submits Settings > API: any ``form_id`` it sends counts, not only the last."""
     from hub.api_token import FORM_IDS
 
-    match = request.resolver_match
-    if request.method != "POST" or match is None or match.view_name != "hub_user_settings":
-        return False
     return not FORM_IDS.isdisjoint(request.POST.getlist("form_id"))
 
 

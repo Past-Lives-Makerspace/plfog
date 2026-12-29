@@ -4,11 +4,16 @@
 ``redirect`` (when there is one) and ``page`` (when the view drew one, :mod:`core.page_data`).
 JSON, files and streams pass through untouched. ``status`` is the HTTP status of the answer itself.
 
-A view says "refused" in several ways, and each is a 400 here:
+A person reads the page to know whether a write went through; an agent reads ``ok``. So a write is
+never called done without a sign of it (:func:`_was_done`):
 
-- an error message, by Django's messages or by the ``showToast`` event of ``hub.toast``;
-- a form it validated and refused (:mod:`core.form_refusals`), or an error element on the page it drew
-  in answer to a write, unless a success message says the write went through.
+- true: a success message, or a redirect or an empty answer with nothing said against it;
+- false, a 400: an error message, by Django's messages or by the ``showToast`` event of ``hub.toast``;
+  or, with no success message, a warning, a form it refused (:mod:`core.form_refusals`) or an error
+  element on the page;
+- null, a 200: neither, such as a form drawn again or an info message. ``page`` has the words to judge by.
+
+A read is ok unless it left an error message.
 
 A redirect to sign in, the lockout or the agreement page is a 403 that names the cause. A redirect
 made before any view ran (a missing last slash, another host's page) is a 404 with the right address,
@@ -51,7 +56,7 @@ PORTAL_FAILED = "The portal hit an error while running this. Check what was save
 
 def refusal(status: int, reason: str, *, redirect: str = "") -> JsonResponse:
     """A JSON answer for a request that was not run, or was not run to its end."""
-    return _answer(status, [], {NON_FIELD_ERRORS: [reason]}, redirect=redirect)
+    return _answer(status, [], {NON_FIELD_ERRORS: [reason]}, ok=False, redirect=redirect)
 
 
 def json_answer(
@@ -77,19 +82,37 @@ def json_answer(
     messages = _messages(request, response)
     page = None if redirect else _page_of(request, response)
     errors = errors_by_field(checked)
-    levels = {message["level"] for message in messages}
-    unsettled = request.method not in SAFE_METHODS and "success" not in levels  # A write nothing calls done.
-    if unsettled and not errors and page is not None and page.error_texts():
-        errors = {NON_FIELD_ERRORS: page.error_texts()}
-    status = response.status_code
-    if status < 400:
-        status = 400 if "error" in levels or (unsettled and errors) else 200
-    if status >= 400 and not errors:
+    said = {message["level"] for message in messages}
+    if not errors and page is not None and request.method not in SAFE_METHODS and "success" not in said:
+        errors = {NON_FIELD_ERRORS: told} if (told := page.error_texts()) else {}
+    ok: bool | None = response.status_code < 400
+    if ok:
+        is_read = request.method in SAFE_METHODS
+        ok = "error" not in said if is_read else _was_done(said, errors, bool(redirect) or _is_empty(response))
+    status = response.status_code if response.status_code >= 400 else 400 if ok is False else 200
+    if ok is False and not errors:
         errors = {NON_FIELD_ERRORS: _reasons(response, messages, page)}
-    answer = _answer(status, messages, errors, redirect=redirect, page=page)
+    answer = _answer(status, messages, errors, ok=ok, redirect=redirect, page=page)
     if response.has_header("Allow"):
         answer["Allow"] = response["Allow"]
     return answer
+
+
+def _was_done(said: set[str], errors: dict[str, list[str]], moved_on: bool) -> bool | None:
+    """Whether a write went through, as far as the portal said; None when it said neither.
+
+    Args:
+        said: The levels of the messages it left.
+        errors: What its forms or its page refused.
+        moved_on: Whether it answered with a redirect or with nothing, as a finished action does.
+    """
+    if "error" in said:
+        return False
+    if "success" in said:
+        return True
+    if errors or "warning" in said:
+        return False
+    return True if moved_on and not said else None
 
 
 def _turned_away(request: HttpRequest, redirect: str, *, view_ran: bool) -> JsonResponse | None:
@@ -107,10 +130,11 @@ def _answer(
     messages: list[dict[str, str]],
     errors: dict[str, list[str]],
     *,
+    ok: bool | None,
     redirect: str = "",
     page: Page | None = None,
 ) -> JsonResponse:
-    body: dict[str, Any] = {"ok": status < 400, "status": status, "messages": messages, "errors": errors}
+    body: dict[str, Any] = {"ok": ok, "status": status, "messages": messages, "errors": errors}
     if redirect:
         body["redirect"] = redirect
     if page is not None:
@@ -132,6 +156,10 @@ def _is_page(response: HttpResponseBase) -> bool:
     if response.streaming or not response.get("Content-Type", "").startswith("text/html"):
         return False
     return not response.get("Content-Disposition", "").startswith("attachment")
+
+
+def _is_empty(response: HttpResponseBase) -> bool:
+    return isinstance(response, HttpResponse) and not response.content.strip()
 
 
 def _closed_door(request: HttpRequest, redirect: str) -> str:
@@ -166,7 +194,7 @@ def _page_of(request: HttpRequest, response: HttpResponseBase) -> Page | None:
     The action has already happened by now, so a page that cannot be read is logged and left out: a
     500 here would tell an agent that a charge failed when it went through.
     """
-    if not isinstance(response, HttpResponse) or not response.content.strip():
+    if not isinstance(response, HttpResponse) or _is_empty(response):
         return None
     try:
         page = read_page(response.content.decode(response.charset), request.get_full_path())
@@ -178,9 +206,10 @@ def _page_of(request: HttpRequest, response: HttpResponseBase) -> Page | None:
 
 
 def _reasons(response: HttpResponseBase, messages: list[dict[str, str]], page: Page | None) -> list[str]:
-    """Why it was refused: the error messages, else the page's title or words, else the status."""
-    told = [message["text"] for message in messages if message["level"] == "error"]
-    if told:
-        return told
+    """Why it was refused: the error messages, else the warnings, else the page's title or words, else the status."""
+    for level in ("error", "warning"):
+        told = [message["text"] for message in messages if message["level"] == level]
+        if told:
+            return told
     words = (page.title or page.text) if page is not None else ""
     return [words or getattr(response, "reason_phrase", "")]
