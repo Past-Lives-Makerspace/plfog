@@ -436,10 +436,12 @@ def register(*, last_six_months: bool = False) -> QuerySet[Fine]:
 def _locked(fine: Fine) -> Fine:
     """``fine`` read again with its row locked, for the check and the write that follow.
 
+    ``no_key`` for the reason :func:`billing.refunds._locked` gives: a payout of its labor or parts may be on its way.
+
     Raises:
         FineError: It was deleted meanwhile.
     """
-    locked = Fine.objects.select_for_update().filter(pk=fine.pk).first()
+    locked = Fine.objects.select_for_update(no_key=True).filter(pk=fine.pk).first()
     if locked is None:
         raise FineError("This fine was deleted.")
     return locked

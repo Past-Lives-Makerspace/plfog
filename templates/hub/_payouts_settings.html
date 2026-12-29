@@ -41,7 +41,7 @@ request would follow the redirect over XHR and fail on Stripe's origin.{% endcom
       <h2 class="hub-detail-label">Payouts</h2>
       <span class="pl-status-badge pl-status-badge--ok">Payouts on</span>
     </div>
-    <p class="pl-payouts__lead">Your share is sent 48 hours after each class, orientation or reservation starts, and Stripe deposits it in your bank daily.</p>
+    <p class="pl-payouts__lead">Your share is sent 48 hours after {% if payouts_tab.only_labor_or_parts %}your work or parts are paid for{% else %}each class, orientation or reservation starts{% endif %}, and Stripe deposits it in your bank daily.</p>
     <div class="pl-payouts__actions">
       <a href="{% url 'billing_payouts_dashboard' %}" hx-boost="false" target="_blank" rel="noopener" class="hub-btn hub-btn--ghost hub-btn--sm">Open Stripe ↗</a>
       <span class="pl-payouts__aside">Change your bank, see deposits or download tax forms.</span>

@@ -86,7 +86,14 @@ def has_earning(member: Member) -> bool:
     """True when anyone has paid for a class ``member`` teaches, an orientation they ran, a reservation they're paid for,
     or a cubby whose guild share is theirs (#979), or a piece they are an artist on has sold (#1484), or they earned a
     tour or referral credit (#1311), or did the work or bought the parts on a paid fine (#1676)."""
-    from billing.models import Fine, TourCredit
+    from billing.models import Fine
+
+    return _has_other_earning(member) or Fine.objects.filter(paid_at__isnull=False, splits__member=member).exists()
+
+
+def _has_other_earning(member: Member) -> bool:
+    """:func:`has_earning` for anything but a fine's labor or parts."""
+    from billing.models import TourCredit
     from classes.models import Registration
     from membership.models import OrientationBooking
     from sell.models import Sale
@@ -98,7 +105,6 @@ def has_earning(member: Member) -> bool:
         or _cubby_payments().filter(payee=member).exists()
         or Sale.objects.filter(artist_shares__member=member).exists()
         or TourCredit.objects.filter(earner=member).exists()
-        or Fine.objects.filter(paid_at__isnull=False, splits__member=member).exists()
     )
 
 
@@ -119,6 +125,8 @@ class PayoutsTab:
 
     account: PayoutAccount | None
     earnings: EarningsList
+    only_labor_or_parts: bool = False
+    """True for someone who teaches and runs nothing and has only been paid for work or parts (#1676)."""
 
     @property
     def state(self) -> str:
@@ -128,9 +136,17 @@ class PayoutsTab:
 
 def settings_tab(request: HttpRequest, member: Member | None) -> PayoutsTab | None:
     """The Payouts tab for this request, or None when it should not show at all."""
+    from membership.permissions import manages_orientations
+
     if member is None or not payouts_on() or not is_payee(request, member):
         return None
-    return PayoutsTab(account=PayoutAccount.for_member(member), earnings=payee_earnings(member))
+    return PayoutsTab(
+        account=PayoutAccount.for_member(member),
+        earnings=payee_earnings(member),
+        only_labor_or_parts=not (
+            member.can_create_classes or manages_orientations(request) or _has_other_earning(member)
+        ),
+    )
 
 
 def needs_nudge(member: Member) -> bool:
@@ -889,6 +905,8 @@ def _owed_reason(earning: Earning, account: PayoutAccount | None) -> Payout.Owed
 def _send_one(pk: int, now: datetime, snapshots: list[tuple[Any, Any]], run: PayoutRun) -> None:
     """Send, retry or give up on one row, holding its lock so an overlapping run skips it."""
     with transaction.atomic():
+        if not _hold_source(pk):
+            return  # being refunded, reduced or voided right now: the next run reads what is left
         payout = (
             Payout.objects.to_send(now)
             .in_current_mode()
@@ -925,6 +943,17 @@ def _send_one(pk: int, now: datetime, snapshots: list[tuple[Any, Any]], run: Pay
             run.sent += 1
         else:
             run.failed += 1
+
+
+def _hold_source(payout_pk: int) -> bool:
+    """Lock the payment behind a share before it is sent; False when somebody else holds it.
+
+    A refund or a decision on a fine locks the payment, then its shares, but cannot lock a share recorded since. So a
+    send takes the payment too: it never reads an amount that is being changed. The payment first, the order they take.
+    """
+    source = Payout.objects.get(pk=payout_pk).source
+    rows = type(source)._default_manager.select_for_update(no_key=True, skip_locked=True).filter(pk=source.pk)
+    return bool(rows.values_list("pk", flat=True))
 
 
 def _retry_failed(payout: Payout, snapshots: list[tuple[Any, Any]], run: PayoutRun) -> bool:
@@ -1880,7 +1909,8 @@ def mark_paid_by_hand(
             if payout.status != Payout.Status.OWED_MANUALLY or payout.is_paid_by_hand:
                 raise ShareNotOwedError("Only a share in Owed now can be marked paid by hand.")
             payout.mark_paid_by_hand(by=by, at=now, due_at=recorded[payout.pk].due_at, paid_as=paid_as)
-        Payout.objects.bulk_update(locked, ["paid_by_hand_at", "paid_by_hand_by", "paid_as", "due_at"])
+            payout.amount_cents = recorded[payout.pk].share_cents  # what is owed now, not when the row was made
+        Payout.objects.bulk_update(locked, ["paid_by_hand_at", "paid_by_hand_by", "paid_as", "due_at", "amount_cents"])
         new_rows, siblings = _rows_to_make(earnings, owed, accounts, since, by=by, now=now, paid_as=paid_as)
         try:
             Payout.objects.bulk_create(new_rows)

@@ -91,8 +91,14 @@ def source_field_name(source: Any) -> str:
 
 
 def _locked(source: RefundableSource) -> RefundableSource:
-    """Re-fetch ``source`` under ``select_for_update`` — call inside a transaction."""
-    return type(source)._default_manager.select_for_update().get(pk=source.pk)  # type: ignore[attr-defined]
+    """Re-fetch ``source`` under ``select_for_update`` — call inside a transaction.
+
+    ``no_key`` still shuts out every other lock and write of the row, and only lets a row that points at it commit.
+    A transaction that holds the source's ``Payout`` and saves it twice (a send, a take back) must read the source's
+    key as it commits; a plain ``FOR UPDATE`` refuses that while the refund waits for the same ``Payout``, a deadlock
+    that can undo the record of a transfer Stripe already made (#1676).
+    """
+    return type(source)._default_manager.select_for_update(no_key=True).get(pk=source.pk)  # type: ignore[attr-defined]
 
 
 def _check_refundable(source: RefundableSource, amount_cents: int | None) -> None:

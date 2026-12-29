@@ -26,6 +26,7 @@ from billing.models import (
     PayoutAccount,
     ReconciliationSnapshot,
     ShareReversal,
+    TourCredit,
 )
 from billing.notifications import _payout_item
 from billing.payments_panel import PanelWindow
@@ -519,6 +520,18 @@ def describe_a_share_stripe_does_not_send():
         assert client.post(f"{url}undo/", {"payee": hal.pk}).status_code == 204
         assert _states(fine) == {"Handy Hal": "by_hand"}
 
+    def it_records_what_is_owed_when_it_is_marked_again_after_a_reduction(wood, executor):
+        hal = _payee("Handy Hal", connected=False)
+        fine = _fine(wood, labor_payee=hal, parts_payee=hal)
+        share = ("fine", fine.pk, hal.pk)
+        run_payouts()
+        mark_paid_by_hand([share], by=None)
+        _change(fine, executor, "85")
+        assert Payout.objects.get().amount_cents == 13500  # what was handed over then stays on record
+        undo_paid_by_hand(*share)
+        mark_paid_by_hand([share], by=None)
+        assert Payout.objects.get().amount_cents == 6750
+
     def it_records_both_payees_when_one_is_marked_before_the_job_saw_it(wood, bank):
         fine = _fine(wood, labor_payee=_payee("Handy Hal", connected=False))
         mark_paid_by_hand([("fine", fine.pk, fine.labor_payee_id)], by=None)
@@ -627,6 +640,16 @@ def describe_reconciliation():
         today = PanelWindow(start=timezone.localdate(), end=timezone.localdate())
         assert build_reconciliation(window=today).owed_now_total_cents == 0
 
+    def it_freezes_a_share_paid_for_before_the_snapshots_dates_that_fell_due_in_them(wood):
+        """No row was made for it yet, so the snapshot must find it by the day it fell due."""
+        hal = _payee("Handy Hal", connected=False)
+        fine = _fine(wood, paid=10 * DAY, labor_payee=hal, parts_payee=hal)
+        start = timezone.localdate(fine.paid_at) + DAY
+        snapshot = ReconciliationSnapshot.take(period_start=start, period_end=timezone.localdate() - DAY)
+        row = Payout.objects.get()
+        assert (row.fine_id, row.amount_cents, row.status) == (fine.pk, 13500, "owed_manually")
+        assert row.counted_owed_in == snapshot
+
     def it_marks_a_whole_row_paid(wood):
         hal = _payee("Handy Hal", connected=False)
         fine = _fine(wood, labor_payee=hal, parts_payee=hal)
@@ -675,6 +698,30 @@ def describe_what_a_payee_sees():
         fine = _fine(wood)
         assert fine.labor_payee is not None
         assert payouts.has_earning(fine.labor_payee) and not payouts.has_earning(fine.member)
+
+    def it_says_when_a_share_is_sent_to_someone_with_only_labor_or_parts(wood):
+        """And keeps the words about classes for anyone who teaches, runs orientations or earned another way."""
+
+        def _lead(member: Member) -> str:
+            page = _as(member).get("/settings/?tab=payouts").content.decode()
+            return page.split('class="pl-payouts__lead">')[1].split("</p>")[0]
+
+        usual = (
+            "Your share is sent 48 hours after each class, orientation or reservation starts, "
+            "and Stripe deposits it in your bank daily."
+        )
+        wendy, officer, guide = _payee("Wendy Worker"), _payee("Offi Cer"), _payee("Gui De")
+        teacher = _payee("Tea Cher")
+        Member.objects.filter(pk=teacher.pk).update(instructor_oriented_at=timezone.now())
+        GuildStaffMembershipFactory(guild=wood, member=officer)
+        TourCredit.objects.create(kind="tour", earner=guide, new_member=_person("New Bee"), matched_by="email")
+        for member in (wendy, officer, guide, teacher):
+            _fine(wood, labor_payee=member)
+        assert _lead(wendy) == (
+            "Your share is sent 48 hours after your work or parts are paid for, "
+            "and Stripe deposits it in your bank daily."
+        )
+        assert [_lead(member) for member in (officer, guide, teacher)] == [usual] * 3
 
     def it_shows_what_was_taken_back(wood, executor, bank, django_capture_on_commit_callbacks):
         fine = _fine(wood)

@@ -256,7 +256,7 @@ def _paid_labor() -> Fine:
         active_since=now - timedelta(days=50),
     )
     fine = fines.submit(_labor("2", labor_payee=worker))
-    Fine.objects.update(contest_deadline=fine.sent_at)
+    Fine.objects.update(contest_deadline=fine.sent_at - timedelta(seconds=1))
     assert fines.invoice(Fine.objects.get()) == "sent"
     fines.mark_paid(Fine.objects.get(), payment_intent="pi_w", session_id="cs_w", amount_total=10000)
     Fine.objects.update(paid_at=now - timedelta(days=3))
