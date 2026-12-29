@@ -65,6 +65,8 @@ ATTACHMENT_SOURCES: dict[tuple[str, str], frozenset[str]] = {
     ("billing/reconciliation.py", "stream_reconciliation_csv"): frozenset({"billing_admin_reconciliation_csv"}),
     ("billing/payments_panel.py", "stream_payments_csv"): frozenset({"billing_admin_payments_csv"}),
     ("billing/transactions_panel.py", "stream_transactions_csv"): frozenset({"billing_admin_transactions_csv"}),
+    # Only reads the header, to pass another view's download through to an API token (#1899): no link points at it.
+    ("core/portal_answer.py", "_is_page"): frozenset(),
 }
 ATTACHMENT_URL_NAMES: frozenset[str] = frozenset().union(*ATTACHMENT_SOURCES.values())
 
