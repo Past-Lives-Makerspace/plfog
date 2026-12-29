@@ -491,7 +491,7 @@ def describe_who_sees_a_fine():
         for person in (_officer(GuildFactory()), _officer(guild, Role.ORIENTER), _person("Plain Member")):
             client = _as(person)
             assert client.get(url).status_code == 404
-            for name in ("send", "approve", "delete", "contest", "decide"):
+            for name in ("send", "approve", "delete", "cancel", "contest", "decide"):
                 assert client.post(reverse(f"hub_fine_{name}", args=[fine.pk])).status_code == 404
 
     def it_hides_an_unsent_fine_from_its_member_whatever_else_they_are():
@@ -658,6 +658,65 @@ def describe_sending_approving_and_deleting():
         assert client.get(NEW).status_code == 403
 
 
+def describe_cancelling():
+    @pytest.fixture
+    def sent():
+        guild = GuildFactory()
+        return fines.submit(_draft(_officer(guild), guild))
+
+    def it_is_the_writers_or_an_admins(sent):
+        page, url = (reverse(name, args=[sent.pk]) for name in ("hub_fine", "hub_fine_cancel"))
+        preview = _person("Pre View", admin=True)
+        GuildStaffMembershipFactory(guild=sent.guild, member=preview, role=Role.SECRETARY)
+        previewing = _as(preview)
+        _preview_as(previewing, "member")
+        refused = [_as(sent.member), _as(_officer(sent.guild)), _as(_executor()), previewing]
+        for client in refused:
+            assert "data-fine-cancel>" not in client.get(page).content.decode()
+            assert client.post(url).status_code == 403
+        assert _as(_person("Plain Member")).post(url).status_code == 404
+        for person in (sent.issued_by, _person("Ad Min", admin=True)):
+            assert "data-fine-cancel>" in _as(person).get(page).content.decode()
+        assert Fine.objects.get().status == "sent"
+
+    def it_is_never_a_fined_admins_own_to_cancel():
+        guild = GuildFactory()
+        fined = _person("Ad Min", admin=True)
+        fine = fines.submit(_draft(_officer(guild), guild, member=fined))
+        assert "data-fine-cancel>" not in _as(fined).get(reverse("hub_fine", args=[fine.pk])).content.decode()
+        assert _as(fined).post(reverse("hub_fine_cancel", args=[fine.pk])).status_code == 403
+
+    def it_stops_once_the_writer_is_no_longer_an_officer(sent):
+        sent.issued_by.guild_staff_roles.all().delete()
+        assert _as(sent.issued_by).post(reverse("hub_fine_cancel", args=[sent.pk])).status_code == 403
+
+    def it_reads_cancelled_to_the_member_the_officer_and_in_the_history(sent):
+        page, url = (reverse(name, args=[sent.pk]) for name in ("hub_fine", "hub_fine_cancel"))
+        officer = _as(sent.issued_by)
+        assert "We emailed Finn Fined that they owe nothing." in _said(officer.post(url))
+        theirs = _as(sent.member).get(page).content.decode()
+        assert "This fine was cancelled. You owe nothing." in theirs and "data-fine-contest" not in theirs
+        body = officer.get(page).content.decode()
+        assert "Cancelled by Olive Officer" in body and "nobody is paid" in body and "data-fine-cancel>" not in body
+        assert re.search("data-fine-outcome>Cancelled<", body)
+        history = officer.get(
+            reverse("hub_fine_history"), {"member": sent.member.pk}, headers={"HX-Request": "true"}
+        ).content.decode()
+        assert f'data-fine-past="{sent.pk}"' in history and "<small>Cancelled</small>" in history
+        assert "already cancelled" in _said(officer.post(url))
+
+    def it_says_so_when_the_member_was_not_emailed(sent):
+        with patch("core.events.emit.emit", side_effect=RuntimeError("boom")):
+            said = _said(_as(sent.issued_by).post(reverse("hub_fine_cancel", args=[sent.pk])))
+        assert "Cancelled, but we couldn't email Finn Fined." in said
+        assert Fine.objects.get().status == "cancelled"
+
+    def it_is_gone_from_the_page_at_the_deadline(sent):
+        with patch("django.utils.timezone.now", return_value=sent.contest_deadline):
+            page = _as(sent.issued_by).get(reverse("hub_fine", args=[sent.pk])).content.decode()
+        assert "data-fine-cancel>" not in page
+
+
 def describe_contesting():
     def it_is_the_members_own_for_48_hours():
         guild = GuildFactory()
@@ -767,6 +826,13 @@ def describe_deciding():
 
 def it_answers_only_posts_on_every_move():
     client = _as(_person("Plain Member"))
-    for name in ("hub_fine_send", "hub_fine_approve", "hub_fine_delete", "hub_fine_contest", "hub_fine_decide"):
+    for name in (
+        "hub_fine_cancel",
+        "hub_fine_send",
+        "hub_fine_approve",
+        "hub_fine_delete",
+        "hub_fine_contest",
+        "hub_fine_decide",
+    ):
         assert name in get_resolver().reverse_dict
         assert client.get(reverse(name, args=[1])).status_code == 405

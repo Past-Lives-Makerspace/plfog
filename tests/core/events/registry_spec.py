@@ -68,6 +68,7 @@ _BRAND_NEW_KEYS = {
     "billing.orientation_bill_unpaid",
     "billing.fine_notice",
     "billing.fine_decided",
+    "billing.fine_cancelled",
     "billing.fine_needs_approval",
     "billing.fine_contested",
     "billing.payout_failed_admin",

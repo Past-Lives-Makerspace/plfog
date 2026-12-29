@@ -8,12 +8,15 @@ Set ``FINES_SHOTS=<folder>`` to also save each screen in both themes, on a deskt
 from __future__ import annotations
 
 import os
+from decimal import Decimal
 from pathlib import Path
 
 from django.contrib.auth.models import User
 from django.core import mail
 from django.urls import reverse
+from django.utils import timezone
 
+from billing import fines
 from billing.models import Fine
 from membership.models import GuildStaffMembership, Member
 from tests.membership.factories import (
@@ -40,19 +43,26 @@ def _person(name: str) -> Member:
     return member
 
 
-def _look(page, name: str) -> None:
-    """Nothing scrolls sideways at 390px; with ``FINES_SHOTS`` set, keep a picture in each theme and width."""
+def _shoot(page, name: str) -> None:
+    """With ``FINES_SHOTS`` set, keep a picture of the page as it stands, in each theme."""
     folder = os.environ.get("FINES_SHOTS")
+    if not folder:
+        return
     before = page.evaluate("document.documentElement.getAttribute('data-theme')")
+    for theme in ("light", "dark"):
+        page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
+        page.evaluate("window.scrollTo(0, 0)")
+        page.wait_for_timeout(600)  # only when taking pictures: the sidebar and the theme's colors settle
+        page.screenshot(path=str(Path(folder) / f"{name}-{theme}.png"), full_page=True)
+    page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", before or "dark")
+
+
+def _look(page, name: str) -> None:
+    """Nothing scrolls sideways at 390px; with ``FINES_SHOTS`` set, a picture at each width."""
     for width, size in (("phone", PHONE), ("desktop", DESKTOP)):
         page.set_viewport_size(size)
         page.wait_for_function(NO_SIDEWAYS_SCROLL)  # the sidebar slides away first
-        for theme in ("light", "dark") if folder else ():
-            page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
-            page.evaluate("window.scrollTo(0, 0)")
-            page.wait_for_timeout(600)  # only when taking pictures: the sidebar and the theme's colors settle
-            page.screenshot(path=str(Path(folder) / f"{name}-{width}-{theme}.png"), full_page=True)
-    page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", before or "dark")
+        _shoot(page, f"{name}-{width}")
 
 
 def _wait_total(page, amount: str) -> None:
@@ -152,3 +162,56 @@ def describe_a_fine():
         fine.refresh_from_db()
         assert (fine.decision, fine.amount, fine.decided_by) == ("reduce", 50, executor)
         assert [str(split.amount) for split in fine.splits.all()] == ["35.00", "7.50", "7.50"]
+
+    def it_is_cancelled_by_its_writer_before_it_is_contested(live_server, page, login_via_code):
+        guild = GuildFactory(name="Wood Shop")
+        officer, fined = _person("Olive Officer"), _person("Finn Fined")
+        GuildStaffMembershipFactory(guild=guild, member=officer, role=GuildStaffMembership.Role.SECRETARY)
+        fine = fines.submit(
+            fines.save_draft(
+                Fine(
+                    member=fined,
+                    guild=guild,
+                    issued_by=officer,
+                    source_of_authority=officer,
+                    incident_date=timezone.localdate(),
+                    description="Left the dust collector off.",
+                    tier=Fine.Tier.NUISANCE,
+                ),
+                nuisance_amount=Decimal(20),
+            )
+        )
+        url = f"{live_server.url}{reverse('hub_fine', args=[fine.pk])}"
+        page.set_viewport_size(DESKTOP)
+        login_via_code(officer.user.email)
+
+        def _open(size: dict[str, int]) -> None:
+            page.set_viewport_size(size)
+            page.goto(url)  # a fresh load, so a phone starts with its sidebar closed
+            page.wait_for_function(NO_SIDEWAYS_SCROLL)
+
+        for width, size in (("phone", PHONE), ("desktop", DESKTOP)):
+            _open(size)
+            page.get_by_role("button", name="Cancel This Fine").click()
+            page.get_by_role("button", name="Keep It").wait_for()
+            _shoot(page, f"cancel-confirm-{width}")
+        page.get_by_role("button", name="Keep It").click()
+        page.get_by_role("button", name="Keep It").wait_for(state="hidden")
+        fine.refresh_from_db()
+        assert fine.status == "sent"
+
+        page.get_by_role("button", name="Cancel This Fine").click()
+        page.get_by_role("dialog").get_by_role("button", name="Cancel This Fine").click()
+        page.get_by_text("We emailed Finn Fined that they owe nothing.").wait_for()
+        assert page.locator("[data-fine-status='cancelled']").count() == 1
+        assert mail.outbox[-1].subject == "Your fine was cancelled"
+        for who in (officer, fined):
+            if who is fined:
+                page.context.clear_cookies()
+                login_via_code(fined.user.email)
+            for width, size in (("phone", PHONE), ("desktop", DESKTOP)):
+                _open(size)
+                page.locator("[data-fine-cancelled]").wait_for()
+                _shoot(page, f"cancelled-{'member' if who is fined else 'officer'}-{width}")
+        page.get_by_text("This fine was cancelled. You owe nothing.").wait_for()
+        assert page.get_by_role("button", name="Contest This Fine").count() == 0

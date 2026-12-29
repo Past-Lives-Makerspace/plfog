@@ -547,6 +547,7 @@ BILLING_ORIENTATION_BILL_UNPAID = "billing.orientation_bill_unpaid"  # a bill yo
 BILLING_FINE_NOTICE = "billing.fine_notice"  # you were fined: what happened, the amount and the 48 hours (#1676)
 BILLING_FINE_NEEDS_APPROVAL = "billing.fine_needs_approval"  # a fine waits for an admin before its notice (#1676)
 BILLING_FINE_CONTESTED = "billing.fine_contested"  # a member contested a fine you decide (#1676)
+BILLING_FINE_CANCELLED = "billing.fine_cancelled"  # a fine you were sent was taken back: you owe nothing (#1676)
 BILLING_FINE_DECIDED = "billing.fine_decided"  # the fine you contested was upheld, reduced or voided (#1676)
 BILLING_PAYOUT_FAILED_ADMIN = "billing.payout_failed_admin"  # Stripe rejected a payout transfer (#662)
 BILLING_PAYOUTS_INVITE = "billing.payouts_invite"  # a payee's first owed share: set up payouts (#662)
@@ -1333,6 +1334,15 @@ _NEW_EVENTS: list[EventType] = [
         key=BILLING_FINE_DECIDED,
         label="Contested fine decided",
         description="A fine you contested was upheld, reduced or voided.",
+        category="Billing",
+        recipient=Recipients.SINGLE_USER,
+        channels=(_IN_APP_ON, _EMAIL_FORCED),
+        activity_kind=None,
+    ),
+    EventType(
+        key=BILLING_FINE_CANCELLED,
+        label="Fine cancelled",
+        description="A fine you were sent was cancelled. You owe nothing.",
         category="Billing",
         recipient=Recipients.SINGLE_USER,
         channels=(_IN_APP_ON, _EMAIL_FORCED),

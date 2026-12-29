@@ -3014,6 +3014,38 @@ _CURATED: dict[str, EventCopy] = {
             ),
         },
     ),
+    # billing.fine_cancelled: whoever sent a fine took it back within its 48 hours (#1676). Who is not named.
+    "billing.fine_cancelled": EventCopy(
+        placeholders=("member_name", "guild_name", "fine_tier", "fine_amount", "fine_url"),
+        sample_context={
+            "member_name": "Robin Vale",
+            "guild_name": "Wood Shop",
+            "fine_tier": "Tier 2: Labor",
+            "fine_amount": "$100.00",
+            "fine_url": "https://pastlives.example/fines/12/",
+        },
+        channels={
+            Channel.IN_APP: ChannelCopy(
+                subject="Your fine was cancelled",
+                body_text="Your {{ fine_amount }} fine was cancelled. You owe nothing.",
+            ),
+            Channel.EMAIL: ChannelCopy(
+                subject="Your fine was cancelled",
+                body_text=(
+                    "Hi {{ member_name }},\n\n"
+                    "Your {{ fine_amount }} fine was cancelled. You owe nothing.\n\n"
+                    "For: {{ fine_tier }}, {{ guild_name }}\n\n"
+                    "See the fine: {{ fine_url }}\n\nPast Lives Makerspace"
+                ),
+                body_html=(
+                    "<p>Hi {{ member_name }},</p>"
+                    "<p>Your <strong>{{ fine_amount }}</strong> fine was cancelled. You owe nothing.</p>"
+                    "<p>For: {{ fine_tier }}, {{ guild_name }}</p>"
+                    '<p><a href="{{ fine_url }}">See the fine</a></p>'
+                ),
+            ),
+        },
+    ),
     # billing.fine_needs_approval: a fine over $200, or paying its own writer for labor, waits for an admin (#1676).
     "billing.fine_needs_approval": EventCopy(
         placeholders=(

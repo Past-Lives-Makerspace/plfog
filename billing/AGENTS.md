@@ -55,12 +55,12 @@ Guild shares of tab revenue are paid by hand from Reports; only instructor, orie
 
 Built to Fines & Remediation Charges Policy v1.0.0. Part 1 is the fine, its notice and the contest; nothing bills yet, and no menu links to the form (`hub_fine_new?member=&guild=`) until it does.
 
-- States: draft, then sent (or awaiting approval, approved, then sent), contested, decided (`uphold`, `reduce`, `void`). Each move in `billing/fines.py` locks the row and reads the state again.
+- States: draft, then sent (or awaiting approval, approved, then sent), contested, decided (`uphold`, `reduce`, `void`). A sent fine may instead be cancelled (`cancel`) by its writer or an admin before the deadline, never once contested. Each move in `billing/fines.py` locks the row and reads the state again.
 - `split_fine` is the only place a fine is added up: the form's live amount posts to `hub_fine_preview`, which calls it. `save_draft` rewrites the `FineSplit` rows; the notice freezes them and stamps `original_amount`. A reduction cuts every line in proportion (`reduced_amounts`).
 - `submit` sends the notice (`billing.fine_notice`, email only) inside the transaction that stamps `sent_at`. A refused email leaves the fine unsent; `ck_fine_sent_is_stamped` holds every later status to a send time.
 - The member may contest strictly before `contest_deadline` (`sent_at` + 48h); at exactly 48 hours the window is closed. Billing an uncontested fine must lock the row and find it still SENT at or after the deadline.
-- An admin approves an incident (same member, guild and `incident_date`, voids left out) over $200 in total, and any fine paying its writer for labor. Never the writer, the paid worker or the fined member (`approvers`); an approval names the version it saw, and an edit takes it back.
-- `amount` stays on a voided fine as its record, so anything that bills, sums or reports what is owed reads `Fine.objects.not_void()`. Part 2 must.
+- An admin approves an incident (same member, guild and `incident_date`, voided and cancelled left out) over $200 in total, and any fine paying its writer for labor. Never the writer, the paid worker or the fined member (`approvers`); an approval names the version it saw, and an edit takes it back.
+- `amount` stays on a voided or cancelled fine as its record, so anything that bills, sums or reports what is owed reads `Fine.objects.not_void()`. Part 2 must.
 - `submit` reads the people again (`_check_ready`): the member's account works, the source of authority still has standing, the payees are active. It also refuses a row saved since the caller read it. An approved fine whose notice failed may be sent again by its writer or an admin who could have approved it (`can_send`).
 - Contested fines go to whoever holds the leadership listing title Guild Executor (`deciders`), else the admins; never the fined member.
 - `can_view`: the fined member once sent, the guild's officers (`membership.permissions.fining_officers`), the source of authority, the Guild Executor, admins; a 404 to anyone else. The media bucket is public, so a photo's key is random and only `hub_fine_photo` serves it: never render `fine.photo.url`.

@@ -307,6 +307,7 @@ def _fine_page(
                 "reasons": fines.approval_reasons(fine) if fine.is_unsent else [],
                 "can_edit": fines.can_edit(request, fine),
                 "can_send": fines.can_send(request, fine),
+                "can_cancel": fine.contest_open() and fines.may_cancel(request, fine),
                 "can_delete": fines.can_delete(request, fine),
                 "seen": fines.version(fine),
                 "can_approve": fines.can_approve(request, fine),
@@ -376,6 +377,26 @@ def hub_fine_delete(request: HttpRequest, pk: int) -> HttpResponse:
         return redirect("hub_fine", pk=pk)
     messages.success(request, "The draft was deleted. Nothing was sent.")
     return redirect("hub_home")
+
+
+@login_required
+@require_POST
+def hub_fine_cancel(request: HttpRequest, pk: int) -> HttpResponse:
+    """Its writer or an admin cancels a sent fine within its 48 hours, before the member contests it."""
+    fine = _visible_fine(request, pk)
+    if not fines.may_cancel(request, fine):
+        raise PermissionDenied
+    try:
+        cancelled = fines.cancel(fine, by=_own_member(request))
+    except fines.FineError as error:
+        messages.error(request, str(error))
+        return redirect("hub_fine", pk=pk)
+    name = cancelled.member.display_name
+    if cancelled.told:
+        messages.success(request, f"Cancelled. We emailed {name} that they owe nothing.")
+    else:
+        messages.warning(request, f"Cancelled, but we couldn't email {name}. Tell them they owe nothing.")
+    return redirect("hub_fine", pk=pk)
 
 
 @login_required

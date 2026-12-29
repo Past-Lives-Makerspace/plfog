@@ -6,6 +6,7 @@ live amount included. The rest of the module is the moves between states, each u
 the state read again after it is held::
 
     draft --submit--> sent --contest--> contested --decide--> decided (uphold, reduce or void)
+    sent --cancel--> cancelled, before the deadline and only while nobody contested it
     draft --submit--> awaiting approval --approve--> approved --send--> sent
 
 A fine stands only once its notice email went out: :func:`submit` stamps ``sent_at`` in the transaction
@@ -331,6 +332,19 @@ def can_delete(request: HttpRequest, fine: Fine) -> bool:
     return can_edit(request, fine) or (fine.is_unsent and is_effective_staff(request) and not fined)
 
 
+def may_cancel(request: HttpRequest, fine: Fine) -> bool:
+    """True when this request has the standing to cancel ``fine``, whatever its state.
+
+    Whoever wrote it, while they may still fine for that guild, or an admin; never the member it fines.
+    """
+    from membership.permissions import can_fine, is_effective_staff
+
+    own = _own_member(request)
+    if own is None or own.pk == fine.member_id:
+        return False
+    return is_effective_staff(request) or (own.pk == fine.issued_by_id and can_fine(request, fine.guild))
+
+
 def _is_one_of(request: HttpRequest, people: QuerySet[Member]) -> bool:
     from membership.permissions import _editing_member
 
@@ -654,6 +668,8 @@ def contest(fine: Fine, *, text: str) -> Fine:
         now = timezone.now()
         if locked.status == Fine.Status.CONTESTED:
             raise FineError("You already contested this fine.")
+        if locked.status == Fine.Status.CANCELLED:
+            raise FineError("This fine was cancelled. You owe nothing.")
         if not locked.contest_open(now):
             raise FineError("The 48 hours to contest this fine are over.")
         locked.status = Fine.Status.CONTESTED
@@ -667,6 +683,32 @@ def contest(fine: Fine, *, text: str) -> Fine:
         contest_text=locked.contest_text,
         period="contested",
     )
+    return locked
+
+
+def cancel(fine: Fine, *, by: Member) -> Fine:
+    """Take back a sent fine inside its 48 hours: nothing is owed on it, and the member is emailed.
+
+    The caller has checked :func:`may_cancel`. The clock is read after the row's lock is held, as
+    :func:`contest` does. A contested fine is its decider's, and from the deadline on a fine stands.
+
+    Raises:
+        FineError: It was cancelled or contested, or the 48 hours are over.
+    """
+    with transaction.atomic():
+        locked = _locked(fine)
+        now = timezone.now()
+        if locked.status == Fine.Status.CANCELLED:
+            raise FineError("This fine was already cancelled.")
+        if locked.status == Fine.Status.CONTESTED:
+            raise FineError("The member contested this fine, so it can't be cancelled. It waits for a decision.")
+        if not locked.contest_open(now):
+            raise FineError("A fine can only be cancelled in the 48 hours after it is sent.")
+        locked.status = Fine.Status.CANCELLED
+        locked.cancelled_by = by
+        locked.cancelled_at = now
+        locked.save(update_fields=["status", "cancelled_by", "cancelled_at", "updated_at"])
+    locked.told = _tell("billing.fine_cancelled", locked, to=None, period="cancelled")
     return locked
 
 

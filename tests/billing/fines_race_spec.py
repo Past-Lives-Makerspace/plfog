@@ -14,7 +14,7 @@ from django.db import connection
 
 from billing import fines
 from billing.models import Fine
-from tests.billing.fines_spec import _draft, _executor
+from tests.billing.fines_spec import _draft, _executor, _person
 
 pytestmark = [pytest.mark.postgres_only, pytest.mark.django_db(transaction=True)]
 
@@ -60,6 +60,33 @@ def it_records_one_contest_and_one_decision():
         lambda: fines.decide(fine, by=executor, decision="uphold", note="B"),
     )
     assert said == ["", "This fine is not waiting for a decision."]
+
+
+def it_cancels_once_or_is_contested_and_never_both():
+    executor, writer = _executor(), _person("Wri Ter")
+    fine = _draft(issued_by=writer)
+    fines.submit(fine)
+    said = _at_once(lambda: fines.cancel(fine, by=writer), lambda: fines.contest(fine, text="Not me."))
+    fine.refresh_from_db()
+    refusals = {
+        "cancelled": "This fine was cancelled. You owe nothing.",
+        "contested": "The member contested this fine, so it can't be cancelled. It waits for a decision.",
+    }
+    assert said == ["", refusals[fine.status]]
+    assert (fine.cancelled_at is None) is (fine.contested_at is not None)
+    # Each side emails only for the move that went through: the notice, then one more.
+    assert [message.to for message in mail.outbox[1:]] == [
+        [(fine.member if fine.is_cancelled else executor).user.email]
+    ]
+
+
+def it_cancels_once_when_cancelled_twice_at_once():
+    writer = _person("Wri Ter")
+    fine = _draft(issued_by=writer)
+    fines.submit(fine)
+    said = _at_once(*(lambda: fines.cancel(fine, by=writer) for _ in range(2)))
+    assert said == ["", "This fine was already cancelled."]
+    assert len(mail.outbox) == 2
 
 
 def it_never_deletes_a_fine_being_sent():

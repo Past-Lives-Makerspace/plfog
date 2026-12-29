@@ -105,7 +105,7 @@ class Migration(migrations.Migration):
                     models.DecimalField(
                         decimal_places=2,
                         default=Decimal("0.00"),
-                        help_text="What the fine comes to, in dollars, after any reduction. A voided fine keeps it and owes nothing.",
+                        help_text="What the fine comes to, in dollars, after any reduction. A voided or cancelled fine keeps it and owes nothing.",
                         max_digits=10,
                     ),
                 ),
@@ -129,6 +129,7 @@ class Migration(migrations.Migration):
                             ("sent", "Sent"),
                             ("contested", "Contested"),
                             ("decided", "Decided"),
+                            ("cancelled", "Cancelled"),
                         ],
                         default="draft",
                         help_text="Where the fine stands.",
@@ -190,6 +191,10 @@ class Migration(migrations.Migration):
                     models.DateTimeField(blank=True, help_text="When it was decided.", null=True),
                 ),
                 (
+                    "cancelled_at",
+                    models.DateTimeField(blank=True, help_text="When it was cancelled.", null=True),
+                ),
+                (
                     "created_at",
                     models.DateTimeField(auto_now_add=True, help_text="When the fine was first saved."),
                 ),
@@ -205,6 +210,17 @@ class Migration(migrations.Migration):
                         null=True,
                         on_delete=django.db.models.deletion.PROTECT,
                         related_name="fines_approved",
+                        to="membership.member",
+                    ),
+                ),
+                (
+                    "cancelled_by",
+                    models.ForeignKey(
+                        blank=True,
+                        help_text="Who cancelled it after it was sent: its writer, or an admin.",
+                        null=True,
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="fines_cancelled",
                         to="membership.member",
                     ),
                 ),
@@ -445,6 +461,25 @@ class Migration(migrations.Migration):
                     _connector="OR",
                 ),
                 name="ck_fine_decision_is_signed",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="fine",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(
+                        ("cancelled_at__isnull", False),
+                        ("cancelled_by__isnull", False),
+                        ("status", "cancelled"),
+                    ),
+                    models.Q(
+                        models.Q(("status", "cancelled"), _negated=True),
+                        ("cancelled_at__isnull", True),
+                        ("cancelled_by__isnull", True),
+                    ),
+                    _connector="OR",
+                ),
+                name="ck_fine_cancel_is_signed",
             ),
         ),
         migrations.AddConstraint(

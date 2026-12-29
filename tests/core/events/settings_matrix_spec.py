@@ -734,6 +734,7 @@ def describe_padlocked_rows():
         # A fine's notice starts the member's 48 hours to contest it, and its decision says what they owe (#1676).
         "billing.fine_notice": "Billing",
         "billing.fine_decided": "Billing",
+        "billing.fine_cancelled": "Billing",
         # A permission someone turned on for the member (#1163): a duty they must know they hold.
         "permission.granted": "Membership",
         # A class short of its minimum a day before registration closes (#1182).

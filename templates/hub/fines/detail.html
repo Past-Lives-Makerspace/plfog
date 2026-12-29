@@ -20,7 +20,7 @@ also see the split and the buttons they may use. The view decides every flag; ea
         <p class="pl-fine-total" data-fine-amount>{{ fine.amount_display }}{% if fine.is_reduced %} <s class="pl-fine-total__was">{{ fine.original_amount_display }}</s>{% endif %}</p>
         <p class="pl-fine-head__tier">{{ fine.tier_label }}</p>
       </div>
-      <span class="hub-pill {% if fine.is_void %}hub-pill--neutral{% elif fine.status == 'contested' or fine.is_unsent %}hub-pill--warn{% else %}hub-pill--info{% endif %}" data-fine-outcome>{{ fine.outcome_label }}</span>
+      <span class="hub-pill {% if fine.is_void or fine.is_cancelled %}hub-pill--neutral{% elif fine.status == 'contested' or fine.is_unsent %}hub-pill--warn{% else %}hub-pill--info{% endif %}" data-fine-outcome>{{ fine.outcome_label }}</span>
     </div>
 
     {% if fine.decision %}
@@ -28,6 +28,8 @@ also see the split and the buttons they may use. The view decides every flag; ea
       <strong>{% if is_fined %}{{ outcome_line }}{% else %}{{ fine.get_decision_display }} by {{ fine.decided_by.display_name }} on {{ fine.decided_at|date:"F j, Y" }}.{% endif %}</strong>
       <p class="pl-fine-callout__text">{{ fine.decision_note|linebreaksbr }}</p>
     </div>
+    {% elif fine.is_cancelled %}
+    <div class="pl-fine-callout" data-fine-cancelled>{% if is_fined %}<strong>This fine was cancelled. You owe nothing.</strong>{% else %}<strong>Cancelled by {{ fine.cancelled_by.display_name }} on {{ fine.cancelled_at|date:"F j, Y" }}.</strong> The member owes nothing.{% endif %}</div>
     {% elif fine.status == 'contested' %}
     <div class="pl-fine-callout">{% if is_fined %}You contested this fine. You owe nothing until it is decided, and we'll email you then.{% else %}Contested on {{ fine.contested_at|date:"F j, Y" }}. It is on hold until it is decided.{% endif %}</div>
     {% elif contest_open %}
@@ -75,15 +77,16 @@ also see the split and the buttons they may use. The view decides every flag; ea
       <li class="pl-fine-split__row"><span class="pl-fine-split__label">{{ split.label }}<small>{{ split.recipient_name }}</small></span><span class="pl-fine-split__amount">{{ split.amount_display }}</span></li>
       {% endfor %}
     </ul>
-    {% if fine.is_void %}<p class="pl-form-note">It was voided, so nothing is owed and nobody is paid.</p>{% endif %}
+    {% if fine.is_void %}<p class="pl-form-note">It was voided, so nothing is owed and nobody is paid.</p>{% elif fine.is_cancelled %}<p class="pl-form-note">It was cancelled, so nothing is owed and nobody is paid.</p>{% endif %}
   </section>
   {% endif %}
 
-  {% if can_send or can_edit or can_delete or can_approve %}
+  {% if can_send or can_edit or can_delete or can_approve or can_cancel %}
   <div class="pl-fine-actions">
     {% if can_approve %}<button type="button" class="pl-btn pl-btn--primary" @click="$dispatch('open-confirm', 'fine-approve')" data-fine-approve>Approve and Send</button>{% endif %}
     {% if can_send and not missing %}<button type="button" class="pl-btn pl-btn--primary" @click="$dispatch('open-confirm', 'fine-send')" data-fine-send>Send the Notice</button>{% endif %}
     {% if can_edit %}<a href="{% url 'hub_fine_edit' fine.pk %}" class="pl-btn pl-btn--secondary">Edit</a>{% endif %}
+    {% if can_cancel %}<button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('open-confirm', 'fine-cancel')" data-fine-cancel>Cancel This Fine</button>{% endif %}
     {% if can_delete %}<button type="button" class="pl-btn pl-btn--danger" @click="$dispatch('open-confirm', 'fine-delete')" data-fine-delete>Delete</button>{% endif %}
   </div>
   {% endif %}
@@ -105,6 +108,7 @@ also see the split and the buttons they may use. The view decides every flag; ea
 {% if contest_refused %}<div x-data x-init="$nextTick(() => $dispatch('open-modal', 'fine-contest'))" data-fine-contest-refused></div>{% endif %}{% endif %}
 {% if can_approve %}{% url 'hub_fine_approve' fine.pk as approve_url %}{% include "components/confirm_modal.html" with confirm_id="fine-approve" confirm_title="Approve This Fine?" confirm_message="The notice goes out by email now, and the member's 48 hours start." confirm_action_url=approve_url confirm_button_text="Approve and Send" confirm_button_style="primary" confirm_field_name="seen" confirm_field_value=seen confirm_busy_label="Sending..." %}{% endif %}
 {% if can_send and not missing %}{% url 'hub_fine_send' fine.pk as send_url %}{% include "components/confirm_modal.html" with confirm_id="fine-send" confirm_title="Send the Notice?" confirm_message="It goes out by email and can't be edited after. If an admin has to approve it first, we ask them." confirm_action_url=send_url confirm_button_text="Send the Notice" confirm_button_style="primary" confirm_busy_label="Sending..." %}{% endif %}
+{% if can_cancel %}{% url 'hub_fine_cancel' fine.pk as cancel_url %}{% include "components/confirm_modal.html" with confirm_id="fine-cancel" confirm_title="Cancel This Fine?" confirm_message="The member owes nothing, and we email them. This can't be undone." confirm_action_url=cancel_url confirm_button_text="Cancel This Fine" confirm_cancel_text="Keep It" confirm_busy_label="Cancelling..." %}{% endif %}
 {% if can_delete %}{% url 'hub_fine_delete' fine.pk as delete_url %}{% include "components/confirm_modal.html" with confirm_id="fine-delete" confirm_title="Delete This Fine?" confirm_message="Nothing was sent, so the member never hears of it. This can't be undone." confirm_action_url=delete_url confirm_button_text="Delete" confirm_busy_label="Deleting..." %}{% endif %}
 {% include "components/busy_submit.html" %}
 {% endblock %}

@@ -5063,7 +5063,8 @@ class FineQuerySet(models.QuerySet["Fine"]):
     """Queries over the fines."""
 
     def not_void(self) -> FineQuerySet:
-        return self.exclude(decision=Fine.Decision.VOID)
+        """Fines that count: neither voided by a decision nor cancelled by whoever sent them."""
+        return self.exclude(Q(decision=Fine.Decision.VOID) | Q(status=Fine.Status.CANCELLED))
 
     def for_incident(self, fine: Fine) -> FineQuerySet:
         """Every fine that counts toward ``fine``'s incident, itself included when saved: same member, guild and day."""
@@ -5100,6 +5101,7 @@ class Fine(models.Model):
         SENT = "sent", "Sent"
         CONTESTED = "contested", "Contested"
         DECIDED = "decided", "Decided"
+        CANCELLED = "cancelled", "Cancelled"
 
     class Decision(models.TextChoices):
         UPHOLD = "uphold", "Upheld"
@@ -5181,7 +5183,7 @@ class Fine(models.Model):
         max_digits=10,
         decimal_places=2,
         default=_ZERO,
-        help_text="What the fine comes to, in dollars, after any reduction. A voided fine keeps it and owes nothing.",
+        help_text="What the fine comes to, in dollars, after any reduction. A voided or cancelled fine keeps it and owes nothing.",
     )
     original_amount = models.DecimalField(
         max_digits=10,
@@ -5227,6 +5229,15 @@ class Fine(models.Model):
         help_text="Who decided it.",
     )
     decided_at = models.DateTimeField(null=True, blank=True, help_text="When it was decided.")
+    cancelled_by = models.ForeignKey(
+        "membership.Member",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="fines_cancelled",
+        help_text="Who cancelled it after it was sent: its writer, or an admin.",
+    )
+    cancelled_at = models.DateTimeField(null=True, blank=True, help_text="When it was cancelled.")
     created_at = models.DateTimeField(auto_now_add=True, help_text="When the fine was first saved.")
     updated_at = models.DateTimeField(auto_now=True, help_text="When the row last changed.")
 
@@ -5278,6 +5289,13 @@ class Fine(models.Model):
                 ),
                 name="ck_fine_decision_is_signed",
             ),
+            models.CheckConstraint(
+                condition=(
+                    Q(status="cancelled", cancelled_at__isnull=False, cancelled_by__isnull=False)
+                    | (~Q(status="cancelled") & Q(cancelled_at__isnull=True, cancelled_by__isnull=True))
+                ),
+                name="ck_fine_cancel_is_signed",
+            ),
         ]
 
     def __str__(self) -> str:
@@ -5299,6 +5317,10 @@ class Fine(models.Model):
     @property
     def is_void(self) -> bool:
         return self.decision == self.Decision.VOID
+
+    @property
+    def is_cancelled(self) -> bool:
+        return self.status == self.Status.CANCELLED
 
     @property
     def is_reduced(self) -> bool:

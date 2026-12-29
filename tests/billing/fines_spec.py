@@ -388,6 +388,11 @@ def describe_the_database():
         with pytest.raises(IntegrityError), transaction.atomic():
             Fine.objects.filter(pk=_draft().pk).update(status="sent")
 
+    def it_refuses_a_cancelled_fine_nobody_signed():
+        fine = fines.submit(_draft())
+        with pytest.raises(IntegrityError), transaction.atomic():
+            Fine.objects.filter(pk=fine.pk).update(status="cancelled")
+
     def it_refuses_a_second_fine_from_the_same_form():
         fine = _draft()
         with pytest.raises(IntegrityError), transaction.atomic():
@@ -573,6 +578,88 @@ def describe_contest():
         assert fine.contest_open() is False
         with pytest.raises(fines.FineError):
             fines.contest(fine, text="Early.")
+
+
+def describe_cancel():
+    def it_takes_a_sent_fine_back_and_tells_the_member():
+        writer = _person("Wri Ter")
+        fine = _sent(issued_by=writer)
+        mail.outbox.clear()
+        with patch("django.utils.timezone.now", return_value=NOW + timedelta(hours=1)):
+            done = fines.cancel(fine, by=writer)
+        done.refresh_from_db()
+        assert (done.status, done.cancelled_by, done.cancelled_at) == ("cancelled", writer, NOW + timedelta(hours=1))
+        assert (done.outcome_label, done.decision, done.decided_by, done.amount) == ("Cancelled", "", None, 20)
+        [email] = mail.outbox
+        assert (email.to, email.subject) == ([fine.member.user.email], "Your fine was cancelled")
+        assert "Your $20.00 fine was cancelled. You owe nothing." in email.body
+
+    @pytest.mark.parametrize(
+        ("after", "is_open"),
+        [(timedelta(hours=48) - timedelta(microseconds=1), True), (timedelta(hours=48), False)],
+    )
+    def it_ends_with_the_48_hours(after, is_open):
+        fine = _sent()
+        with patch("django.utils.timezone.now", return_value=NOW + after):
+            if is_open:
+                assert fines.cancel(fine, by=fine.issued_by).is_cancelled
+            else:
+                with pytest.raises(fines.FineError, match="only be cancelled in the 48 hours"):
+                    fines.cancel(fine, by=fine.issued_by)
+        assert Fine.objects.get().status == ("cancelled" if is_open else "sent")
+
+    def it_reads_the_clock_after_the_lock():
+        fine = _sent()
+        clock = [NOW]
+
+        def _slow_lock(row: Fine) -> Fine:
+            clock[0] = fine.contest_deadline
+            return Fine.objects.get(pk=row.pk)
+
+        with (
+            patch("django.utils.timezone.now", side_effect=lambda: clock[0]),
+            patch("billing.fines._locked", side_effect=_slow_lock),
+            pytest.raises(fines.FineError, match="only be cancelled in the 48 hours"),
+        ):
+            fines.cancel(fine, by=fine.issued_by)
+
+    def it_leaves_a_contested_decided_or_unsent_fine_alone():
+        executor = _executor()
+        fine = _draft()
+        with pytest.raises(fines.FineError, match="only be cancelled in the 48 hours"):
+            fines.cancel(fine, by=fine.issued_by)
+        fines.submit(fine)
+        fines.contest(fine, text="Not me.")
+        with pytest.raises(fines.FineError, match="waits for a decision"):
+            fines.cancel(fine, by=fine.issued_by)
+        fines.decide(fine, by=executor, decision="uphold", note="Yes.")
+        with pytest.raises(fines.FineError, match="only be cancelled in the 48 hours"):
+            fines.cancel(fine, by=fine.issued_by)
+        assert Fine.objects.get().decision == "uphold"
+
+    def it_is_final():
+        fine = fines.submit(_draft())
+        fines.cancel(fine, by=fine.issued_by)
+        with pytest.raises(fines.FineError, match="already cancelled"):
+            fines.cancel(fine, by=fine.issued_by)
+        with pytest.raises(fines.FineError, match="was cancelled. You owe nothing"):
+            fines.contest(fine, text="Not me.")
+
+    def it_stands_when_the_member_cannot_be_emailed():
+        fine = fines.submit(_draft())
+        User.objects.filter(pk=fine.member.user_id).update(email="")
+        done = fines.cancel(fine, by=fine.issued_by)
+        assert (done.told, Fine.objects.get().status) == (False, "cancelled")
+
+    def it_no_longer_counts_toward_its_incident():
+        first = _labor("4")
+        fines.submit(first)
+        second = _labor("1", member=first.member, guild=first.guild)
+        assert fines.incident_total(second) == 250
+        fines.cancel(first, by=first.issued_by)
+        assert fines.incident_total(second) == 50
+        assert fines.submit(second).status == "sent"
+        assert list(Fine.objects.not_void()) == [second]
 
 
 def describe_deciders():
