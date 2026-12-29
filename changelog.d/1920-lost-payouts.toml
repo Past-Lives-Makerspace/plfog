@@ -1,0 +1,8 @@
+bump = "patch"
+date = "2026-12-29"
+audience = ["instructors", "admins"]
+feature = "account.payouts"
+title = "Payouts check with Stripe before sending"
+changes = [
+  "Before a payout goes out, the portal now asks Stripe if it was already sent. If the site restarts at a bad moment, nobody is paid twice and no payout is forgotten.",
+]

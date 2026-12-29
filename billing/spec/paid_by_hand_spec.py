@@ -461,7 +461,7 @@ def describe_only_a_share_in_owed_now() -> None:
         assert not Payout.objects.stale(later).exists()
         with (
             patch("billing.stripe_utils.create_transfer") as transfer,
-            patch("billing.stripe_utils.find_payout_transfer") as lookup,
+            patch("billing.stripe_utils.find_payout_transfers") as lookup,
         ):
             run_payouts(NOW)
             run_payouts(later)

@@ -27,10 +27,12 @@ from billing.models import (
 )
 from billing.payments_panel import PanelWindow
 from billing.reconciliation import build_reconciliation
+from billing.stripe_utils import SentTransfer
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from classes.models import Registration
 from membership.models import Member
 from tests.billing.factories import PaymentRefundFactory
+from tests.billing.payout_fakes import sent_transfer
 from tests.membership.factories import MemberFactory
 
 pytestmark = pytest.mark.django_db
@@ -115,20 +117,20 @@ def _part(transfer: dict[str, Any]) -> str:
 
 class _Stripe:
     """The Stripe calls a share's send makes, mocked. ``refuse`` names the part refused ("first", a charge or a
-    certificate pk); ``unanswered`` times every transfer out; ``found`` is the lookup's answer by (certificate, charge)."""
+    certificate pk); ``unanswered`` times every transfer out; ``found`` is the lookup's answer."""
 
     def __init__(
         self,
         *,
         refuse: str | None = None,
         unanswered: bool = False,
-        found: dict[tuple[int | None, str | None], str] | None = None,
+        found: list[SentTransfer] | None = None,
     ) -> None:
         self.refuse = refuse
         self.unanswered = unanswered
-        self.found = found or {}
+        self.found = found or []
         self.transfers: list[dict[str, Any]] = []
-        self.lookups: list[tuple[int | None, str | None]] = []
+        self.lookups: list[int] = []
 
     def __enter__(self) -> _Stripe:
         def transfer(**kwargs: Any) -> str:
@@ -139,18 +141,12 @@ class _Stripe:
                 raise stripe.InvalidRequestError("Insufficient funds in your Stripe balance.", param=None)
             return f"tr_{len(self.transfers)}"
 
-        def lookup(
-            *,
-            payout_pk: int,
-            created_after: Any,
-            certificate_pk: int | None = None,
-            payment_intent_id: str | None = None,
-        ) -> str | None:
-            self.lookups.append((certificate_pk, payment_intent_id))
-            return self.found.get((certificate_pk, payment_intent_id))
+        def lookup(*, payout_pk: int, created_after: Any) -> list[SentTransfer]:
+            self.lookups.append(payout_pk)
+            return self.found
 
         self._patches = [
-            patch("billing.stripe_utils.find_payout_transfer", side_effect=lookup),
+            patch("billing.stripe_utils.find_payout_transfers", side_effect=lookup),
             patch(
                 "billing.stripe_utils.charge_for_payment_intent",
                 side_effect=lambda payment_intent_id: f"ch_{payment_intent_id}",
@@ -172,6 +168,9 @@ class _Stripe:
 
 
 def describe_sending_a_share_paid_with_two_charges():
+    def _both_parts() -> list[SentTransfer]:
+        return [sent_transfer("tr_link", 4200, payment_intent_id="pi_link"), sent_transfer("tr_first", 2800)]
+
     def it_sends_one_transfer_from_each_charge_split_by_what_each_holds():
         instructor = _payee()
         reg = _paid_twice(instructor)
@@ -290,7 +289,7 @@ def describe_sending_a_share_paid_with_two_charges():
         assert (payout.status, payout.stripe_transfer_id) == (Payout.Status.SENT, "tr_1")
         assert [t["idempotency_key"] for t in fake.transfers] == [f"payout-{payout.pk}-a2"]
 
-    def it_looks_each_part_up_by_its_charge_after_stripe_gave_no_answer():
+    def it_finds_each_part_by_its_charge_after_stripe_gave_no_answer():
         reg = _paid_twice(_payee())
 
         with _Stripe(unanswered=True):
@@ -298,13 +297,13 @@ def describe_sending_a_share_paid_with_two_charges():
         payout = Payout.objects.get(registration=reg)
         assert payout.status == Payout.Status.PENDING
 
-        with _Stripe(found={(None, "pi_link"): "tr_link", (None, None): "tr_first"}) as fake:
+        with _Stripe(found=_both_parts()) as fake:
             payouts.run_payouts(NOW)
 
         payout.refresh_from_db()
         assert (payout.status, payout.stripe_transfer_id) == (Payout.Status.SENT, "tr_first")
         assert PayoutTransfer.objects.get().stripe_transfer_id == "tr_link"
-        assert fake.lookups == [(None, "pi_link"), (None, None)]
+        assert fake.lookups == [payout.pk]
         assert fake.transfers == []
 
     def it_marks_the_share_sent_when_the_give_up_lookup_finds_both_parts():
@@ -315,13 +314,13 @@ def describe_sending_a_share_paid_with_two_charges():
 
         assert not PayoutTransfer.objects.exists()
 
-        with _Stripe(found={(None, "pi_link"): "tr_link", (None, None): "tr_first"}) as fake:
+        with _Stripe(found=_both_parts()) as fake:
             gave_up = payout.give_up("Given up by a snapshot.")
 
         assert gave_up is False
         payout.refresh_from_db()
         assert (payout.status, payout.stripe_transfer_id) == (Payout.Status.SENT, "tr_first")
-        assert fake.lookups == [(None, "pi_link"), (None, None)]
+        assert fake.lookups == [payout.pk]
 
     def it_sends_a_share_in_one_card_part_when_no_charge_holds_anything():
         reg = _paid_twice(_payee())
@@ -372,18 +371,18 @@ def describe_taking_back_a_share_sent_from_two_charges():
 
 
 def describe_the_stripe_calls_for_a_second_charges_part():
-    def it_finds_the_part_sent_from_the_charge_it_was_asked_for():
-        first = MagicMock(id="tr_first", metadata={"payout_pk": "7"})
-        link = MagicMock(id="tr_link", metadata={"payout_pk": "7", "payment_intent": "pi_link"})
+    def it_finds_each_part_with_the_charge_it_was_sent_from():
+        first = MagicMock(id="tr_first", metadata={"payout_pk": "7"}, amount=2800, created=1)
+        link = MagicMock(id="tr_link", metadata={"payout_pk": "7", "payment_intent": "pi_link"}, amount=4200, created=2)
         with patch("billing.stripe_utils._get_stripe_client") as client:
             client.return_value.v1.transfers.list.return_value.auto_paging_iter.side_effect = lambda: iter(
                 [link, first]
             )
-            assert stripe_utils.find_payout_transfer(payout_pk=7, created_after=NOW) == "tr_first"
-            assert stripe_utils.find_payout_transfer(payout_pk=7, created_after=NOW, payment_intent_id="pi_link") == (
-                "tr_link"
-            )
-            assert stripe_utils.find_payout_transfer(payout_pk=7, created_after=NOW, payment_intent_id="pi_x") is None
+            found = stripe_utils.find_payout_transfers(payout_pk=7, created_after=NOW)
+        assert [(t.id, t.part, t.amount_cents) for t in found] == [
+            ("tr_first", (None, ""), 2800),
+            ("tr_link", (None, "pi_link"), 4200),
+        ]
 
     def it_keys_a_second_charges_reversal_apart_from_the_firsts():
         with patch("billing.stripe_utils._get_stripe_client") as client:

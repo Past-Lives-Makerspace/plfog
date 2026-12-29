@@ -170,7 +170,7 @@ class _Stripe:
             return f"trr_{len(self.reversals)}"
 
         self._patches = [
-            patch("billing.stripe_utils.find_payout_transfer", return_value=None),
+            patch("billing.stripe_utils.find_payout_transfers", return_value=[]),
             patch("billing.stripe_utils.charge_for_payment_intent", return_value="ch_res"),
             patch("billing.stripe_utils.create_transfer", side_effect=transfer),
             patch("billing.stripe_utils.create_refund", side_effect=refund),
@@ -755,7 +755,8 @@ def describe_sending_the_share():
         PaymentRefundFactory(
             registration=None, reservation=reservation, amount_cents=3000, status=PaymentRefund.Status.SUCCEEDED
         )
-        assert not payouts._refresh_amount(payout)
+        with patch("billing.stripe_utils.find_payout_transfers", return_value=[]):
+            assert not payouts._refresh_amount(payout)
         assert payout.status == Payout.Status.NOTHING_DUE
 
     def it_holds_exactly_one_source():
@@ -1103,7 +1104,8 @@ def describe_a_paid_season_cancelled_after_it_started():
         reservation = _kept_season(payee, cancelled_after_start=False)
         assert not reservation.kept_payment
         payout = Payout.objects.create(reservation=reservation, payee=payee, amount_cents=3500, due_at=_now())
-        assert not payouts._refresh_amount(payout)
+        with patch("billing.stripe_utils.find_payout_transfers", return_value=[]):
+            assert not payouts._refresh_amount(payout)
         assert payout.status == Payout.Status.NOTHING_DUE
         with _Stripe() as fake:
             payouts.run_payouts(_now())
