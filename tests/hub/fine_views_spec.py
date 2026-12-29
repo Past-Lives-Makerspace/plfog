@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import copy
 import io
 import re
 from datetime import timedelta
@@ -264,13 +265,16 @@ def describe_the_form():
 
     def it_makes_one_fine_when_two_posts_race(shop):
         guild, officer, target, client = shop
-        data = _data(target, guild, officer)
-        client.post(NEW, data)
-        with patch("hub.fine_views.Fine.objects.filter") as twin:
-            twin.return_value.first.side_effect = [None, Fine.objects.get()]
-            response = client.post(NEW, data)
+        save_draft = fines.save_draft
+
+        def _the_other_post_saves_first(fine: Fine, **options: object) -> Fine:
+            save_draft(copy(fine), **options)
+            return save_draft(fine, **options)  # the database refuses the second row
+
+        with patch("billing.fines.save_draft", side_effect=_the_other_post_saves_first):
+            response = client.post(NEW, _data(target, guild, officer))
         assert response["Location"] == reverse("hub_fine", args=[Fine.objects.get().pk])
-        assert len(mail.outbox) == 1
+        assert not mail.outbox  # the post that made the fine is the one that sends it
 
     def it_does_not_hide_another_database_error(shop):
         guild, officer, target, client = shop
