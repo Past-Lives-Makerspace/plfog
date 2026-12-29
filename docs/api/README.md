@@ -630,3 +630,131 @@ curl -X POST https://members.pastlives.space/api/v1/features/spaces/people/ \
   -H "Authorization: Token <key>" -H "Content-Type: application/json" \
   -d '{"member": 42}'
 ```
+
+## Portal actions
+
+The operations above cover part of the portal. Everything else a page or a button does, a named
+admin's token does too: send the request the button would send, to the button's own address, with the
+token. The same permission checks, validation, emails and Discord posts run, as that person, and the
+answer is JSON. This section is for an agent working that way.
+
+It works for an account whose user id is in the `PORTAL_TOKEN_USER_IDS` environment variable and that
+is an admin at the time of the call. Any other token gets a `403`, on these pages and on the list.
+No cookie and no CSRF token are needed.
+
+### 1. Search the list
+
+`GET /api/v1/actions/` lists every portal page and button. `?q=` keeps the rows with every one of its
+words in the name, the path or the description, in any case. It is paged like every other list.
+
+```
+curl "https://members.pastlives.space/api/v1/actions/?q=staff+add" -H "Authorization: Token <key>"
+```
+
+```json
+{
+  "name": "hub_guild_staff_add",
+  "surfaces": ["members"],
+  "path": "/guilds/<int:pk>/staff/add/",
+  "parameters": [{ "name": "pk", "type": "int" }],
+  "methods": ["POST"],
+  "description": "POST-only — a lead/admin/staff member assigns another member a guild staff role.",
+  "fields": [
+    { "name": "custom_title", "where": "form" },
+    { "name": "member", "where": "form" }
+  ],
+  "fields_complete": true,
+  "refused": null
+}
+```
+
+(Two of its fields are left out here.)
+
+- `surfaces` says which hosts serve it: `members` is `members.pastlives.space`, `public` is
+  `classes.pastlives.space`, `tours` is `tours.pastlives.space` and `signage` is
+  `slideshow.pastlives.space`.
+- `methods` is what the view declares, or what its code shows when it declares none.
+- `fields` are the names the view's code reads, and `where` is how each is sent: `form`, `file`,
+  `query` (in the address) or `json`. They are found by reading the code, so `fields_complete` says
+  whether that is all of them. When it is `false`, step 2 has the rest. A listed field may not apply
+  to every row or every person.
+- `refused` is null when a token may write there. Otherwise `when` is `always` or `sometimes`, with
+  the reason.
+
+### 2. Read the page
+
+`GET` the page a person would press the button on. The answer's `page` has its `title`, `text`,
+`links` and `controls`: each form and button with its address, its method and its fields, with their
+labels, types, choices and current values. Take ids and choices from there.
+
+```
+curl "https://members.pastlives.space/guilds/7/edit/?tab=staff" -H "Authorization: Token <key>"
+```
+
+A form that is already filled in is saved whole: send every field it has with its current value, and
+change only yours. A field left out can be saved as empty.
+
+### 3. Submit
+
+Send the control's fields to its address with its method. A body is form encoded, as a browser sends
+it, unless `where` says `json`:
+
+```
+curl -X POST https://members.pastlives.space/guilds/7/staff/add/ -H "Authorization: Token <key>" \
+  --data-urlencode "member=42" --data-urlencode "role=orienter" --data-urlencode "custom_title="
+```
+
+A file goes in a multipart body, under the name whose `where` is `file`:
+
+```
+curl -X POST https://members.pastlives.space/events/12/images/upload/ -H "Authorization: Token <key>" \
+  -F "image=@bench.jpg"
+```
+
+### 4. Read `ok`, then check
+
+```json
+{
+  "ok": true,
+  "status": 200,
+  "messages": [{ "level": "success", "text": "Example Member is now Orientor of Example Woodshop Guild." }],
+  "errors": {},
+  "redirect": "/guilds/7/edit/?tab=staff"
+}
+```
+
+| `ok` | What it means | What to do |
+|------|---------------|------------|
+| `true` | The portal confirmed it. | Go on. |
+| `false` | The portal refused it, a `4xx` or `5xx`. `errors` has the reasons by field. | Fix the reason, then send it again. After a `5xx`, check first. |
+| `null` | It ran, and the portal did not say how it went. | Read `messages`, `redirect` and `page.text`, then `GET` the page and look. Never send it again before that: it may have charged a card or sent an email. |
+
+A view that answers with JSON or a file of its own passes through as it is, so its status is the
+answer. Some buttons hand off to Stripe: `redirect` is then the address where a person pays.
+
+### What a token is always refused
+
+These answer `403` to every token, and a person does them in the portal:
+
+- `/accounts/` (sign in), `/admin/` (Django admin), `/auth/` (handing a sign in to another of our
+  hosts) and `/o/` (single sign-on). They are not in the list.
+- Setting or removing a password, for any account, and deleting the token's own account.
+- Changing the sign in emails of an account that is an admin. An ordinary member's can be changed.
+- Making, replacing or revoking an API token on Settings.
+
+### The call log
+
+Every call to a portal page by a known account is kept: whose token, the view's name (`name` in the
+list), the method, the address without its query string, the status and when. The row is written before
+the view runs, so it is there even when the view fails. Refused calls are kept too. No submitted value
+and no token is stored. Admins read it in Django admin, under **Portal token calls**. Calls to
+`/api/v1/` are not in it.
+
+### The emergency stop
+
+If a key may have leaked or an agent goes wrong, do both of these:
+
+1. Revoke the token on **Settings > API**. It stops working at once, everywhere.
+2. Take the account's user id out of `PORTAL_TOKEN_USER_IDS` on the server. Empty means nobody.
+
+Then read the call log for what it did.
