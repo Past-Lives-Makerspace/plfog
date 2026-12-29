@@ -16,6 +16,8 @@ from django.db.models import Max, Min
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 
+from core.csv_cells import neutralise_formula
+
 if TYPE_CHECKING:
     from datetime import datetime
 
@@ -117,7 +119,7 @@ def _payout_cell(parts: list[PayoutPart]) -> str:
     """The Payout cell: one share's words, or each instructor's name and words when they split it (#780)."""
     if len(parts) == 1:
         return parts[0].payout.export_label
-    return _neutralise_formula("; ".join(f"{part.label}: {part.payout.export_label}" for part in parts))
+    return neutralise_formula("; ".join(f"{part.label}: {part.payout.export_label}" for part in parts))
 
 
 def _registration_cells(reg: Registration, parts: list[PayoutPart]) -> list[str]:
@@ -130,7 +132,7 @@ def _registration_cells(reg: Registration, parts: list[PayoutPart]) -> list[str]
         reg.order_number,
         reg.class_offering.title,
         _class_date(reg.class_offering, reg.class_first_session, reg.class_last_session),  # type: ignore[attr-defined]
-        _neutralise_formula(reg.class_offering.staff_instructor_names),
+        neutralise_formula(reg.class_offering.staff_instructor_names),
         _payout_cell(parts),
         reg.first_name,
         reg.last_name,
@@ -145,16 +147,4 @@ def _registration_cells(reg: Registration, parts: list[PayoutPart]) -> list[str]
 
 def _option_cells(reg: Registration) -> list[str]:
     """The price option picked and the people it covers; blank for a signup in a class with one price."""
-    return [_neutralise_formula(reg.option_name), str(reg.places)] if reg.option_name else ["", ""]
-
-
-_FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r")
-
-
-def _neutralise_formula(cell: str) -> str:
-    """Prefix an apostrophe to text a spreadsheet would run as a formula (CSV injection).
-
-    A cell holding what someone typed (an instructor's name) must open as text in Excel or
-    Sheets, never as a live formula such as ``=HYPERLINK(...)``.
-    """
-    return f"'{cell}" if cell.startswith(_FORMULA_LEADS) else cell
+    return [neutralise_formula(reg.option_name), str(reg.places)] if reg.option_name else ["", ""]

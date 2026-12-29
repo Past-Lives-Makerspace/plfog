@@ -1289,7 +1289,7 @@ _GUIDANCE_LIST = (
             "Owed now is what to pay instructors, Orientors and equipment managers by hand. Not yet due lists shares whose class has not happened yet.",
             "A transfer Stripe is retrying shows in its own column. Do not pay it by hand.",
             "A tour or referral credit waits for you. On the Credits tab, open its ... menu and pick Send through Stripe, Paid by Hand or Paid by Credit.",
-            "Snapshots keeps each month as it was. Press Take Snapshot there and pick a month that is over.",
+            "Snapshots keeps each month as it was. Press Take Snapshot there and pick a month, or any dates, that are over.",
         ),
     ),
     Guidance(

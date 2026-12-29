@@ -21,7 +21,7 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.utils import timezone
 from django.utils.cache import patch_cache_control
 
-from classes.exports import _neutralise_formula
+from core.csv_cells import neutralise_formula
 from hq.access import runs_hq
 from hub.admin_home import (
     CSV_HEADERS,
@@ -73,7 +73,7 @@ def home_admin_csv(request: HttpRequest) -> HttpResponse:
     writer = csv.writer(response)
     writer.writerow(CSV_HEADERS)
     # Names are what members typed: a cell a spreadsheet would run as a formula opens as text.
-    writer.writerows([_neutralise_formula(cell) for cell in row] for row in csv_rows(home))
+    writer.writerows([neutralise_formula(cell) for cell in row] for row in csv_rows(home))
     return response
 
 
@@ -99,5 +99,5 @@ def home_officers_csv(request: HttpRequest) -> HttpResponse:
     writer = csv.writer(response)
     writer.writerow(CSV_HEADERS)
     # Names are what members typed: a cell a spreadsheet would run as a formula opens as text.
-    writer.writerows([_neutralise_formula(cell) for cell in row] for row in officer_csv_rows(dash))
+    writer.writerows([neutralise_formula(cell) for cell in row] for row in officer_csv_rows(dash))
     return response

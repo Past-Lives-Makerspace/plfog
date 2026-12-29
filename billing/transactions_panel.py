@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import csv
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cached_property
 from typing import TYPE_CHECKING, cast
@@ -36,6 +36,7 @@ from billing.reconciliation import (
     share_key,
 )
 from classes.templatetags.classes_tags import signed_dollars
+from core.csv_cells import neutralise_formula
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -160,14 +161,12 @@ class TransactionRow:
 
     @property
     def payout_parts(self) -> list[PayoutPart]:
-        """The payout states to badge: the chosen recipient's alone, else one per person paid (#780)."""
-        payouts = self.line.payouts
-        if self.key is None:
-            return self.line.payout_parts
+        """The payout states to badge: the chosen recipient's alone, else one per person paid (#780); of those, only the
+        ones this viewer may see."""
         return [
-            PayoutPart(part.payee_pk, part.label, part.payout)
-            for key, part in zip(payouts, self.line.payout_parts, strict=True)
-            if key == self.key
+            part
+            for key, part in zip(self.line.payouts, self.line.payout_parts, strict=True)
+            if (self.key is None or key == self.key) and (self.visible is None or key in self.visible)
         ]
 
     @property
@@ -351,7 +350,14 @@ def _names(row: TransactionRow, window: PanelWindow) -> bool:
 def build_transactions(
     result: ReconciliationResult, filters: Filters, *, scope: PaymentsScope, params: dict[str, str] | None = None
 ) -> TransactionsLedger:
-    """The rows of ``result`` (already narrowed by ``scope``) that ``filters`` keep, newest first."""
+    """The rows of ``result`` (already narrowed by ``scope``) that ``filters`` keep, newest first.
+
+    A payout state is the treasurer's to read (#1294), so a scoped viewer's Payout filter is dropped here, before it can
+    choose a row or be written into a link: what it left out would tell them another person's. Read the filters in use
+    back from the ledger.
+    """
+    if scope.is_scoped:
+        filters = replace(filters, payout="")
     options = _options(result)
     labels = {option.value: option.label for _heading, names in options for option in names}
     chosen = filters.recipient
@@ -461,8 +467,8 @@ def _csv_rows(ledger: TransactionsLedger) -> Iterable[list[str]]:
             timezone.localtime(line.date).date().isoformat(),
             line.source_label,
             str(line.source_pk),
-            line.payer_name,
-            line.item,
+            neutralise_formula(line.payer_name),
+            neutralise_formula(line.item),
             _cents(line.gross_cents),
             _cents(line.refunded_cents),
             _cents(line.net_cents),
@@ -474,14 +480,15 @@ def _csv_rows(ledger: TransactionsLedger) -> Iterable[list[str]]:
                 _cents(line.credit_cents),
                 _cents(line.hand_cents),
                 _cents(line.stripe_fee_cents),
-                "; ".join(f"{name} {_cents(cents)}" for name, cents in row.shares),
-                "; ".join(f"{part.label}: {part.payout.export_label}" for part in parts) or row.payout_words,
+                neutralise_formula("; ".join(f"{name} {_cents(cents)}" for name, cents in row.shares)),
+                neutralise_formula("; ".join(f"{part.label}: {part.payout.export_label}" for part in parts))
+                or row.payout_words,
             ]
         if ledger.scoped or ledger.filters.recipient is not None:
             cells.append(_cents(row.share_cents))
         cells.append(_marks(row))
         if everyone:
-            cells.append(line.note)
+            cells.append(neutralise_formula(line.note))
         yield cells
 
 

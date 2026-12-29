@@ -24,12 +24,15 @@ from django.urls import reverse
 
 from billing.dashboard import DashboardPeriod, reconciliation_tiles
 from billing.ledger_search import LedgerSearch
-from billing.models import BillingSettings, ReconciliationSnapshot, TransactionAdjustment
-from billing.reconciliation import RecipientKind, build_reconciliation, parse_recipient
+from billing.models import BillingSettings, Payout, ReconciliationSnapshot, TransactionAdjustment
+from billing.payouts import mark_paid_by_hand
+from billing.reconciliation import RecipientKey, RecipientKind, build_reconciliation, parse_recipient
 from billing.scope import PaymentsScope
 from billing.spec.financials import give_financials
-from billing.transactions_panel import PAYOUTS, SOURCES, Filters, build_transactions
+from billing.transactions_panel import PAYOUTS, SOURCES, Filters, TransactionRow, build_transactions
+from classes.models import Registration
 from membership.models import Guild, Member
+from sell.models import Piece
 from tests.billing.ledger_world import World, build_world
 from tests.membership.factories import GuildFactory, MemberFactory
 
@@ -660,34 +663,229 @@ def describe_the_tiles():
 
 
 def describe_snapshots():
-    def it_offers_the_months_that_are_over_whatever_dates_another_tab_is_on(client: Client, world: World, holder: User):
+    _TAKE = "/billing/admin/reconciliation/snapshots/take/"
+
+    def _taken(client: Client, **posted: str) -> tuple[date, date, str]:
+        response = client.post(_TAKE, posted)
+        assert (response.status_code, response["HX-Redirect"]) == (204, f"{_DASHBOARD}?tab=snapshots")
+        snapshot = ReconciliationSnapshot.objects.latest("pk")
+        return snapshot.period_start, snapshot.period_end, snapshot.title
+
+    def _refused(client: Client, **posted: str) -> str:
+        """The form as it comes back into the modal, with what was typed; nothing taken."""
+        response = client.post(_TAKE, posted)
+        assert response.status_code == 200
+        assert "HX-Redirect" not in response
+        assert not ReconciliationSnapshot.objects.exists()
+        return html.unescape(response.content.decode())
+
+    def it_opens_on_last_month_and_offers_the_months_that_are_over(client: Client, world: World, holder: User):
         response = _get(client, "snapshots", world)
-        months = [value for value, _label in response.context["snapshot_form"].fields["month"].widget.choices]
-        assert months[0] == "2026-11"
-        assert len(months) == 24
-        taken = client.post(reverse("billing_reconciliation_snapshot_take"), {"month": "2026-11", "title": "Nov"})
-        assert taken["Location"].endswith("?tab=snapshots")
-        snapshot = ReconciliationSnapshot.objects.get()
-        assert (snapshot.period_start, snapshot.period_end, snapshot.title) == (
-            date(2026, 11, 1),
-            date(2026, 11, 30),
-            "Nov",
-        )
-        body = _body(client, "snapshots", world)
+        form = response.context["snapshot_form"]
+        months = [value for value, _label in form.fields["month"].choices]
+        assert (months[0], len(months), form.month_value, form.is_range) == ("2026-11", 24, "2026-11", False)
+
+    def it_takes_a_month(client: Client, world: World, holder: User):
+        assert _taken(client, month="2026-11", title="Nov") == (date(2026, 11, 1), date(2026, 11, 30), "Nov")
+        body = _get(client, "snapshots", world).content.decode()
+        assert "Snapshot taken for November 2026." in body
         assert "Nov 1 to Nov 30, 2026" in body
+        snapshot = ReconciliationSnapshot.objects.get()
         assert reverse("billing_reconciliation_snapshot_detail", args=[snapshot.pk]) in body
         assert f"recon-snap-delete-{snapshot.pk}" in body
 
-    @pytest.mark.parametrize("month", ["", "nope", "2026-13"])
-    def it_refuses_what_is_not_a_month(client: Client, holder: User, month: str):
-        response = client.post(reverse("billing_reconciliation_snapshot_take"), {"month": month}, follow=True)
-        assert "Pick a month to snapshot." in response.content.decode()
-        assert not ReconciliationSnapshot.objects.exists()
+    def it_takes_any_dates_that_are_over(client: Client, holder: User):
+        assert _taken(client, start="2026-11-20", end="2026-12-19") == (date(2026, 11, 20), date(2026, 12, 19), "")
+        page = client.get(_DASHBOARD, {"tab": "snapshots"}).content.decode()
+        assert "Snapshot taken for November 20 to December 19, 2026." in page
+        assert "Actions for Nov 20 to Dec 19, 2026" in page
 
-    def it_refuses_the_month_still_running(client: Client, holder: User):
-        response = client.post(reverse("billing_reconciliation_snapshot_take"), {"month": "2026-12"}, follow=True)
-        assert "can be taken from January 1, 2027" in response.content.decode()
-        assert not ReconciliationSnapshot.objects.exists()
+    def it_takes_dates_already_frozen_or_overlapping_them_again(client: Client, holder: User):
+        for posted in ({"month": "2026-11"}, {"month": "2026-11"}, {"start": "2026-11-20", "end": "2026-12-05"}):
+            _taken(client, **posted)
+        assert ReconciliationSnapshot.objects.count() == 3
+
+    def it_refuses_dates_that_are_not_over_and_keeps_what_was_typed(client: Client, holder: User):
+        form = _refused(client, start="2026-12-01", end="2026-12-20", title="December so far")
+        assert "These dates end December 20, so the snapshot can be taken from December 21, 2026." in form
+        assert 'name="start" value="2026-12-01"' in form and 'name="end" value="2026-12-20"' in form
+        assert 'value="December so far"' in form
+        assert "mode: 'dates'" in form
+
+    @pytest.mark.parametrize(
+        ("posted", "says"),
+        [
+            ({"start": "2026-11-10", "end": "2026-11-01"}, "From must be on or before To."),
+            ({"start": "2026-11-10", "end": ""}, "Pick both a From and a To date."),
+            ({"start": "", "end": ""}, "Pick both a From and a To date."),
+            ({"start": "0205-11-10", "end": "2026-11-20"}, "Pick dates from 2000 to 2099."),
+            ({"start": "nope", "end": "2026-11-20"}, "Enter a valid date."),
+        ],
+    )
+    def it_refuses_dates_that_make_no_range(client: Client, holder: User, posted: dict[str, str], says: str):
+        form = _refused(client, **posted, title="Kept")
+        assert says in form
+        assert f'name="start" value="{posted["start"]}"' in form
+        assert "mode: 'dates'" in form and 'value="Kept"' in form
+
+    @pytest.mark.parametrize(
+        ("month", "says"),
+        [
+            ("2026-12", "Pick a month that is over."),
+            ("nope", "Pick a month that is over."),
+            ("", "Pick a month, or a From and a To date."),
+        ],
+    )
+    def it_refuses_a_month_that_is_not_over_or_not_one(client: Client, holder: User, month: str, says: str):
+        form = _refused(client, month=month, title="Kept")
+        assert says in form
+        assert "mode: 'month'" in form and 'value="Kept"' in form
+
+
+def describe_another_person_s_payout():
+    """How someone is paid is the treasurer's to read: no filter, line or export lets a scoped viewer work it out."""
+
+    def _co_instructor(world: World) -> Member:
+        return world.automatic  # splits a class with the instructor paid by hand
+
+    def _admin(world: World) -> Member:
+        user = User.objects.create_superuser(username="plainadmin", password="pass", email="plainadmin@example.com")
+        member = Member.objects.get(user=user)
+        Guild.objects.filter(pk=world.metal.pk).update(guild_lead=member)
+        return member
+
+    _VIEWERS = {"guild lead": _metal_lead_of, "instructor": _co_instructor, "admin": _admin}
+
+    def _seen(client: Client, world: World, **query: Any) -> tuple[Any, ...]:
+        """Everything Transactions and Reports give this viewer: the pages, the refresh and the CSVs."""
+        dates = {**world.params, **query}
+        table = client.get(reverse("billing_admin_transactions_table"), dates).content.decode()
+        return (
+            _body(client, "transactions", world, **query),
+            table,
+            _csv(client, "billing_admin_transactions_csv", world, **query),
+            _body(client, "reconciliation", world),
+            _csv(client, "billing_admin_reconciliation_csv", world),
+        )
+
+    @pytest.mark.parametrize("viewer", sorted(_VIEWERS))
+    def it_reads_the_same_whatever_payout_is_asked_for(client: Client, world: World, viewer: str):
+        member = _VIEWERS[viewer](world)
+        _login(client, member)
+        own = [f"instructor:{member.pk}"] if viewer == "instructor" else [f"guild:{world.metal.pk}"]
+        for recipient in ("", *own, f"instructor:{world.by_hand.pk}"):
+            plain = _seen(client, world, recipient=recipient)
+            assert plain[2][1:] or recipient == f"instructor:{world.by_hand.pk}"
+            for payout in PAYOUTS:
+                assert _seen(client, world, recipient=recipient, payout=payout) == plain, (recipient, payout)
+            assert "payout=" not in plain[0] + plain[1]
+
+    @pytest.mark.parametrize("viewer", sorted(_VIEWERS))
+    def it_does_not_change_when_someone_else_is_paid(client: Client, world: World, viewer: str):
+        _login(client, _VIEWERS[viewer](world))
+        payee = world.by_hand.pk
+        queries: list[dict[str, str]] = [
+            {},
+            {"payout": "owed"},
+            {"search": "damascus"},
+            {"search": world.by_hand.finance_name},
+        ]
+        before = [_seen(client, world, **query) for query in queries]
+        for name in ("owed", "split", "earlier"):
+            mark_paid_by_hand([("class", world.rows[name].pk, payee)], by=None, now=NOW)
+        assert [_seen(client, world, **query) for query in queries] == before
+        # Paid through Stripe instead, a share paid earlier no longer falls due by hand in these dates at all.
+        Payout.objects.filter(payee=payee).update(
+            status=Payout.Status.SENT, paid_by_hand_at=None, sent_at=NOW, stripe_transfer_id="tr_moved"
+        )
+        assert [_seen(client, world, **query) for query in queries] == before
+
+    def it_takes_other_people_s_payouts_and_notes_off_the_lines_themselves(world: World):
+        lead = _metal_lead_of(world)
+        scope = PaymentsScope(everything=False, guild_ids=frozenset({world.metal.pk}), member_id=lead.pk)
+        result = scope.scope_reconciliation(build_reconciliation(window=world.window))
+        classes = [line for line in result.lines if line.source_kind == "class"]
+        assert classes and all((line.payouts, line.note, line.payee_kept_share) == ({}, "", False) for line in classes)
+        assert result.due_earlier_lines == []
+        mine = PaymentsScope(everything=False, instructor_id=world.automatic.pk, member_id=world.automatic.pk)
+        split = next(
+            row
+            for row in build_transactions(
+                mine.scope_reconciliation(build_reconciliation(window=world.window)), Filters(), scope=mine
+            ).rows
+            if row.line.source_pk == world.rows["split"].pk
+        )
+        assert [part.payee_pk for part in split.payout_parts] == [world.automatic.pk]
+
+    def it_keeps_them_off_a_row_even_when_its_line_still_holds_them(world: World):
+        result = build_reconciliation(window=world.window)
+        line = next(
+            line for line in result.lines if line.source_pk == world.rows["split"].pk and len(line.payouts) == 2
+        )
+        mine: RecipientKey = ("instructor", world.automatic.pk)
+        row = TransactionRow(line=line, earlier=False, key=None, visible=frozenset({mine}))
+        assert [part.payee_pk for part in row.payout_parts] == [world.automatic.pk]
+        nobody = TransactionRow(line=line, earlier=False, key=None, visible=frozenset())
+        assert (nobody.payout_parts, nobody.names_payees) == ([], False)
+
+    def it_still_shows_someone_their_own_share_that_fell_due_from_before(client: Client, world: World):
+        _login(client, world.by_hand)
+        assert ("class", world.rows["earlier"].pk) in _keys(_get(client, "transactions", world))
+
+
+def describe_a_name_a_spreadsheet_would_run():
+    _FORMULA = '=HYPERLINK("https://example.com","Click")'
+
+    @pytest.fixture
+    def typed(world: World) -> World:
+        """The payer of a class paid partly with credit, a piece's title and an instructor, each typed as a formula."""
+        for name in ("owed", "old_site"):
+            Registration.objects.filter(pk=world.rows[name].pk).update(first_name=_FORMULA, last_name="")
+        Member.objects.filter(pk=world.rows["credit"].member_id).update(full_legal_name=_FORMULA, preferred_name="")
+        Member.objects.filter(pk=world.guide.pk).update(full_legal_name="@guide", preferred_name="")
+        Member.objects.filter(pk=world.by_hand.pk).update(full_legal_name="+instructor", preferred_name="")
+        Guild.objects.filter(pk=world.metal.pk).update(name="-Metal")
+        Piece.objects.filter(sales=world.rows["piece_refunded"]).update(title="\tTeapot")
+        return world
+
+    def _safe(rows: list[list[str]]) -> list[str]:
+        """Every cell that would run, but for a plain number."""
+        money = re.compile(r"-?\d+\.\d\d")
+        return [cell for row in rows for cell in row if cell[:1] in "=+-@\t\r" and cell and not money.fullmatch(cell)]
+
+    @pytest.mark.parametrize(
+        "name",
+        ["billing_admin_transactions_csv", "billing_admin_payments_csv", "billing_admin_reconciliation_csv"],
+    )
+    def it_opens_as_text_in_every_export(client: Client, typed: World, holder: User, name: str):
+        rows = _csv(client, name, typed)
+        assert f"'{_FORMULA}" in {cell for row in rows for cell in row}
+        assert _safe(rows) == []
+
+    def it_leaves_a_negative_amount_a_number(client: Client, typed: World, holder: User):
+        rows = _csv(client, "billing_admin_transactions_csv", typed)
+        refunded = next(row for row in rows if row[1:3] == ["Piece", str(typed.rows["piece_refunded"].pk)])
+        assert refunded[rows[0].index("Net")] == "-1.40"
+        assert refunded[4] == "'\tTeapot"
+        spent = next(
+            row for row in _csv(client, "billing_admin_reconciliation_csv", typed) if row[1:2] == ["Spent on payments"]
+        )
+        assert spent[3] == "-40.00"
+
+    def it_covers_what_a_scoped_viewer_exports_and_the_emailed_report(client: Client, typed: World):
+        from billing.reconciliation import reconciliation_csv_text
+
+        emailed = list(csv.reader(io.StringIO(reconciliation_csv_text(build_reconciliation(window=typed.window)))))
+        assert f"'{_FORMULA}" in {cell for row in emailed for cell in row} and _safe(emailed) == []
+        assert {"'@guide", "'+instructor", "'-Metal"} <= {cell for row in emailed for cell in row}
+        _login(client, _metal_lead_of(typed))
+        for name in (
+            "billing_admin_transactions_csv",
+            "billing_admin_reconciliation_csv",
+            "billing_admin_payments_csv",
+        ):
+            rows = _csv(client, name, typed)
+            assert f"'{_FORMULA}" in {cell for row in rows for cell in row} and _safe(rows) == [], name
 
 
 def describe_the_dates():

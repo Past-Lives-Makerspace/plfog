@@ -803,8 +803,8 @@ def _transactions_context(request: HttpRequest) -> dict[str, object]:
     from billing.transactions_panel import PAYOUTS, Filters, build_transactions
 
     period, scope, result = _reports(request)
-    filters = Filters.from_params(request.GET)
-    ledger = build_transactions(result, filters, scope=scope, params=period.params)
+    ledger = build_transactions(result, Filters.from_params(request.GET), scope=scope, params=period.params)
+    filters = ledger.filters  # the ones in use: a scoped viewer's Payout filter is dropped
     page = Paginator(ledger.rows, PER_PAGE).get_page(request.GET.get("page", "1"))
     context = _reports_context(period, scope, result)
     context.update(
@@ -1709,24 +1709,30 @@ def reconciliation_undo_paid(request: HttpRequest, source_kind: str, source_pk: 
 @financials_required
 @require_POST
 def reconciliation_snapshot_take(request: HttpRequest) -> HttpResponse:
-    """Freeze the month the Snapshots tab's form names into a snapshot, whatever dates another tab is on (#1897)."""
+    """Freeze the month or the dates the Snapshots tab's form names, whatever dates another tab is on (#1897).
+
+    An htmx post from the modal: refused, the form comes back in place with what was typed and why; taken, the tab
+    reloads with the new row.
+    """
     from billing.forms import TakeSnapshotForm
     from billing.models import ReconciliationSnapshot, SnapshotTooEarlyError
+    from core.reports import ReportPeriod
 
     form = TakeSnapshotForm(request.POST)
-    if not form.is_valid():
-        django_messages.error(request, "Pick a month to snapshot.")
-        return redirect(f"{reverse('billing_admin_dashboard')}?tab=snapshots")
-    start, end = form.period
-    try:
-        snapshot = ReconciliationSnapshot.take(
-            period_start=start, period_end=end, title=form.cleaned_data["title"], actor=request.user
-        )
-    except SnapshotTooEarlyError as exc:
-        django_messages.error(request, str(exc))
-    else:
-        django_messages.success(request, f"Snapshot taken for {snapshot.period_start:%b %Y}.")
-    return redirect(f"{reverse('billing_admin_dashboard')}?tab=snapshots")
+    if form.is_valid():
+        start, end = form.period
+        try:
+            ReconciliationSnapshot.take(
+                period_start=start, period_end=end, title=form.cleaned_data["title"], actor=request.user
+            )
+        except SnapshotTooEarlyError as exc:
+            form.add_error(None, str(exc))
+        else:
+            django_messages.success(request, f"Snapshot taken for {ReportPeriod(*form.window).period_label}.")
+            response = HttpResponse(status=204)
+            response["HX-Redirect"] = f"{reverse('billing_admin_dashboard')}?tab=snapshots"
+            return response
+    return render(request, "billing/partials/_take_snapshot_form.html", {"snapshot_form": form})
 
 
 @financials_required

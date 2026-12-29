@@ -412,7 +412,7 @@ def describe_reconciliation_snapshot():
     def it_takes_and_deletes_via_the_views(client: Client):
         _login_admin(client)
         take = client.post("/billing/admin/reconciliation/snapshots/take/", {"month": "2026-07"})
-        assert take.status_code == 302
+        assert take.status_code == 204
         snapshot = ReconciliationSnapshot.objects.get()
         history = client.get("/billing/admin/dashboard/?tab=snapshots")
         assert history.status_code == 200

@@ -18,6 +18,7 @@ from django.http import StreamingHttpResponse
 from django.utils import timezone
 
 from billing.ledger_search import LedgerSearch
+from core.csv_cells import neutralise_formula
 
 if TYPE_CHECKING:
     from billing.models import PaymentRefund
@@ -749,8 +750,8 @@ def _csv_lines(ledger: PaymentsLedger, writer: Any) -> Iterator[str]:
         base = [
             timezone.localtime(row.date).date().isoformat(),
             row.source_label,
-            row.payer_name,
-            row.item,
+            neutralise_formula(row.payer_name),
+            neutralise_formula(row.item),
             _csv_dollars(row.amount_cents),
             _csv_dollars(row.credit_cents),
             row.status_label,

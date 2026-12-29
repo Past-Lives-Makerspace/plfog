@@ -27,6 +27,8 @@ from django.db.models import Q
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 
+from core.csv_cells import neutralise_formula
+
 if TYPE_CHECKING:
     from billing.models import BillingSettings, PayoutAccount, ReconciliationSnapshot, TabCharge, TransactionAdjustment
     from billing.payments_panel import PanelWindow
@@ -3158,7 +3160,7 @@ def _recipient_rows(result: ReconciliationResult, writer: Any) -> Iterator[str]:
             yield writer.writerow(
                 [
                     heading,
-                    alloc.label,
+                    neutralise_formula(alloc.label),
                     str(alloc.transaction_count),
                     f"{alloc.total_cents / 100:.2f}",
                     voting,
@@ -3197,7 +3199,13 @@ def _tour_credit_card_rows(result: ReconciliationResult, writer: Any) -> Iterato
     yield writer.writerow(TOUR_CREDIT_HEADERS)
     for row in result.tour_credit_rows:
         yield writer.writerow(
-            [row.label, str(row.count), _cents(row.owed_cents), _cents(row.paid_cents), _cents(row.credit_cents)]
+            [
+                neutralise_formula(row.label),
+                str(row.count),
+                _cents(row.owed_cents),
+                _cents(row.paid_cents),
+                _cents(row.credit_cents),
+            ]
         )
 
 
@@ -3224,8 +3232,8 @@ def _credit_line_rows(result: ReconciliationResult, writer: Any) -> Iterator[str
         yield writer.writerow(
             [
                 _iso_day(line.date),
-                line.payer_name,
-                line.item,
+                neutralise_formula(line.payer_name),
+                neutralise_formula(line.item),
                 _cents(line.gross_cents),
                 _cents(line.card_cents),
                 _cents(line.credit_cents),
@@ -3283,8 +3291,8 @@ def _pre_cms_rows(result: ReconciliationResult, writer: Any) -> Iterator[str]:
                 [
                     _iso_day(line.date),
                     PRE_CMS_LABEL,
-                    line.payer_name,
-                    line.item,
+                    neutralise_formula(line.payer_name),
+                    neutralise_formula(line.item),
                     _cents(line.gross_cents),
                     _cents(line.refunded_cents),
                     _cents(line.net_cents),
@@ -3323,8 +3331,8 @@ def _scoped_line_rows(result: ReconciliationResult, writer: Any) -> Iterator[str
                 [
                     _iso_day(line.date),
                     line.source_label,
-                    line.payer_name,
-                    line.item,
+                    neutralise_formula(line.payer_name),
+                    neutralise_formula(line.item),
                     _cents(line.gross_cents),
                     _cents(line.refunded_cents),
                     _cents(line.net_cents),

@@ -10,9 +10,11 @@ Run with ``pytest -m e2e``.
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
 from django.urls import reverse
+from django.utils import timezone
 from playwright.sync_api import Page, expect
 
 from billing.models import Payout, ReconciliationSnapshot, TransactionAdjustment
@@ -101,12 +103,40 @@ def describe_the_payments_dashboard_tabs():
 
         page.goto(f"{dashboard}?tab=snapshots")
         page.get_by_role("button", name="Take Snapshot").click()
-        month = page.get_by_label("Month", exact=True)
-        label = month.locator("option:checked").inner_text()
-        page.locator("[data-snapshot-form]").get_by_role("button", name="Take Snapshot").click()
+        form = page.locator("[data-snapshot-form]")
+        today = timezone.localdate()
+        start, over = today - timedelta(days=9), today - timedelta(days=1)
+        form.get_by_role("button", name="Dates").click()
+        assert page.evaluate("""() => { const modal = document.querySelector('#recon-snapshot-modal-body');
+            return modal.scrollWidth <= modal.clientWidth; }"""), "the dates run past the modal"
+        form.get_by_label("From").fill(start.isoformat())
+        form.get_by_label("To", exact=True).fill(today.isoformat())
+        form.get_by_label("Title (optional)").fill("Mid month")
+        form.get_by_role("button", name="Take Snapshot").click()
+        # Today is not over: the modal stays open on the same choice, with the reason and what was typed.
+        expect(form.locator("[data-snapshot-error]")).to_contain_text("so the snapshot can be taken from")
+        expect(form.get_by_label("From")).to_have_value(start.isoformat())
+        expect(form.get_by_label("Title (optional)")).to_have_value("Mid month")
+        form.get_by_label("To", exact=True).fill(over.isoformat())
+        form.get_by_role("button", name="Take Snapshot").click()
         snapshot = page.locator("[data-snapshot-row]")
         expect(snapshot).to_have_count(1)
-        snapshot.get_by_role("button", name=f"Actions for {label}").click()
+        expect(snapshot).to_contain_text("Mid month")
+        taken = ReconciliationSnapshot.objects.get()
+        assert (taken.period_start, taken.period_end) == (start, over)
+
+        # The month still chosen by default, though dates were typed first and the choice changed back.
+        page.get_by_role("button", name="Take Snapshot").click()
+        form.get_by_role("button", name="Dates").click()
+        form.get_by_label("From").fill(start.isoformat())
+        form.get_by_role("button", name="Month").click()
+        form.get_by_role("button", name="Take Snapshot").click()
+        expect(snapshot).to_have_count(2)
+        month = ReconciliationSnapshot.objects.exclude(pk=taken.pk).get()
+        assert (month.period_start.day, month.period_end) == (1, today.replace(day=1) - timedelta(days=1))
+        month.delete()
+        page.reload()
+        snapshot.get_by_role("button", name=re.compile("^Actions for")).click()
         page.get_by_role("menuitem", name="Delete").click()
         page.get_by_role("dialog").get_by_role("button", name="Delete").click()
         expect(snapshot).to_have_count(0)

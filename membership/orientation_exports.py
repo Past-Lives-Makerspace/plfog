@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, cast
 from django.http import HttpResponse, StreamingHttpResponse
 from django.utils import timezone
 
-from classes.exports import _neutralise_formula
+from core.csv_cells import neutralise_formula
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
@@ -103,7 +103,7 @@ def discounts_csv(bookings: Iterable[OrientationBooking], file_stamp: str) -> Ht
     """The discounts report's bookings as a CSV named for its period: ``orientation-discounts-2026-12.csv``.
 
     ``bookings`` carry what :meth:`~membership.models.OrientationBookingQuerySet.discounted` adds. Member,
-    orientation and guild names are typed by people, so each goes through ``_neutralise_formula``.
+    orientation and guild names are typed by people, so each goes through ``neutralise_formula``.
     """
     response = HttpResponse(content_type="text/csv")
     response["Content-Disposition"] = f'attachment; filename="orientation-discounts-{file_stamp}.csv"'
@@ -113,9 +113,9 @@ def discounts_csv(bookings: Iterable[OrientationBooking], file_stamp: str) -> Ht
         writer.writerow(
             [
                 timezone.localtime(booking.discounted_at).strftime("%Y-%m-%d"),  # type: ignore[attr-defined]
-                _neutralise_formula(booking.member.staff_label),
-                _neutralise_formula(booking.report_name),
-                _neutralise_formula(booking.owner_name),  # type: ignore[attr-defined]
+                neutralise_formula(booking.member.staff_label),
+                neutralise_formula(booking.report_name),
+                neutralise_formula(booking.owner_name),  # type: ignore[attr-defined]
                 booking.discount_label,
                 _dollars(cast(int, booking.regular_price_cents)),
                 _dollars(booking.amount_paid_cents),

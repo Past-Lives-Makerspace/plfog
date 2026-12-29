@@ -256,7 +256,7 @@ class PaymentsScope:
         the viewer's guilds' products. Each kept line carries ``viewer_share_cents``, and the
         recipient groups keep only the viewer's own rows, so the totals are theirs.
         """
-        from billing.reconciliation import RecipientKind, note_tour_credits
+        from billing.reconciliation import RecipientKind, _owed_for, _paid_for, note_tour_credits
 
         if self.everything:
             return result
@@ -265,7 +265,13 @@ class PaymentsScope:
         if self.guild_ids:
             lines.extend(self._tab_entry_lines(result.window, result.lines, keys))
             lines.sort(key=lambda line: line.date, reverse=True)
-        due_earlier = self._scoped_lines(result.due_earlier_lines, keys)
+        # A line paid earlier is in these dates only for a share that fell due in them, so it is listed for that share's
+        # own payee: seeing it come and go would tell anyone else how the payee is paid (#1897).
+        due_earlier = [
+            line
+            for line in self._scoped_lines(result.due_earlier_lines, keys)
+            if _owed_for(line, result.window) or _paid_for(line, result.window)
+        ]
         groups = {
             kind: [alloc for alloc in rows if (kind.value, alloc.recipient_id) in keys]
             for kind, rows in result.groups.items()
@@ -319,7 +325,11 @@ class PaymentsScope:
         )
 
     def _scoped_lines(self, lines: Iterable[TransactionLine], keys: frozenset[RecipientKey]) -> list[TransactionLine]:
-        """The non tab ``lines`` in scope, each with the viewer's share; one query per source kind."""
+        """The non tab ``lines`` in scope, each with the viewer's share; one query per source kind.
+
+        How anyone else's share is paid is the treasurer's, so it is taken off the line here, before any page or export
+        reads one: their payout states, whether a payee kept a refunded share, and the notes, which say so too.
+        """
         models = _line_models()
         listed = [line for line in lines if line.source_kind in models]
         wanted: dict[str, set[int]] = {}
@@ -333,6 +343,9 @@ class PaymentsScope:
             replace(
                 line,
                 viewer_share_cents=_share_of(line.shares, _line_keys(line, keys), omitted=line.omitted or line.pre_cms),
+                payouts={key: state for key, state in line.payouts.items() if key in _line_keys(line, keys)},
+                payee_kept_share=False,
+                note="",
             )
             for line in listed
             if line.source_pk in wanted.get(line.source_kind, set())

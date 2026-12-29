@@ -98,6 +98,9 @@ Guild shares of tab revenue are paid by hand from Reports; only instructor, orie
 - A Transactions or Credits number opens exactly the rows it counts: `counted_on` is the one rule, shared by the count (`TransactionLine.counts_for`, `tour_credit_rows`) and the filter. A scoped viewer's guild row counts their purchases, not tab charges, for the same reason. Never write a second test for "counts".
 - With a Payout filter the rows are every share in that state in these dates, whenever paid, so their total is that column's.
 - Past Lives keeps is `AuditReport.past_lives_keeps_cents`: its part less Stripe's fees, a piece sale's fee not taken twice.
+- How someone else is paid is the treasurer's to read. `scope_reconciliation` takes other people's payout states and the notes off a scoped viewer's lines and lists a line paid earlier only for its own payee, and `build_transactions` drops their Payout filter: a row that came and went with it would tell them.
+- Take Snapshot takes a month that is over or any From and To (`TakeSnapshotForm`); `ReconciliationSnapshot.take` refuses dates not over yet, and the refusal comes back in the modal.
+- Every text cell of the three CSVs goes through `core.csv_cells.neutralise_formula`; figures do not.
 - Search asks only what a row shows its viewer (`LedgerSearch`): a hidden amount (#1892) is taken off before it.
 
 ## Who sees Payments and Reports

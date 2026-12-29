@@ -562,7 +562,7 @@ def describe_review_round_1():
         def it_shows_the_message_on_the_button_and_takes_nothing(client: Client):
             _login_admin(client)
             url = reverse("billing_reconciliation_snapshot_take")
-            response = client.post(url, {"month": "2026-10", "title": "Oct"}, follow=True)
+            response = client.post(url, {"start": "2026-10-01", "end": "2026-10-31", "title": "Oct"})
             assert "can be taken from November 1, 2026" in response.content.decode()
             assert not ReconciliationSnapshot.objects.exists()
 
