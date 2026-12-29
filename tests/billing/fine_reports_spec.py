@@ -538,7 +538,8 @@ def describe_reconciliation():
             assert re.search(rf"data-recon-not-due>\${re.escape(cents)}<", row)
         [lead] = re.findall(r"<p[^>]*data-recon-pay-lead>([^<]+)</p>", page)
         assert "Labor and parts on a fine are owed to that member, but the portal doesn't pay them out yet." in lead
-        for control in ("data-recon-mark-paid", "data-recon-mark-all", f"/fine/{fine.pk}/"):
+        posts = [f"/{action}/fine/{fine.pk}/" for action in ("adjust", "clear", "paid-by-hand")]
+        for control in ("data-recon-mark-paid", "data-recon-mark-all", *posts):
             assert control not in page and control not in client.get(TRANSACTIONS).content.decode()
         assert client.get(reverse("billing_reconciliation_adjust_form", args=["fine", fine.pk])).status_code == 404
         for name in ("mark_paid", "adjust", "undo_paid"):

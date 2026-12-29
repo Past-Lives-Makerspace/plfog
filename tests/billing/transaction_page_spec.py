@@ -1975,7 +1975,7 @@ def describe_a_fine():
         """The payees, the member fined, another guild's lead, an Orientor and a custom title of the same guild."""
         fine = world.rows["fine"]
         others = [fine.labor_payee, fine.parts_payee, fine.member, world.by_hand, world.guide]
-        for role, fields in (("orientator", {}), ("custom", {"custom_role_label": "Blade Changer"})):
+        for role, fields in (("orienter", {}), ("", {"custom_title": "Blade Changer"})):
             member = MemberFactory()
             GuildStaffMembershipFactory(guild=world.wood, member=member, role=role, **fields)
             others.append(member)

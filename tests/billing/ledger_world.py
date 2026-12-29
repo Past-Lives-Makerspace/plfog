@@ -224,7 +224,7 @@ class _Builder:
             sent_at=sent,
             contest_deadline=sent + timedelta(hours=48),
             original_amount=fine.amount,
-            invoiced_at=at,
+            invoiced_at=at - timedelta(hours=1),
             paid_at=at,
             paid_cents=14800,
             stripe_payment_id=self.intent(cents=14800, fee=459),
