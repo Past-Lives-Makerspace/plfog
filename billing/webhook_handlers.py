@@ -471,6 +471,20 @@ def handle_fine_checkout_completed(event: dict[str, Any]) -> None:
     _send_orphan_payment_alert(session, reason=reason, item="fine")
 
 
+def handle_fine_checkout_payment_failed(event: dict[str, Any]) -> None:
+    """Let the member pay a fine again once a payment that was still processing has failed (#1676).
+
+    A fine's Checkout takes cards only, so this never fires unless Stripe completed one unpaid anyway. Pay opens
+    nothing new while that payment is on its way (:func:`billing.fines.start_checkout`), so it is forgotten here.
+    """
+    from billing import fines
+    from billing.models import Fine
+
+    session = event["data"]["object"]
+    if (session.get("metadata") or {}).get("kind") == fines.CHECKOUT_KIND:
+        Fine.objects.filter(stripe_session_id=session["id"], paid_at__isnull=True).update(stripe_session_id="")
+
+
 def handle_gift_certificate_checkout_completed(event: dict[str, Any]) -> None:
     """Issue a paid gift certificate via the one shared :func:`billing.gift_certificates.mark_issued` (#1490).
 

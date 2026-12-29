@@ -489,8 +489,11 @@ def _refund_admin_url(refund: PaymentRefund) -> str:
         # A piece sale (#1744) is refunded in the Stripe dashboard; its row is on the Payments tab.
         return _absolute_url(cast("Any", refund.sale).activity_url)
     if refund.fine_id is not None:
-        # The ledger, not the fine's page: a Billing Administrator who is not an admin can't open that page.
-        return _absolute_url(f"{reverse('billing_admin_dashboard')}?tab=payments&source=fine&status=failed")
+        # The ledger, not the fine's page: a Billing Administrator who is not an admin can't open that page. Payments
+        # opens on this month, so the link names the day the fine was paid, which is where its row is.
+        paid = timezone.localtime(cast("Any", refund.fine).paid_at).date().isoformat()
+        dashboard = reverse("billing_admin_dashboard")
+        return _absolute_url(f"{dashboard}?tab=payments&source=fine&status=failed&start={paid}&end={paid}")
     return _absolute_url(f"{reverse('billing_admin_dashboard')}?tab=payments&source=late_fee&status=failed")
 
 

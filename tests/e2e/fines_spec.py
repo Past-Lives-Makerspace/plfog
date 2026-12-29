@@ -11,15 +11,16 @@ import os
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
 from django.contrib.auth.models import User
 from django.core import mail
-from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from billing import fines
 from billing.models import Fine
+from billing.spec.financials import give_financials
 from billing.webhook_handlers import handle_fine_checkout_completed
 from membership.models import GuildStaffMembership, Member
 from tests.billing.fine_payments_spec import FakeStripe
@@ -35,6 +36,12 @@ from tests.membership.factories import (
 DESKTOP = {"width": 1280, "height": 900}
 PHONE = {"width": 390, "height": 844}
 NO_SIDEWAYS_SCROLL = "() => document.documentElement.scrollWidth <= window.innerWidth"
+
+
+@pytest.fixture
+def browser_context_args(browser_context_args):
+    """No service worker: with one, a second person signing in through the same browser sometimes loses the login."""
+    return {**browser_context_args, "service_workers": "block"}
 
 
 def _person(name: str) -> Member:
@@ -324,21 +331,6 @@ def describe_an_invoiced_fine():
                 page.wait_for_function(NO_SIDEWAYS_SCROLL)
                 _shoot(page, f"{name}-{width}")
 
-        def _switch_to(member: Member) -> None:
-            """Sign the browser in as someone else with a session of their own.
-
-            Not through the login screens: signing in there changes the session key, and a request the last
-            person's pages left under way can answer with the old one and end the new login.
-            """
-            client = Client()
-            client.force_login(member.user)
-            Member.objects.filter(pk=member.pk).update(welcome_dismissed_at=timezone.now())
-            page.goto("about:blank")
-            page.context.clear_cookies()
-            page.context.add_cookies(
-                [{"name": "sessionid", "value": client.cookies["sessionid"].value, "url": live_server.url}]
-            )
-
         stripe = FakeStripe()
         page.route("https://checkout.stripe.com/**", lambda route: route.fulfill(body="<h1>Stripe Checkout</h1>"))
         with stripe.patched():
@@ -360,7 +352,8 @@ def describe_an_invoiced_fine():
             assert mail.outbox[-1].subject == "Receipt for your fine"
             _each_width("paid-member")
 
-            _switch_to(executor)
+            page.context.clear_cookies()
+            login_via_code(executor.user.email)
             _each_width("paid-decider")
             page.get_by_label("Reduce").check()
             page.get_by_label("New amount ($)").fill("5")
@@ -370,6 +363,71 @@ def describe_an_invoiced_fine():
             assert stripe.refunds == [("pi_cs_1", 1500)]
             _each_width("refunded-officer")
 
-            _switch_to(fined)
+            page.context.clear_cookies()
+            login_via_code(fined.user.email)
             _each_width("refunded-member")
             page.locator("[data-fine-refunded]", has_text="$15.00").wait_for()
+
+
+def describe_fines_on_the_books():
+    def it_shows_on_payments_and_reconciliation_and_retries_a_refund_from_the_row(live_server, page, login_via_code):
+        guild = GuildFactory(name="Wood Shop")
+        officer, fined, worker, buyer, holder = (
+            _person(name) for name in ("Olive Officer", "Finn Fined", "Wendy Worker", "Pip Parts", "Hollis Holder")
+        )
+        GuildStaffMembershipFactory(guild=guild, member=officer, role=GuildStaffMembership.Role.TREASURER)
+        Member.objects.filter(pk=holder.pk).update(fog_role=Member.FogRole.ADMIN)
+        give_financials(holder.user)
+        fine = fines.submit(
+            fines.save_draft(
+                Fine(
+                    member=fined,
+                    guild=guild,
+                    issued_by=officer,
+                    source_of_authority=officer,
+                    incident_date=timezone.localdate(),
+                    description="Broke the band saw blade.",
+                    tier=Fine.Tier.DAMAGE,
+                    parts_cost=Decimal(40),
+                    parts_payee=buyer,
+                    labor_hours=Decimal(2),
+                    labor_payee=worker,
+                )
+            )
+        )
+        Fine.objects.update(contest_deadline=fine.sent_at)
+        fines.send_due_invoices()
+        stripe = FakeStripe()
+        with stripe.patched():
+            fines.mark_paid(fine, payment_intent="pi_books", session_id="cs_books", amount_total=14800)
+            stripe.refusing = True
+            fines.decide(fine, by=holder, decision="reduce", note="Shared blame.", amount=Decimal(74))
+            stripe.refusing = False
+
+            page.set_viewport_size(DESKTOP)
+            login_via_code(holder.user.email)
+            dashboard = f"{live_server.url}{reverse('billing_admin_dashboard')}"
+
+            def _each_width(name: str, query: str, *, detail: bool = False) -> None:
+                for width, size in (("phone", PHONE), ("desktop", DESKTOP)):
+                    page.set_viewport_size(size)
+                    page.goto(f"{dashboard}?{query}")
+                    if detail:
+                        page.locator(".pl-card", has_text="Transaction Detail").get_by_role(
+                            "button", name="Show", exact=True
+                        ).click()
+                        page.locator("[data-line-payout-payee]").first.wait_for()
+                    _shoot(page, f"{name}-{width}")
+
+            _each_width("payments-refund-failed", "tab=payments")
+            page.locator("[data-payments-source='fine']").click()
+            page.wait_for_url("**source=fine**")
+            page.locator("[data-payments-fine-retry]").click()
+            page.get_by_text("$74.00 refunded").wait_for()
+            assert page.locator("[data-payments-fine-retry]").count() == 0
+            assert stripe.refunds == [("pi_books", 7400)]
+            _each_width("payments", "tab=payments")
+            _each_width("reconciliation", "tab=reconciliation", detail=True)
+            assert page.locator("[data-recon-mark-paid], [data-recon-mark-all]").count() == 0
+            for name, amount in (("Wendy Worker", "$35.00"), ("Pip Parts", "$20.00")):
+                page.get_by_role("row", name=name).filter(has_text=amount).first.wait_for()

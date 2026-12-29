@@ -2,7 +2,7 @@
 
 The panel is a merge over the existing money tables (``TabCharge`` rows, paid
 ``Registration`` rows, paid orientation bookings, paid equipment reservations, paid late
-cancellation fees, cubby rent, piece sales and issued gift certificates). Each source keeps its own lifecycle; this module
+cancellation fees, paid fines, cubby rent, piece sales and issued gift certificates). Each source keeps its own lifecycle; this module
 only derives one row shape (:class:`PaymentRow`) with a source-neutral identity
 and a per-source status badge, then sorts and caps the merged list.
 """
@@ -12,7 +12,7 @@ from __future__ import annotations
 import csv
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
-from typing import TYPE_CHECKING, Any, Iterable, Iterator, cast
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, cast
 
 from django.http import StreamingHttpResponse
 from django.utils import timezone
@@ -34,6 +34,7 @@ SOURCE_LABELS = {
     "orientation": "Orientation",
     "reservation": "Reservation",
     "late_fee": "Late fee",
+    "fine": "Fine",
     "cubby": "Cubby",
     "piece": "Piece sale",
     "certificate": "Gift certificate",
@@ -139,6 +140,18 @@ class PaymentRow:
         if self.amount_hidden:
             return []
         return [r for r in self.refund_rows if r.status == PaymentRefundModel.Status.SUCCEEDED]
+
+    @property
+    def failed_refunds(self) -> list[PaymentRefund]:
+        """The refunds a fine's Retry Refund sends again (#1676); none unless the row reads Refund failed.
+
+        A fine has no refund form to open, since its money only goes back by changing the fine.
+        """
+        from billing.models import PaymentRefund as PaymentRefundModel
+
+        if self.status != "refund_failed":
+            return []
+        return [r for r in self.refund_rows if r.status == PaymentRefundModel.Status.FAILED]
 
     @property
     def collected_cents(self) -> int:
@@ -505,6 +518,46 @@ def _late_fee_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: Payment
     return rows
 
 
+def _fine_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: PaymentsScope) -> list[PaymentRow]:
+    """Paid fines (#1676) in the window, dated by when they were paid.
+
+    No refund action: money goes back only by reducing or voiding the fine, so the row offers Retry on a
+    refund Stripe refused and nothing else. The item links to the fine's page for a viewer who may open it.
+    """
+    from django.urls import reverse
+
+    from billing.models import Fine
+
+    fines = (
+        scope.restrict("fine", Fine.objects.all())
+        .filter(paid_at__gte=window.start_dt, paid_at__lt=window.end_dt)
+        .select_related("member", "guild")
+        .prefetch_related("refunds")
+    )
+    rows: list[PaymentRow] = []
+    for fine in fines:
+        refunds = tuple(fine.refunds.all())
+        status, pending_age = _refund_status(fine.refund_state, refunds)
+        may_open = viewer_is_admin or fine.guild_id in scope.fine_guild_ids
+        rows.append(
+            PaymentRow(
+                source_kind="fine",
+                source_pk=fine.pk,
+                payer_name=fine.member.finance_name,
+                payer_url=reverse("hub_admin_member_edit", args=[fine.member_id]) if viewer_is_admin else None,
+                item=fine.item_label,
+                amount_cents=fine.paid_cents,
+                status=status,
+                # paid_at is non-null here: the queryset filters on it above.
+                date=cast(datetime, fine.paid_at),
+                refund_rows=refunds,
+                pending_age=pending_age,
+                item_url=reverse("hub_fine", args=[fine.pk]) if may_open else "",
+            )
+        )
+    return rows
+
+
 def _cubby_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[PaymentRow]:
     """Paid cubby invoices (#979) in the window, dated by when Stripe took them (#1294).
 
@@ -648,23 +701,18 @@ def build_payments_ledger(
     from billing.scope import PaymentsScope
 
     scope = PaymentsScope(everything=True) if scope is None else scope
-    rows: list[PaymentRow] = []
-    if source in ("all", "tab"):
-        rows.extend(_tab_entry_rows(window, scope) if scope.is_scoped else _tab_rows(window))
-    if source in ("all", "class"):
-        rows.extend(_class_rows(window, viewer_is_admin=viewer_is_admin, scope=scope))
-    if source in ("all", "orientation"):
-        rows.extend(_orientation_rows(window, viewer_is_admin=viewer_is_admin, scope=scope))
-    if source in ("all", "reservation"):
-        rows.extend(_reservation_rows(window, viewer_is_admin=viewer_is_admin, scope=scope))
-    if source in ("all", "late_fee"):
-        rows.extend(_late_fee_rows(window, viewer_is_admin=viewer_is_admin, scope=scope))
-    if source in ("all", "cubby"):
-        rows.extend(_cubby_rows(window, scope=scope))
-    if source in ("all", "piece"):
-        rows.extend(_piece_rows(window, scope=scope))
-    if source in ("all", "certificate"):
-        rows.extend(_certificate_rows(window, scope=scope))
+    readers: dict[str, Callable[[], list[PaymentRow]]] = {
+        "tab": lambda: _tab_entry_rows(window, scope) if scope.is_scoped else _tab_rows(window),
+        "class": lambda: _class_rows(window, viewer_is_admin=viewer_is_admin, scope=scope),
+        "orientation": lambda: _orientation_rows(window, viewer_is_admin=viewer_is_admin, scope=scope),
+        "reservation": lambda: _reservation_rows(window, viewer_is_admin=viewer_is_admin, scope=scope),
+        "late_fee": lambda: _late_fee_rows(window, viewer_is_admin=viewer_is_admin, scope=scope),
+        "fine": lambda: _fine_rows(window, viewer_is_admin=viewer_is_admin, scope=scope),
+        "cubby": lambda: _cubby_rows(window, scope=scope),
+        "piece": lambda: _piece_rows(window, scope=scope),
+        "certificate": lambda: _certificate_rows(window, scope=scope),
+    }
+    rows = [row for kind, read in readers.items() if source in ("all", kind) for row in read()]
 
     wanted = _STATUS_FILTERS.get(status)
     if wanted is not None:

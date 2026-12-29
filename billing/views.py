@@ -56,6 +56,7 @@ _CHECKOUT_COMPLETED_HANDLERS = [
     membership_webhook_handlers.handle_cubby_checkout_completed,
     webhook_handlers.handle_late_fee_checkout_completed,
     webhook_handlers.handle_orientation_bill_checkout_completed,
+    webhook_handlers.handle_fine_checkout_completed,
     webhook_handlers.handle_gift_certificate_checkout_completed,
     sell_webhook_handlers.handle_checkout_session_completed,
 ]
@@ -67,10 +68,11 @@ _CHECKOUT_EXPIRED_HANDLERS = [
     webhook_handlers.handle_late_fee_checkout_expired,
 ]
 # ``checkout.session.async_payment_failed`` fires for delayed-notification methods (bank
-# debits) whose money never arrives. Classes only: an orientation hold's release is written
+# debits) whose money never arrives. Classes and fines only: an orientation hold's release is written
 # against a session that was never completed, and an async failure is not that shape.
 _CHECKOUT_ASYNC_FAILED_HANDLERS = [
     classes_webhook_handlers.handle_checkout_session_async_payment_failed,
+    webhook_handlers.handle_fine_checkout_payment_failed,
 ]
 
 
@@ -419,6 +421,7 @@ def _payments_panel_context(request: HttpRequest) -> dict[str, object]:
         "viewer_has_refund_authority": has_refund_authority(request) and scope.everything,
         "viewer_is_fog_admin": viewer_is_fog_admin,
         "payments_scoped": scope.is_scoped,
+        "payments_show_fines": scope.sees_fines,
     }
 
 

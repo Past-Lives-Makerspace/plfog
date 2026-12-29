@@ -51,8 +51,8 @@
                       hx-swap="none">Undo paid by credit</button>
               {% endif %}
               {% endfor %}
-              {% if line.source_kind == "piece" or line.source_kind == "tour_credit" %}
-              {# A piece sale is final and split by rule (#1484), and a tour credit is a fixed $50 (#1311): nothing to adjust or omit. #}
+              {% if line.source_kind == "piece" or line.source_kind == "tour_credit" or line.source_kind == "fine" %}
+              {# A piece sale is final and split by rule (#1484), a tour credit is a fixed $50 (#1311), and a fine changes on its own page (#1676): nothing to adjust or omit. #}
               {% elif line.omitted %}
               <button type="button" class="pl-btn pl-btn--secondary pl-btn--sm"
                       hx-post="{% url 'billing_reconciliation_clear' line.source_kind line.source_pk %}"

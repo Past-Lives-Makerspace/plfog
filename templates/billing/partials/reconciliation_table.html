@@ -92,7 +92,7 @@
 {% if rows or not reconciliation_scoped %}
 {% if kind.value == "instructor" and not reconciliation_scoped %}
 {# #905: the line badges come from the same rule as the columns, so this line holds. #}
-<p class="pl-recon-pay-lead" data-recon-pay-lead>Pay by hand only the shares marked Owed now in Transaction Detail. Owed now counts every share that fell due in these dates, whenever it was paid; a share whose class, orientation or reservation has not happened yet is Not yet due. Stripe pays the rest. Never pay a Stripe retrying share by hand: Stripe keeps retrying it. A tour or referral credit waits for you to choose money or credit.</p>
+<p class="pl-recon-pay-lead" data-recon-pay-lead>Pay by hand only the shares marked Owed now in Transaction Detail. Owed now counts every share that fell due in these dates, whenever it was paid; a share whose class, orientation or reservation has not happened yet is Not yet due. Stripe pays the rest. Never pay a Stripe retrying share by hand: Stripe keeps retrying it. A tour or referral credit waits for you to choose money or credit. Labor and parts on a fine are owed to that member, but the portal doesn't pay them out yet.</p>
 {% endif %}
 <div class="pl-card" style="margin-bottom:1.25rem">
   <div class="pl-section-label">{{ heading }}</div>

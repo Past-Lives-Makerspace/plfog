@@ -19,7 +19,7 @@ from django.db import IntegrityError, transaction
 from billing import fines, refunds, stripe_fees
 from billing.models import Credit, Fine, PaymentRefund, StripeFeeRecord, TabCharge, TabEntry
 from billing.stripe_utils import CheckoutSessionNotFound
-from billing.webhook_handlers import handle_fine_checkout_completed
+from billing.webhook_handlers import handle_fine_checkout_completed, handle_fine_checkout_payment_failed
 from classes.webhook_handlers import handle_charge_refunded, handle_refund_updated
 from core.models import Notification
 from core.scheduled_jobs import JOBS_BY_KEY, Cadence
@@ -87,6 +87,10 @@ class FakeStripe:
         session = self.sessions[session_id]
         session |= {"status": "complete", "payment_status": "paid", "payment_intent": f"pi_{session_id}"}
         return {"type": "checkout.session.completed", "data": {"object": session}}
+
+    def process(self, session_id: str) -> None:
+        """The member pays by something slow: Stripe completes the session with the money still on its way."""
+        self.sessions[session_id]["status"] = "complete"
 
     def patched(self) -> Any:
         return patch.multiple(
@@ -288,6 +292,7 @@ def describe_paying():
         assert asked["metadata"] == {"kind": "fine", "fine_id": str(fine.pk)}
         assert asked["customer_email"] == fine.member.user.email
         assert asked["success_url"].endswith(f"/fines/{fine.pk}/return/")
+        assert asked["cards_only"] is True
         assert not (TabEntry.objects.exists() or TabCharge.objects.exists() or Credit.objects.exists())
 
     def it_gives_a_second_window_the_same_checkout(fake):
@@ -316,6 +321,26 @@ def describe_paying():
         assert _subjects() == ["Receipt for your fine"]
         with pytest.raises(fines.FineError, match="already paid"):
             fines.start_checkout(fine)
+
+    def it_opens_nothing_new_while_a_payment_is_processing(fake):
+        fine = _invoiced()
+        fines.start_checkout(fine)
+        fake.process("cs_1")
+        for _ in range(2):
+            with pytest.raises(fines.FineError, match="still processing"):
+                fines.start_checkout(fine)
+        fine.refresh_from_db()
+        assert (len(fake.opened), fine.stripe_session_id, fine.is_paid) == (1, "cs_1", False)
+        handle_fine_checkout_completed(fake.pay("cs_1"))
+        assert Fine.objects.get().is_paid
+
+    def it_forgets_only_its_own_payment_that_failed(fake):
+        fine = _invoiced()
+        fines.start_checkout(fine)
+        handle_fine_checkout_payment_failed({"data": {"object": {"id": "cs_1", "metadata": {"kind": "other"}}}})
+        assert Fine.objects.get().stripe_session_id == "cs_1"
+        handle_fine_checkout_payment_failed({"data": {"object": fake.sessions["cs_1"]}})
+        assert Fine.objects.get().stripe_session_id == ""
 
     def it_records_the_payment_and_sends_one_receipt(fake):
         fine = _invoiced()
@@ -480,6 +505,22 @@ def describe_a_change_after_the_invoice():
         fine.refresh_from_db()
         assert (fine.paid_cents, fine.excess_cents, fake.refunds) == (2000, 0, [("pi_cs_1", back)])
 
+    @pytest.mark.parametrize(("decision", "back"), [("reduce", 1500), ("void", 2000)])
+    def it_can_change_while_a_payment_is_processing_and_refunds_the_rest_when_it_lands(fake, decision, back):
+        executor, fine = _executor(), _invoiced()
+        fines.start_checkout(fine)
+        fake.process("cs_1")
+        done = fines.decide(
+            fine, by=executor, decision=decision, note="Less.", amount=D(5) if decision == "reduce" else None
+        )
+        assert (done.decision, done.is_paid, done.stripe_session_id, fake.refunds) == (decision, False, "cs_1", [])
+        with pytest.raises(fines.FineError):
+            fines.start_checkout(fine)
+        assert len(fake.opened) == 1
+        handle_fine_checkout_completed(fake.pay("cs_1"))
+        fine.refresh_from_db()
+        assert (fine.paid_cents, fine.excess_cents, fake.refunds) == (2000, 0, [("pi_cs_1", back)])
+
     def it_keeps_a_refused_refund_for_retry_and_tells_billing(fake, django_capture_on_commit_callbacks):
         billing, executor, fine = _billing_admin(), _executor(), _hundred(fake)
         fake.refusing = True
@@ -487,7 +528,7 @@ def describe_a_change_after_the_invoice():
             done = fines.decide(fine, by=executor, decision="reduce", note="Less.", amount=D(60))
         assert (done.amount, done.refund_state, [r.amount_cents for r in done.failed_refunds]) == (60, "failed", [4000])
         alert = next(m for m in mail.outbox if m.to == [billing.user.email])
-        assert "tab=payments&source=fine&status=failed" in alert.body.replace("&amp;", "&")
+        assert "tab=payments&source=fine&status=failed&start=" in alert.body.replace("&amp;", "&")
         fake.refusing = False
         # A void now sends back only the rest: the refused $40 is still Retry's to send.
         done = fines.decide(fine, by=executor, decision="void", note="None.")

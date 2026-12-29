@@ -932,10 +932,12 @@ def start_checkout(fine: Fine) -> str:
 
     The row stays locked across the Stripe calls, so two windows pressing Pay take turns: the second finds
     the first's session still open and gets the same page, which Stripe lets be paid once. A new session is
-    made only when Stripe says the last one is over, or after closing one for an older amount.
+    made only when Stripe says the last one is over, or after closing one for an older amount. A session that is
+    complete but not paid is a payment still on its way, so nothing new is opened for that either.
 
     Raises:
-        FineError: It can't be paid: not invoiced, voided, or already paid, which Stripe may only now have said.
+        FineError: It can't be paid: not invoiced, voided, still processing, or already paid, which Stripe may only
+            now have said.
         stripe.StripeError: Stripe could not answer. Nothing was charged.
     """
     with transaction.atomic():
@@ -944,7 +946,9 @@ def start_checkout(fine: Fine) -> str:
             raise FineError("This fine is already paid.")
         if not locked.is_payable:
             raise FineError("There is nothing to pay on this fine.")
-        session = _open_checkout(locked)
+        session = _last_checkout(locked)
+        if session is not None and session["status"] == "complete":
+            raise FineError("Your payment is still processing. We'll email you a receipt when it goes through.")
         url = "" if locked.is_paid else _payment_page(locked, session)
     if locked.is_paid:
         _send_receipt(locked)
@@ -971,14 +975,18 @@ def _payment_page(locked: Fine, session: dict[str, Any] | None) -> str:
         # Fresh every time: a session whose answer was lost reached nobody, and Stripe would replay the
         # failure, or refuse the key for a new amount, if it were used again.
         idempotency_key=f"fine-{locked.pk}-{uuid4().hex}",
+        cards_only=True,  # nothing that settles days later: a second payment could land beside it
     )
     locked.stripe_session_id = created["id"]
     locked.save(update_fields=["stripe_session_id", "updated_at"])
     return created["url"]
 
 
-def _open_checkout(locked: Fine) -> dict[str, Any] | None:
-    """The locked fine's last Checkout when Stripe still has it open; one Stripe says was paid is settled here instead."""
+def _last_checkout(locked: Fine) -> dict[str, Any] | None:
+    """The locked fine's last Checkout while it still matters: "open", or "complete" with its payment on the way.
+
+    None when it expired or Stripe has none. One Stripe says was paid is settled here, and is None too.
+    """
     from billing import stripe_utils
 
     if not locked.stripe_session_id:
@@ -990,20 +998,20 @@ def _open_checkout(locked: Fine) -> dict[str, Any] | None:
     if session["payment_status"] == "paid":
         _settle(locked, session["payment_intent"], session["id"], session["amount_total"])
         return None
-    return session if session["status"] == "open" else None
+    return None if session["status"] == "expired" else session
 
 
 def _close_checkout(locked: Fine) -> bool:
     """Close the locked fine's open Checkout before its amount changes; whether it turned out to be paid already.
 
-    Stripe being down never holds up a decision: a payment that still lands at the old amount is recorded and
-    the difference refunded (:func:`mark_paid`).
+    Stripe being down never holds up a decision, nor does a payment still processing, which can't be closed: one
+    that lands at the old amount is recorded and the difference refunded (:func:`mark_paid`).
     """
     from billing import stripe_utils
 
     try:
-        session = _open_checkout(locked)
-        if session is not None:
+        session = _last_checkout(locked)
+        if session is not None and session["status"] == "open":
             stripe_utils.expire_checkout_session(session_id=session["id"])
     except stripe.StripeError:
         logger.warning("Fine %s: could not close its open Checkout.", locked.pk, exc_info=True)

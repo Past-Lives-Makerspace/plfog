@@ -133,6 +133,14 @@ initial render and the post-refund HTMX refresh (refund-done).
               Refund
             </button>
             {% endif %}
+          {% elif row.source_kind == "fine" and viewer_has_refund_authority %}
+          {# No Refund here: a fine's money goes back only by reducing or voiding the fine (#1676). #}
+          {% for refund in row.failed_refunds %}
+          <button type="button" class="pl-btn pl-btn--danger pl-btn--sm" data-payments-fine-retry
+                  hx-post="{% url 'billing_payment_refund_retry' refund.pk %}" hx-swap="none" hx-disabled-elt="this">
+            Retry Refund
+          </button>
+          {% endfor %}
           {% elif row.source_kind == "piece" %}
           <span class="pl-text-muted" data-payments-final>All sales are final</span>
           {% elif row.source_kind == "certificate" %}
