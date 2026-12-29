@@ -156,8 +156,27 @@ def describe_the_number_and_the_rows_it_opens():
         links = _counts(response.content.decode())
         assert [number for _url, number in links] == [count for count in counted if count]
         assert len(links) == 9
-        for url, number in links:
+        amounts = [row.total_cents for _kind, _heading, rows in tables for row in rows if row.transaction_count]
+        for (url, number), amount in zip(links, amounts, strict=True):
             assert len(_drawn(client, url)) == number, url
+            assert client.get(url).context["transactions"].total_cents == amount, url
+
+    def it_counts_the_fee_a_refunded_piece_leaves_past_lives_short(world: World):
+        result = build_reconciliation(window=world.window)
+        [past_lives] = result.groups[RecipientKind.PL]
+        line = next(
+            line
+            for line in result.lines
+            if line.source_pk == world.rows["piece_refunded"].pk and line.source_kind == "piece"
+        )
+        assert line.shares[("pl", None)] == -140
+        assert line.counts_for(("pl", None))
+        assert not line.counts_for(("artist", world.artist.pk))  # nothing left for them: a zero share is not counted
+        lines = [ln for ln in result.lines if ln.counts_for(("pl", None))]
+        assert past_lives.transaction_count == len(lines)
+        assert past_lives.total_cents == sum(ln.shares[("pl", None)] for ln in lines)
+        frozen = next(group for group in result.to_snapshot_dict()["groups"] if group["kind"] == "pl")
+        assert frozen["rows"][0]["transaction_count"] == len(lines)
 
     def it_opens_exactly_the_rows_counted_for_each_source_too(client: Client, world: World, holder: User):
         """Narrowing a recipient to each source in turn loses and repeats nothing."""
@@ -187,6 +206,13 @@ def describe_the_number_and_the_rows_it_opens():
                 continue
             for url, number in _counts(_get(client, tab, world).content.decode()):
                 assert len(_drawn(client, url)) == number, (viewer, url)
+            if tab == "reconciliation":
+                response = _get(client, tab, world)
+                rows = [
+                    r for _k, _h, rows in response.context["reconciliation_tables"] for r in rows if r.transaction_count
+                ]
+                for (url, _number), row in zip(_counts(response.content.decode()), rows, strict=True):
+                    assert client.get(url).context["transactions"].total_cents == row.total_cents, (viewer, row.label)
 
     def it_counts_a_lead_s_purchases_and_not_the_charge_that_carried_them(client: Client, world: World):
         _login(client, _metal_lead_of(world))
@@ -332,11 +358,21 @@ def describe_the_row_menus():
         assert "data-recon-undo-paid" in marked and "data-recon-mark-paid" not in marked
         omitted = _menu(client, world, "omitted")
         assert "data-recon-undo-omit" in omitted and ">Adjust Split</button>" not in omitted
+        assert "Actions for" not in _menu(client, world, "old_site")
         assert ">Omit</button>" in _menu(client, world, "tab", "tab")
         assert "Actions for" not in _menu(client, world, "piece_refunded", "piece")
         credit = _menu(client, world, "own_credit", "tour_credit")
         assert ">Paid by Credit</button>" in credit and ">Adjust Split</button>" not in credit
         assert "data-tour-credit-send" not in credit  # Stripe cannot pay this earner
+
+    def it_refuses_to_adjust_an_old_class_site_signup(client: Client, world: World, holder: User):
+        pk = world.rows["old_site"].pk
+        assert client.get(reverse("billing_reconciliation_adjust_form", args=["class", pk])).status_code == 404
+        assert (
+            client.post(reverse("billing_reconciliation_adjust", args=["class", pk]), {"is_omitted": "on"}).status_code
+            == 404
+        )
+        assert not TransactionAdjustment.objects.filter(source_kind="class", source_pk=pk).exists()
 
     def it_posts_each_item_to_the_endpoint_it_always_had(client: Client, world: World, holder: User):
         pk = world.rows["owed"].pk
@@ -380,7 +416,7 @@ def describe_where_each_section_lives():
         "data-tour-credits": "credits",
         "data-recon-gift": "credits",
         "data-snapshots": "snapshots",
-        "data-snapshot-form": "snapshots",
+        "data-take-snapshot": "snapshots",
     }
 
     def it_draws_each_on_its_own_tab_and_no_other(client: Client, world: World, holder: User):
@@ -392,6 +428,33 @@ def describe_where_each_section_lives():
         page = client.get(_DASHBOARD, {"tab": "reconciliation", "start": "2026-01-01", "end": "2026-01-31"})
         assert "data-recon-tab-payouts" not in page.content.decode()
         assert "No payments to reconcile in this window." in page.content.decode()
+
+    def it_tells_someone_with_payments_and_no_share_that_they_have_none(client: Client, world: World):
+        """A second instructor added after the payout was recorded sees the payment, and owns none of it."""
+        late: Member = MemberFactory(full_legal_name="Late Joiner", preferred_name="")
+        offering = world.rows["marked"].class_offering
+        offering.set_instructors([world.by_hand, late])
+        _login(client, late)
+        response = _get(client, "reconciliation", world)
+        assert len(response.context["reconciliation"].lines) == 1
+        body = response.content.decode()
+        assert "You have no share of the payments in these dates." in body
+        assert "No payments for your guilds or classes" not in body
+        [link] = re.findall(r'<a href="([^"]+)">See Them on Transactions</a>', body)
+        assert _drawn(client, html.unescape(link)) == [f"class:{world.rows['marked'].pk}"]
+        empty = client.get(_DASHBOARD, {"tab": "reconciliation", "month": "2026-03"}).content.decode()
+        assert "No payments for your guilds or classes in these dates." in empty
+
+    def it_never_says_no_payments_above_the_old_class_site_s_card(client: Client, world: World, holder: User):
+        old = world.rows["old_site"]
+        Registration.objects.filter(pk=old.pk).update(confirmed_at=datetime(2026, 2, 10, 20, tzinfo=UTC))
+        page = client.get(_DASHBOARD, {"tab": "reconciliation", "month": "2026-02"}).content.decode()
+        assert "data-recon-pre-cms-subtotal" in page and "$100.00" in page
+        assert "No payments to reconcile" not in page and "data-recon-empty" not in page
+
+    def it_points_a_member_with_credits_alone_to_the_credits_tab(client: Client, world: World):
+        _login(client, world.guide)
+        assert 'data-recon-empty="credits"' in _body(client, "reconciliation", world)
 
     def it_still_opens_an_old_reconciliation_link_and_its_retired_address(client: Client, world: World, holder: User):
         old = client.get("/billing/admin/reports/", {"start": "2026-11-01", "show": "reconciliation.mark-paid"})
@@ -604,6 +667,36 @@ def describe_search():
         )
         assert parse_qs(urlsplit(url).query)["start"] == [world.params["start"]]
 
+    def it_finds_the_refunded_and_net_amounts_a_row_shows(client: Client, world: World, holder: User):
+        part = world.rows["part_refunded"].pk
+        for typed in ("25.00", "$75.00"):
+            assert ("class", part) in _keys(_get(client, "transactions", world, search=typed)), typed
+        assert ("piece", world.rows["piece_refunded"].pk) in _keys(_get(client, "transactions", world, search="-1.40"))
+        rows = _get(client, "payments", world, search="25").context["ledger"].rows
+        assert ("class", part) in {(row.source_kind, row.source_pk) for row in rows}
+
+    def it_never_finds_a_refund_whose_amount_is_hidden(client: Client, world: World):
+        client.force_login(User.objects.create_superuser(username="peek", password="pass", email="peek@example.com"))
+        assert _csv(client, "billing_admin_payments_csv", world, search="25.00")[1:] == []
+
+    def it_finds_a_name_without_its_accents(client: Client, world: World, holder: User):
+        Registration.objects.filter(pk=world.rows["ahead"].pk).update(first_name="José", last_name="Muñoz")
+        Guild.objects.filter(pk=world.wood.pk).update(name="Café Woodworkers")
+        for tab in ("transactions", "payments"):
+            context = _get(client, tab, world, search="jose munoz").context
+            assert len(context["transactions" if tab == "transactions" else "ledger"].rows) == 1, tab
+        found = _get(client, "reconciliation", world, search="cafe").context
+        assert [row.label for _k, _h, rows in found["reconciliation_tables"] for row in rows] == ["Café Woodworkers"]
+        assert [row.recipient_label for row in found["reconciliation_payout_summary"]] == ["Café Woodworkers"]
+        assert len(_csv(client, "billing_admin_reconciliation_csv", world, search="cafe")) == 2
+
+    def it_prints_the_whole_period_whatever_was_searched(client: Client, world: World, holder: User):
+        page = _get(client, "reconciliation", world, search="wood").content.decode()
+        [link] = re.findall(r'href="([^"]*/reconciliation/print/[^"]*)"', page)
+        assert parse_qs(urlsplit(html.unescape(link)).query) == {key: [day] for key, day in world.params.items()}
+        [export] = re.findall(r'href="([^"]*/reconciliation/export/csv/[^"]*)"', page)
+        assert parse_qs(urlsplit(html.unescape(export)).query)["search"] == ["wood"]
+
     @pytest.mark.parametrize(
         ("typed", "finds"),
         [
@@ -617,6 +710,13 @@ def describe_search():
             ("#412", True),
             ("class#412", True),
             ("cubby #412", False),
+            ("class 412", True),
+            ("Class  412", True),
+            ("cubby 412", False),
+            ("s 412", False),
+            ("aná", True),
+            ("-85", True),
+            ("0", False),
             ("#41", False),
             ("²", False),
         ],
@@ -680,8 +780,10 @@ def describe_snapshots():
         return html.unescape(response.content.decode())
 
     def it_opens_on_last_month_and_offers_the_months_that_are_over(client: Client, world: World, holder: User):
-        response = _get(client, "snapshots", world)
+        assert reverse("billing_reconciliation_snapshot_form") in _body(client, "snapshots", world)
+        response = client.get(reverse("billing_reconciliation_snapshot_form"))
         form = response.context["snapshot_form"]
+        assert "data-snapshot-error" not in response.content.decode()
         months = [value for value, _label in form.fields["month"].choices]
         assert (months[0], len(months), form.month_value, form.is_range) == ("2026-11", 24, "2026-11", False)
 
@@ -909,6 +1011,32 @@ def describe_the_dates():
     def it_fills_in_the_one_that_is_missing():
         assert _read(start="2026-10-05")[:2] == ("2026-10-05", "2026-12-20")
         assert _read(end="2026-12-10")[:2] == ("2026-12-01", "2026-12-10")
+
+    @pytest.mark.parametrize(
+        "dates",
+        [{"end": "9999-12-31"}, {"start": "0001-01-01"}, {"start": "0001-01-01", "end": "9999-12-31"}],
+    )
+    def it_survives_a_year_no_report_takes(client: Client, holder: User, world: World, dates: dict[str, str]):
+        for tab in ("payments", "transactions", "reconciliation", "credits"):
+            page = client.get(_DASHBOARD, {"tab": tab, **dates})
+            assert page.status_code == 200, tab
+            assert "Pick dates from 2000 to 2099." in page.content.decode()
+        for name in (
+            "billing_admin_payments_table",
+            "billing_admin_transactions_table",
+            "billing_admin_reconciliation_table",
+            "billing_admin_credits_table",
+            "billing_admin_reconciliation_print",
+        ):
+            assert client.get(reverse(name), dates).status_code == 200, name
+        for name in (
+            "billing_admin_payments_csv",
+            "billing_admin_transactions_csv",
+            "billing_admin_reconciliation_csv",
+        ):
+            response = client.get(reverse(name), dates)
+            assert response.status_code == 200 and b"".join(response.streaming_content), name  # type: ignore[attr-defined]
+        assert client.get("/billing/admin/reports/", {"start": "0001-01-01"})["Location"].count("start=2026-12-01") == 1
 
     def it_shows_only_the_bar_and_what_is_wrong_for_dates_that_cannot_be(client: Client, holder: User, world: World):
         for tab in ("payments", "transactions", "reconciliation", "credits"):

@@ -8,9 +8,9 @@ title = "Click a number on the Payments Dashboard to see what is behind it"
 changes = [
   "Click any number under Transactions on Reconciliation or Reports to open those exact transactions on the new Transactions tab.",
   "Search Payments and Transactions by payer, item, amount or number, and Reconciliation by guild or person. Your search carries into the CSV.",
-  "Credits and Snapshots have their own tabs, so Reconciliation is shorter. Take Snapshot asks for the month or dates.",
-  "The menu at the end of each row holds everything you can do with it, such as Refund, Paid by Hand and Adjust Split.",
-  "Past Lives keeps shows Past Lives' part after the Stripe fees it pays.",
+  "For admins: Credits and Snapshots have their own tabs, so Reconciliation is shorter. Take Snapshot asks for the month or dates.",
+  "For admins: the menu at the end of each row holds everything you can do with it, such as Refund, Paid by Hand and Adjust Split.",
+  "For admins: Past Lives keeps shows Past Lives' part after the Stripe fees it pays.",
 ]
 
 [[shots]]
@@ -20,4 +20,4 @@ caption = "On Reconciliation, click a number under Transactions."
 caption = "The Transactions tab opens with exactly those rows. Search or filter them from the top."
 
 [[shots]]
-caption = "Open a row's menu to mark a share paid or adjust its split."
+caption = "Admins open a row's menu to mark a share paid or adjust its split."

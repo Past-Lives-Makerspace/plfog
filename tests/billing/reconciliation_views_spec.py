@@ -57,6 +57,7 @@ _MUTATING_URLS = [
     "/billing/admin/reconciliation/adjust/class/1/form/",
     "/billing/admin/reconciliation/adjust/class/1/",
     "/billing/admin/reconciliation/clear/class/1/",
+    "/billing/admin/reconciliation/snapshots/form/",
     "/billing/admin/reconciliation/snapshots/take/",
     "/billing/admin/reconciliation/snapshots/1/delete/",
 ]

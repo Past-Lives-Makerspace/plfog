@@ -27,6 +27,7 @@ from django.db.models import Q
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 
+from billing.ledger_search import fold
 from core.csv_cells import neutralise_formula
 
 if TYPE_CHECKING:
@@ -226,9 +227,10 @@ class TransactionLine:
         return self.source_kind.replace("_", " ").capitalize()
 
     def counts_for(self, key: RecipientKey) -> bool:
-        """True when this line is one of the Transactions ``key``'s row counts: ``key`` has a share of it above zero,
-        and it is neither omitted nor an old class site signup (#1003)."""
-        return not self.omitted and not self.pre_cms and self.shares.get(key, 0) > 0
+        """True when this line is one of the Transactions ``key``'s row counts: ``key`` has a share of it,
+        even one below zero (a piece sale refunded in full leaves Past Lives short its fee), so the lines counted add up
+        to the row's Amount; and it is neither omitted nor an old class site signup (#1003)."""
+        return not self.omitted and not self.pre_cms and self.shares.get(key, 0) != 0
 
     @property
     def stripe_payment_intent_ids(self) -> list[str]:
@@ -547,12 +549,10 @@ class ReconciliationResult:
 
     def recipients_named(self, search: str) -> ReconciliationResult:
         """This result with only the recipient rows whose name contains ``search`` (#1897). The lines stay whole."""
-        wanted = search.casefold()
+        wanted = fold(search)
         return replace(
             self,
-            groups={
-                kind: [row for row in rows if wanted in row.label.casefold()] for kind, rows in self.groups.items()
-            },
+            groups={kind: [row for row in rows if wanted in fold(row.label)] for kind, rows in self.groups.items()},
         )
 
     def ordered_groups(self) -> list[tuple[RecipientKind, str, list[RecipientAllocation]]]:

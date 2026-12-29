@@ -34,6 +34,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
 from django.db import models, transaction
 
+from core.csv_cells import FORMULA_LEADS
 from hq.holiday_bizarre import VENDOR_SETUP_WINDOWS
 from hq.models import VendorSetup, VendorTable, VendorTableSize, VendorTableStatus
 
@@ -89,9 +90,6 @@ STATUS_ALIASES: dict[str, str] = {"canceled": VendorTableStatus.CANCELLED}
 
 # A shop name that means a guild found by the start of its name: Woodshop is the woodworking guild.
 GUILD_NICKNAMES: dict[str, str] = {"woodshop": "wood"}
-
-# What the export puts before a cell a spreadsheet would run as a formula (hq.exports._neutralise_formula).
-_FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r")
 
 _ISO_DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _DMY = re.compile(r"^([0-9]{1,2})/([0-9]{1,2})/([0-9]{4})$")
@@ -372,7 +370,7 @@ def _guild_stem(name: str) -> str:
 def _unneutralise(text: str) -> str:
     """``text`` without the apostrophe the export puts before a cell a spreadsheet would run as a formula, so an
     exported "'=SUM(1)" reads back as the "=SUM(1)" it was."""
-    return text[1:] if text.startswith("'") and text[1:].startswith(_FORMULA_LEADS) else text
+    return text[1:] if text.startswith("'") and text[1:].startswith(FORMULA_LEADS) else text
 
 
 def _choice(text: str, column: str, choices: Any, aliases: Mapping[str, str]) -> str:

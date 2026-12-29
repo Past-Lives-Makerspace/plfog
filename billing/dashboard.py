@@ -94,6 +94,8 @@ def period_bar(
         "query": urlencode({**period.params, **filters}),
         "csv_url": csv_url,
         "print_url": print_url,
+        # The print sheet is always the whole period, whatever the tab is narrowed to.
+        "print_query": urlencode(period.params),
         "page": not period.form.errors,
     }
 

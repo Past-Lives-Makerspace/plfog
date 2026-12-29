@@ -144,7 +144,12 @@ class PaymentRow:
             texts=[self.payer_name, self.item],
             source_label=self.source_label,
             number=self.source_pk,
-            amounts=[self.amount_cents],
+            amounts=[
+                self.amount_cents,
+                self.credit_cents,
+                self.direct_refunded_cents,
+                *(cents for refund in self.succeeded_refunds for cents in (refund.card_cents, refund.credit_cents)),
+            ],
         )
 
     @property
@@ -227,17 +232,26 @@ class PanelWindow:
 
 
 def parse_window(start_raw: str, end_raw: str) -> PanelWindow:
-    """Resolve the GET date filters — defaults to the current month (like the reports page)."""
+    """Resolve the GET date filters — defaults to the current month (like the reports page).
+
+    A year outside the ones a report takes (``ReportPeriodForm.YEARS``) reads as no date at all: a window's end is the
+    day after it, and some of those days no calendar or database has.
+    """
     today = timezone.localdate()
+    start, end = _day(start_raw), _day(end_raw)
+    return PanelWindow(start=today.replace(day=1) if start is None else start, end=today if end is None else end)
+
+
+def _day(raw: str) -> date | None:
+    """``raw`` as a day in a year a report takes, or None."""
+    from core.forms import ReportPeriodForm
+
+    first, last = ReportPeriodForm.YEARS
     try:
-        start = date.fromisoformat(start_raw)
+        day = date.fromisoformat(raw)
     except ValueError:
-        start = today.replace(day=1)
-    try:
-        end = date.fromisoformat(end_raw)
-    except ValueError:
-        end = today
-    return PanelWindow(start=start, end=end)
+        return None
+    return day if first <= day.year <= last else None
 
 
 def _age_label(since: datetime) -> str:

@@ -7,7 +7,7 @@ a negative amount starts with a minus and must still add up.
 
 from __future__ import annotations
 
-_FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r")
+FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r")
 
 
 def neutralise_formula(cell: str) -> str:
@@ -16,4 +16,4 @@ def neutralise_formula(cell: str) -> str:
     A cell holding what someone typed (an instructor's name) must open as text in Excel or
     Sheets, never as a live formula such as ``=HYPERLINK(...)``.
     """
-    return f"'{cell}" if cell.startswith(_FORMULA_LEADS) else cell
+    return f"'{cell}" if cell.startswith(FORMULA_LEADS) else cell

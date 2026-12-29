@@ -380,7 +380,7 @@ def describe_scoped_reports():
         assert client.get("/billing/admin/dashboard/", {"tab": "payments"}).status_code == 403
         assert client.get("/billing/admin/payments/table/").status_code == 403
         assert client.get("/billing/admin/payments/export/csv/").status_code == 403
-        assert "tour and referral credits are on the" in client.get(_TABLE, _QUERY).content.decode().lower()
+        assert 'data-recon-empty="credits"' in client.get(_TABLE, _QUERY).content.decode()
         table = client.get(_CREDITS, _QUERY)
         assert table.status_code == 200
         content = table.content.decode()

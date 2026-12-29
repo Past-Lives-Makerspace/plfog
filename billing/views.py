@@ -738,6 +738,21 @@ def _reports_context(period: DashboardPeriod, scope: PaymentsScope, result: Reco
     }
 
 
+def _why_no_tables(result: ReconciliationResult, *, scoped: bool, search: str) -> str:
+    """What the tab says when it has no recipient to list, "" when the old class site's card says it all.
+
+    No recipient is not no payment: a scoped viewer may see a payment none of whose share is theirs, and a month may
+    hold old class site signups alone, which are owed to nobody.
+    """
+    if search:
+        return "search"
+    if scoped and any(line.source_kind != "tour_credit" for line in result.lines):
+        return "no_share"
+    if result.tour_credit_rows:
+        return "credits"
+    return "none" if scoped or not result.has_any else ""
+
+
 def _reconciliation_context(request: HttpRequest) -> dict[str, object]:
     """Context for the Reconciliation tab and its refresh.
 
@@ -749,6 +764,7 @@ def _reconciliation_context(request: HttpRequest) -> dict[str, object]:
     from urllib.parse import urlencode
 
     from billing.dashboard import period_bar, reconciliation_tiles, scoped_tiles
+    from billing.ledger_search import fold
     from billing.reports import build_report
 
     period, scope, result = _reports(request)
@@ -759,6 +775,7 @@ def _reconciliation_context(request: HttpRequest) -> dict[str, object]:
     if scope.is_scoped:
         payout_summary = [row for row in payout_summary if row.guild_id in scope.guild_ids]
     shown = result.recipients_named(search) if search else result
+    tables = [group for group in shown.ordered_groups() if group[2]]
     context = _reports_context(period, scope, result)
     context.update(
         {
@@ -772,10 +789,11 @@ def _reconciliation_context(request: HttpRequest) -> dict[str, object]:
             ),
             "reconciliation_tiles": scoped_tiles(result) if scope.is_scoped else reconciliation_tiles(result),
             "reconciliation_search": search,
-            "reconciliation_tables": [group for group in shown.ordered_groups() if group[2]],
+            "reconciliation_tables": tables,
+            "reconciliation_empty": "" if tables else _why_no_tables(result, scoped=scope.is_scoped, search=search),
             "reconciliation_refresh_query": urlencode({**period.params, **filters}),
             "reconciliation_payout_summary": [
-                row for row in payout_summary if search.casefold() in row.recipient_label.casefold()
+                row for row in payout_summary if fold(search) in fold(row.recipient_label)
             ],
             "payouts_needing_attention": Payout.objects.none()
             if scope.is_scoped
@@ -845,11 +863,10 @@ def _credits_context(request: HttpRequest) -> dict[str, object]:
 
 
 def _snapshots_context(request: HttpRequest) -> dict[str, object]:
-    """Context for the Snapshots tab (#1897): the frozen months and the form that freezes one."""
-    from billing.forms import TakeSnapshotForm
+    """Context for the Snapshots tab (#1897): what was frozen. Take Snapshot loads its form when pressed."""
     from billing.models import ReconciliationSnapshot
 
-    return {"snapshots": ReconciliationSnapshot.objects.all(), "snapshot_form": TakeSnapshotForm()}
+    return {"snapshots": ReconciliationSnapshot.objects.all()}
 
 
 #: The money tabs and what builds each one's context.
@@ -1492,6 +1509,17 @@ def billing_admin_save_reconciliation_settings(request: HttpRequest) -> HttpResp
     return redirect("/billing/admin/dashboard/?tab=settings")
 
 
+def _adjustable_or_404(source_kind: str, source_pk: int) -> None:
+    """404 for a transaction whose split is not to be changed: a piece sale, a tour credit, or an old class site signup
+    (#1003), which counts nothing and is owed to nobody."""
+    from classes.models import Registration
+
+    if source_kind not in ADJUSTABLE_KINDS:
+        raise Http404
+    if source_kind == "class" and Registration.objects.pre_cms().filter(pk=source_pk).exists():
+        raise Http404
+
+
 def _reconciliation_adjustment_context(source_kind: str, source_pk: int) -> dict[str, object]:
     """Build the adjust-modal form (existing adjustment prefilled, else the configured split)."""
     from billing.forms import TransactionAdjustmentForm
@@ -1522,10 +1550,7 @@ def _reconciliation_adjustment_context(source_kind: str, source_pk: int) -> dict
 @financials_required
 def reconciliation_adjust_form(request: HttpRequest, source_kind: str, source_pk: int) -> HttpResponse:
     """GET the adjust-modal body for one transaction."""
-    from django.http import Http404
-
-    if source_kind not in ADJUSTABLE_KINDS:
-        raise Http404
+    _adjustable_or_404(source_kind, source_pk)
     context = _reconciliation_adjustment_context(source_kind, source_pk)
     return render(request, "billing/partials/reconciliation_adjust_form.html", context)
 
@@ -1534,13 +1559,10 @@ def reconciliation_adjust_form(request: HttpRequest, source_kind: str, source_pk
 @require_POST
 def reconciliation_adjust(request: HttpRequest, source_kind: str, source_pk: int) -> HttpResponse:
     """Save (create or update) a transaction adjustment -> 204 + toast + refresh trigger."""
-    from django.http import Http404
-
     from billing.forms import TransactionAdjustmentForm
     from hub.toast import trigger_client_event, trigger_toast
 
-    if source_kind not in ADJUSTABLE_KINDS:
-        raise Http404
+    _adjustable_or_404(source_kind, source_pk)
     form = TransactionAdjustmentForm(request.POST, source_kind=source_kind, source_pk=source_pk)
     if not form.is_valid():
         context = {"form": form, "source_kind": source_kind, "source_pk": source_pk, "has_existing": True}
@@ -1704,6 +1726,14 @@ def reconciliation_undo_paid(request: HttpRequest, source_kind: str, source_pk: 
     except ValueError:
         return _reconciliation_refresh("This share is not marked paid by hand or paid by credit.", "error")
     return _reconciliation_refresh("Back in Owed now.", "success")
+
+
+@financials_required
+def reconciliation_snapshot_form(request: HttpRequest) -> HttpResponse:
+    """A fresh Take Snapshot form, fetched each time the modal opens, so a refusal never outlives a Cancel (#1897)."""
+    from billing.forms import TakeSnapshotForm
+
+    return render(request, "billing/partials/_take_snapshot_form.html", {"snapshot_form": TakeSnapshotForm()})
 
 
 @financials_required

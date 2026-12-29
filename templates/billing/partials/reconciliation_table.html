@@ -39,19 +39,22 @@ their own (#1897).
 <p class="pl-tx-notice" data-recon-pay-lead>Pay by hand only the shares marked Owed now on the Transactions tab. Owed now counts every share that fell due in these dates, whenever it was paid; a share whose class, orientation or reservation has not happened yet is Not yet due. Stripe pays the rest. Never pay a Stripe retrying share by hand: Stripe keeps retrying it. A tour or referral credit waits for you to choose money or credit.</p>
 {% endifchanged %}{% endif %}
 {% include "billing/partials/_recipient_table.html" %}
-{% empty %}
-<div class="hub-card pl-tx-card pl-tx-empty" data-recon-empty>
-  {% if reconciliation_search %}
+{% endfor %}
+{% if reconciliation_empty %}
+<div class="hub-card pl-tx-card pl-tx-empty" data-recon-empty="{{ reconciliation_empty }}">
+  {% if reconciliation_empty == "search" %}
   <p>No guild or person matches "{{ reconciliation_search }}" in these dates. <a href="{% url 'billing_admin_dashboard' %}?tab=reconciliation&amp;{{ reconciliation_query }}" data-recon-search-clear>Clear Search</a></p>
-  {% elif reconciliation.tour_credit_rows %}
-  <p>No payments in these dates. Tour and referral credits are on the <a href="{% url 'billing_admin_dashboard' %}?tab=credits&amp;{{ reconciliation_query }}">Credits</a> tab.</p>
+  {% elif reconciliation_empty == "no_share" %}
+  <p>You have no share of the payments in these dates. <a href="{% url 'billing_admin_dashboard' %}?tab=transactions&amp;{{ reconciliation_query }}">See Them on Transactions</a></p>
+  {% elif reconciliation_empty == "credits" %}
+  <p>Tour and referral credits in these dates are on the <a href="{% url 'billing_admin_dashboard' %}?tab=credits&amp;{{ reconciliation_query }}">Credits</a> tab.</p>
   {% elif reconciliation_scoped %}
   <p>No payments for your guilds or classes in these dates. Pick a different month.</p>
   {% else %}
   <p>No payments to reconcile in this window. Pick a different month.</p>
   {% endif %}
 </div>
-{% endfor %}
+{% endif %}
 
 {% if reconciliation.pre_cms_count and not reconciliation_search %}
 {# #1003: signups the old class site took; their money is in the old Stripe account, so no total above includes it. #}

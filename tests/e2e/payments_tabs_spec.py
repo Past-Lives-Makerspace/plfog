@@ -102,7 +102,7 @@ def describe_the_payments_dashboard_tabs():
         expect(page.locator("#refund-modal-body form")).to_be_visible()
 
         page.goto(f"{dashboard}?tab=snapshots")
-        page.get_by_role("button", name="Take Snapshot").click()
+        page.locator("[data-take-snapshot]").click()
         form = page.locator("[data-snapshot-form]")
         today = timezone.localdate()
         start, over = today - timedelta(days=9), today - timedelta(days=1)
@@ -117,8 +117,17 @@ def describe_the_payments_dashboard_tabs():
         expect(form.locator("[data-snapshot-error]")).to_contain_text("so the snapshot can be taken from")
         expect(form.get_by_label("From")).to_have_value(start.isoformat())
         expect(form.get_by_label("Title (optional)")).to_have_value("Mid month")
+        # Cancelled and opened again it starts over: no old refusal, and the month chosen.
+        form.get_by_role("button", name="Cancel").click()
+        page.locator("[data-take-snapshot]").click()
+        expect(form.get_by_label("Month", exact=True)).to_be_visible()
+        expect(form.locator("[data-snapshot-error]")).to_have_count(0)
+        expect(form.get_by_label("Title (optional)")).to_have_value("")
+        form.get_by_role("button", name="Dates").click()
+        form.get_by_label("From").fill(start.isoformat())
+        form.get_by_label("Title (optional)").fill("Mid month")
         form.get_by_label("To", exact=True).fill(over.isoformat())
-        form.get_by_role("button", name="Take Snapshot").click()
+        form.get_by_role("button", name="Take Snapshot").dblclick()  # a double click takes one
         snapshot = page.locator("[data-snapshot-row]")
         expect(snapshot).to_have_count(1)
         expect(snapshot).to_contain_text("Mid month")
@@ -126,7 +135,7 @@ def describe_the_payments_dashboard_tabs():
         assert (taken.period_start, taken.period_end) == (start, over)
 
         # The month still chosen by default, though dates were typed first and the choice changed back.
-        page.get_by_role("button", name="Take Snapshot").click()
+        page.locator("[data-take-snapshot]").click()
         form.get_by_role("button", name="Dates").click()
         form.get_by_label("From").fill(start.isoformat())
         form.get_by_role("button", name="Month").click()

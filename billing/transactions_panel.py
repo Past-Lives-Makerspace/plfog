@@ -188,26 +188,40 @@ class TransactionRow:
 
     @property
     def can_adjust(self) -> bool:
-        return self.line.source_kind in ADJUSTABLE_KINDS
+        """An old class site signup (#1003) counts nothing, so there is no split of it to change."""
+        line = self.line
+        return line.source_kind in ADJUSTABLE_KINDS and not line.omitted and not line.pre_cms
+
+    @property
+    def can_undo_omit(self) -> bool:
+        return self.line.source_kind in ADJUSTABLE_KINDS and self.line.omitted
 
     @property
     def has_menu(self) -> bool:
         """True when the row's "..." holds anything that will work."""
-        return self.can_adjust or any(
-            part.payout.owed or part.payout.paid_by_hand or part.payout.paid_by_credit for part in self.payout_parts
+        return (
+            self.can_adjust
+            or self.can_undo_omit
+            or any(
+                part.payout.owed or part.payout.paid_by_hand or part.payout.paid_by_credit for part in self.payout_parts
+            )
         )
 
     def matches(self, search: LedgerSearch) -> bool:
         """Whether the search finds it, by what this viewer's row shows and nothing else."""
-        shares = self.shares
-        amounts = [*([self.line.gross_cents] if self.line.gross_cents else []), *(cents for _name, cents in shares)]
-        if self.line.viewer_share_cents is not None:
-            amounts.append(self.line.viewer_share_cents)
+        line, shares = self.line, self.shares
         return search.matches(
-            texts=[self.line.payer_name, self.line.item, *(name for name, _cents in shares)],
-            source_label=self.line.source_label,
-            number=self.line.source_pk,
-            amounts=amounts,
+            texts=[line.payer_name, line.item, *(name for name, _cents in shares)],
+            source_label=line.source_label,
+            number=line.source_pk,
+            amounts=[
+                line.gross_cents,
+                line.refunded_cents,
+                line.net_cents,
+                line.viewer_share_cents,
+                *(cents for cents, _word in line.paid_parts),
+                *(cents for _name, cents in shares),
+            ],
         )
 
 

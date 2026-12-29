@@ -1,9 +1,10 @@
 {% comment %}
-Take Snapshot (#1897), inside components/modal.html and swapped in place when refused; needs snapshot_form
+Take Snapshot (#1897), loaded into its modal each time it opens and swapped in place when refused; needs snapshot_form
 (billing.forms.TakeSnapshotForm). The house Month and Dates choice: only the one shown is posted, since the other's
 fieldset is disabled. The dates are its own, whatever dates another tab is on.
 {% endcomment %}
-<form hx-post="{% url 'billing_reconciliation_snapshot_take' %}" hx-target="#recon-snapshot-modal-body" hx-swap="innerHTML" class="pl-report pl-tx-snapshot" data-snapshot-form
+<form hx-post="{% url 'billing_reconciliation_snapshot_take' %}" hx-target="#recon-snapshot-modal-body" hx-swap="innerHTML"
+      hx-sync="this:drop" hx-disabled-elt="find button[type=submit]" class="pl-report pl-tx-snapshot" data-snapshot-form
       x-data="{ mode: '{% if snapshot_form.is_range %}dates{% else %}month{% endif %}' }">
   {% csrf_token %}
   <p class="pl-text-muted pl-tx-lead">Freeze the reconciliation of a month, or of any dates that are over. Voting funds lock at their projected values, and what it says is owed no longer changes.</p>
@@ -37,7 +38,7 @@ fieldset is disabled. The dates are its own, whatever dates another tab is on.
     <input type="text" id="snapshot-title" name="title" maxlength="255" value="{{ snapshot_form.data.title|default:'' }}" placeholder="For example, December, corrected">
   </div>
   <div class="pl-modal__actions">
-    <button type="submit" class="pl-btn pl-btn--primary" hx-disabled-elt="this">Take Snapshot</button>
+    <button type="submit" class="pl-btn pl-btn--primary">Take Snapshot</button>
     <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'recon-snapshot-modal')">Cancel</button>
   </div>
 </form>

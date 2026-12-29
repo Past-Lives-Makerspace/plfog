@@ -1,9 +1,10 @@
-{% load classes_tags %}{# The Snapshots tab (#1897), for holders of Financials only: the frozen months and dates, and Take Snapshot. Needs snapshots and snapshot_form. #}
+{% load classes_tags %}{# The Snapshots tab (#1897), for holders of Financials only: the frozen months and dates, and Take Snapshot. Needs snapshots. #}
 {% include "components/row_actions_script.html" %}
 <section class="hub-card pl-tx-card" data-snapshots>
   <div class="pl-tx-head">
     <h2 class="pl-tx-title">Snapshot History</h2>
-    <button type="button" class="pl-btn pl-btn--primary" @click="$dispatch('open-modal', 'recon-snapshot-modal')" data-take-snapshot data-guidance-target="reconciliation.take-snapshot">Take Snapshot</button>
+    <button type="button" class="pl-btn pl-btn--primary" hx-get="{% url 'billing_reconciliation_snapshot_form' %}" hx-target="#recon-snapshot-modal-body" hx-swap="innerHTML"
+            @click="document.getElementById('recon-snapshot-modal-body').innerHTML = 'Loading…'; $dispatch('open-modal', 'recon-snapshot-modal')" data-take-snapshot data-guidance-target="reconciliation.take-snapshot">Take Snapshot</button>
   </div>
   {% if snapshots %}
   <table class="pl-members-table pl-tx-table">
@@ -29,4 +30,4 @@
   <div class="pl-tx-empty"><p>No snapshots yet. Take one at month end to freeze that month's payouts.</p></div>
   {% endif %}
 </section>
-{% include "components/modal.html" with modal_id="recon-snapshot-modal" modal_title="Take Snapshot" modal_size="sm" modal_body_include="billing/partials/_take_snapshot_form.html" %}
+{% include "components/modal.html" with modal_id="recon-snapshot-modal" modal_title="Take Snapshot" modal_size="sm" %}

@@ -13,7 +13,7 @@
         hx-post="{% url 'billing_reconciliation_undo_paid' line.source_kind line.source_pk %}" hx-vals='{"payee": "{{ part.payee_pk }}"}' hx-swap="none">Undo Paid by Credit</button>
 {% endif %}
 {% endwith %}{% endfor %}
-{% if row.can_adjust and line.omitted %}
+{% if row.can_undo_omit %}
 <button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus()" data-recon-undo-omit
         hx-post="{% url 'billing_reconciliation_clear' line.source_kind line.source_pk %}" hx-swap="none">Undo Omit</button>
 {% elif row.can_adjust %}

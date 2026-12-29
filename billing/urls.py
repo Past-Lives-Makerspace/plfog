@@ -113,6 +113,11 @@ urlpatterns = [
         name="billing_reconciliation_send_credits",
     ),
     path(
+        "admin/reconciliation/snapshots/form/",
+        views.reconciliation_snapshot_form,
+        name="billing_reconciliation_snapshot_form",
+    ),
+    path(
         "admin/reconciliation/snapshots/take/",
         views.reconciliation_snapshot_take,
         name="billing_reconciliation_snapshot_take",
