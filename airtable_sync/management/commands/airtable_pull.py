@@ -37,6 +37,8 @@ from airtable_sync.config import (
 from airtable_sync.membership_push import held_fields
 
 if TYPE_CHECKING:
+    from pyairtable.api.types import RecordDict
+
     from membership.models import Member, MembershipPlan
 
 logger = logging.getLogger("airtable_sync")
@@ -46,6 +48,9 @@ MODEL_CHOICES = ["plan", "member", "space", "all"]
 
 class Command(BaseCommand):
     help = "Pull changes from Airtable into Django for synced models."
+
+    #: The records this pull skipped because their email belongs to a member linked to another one.
+    shared_emails = 0
 
     def add_arguments(self, parser: object) -> None:  # type: ignore[override]
         parser.add_argument("--model", choices=MODEL_CHOICES, default="all", help="Which model to pull.")  # type: ignore[attr-defined]
@@ -88,6 +93,8 @@ class Command(BaseCommand):
                 summary.append(f"plans{' (dry run)' if dry_run else ''}: {self._pull_plans(dry_run)}")
             elif m == "member":
                 summary.append(f"members{' (dry run)' if dry_run else ''}: {self._pull_members(dry_run)}")
+                if self.shared_emails:
+                    summary.append(f"members skipped, their email belongs to a linked member: {self.shared_emails}")
             elif m == "space":
                 summary.append(f"spaces{' (dry run)' if dry_run else ''}: {self._pull_spaces(dry_run)}")
         return summary
@@ -174,6 +181,7 @@ class Command(BaseCommand):
         results = {"created": 0, "updated": 0, "skipped": 0}
         at_record_ids = {rec["id"] for rec in at_records}
 
+        self._relink_returned_members(at_records, read_at, dry_run)
         for rec in at_records:
             record_id = rec["id"]
             django_kwargs = member_from_airtable(rec["fields"], record_id=record_id)
@@ -186,6 +194,47 @@ class Command(BaseCommand):
         counts = f"created={results['created']}, updated={results['updated']}, skipped={results['skipped']}"
         self.stdout.write(f"  Results: {counts}")
         return counts
+
+    def _relink_returned_members(self, at_records: list[RecordDict], read_at: datetime, dry_run: object) -> None:
+        """Link whoever left and came back on a second Airtable record to that one, before any record is read in.
+
+        Their old record says Former and an unlinked one with their email says Active. Of several, the newest.
+        What they still owe Airtable then goes to the new record.
+
+        - The portal still has them Active and owes Airtable no status: the ending was made in Airtable, which has
+          them Active on the other record, so that one is followed whatever its age.
+        - The portal has them Former: only a record made after ``left_at`` is a return. An older one is a stale
+          duplicate, and following it would undo an ending made here. With no ``left_at`` nobody can tell.
+        - Anything else is left for a person to sort out, with the warning a skipped record gets.
+        """
+        from membership.models import Member
+
+        linked = set(Member.objects.exclude(airtable_record_id=None).values_list("airtable_record_id", flat=True))
+        free: dict[str, list[RecordDict]] = {}
+        for rec in at_records:
+            if rec["fields"].get("Status") == "Active" and rec["id"] not in linked:
+                free.setdefault(rec["fields"].get("Email", "").strip().lower(), []).append(rec)
+        former = {rec["id"]: rec for rec in at_records if rec["fields"].get("Status") == "Former"}
+        for pk in list(Member.objects.filter(airtable_record_id__in=former).values_list("pk", flat=True)):
+            with transaction.atomic():
+                member = Member.objects.select_for_update().get(pk=pk)
+                old = former.get(member.airtable_record_id or "")
+                email = member._pre_signup_email.strip().lower()
+                if old is None or not email:
+                    continue
+                back = free.get(email, [])
+                if member.status == Member.Status.FORMER and member.left_at is not None:
+                    left_at = member.left_at
+                    back = [rec for rec in back if datetime.fromisoformat(rec["createdTime"]) > left_at]
+                elif member.status != Member.Status.ACTIVE or "status" in held_fields(member, read_at):
+                    continue
+                if not back:
+                    continue
+                newest = max(back, key=lambda rec: rec["createdTime"])
+                free[email].remove(newest)
+                logger.info("Member pk=%s moves from Airtable record %s to %s", pk, old["id"], newest["id"])
+                if not dry_run:
+                    Member.objects.filter(pk=pk).update(airtable_record_id=newest["id"])
 
     def _portal_keeps(
         self, member: Member, django_kwargs: dict[str, Any], plan: MembershipPlan | None, read_at: datetime
@@ -262,6 +311,7 @@ class Command(BaseCommand):
                 same_email[0].airtable_record_id,
             )
             results["skipped"] += 1
+            self.shared_emails += 1
             return
         if existing_by_email:
             if not dry_run:

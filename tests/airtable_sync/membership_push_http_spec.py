@@ -90,7 +90,8 @@ def slow(settings) -> Iterator[SlowAirtable]:
 
 
 def it_makes_one_member_record_when_the_answer_is_late_and_the_retry_finds_it(slow):
-    member = MemberFactory(airtable_pending={"status": "a"})
+    plan = MembershipPlanFactory(airtable_record_id="recPLAN")
+    member = MemberFactory(membership_plan=plan, airtable_pending={"status": "a"})
     with pytest.raises(RequestException):
         membership_push.push_membership_to_airtable(member.pk)
     assert slow.writes == ["POST"]

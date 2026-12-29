@@ -190,7 +190,7 @@ def plan_record_id_from_airtable(fields: dict[str, Any]) -> str:
 def membership_to_airtable(member: Member, names: Iterable[str]) -> dict[str, Any]:
     """The Airtable fields holding ``member``'s current values of the attributes in ``names``.
 
-    A guest has no Airtable status, so theirs is left out.
+    A guest has no Airtable status, and a plan with no record there cannot be linked, so those are left out.
 
     Raises:
         KeyError: A name is not in :data:`MEMBERSHIP_FIELDS`, the only fields the portal writes.
@@ -202,7 +202,10 @@ def membership_to_airtable(member: Member, names: Iterable[str]) -> dict[str, An
             if member.status in MEMBER_STATUS_TO_AT:
                 values[column] = MEMBER_STATUS_TO_AT[member.status]
         elif name == "membership_plan":
-            values[column] = [member.plan.airtable_record_id] if member.plan is not None else []
+            if member.plan is None:
+                values[column] = []
+            elif member.plan.airtable_record_id:
+                values[column] = [member.plan.airtable_record_id]
         elif name == "own_monthly_price":
             values[column] = _decimal_to_float(member.own_monthly_price)
         elif name in ("join_date", "cancellation_date"):

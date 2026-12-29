@@ -1047,6 +1047,15 @@ class Member(HeroCropMixin):
         blank=True,
         help_text="The later day a membership set on Manage Memberships starts; blank once it has started.",
     )
+    left_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text=(
+            "When they last stopped being a member: set as the status becomes Former, whoever changes it, and "
+            "cleared as it becomes Active. An Airtable record made after it is them coming back; an older one is a "
+            "stale duplicate."
+        ),
+    )
     membership_undo = models.JSONField(
         default=dict,
         db_default={},
@@ -3131,6 +3140,7 @@ class Member(HeroCropMixin):
         granted_teaching = self._granting_teaching(kwargs.get("update_fields"))
         first_active = self._stamp_became_member(kwargs) if writes_status else False
         self._settle_membership_dates(kwargs, moved=moved_status)
+        self._stamp_left(kwargs, moved=moved_status)
         if granted_teaching:
             # Every new instructor gets a personal discount code (#1065), in one transaction with
             # the grant: a grant that saved with no code, or a code for a grant that rolled back,
@@ -3336,6 +3346,21 @@ class Member(HeroCropMixin):
             changed = leave_upcoming(self, keep_terms=self.status == self.Status.ACTIVE)
         if changed and save_kwargs.get("update_fields") is not None:
             save_kwargs["update_fields"] = {*save_kwargs["update_fields"], *changed}
+
+    def _stamp_left(self, save_kwargs: dict[str, Any], *, moved: bool) -> None:
+        """Set ``left_at`` as the status becomes Former and clear it as it becomes Active (#1894).
+
+        Adds the column to ``update_fields`` when the save names its fields. A row loaded without its status
+        cannot tell a move from no change, so a moment already recorded stands.
+        """
+        if not moved or self.status not in (self.Status.FORMER, self.Status.ACTIVE):
+            return
+        left = self.status == self.Status.FORMER
+        if left and self.left_at is not None and self._loaded_status is None:
+            return
+        self.left_at = timezone.now() if left else None
+        if save_kwargs.get("update_fields") is not None:
+            save_kwargs["update_fields"] = {*save_kwargs["update_fields"], "left_at"}
 
     def _turning_former(self, update_fields: Iterable[str] | None) -> bool:
         """Whether this save moves an existing member from another status to Former.

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
@@ -327,13 +327,19 @@ def describe_a_change_to_someone_in_airtable():
 
         assert membership_to_airtable(guest, ["status"]) == {}
 
-    def it_uses_a_record_another_task_made_meanwhile(admin, member, plan, airtable):
-        fresh = MemberFactory(membership_plan=plan)
-        memberships.edit(fresh, terms=Terms(plan, Decimal(70)), starts_on=fresh.join_date, note="", by=admin)
-        real = Member.objects.select_related("membership_plan", "user").get(pk=fresh.pk)
-        Member.objects.filter(pk=fresh.pk).update(airtable_record_id="recRACE")
-        with patch.object(type(Member.objects.all()), "get", side_effect=[real, "recRACE", real.airtable_pending]):
-            membership_push.push_membership_to_airtable(fresh.pk)
+    def it_uses_a_record_another_task_made_meanwhile(admin, airtable):
+        unsent = MembershipPlanFactory(name="Brand New")
+        fresh = MemberFactory(membership_plan=unsent)
+        memberships.edit(fresh, terms=Terms(unsent, Decimal(70)), starts_on=fresh.join_date, note="", by=admin)
+
+        def _linked_meanwhile(fields: dict) -> dict:
+            # The plan is written after the member was read and before their row is locked.
+            Member.objects.filter(pk=fresh.pk).update(airtable_record_id="recRACE")
+            return {"id": "recPLAN9"}
+
+        airtable.plans.all.return_value = []
+        airtable.plans.create.side_effect = _linked_meanwhile
+        membership_push.push_membership_to_airtable(fresh.pk)
         airtable.members.create.assert_not_called()
         assert airtable.members.update.call_args.args[0] == "recRACE"
 
@@ -456,13 +462,94 @@ def describe_the_nightly_pull():
     def it_never_hands_a_linked_member_to_a_second_record_with_their_email(member, airtable, caplog):
         airtable.members.all.return_value = [
             {"id": "recMEM", "fields": _record(member, Status="Former")},
-            {"id": "recTWIN", "fields": _record(member, PLAN=["recPLAN1"])},
+            _found("recTWIN", **_record(member, PLAN=["recPLAN1"])),
         ]
-        counts = Command()._pull_members(dry_run=False)
+        Member.objects.filter(pk=member.pk).update(status=Member.Status.FORMER, left_at=timezone.now())
+        command = Command()
+        counts = command._pull_members(dry_run=False)
         member.refresh_from_db()
         assert (member.airtable_record_id, member.status) == ("recMEM", Member.Status.FORMER)
         assert counts == "created=0, updated=1, skipped=1"
+        assert command.shared_emails == 1
         assert "recTWIN" in caplog.text and "mo@example.com" not in caplog.text
+
+    @pytest.mark.parametrize("flip", [False, True], ids=["old-first", "new-first"])
+    def describe_two_records_with_one_email():
+        """Record A (recMEM), which the member is linked to, says Former; an unlinked record B says Active."""
+
+        LEFT_AT = datetime(2026, 3, 5, 18, 0, tzinfo=UTC)
+
+        def _pull(airtable, member, *new, flip=False, **options) -> list[str]:
+            records = [_found("recMEM", **_record(member, Status="Former")), *new]
+            airtable.members.all.return_value = records[::-1] if flip else records
+            airtable.plans.all.return_value = [_found("recPLAN1", **{"Plan Name": "Standard", "Monthly Price": 130})]
+            return Command()._pull({"model": "member", "dry_run": False, **options})
+
+        def _new(member, record_id, created: datetime):
+            stamp = created.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+            return _found(record_id, stamp, **_record(member, PLAN=["recPLAN1"]))
+
+        def _where(member) -> tuple[str, str]:
+            member.refresh_from_db()
+            return member.airtable_record_id, member.status
+
+        def _left(member, left_at: datetime | None, **values) -> None:
+            Member.objects.filter(pk=member.pk).update(status=Member.Status.FORMER, left_at=left_at, **values)
+
+        STAYS, MOVES = ("recMEM", Member.Status.FORMER), ("recNEW", Member.Status.ACTIVE)
+
+        def it_keeps_an_ending_from_manage_members_that_has_no_date(member, airtable, flip):
+            old = _new(member, "recNEW", timezone.now() - timedelta(days=30))
+            member.status = Member.Status.FORMER
+            member.save()
+            notes = _pull(airtable, member, old, flip=flip)
+            assert _where(member) == STAYS
+            assert notes[-1] == "members skipped, their email belongs to a linked member: 1"
+
+        @pytest.mark.parametrize("backdated", [20, 0], ids=["backdated", "made-the-same-day"])
+        def it_keeps_an_ending_made_on_the_page(admin, member, airtable, flip, backdated):
+            old = _new(member, "recNEW", timezone.now() - timedelta(minutes=5))
+            last_day = timezone.localdate() - timedelta(days=backdated)
+            memberships.cancel(member, last_day=last_day, reason="", by=admin)
+            membership_push.push_membership_to_airtable(member.pk)
+            Member.objects.filter(pk=member.pk).update(airtable_pushed_at=timezone.now() - timedelta(minutes=1))
+            _pull(airtable, member, old, flip=flip)
+            assert _where(member) == STAYS
+
+        def it_follows_a_return_made_after_they_left(member, airtable, flip):
+            _left(member, LEFT_AT, airtable_pending={"notes": "x"})
+            _pull(airtable, member, _new(member, "recNEW", LEFT_AT + timedelta(seconds=1)), flip=flip)
+            assert _where(member) == MOVES
+            assert (member.left_at, member.airtable_pending) == (None, {"notes": "x"})
+            membership_push.push_membership_to_airtable(member.pk)
+            assert airtable.members.update.call_args.args == ("recNEW", {"Notes": ""})
+
+        def it_takes_the_newest_of_several_returns(member, airtable, flip):
+            _left(member, LEFT_AT)
+            made = [_new(member, f"rec{name}", LEFT_AT + timedelta(days=days)) for name, days in (("NEW", 9), ("B", 2))]
+            _pull(airtable, member, *made, flip=flip)
+            assert _where(member) == MOVES
+
+        def it_follows_an_older_record_when_the_ending_was_made_in_airtable(member, airtable, flip):
+            _pull(airtable, member, _new(member, "recNEW", LEFT_AT), flip=flip)
+            assert _where(member) == MOVES
+
+        def it_stays_while_airtable_is_owed_a_status(member, airtable, flip):
+            Member.objects.filter(pk=member.pk).update(airtable_pending={"status": "x"})
+            _pull(airtable, member, _new(member, "recNEW", timezone.now()), flip=flip)
+            assert _where(member) == ("recMEM", Member.Status.ACTIVE)
+
+        def it_stays_when_nobody_knows_when_they_left(member, airtable, flip, caplog):
+            _left(member, None)
+            _pull(airtable, member, _new(member, "recNEW", timezone.now()), flip=flip)
+            assert _where(member) == STAYS
+            assert "recNEW has the email of record recMEM" in caplog.text
+
+        def it_moves_nobody_on_a_dry_run_or_without_an_email(member, airtable, flip):
+            _pull(airtable, member, _new(member, "recNEW", LEFT_AT), flip=flip, dry_run=True)
+            Member.objects.filter(pk=member.pk).update(_pre_signup_email="")
+            _pull(airtable, member, _found("recBLANK", "2026-04-01T00:00:00Z", Status="Active"), flip=flip)
+            assert _where(member)[0] == "recMEM"
 
     def it_links_again_when_the_old_record_is_gone(member, airtable):
         _pull_member(airtable, "recAGAIN", **_record(member))
@@ -560,6 +647,21 @@ def describe_pushing_a_plan():
         )
         airtable.plans.create.assert_called_once_with({"Plan Name": "Night Owl", "Monthly Price": 150.0})
         airtable.members.update.assert_called_once_with("recMEM", {"PLAN": ["recNEWplans"]})
+
+    def it_writes_the_plan_before_a_new_member_who_only_changed_something_else(airtable):
+        mine = MembershipPlanFactory(name="Night Owl")
+        member = MemberFactory(membership_plan=mine, airtable_pending={"notes": "x"})
+        membership_push.push_membership_to_airtable(member.pk)
+        assert airtable.members.create.call_args.args[0]["PLAN"] == ["recNEWplans"]
+
+    def it_leaves_the_plan_out_and_owed_when_it_still_has_no_record(airtable):
+        member = MemberFactory(membership_plan=MembershipPlanFactory(), airtable_pending={"notes": "x"})
+        Member.objects.filter(pk=member.pk).update(airtable_pending={"notes": "x", "membership_plan": "y"})
+        with patch("airtable_sync.membership_push.push_plan_to_airtable"):
+            membership_push.push_membership_to_airtable(member.pk)
+        assert "PLAN" not in airtable.members.create.call_args.args[0]
+        member.refresh_from_db()
+        assert member.airtable_pending == {"membership_plan": "y"}
 
     def it_links_a_plan_of_that_name_instead_of_making_another(airtable):
         airtable.plans.all.return_value = [_found("recOWL")]
