@@ -8,7 +8,7 @@ Specs live in `tests/membership/`; factories in `tests/membership/factories.py`.
 
 | Model | Notes |
 |---|---|
-| `MembershipPlan` | Tier: name, monthly_price, deposit_required. |
+| `MembershipPlan` | A plan in Airtable's PLANS table, or a placeholder (`is_placeholder`) that stands for no plan, since `Member.membership_plan` is never null. Read `Member.plan` and `Member.price_label`, never the FK's price. |
 | `Member` | Primary actor, 1:1 to User. Read email via `member.primary_email`. `whats_new_seen` is written only by `core.whats_new.mark_seen`, `whats_new_opened` only by `core.whats_new.record`. |
 | `MemberEmail` | Pre-signup email aliases; promoted to allauth `EmailAddress` on signup. |
 | `Guild` | Interest guild; `guild_lead` FK; receives funding votes. |
@@ -40,7 +40,15 @@ Specs live in `tests/membership/`; factories in `tests/membership/factories.py`.
 
 ## Airtable Sync
 
-`Member`, `Space` and `Lease` are read from Airtable by `airtable_pull`; treat their fields as read-only. One exception: a portal status change (one the pull did not make, marked by `_skip_airtable_sync`) enqueues `airtable_sync.service.push_member_status` on commit, which writes Status only.
+`Member`, `Space` and `Lease` are read from Airtable by `airtable_pull`; treat their fields as read-only. Two exceptions. Manage Memberships (below) sends the membership fields it changes. A portal status change made anywhere else (not the pull's, marked by `_skip_airtable_sync`) enqueues `airtable_sync.service.push_member_status` on commit, which writes Status only.
+
+## Memberships (#1894)
+
+- `membership/memberships.py` is the only writer of `membership_starts_on` and `membership_ends_on`: `add`, `start`, `edit`, `cancel`, `undo_cancel`, `remove_start`, and `run_due` (the hourly `run_membership_dates` job). Each locks the row, saves through `Member.save` and writes one `SiteActivity` row. `start` is the one way someone becomes a member there; call it for any new way in.
+- The last day is the last day with access. Never infer it from `cancellation_date`, which Airtable fills and old Active records still carry; the pull only moves or clears a last day already set here and already sent.
+- `membership_undo` holds what a later start or a coming last day replaced. `edit(opened=)` applies only what the window changed and refuses a clash.
+- Someone waiting for a later start is a Guest (or still Former), never Invited, which a first sign in turns Active.
+- An own price of $0 is comped. `airtable_type` is for show; `member_type` alone counts in guild voting.
 
 ## Roles and edit authority
 

@@ -47,6 +47,7 @@ Rules:
 | `guild_tools.py` | Guild Tools (the tools page for guild lead and staff) |
 | `guild_invite_views.py` | guild Invite panel and invite banner Join |
 | `member_actions.py` | the standard member Actions menu (#1889) on the Member Directory, Manage Members and the guild page's Members tab: `MemberMenu`, its fragment and the guild choice |
+| `membership_views.py`, `membership_forms.py` | Manage Memberships under `/manage/memberships/` (#1894): the list, Add New Member, the Edit, Cancel and Restart windows, the Plans tab; the work is `membership/memberships.py` |
 | `guild_membership.py` | My Guilds settings tab grid |
 | `cubby_views.py`, `cubby_forms.py`, `cubby_staff_views.py`, `cubby_rental_views.py`, `cubby_rental_forms.py`, `cubby_waitlist_views.py` | cubbies: staff manager, Rentals tab, member renting, waitlist |
 | `orientations_views.py`, `orientation_bookings.py`, `orientation_discounts.py` | Orientations page, Bookings tab, Discounts tab (the report, its CSV and print page; scope is the Bookings tab's, a preview honoured), QR sheets, orientation bills |

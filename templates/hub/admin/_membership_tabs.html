@@ -1,0 +1,9 @@
+{# Manage Memberships' header and tabs (#1894), shared by the Memberships and Plans pages. active names the tab, action_include the header's button. #}
+{% load tab_picker %}
+{% include "components/page_header.html" with title="Manage Memberships" description="Payment is handled outside the portal for now. Nothing on this page charges anyone." new_key="admin.memberships" %}
+{% tab_picker "Memberships" %}
+<nav class="pl-tabs" aria-label="Manage Memberships sections">
+  <a href="{% url 'hub_admin_memberships' %}" class="vote-tab{% if active == 'memberships' %} vote-tab--active{% endif %}"{% if active == 'memberships' %} aria-current="page"{% endif %} data-memberships-tab="memberships">Memberships</a>
+  <a href="{% url 'hub_admin_membership_plans' %}" class="vote-tab{% if active == 'plans' %} vote-tab--active{% endif %}"{% if active == 'plans' %} aria-current="page"{% endif %} data-memberships-tab="plans">Plans</a>
+</nav>
+{% endtab_picker %}

@@ -37,6 +37,14 @@ the table's, which is what the section sorts by. A new card is a ToolCard there 
   <span class="pl-tool-card__title">{{ card.title }}{% new_badge "admin.manage-members" %}</span>
   <span class="pl-tool-card__desc">Add, edit, and review members and their roles.</span>
 </a>
+{% elif card.key == "memberships" %}
+<a class="hub-card pl-tool-card" href="{% url 'hub_admin_memberships' %}" data-tool-memberships data-guidance-target="{{ card.target }}">
+  <span class="pl-tool-card__icon">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="11" r="2"/><path d="M5 16a3 3 0 0 1 6 0"/><path d="M14.5 10h4"/><path d="M14.5 14h4"/></svg>
+  </span>
+  <span class="pl-tool-card__title">{{ card.title }}{% new_badge "admin.memberships" %}</span>
+  <span class="pl-tool-card__desc">Add, cancel, restart and price memberships, and set the plans.</span>
+</a>
 {% elif card.key == "guilds" %}
 <a class="hub-card pl-tool-card" href="{% url 'hub_admin_guilds' %}" data-tool-guilds data-guidance-target="{{ card.target }}">
   <span class="pl-tool-card__icon">

@@ -1,0 +1,4 @@
+{# Plan, Paid and Their Own Price (#1894), for every membership form. The form around it holds the Alpine value paid. #}
+{% include "components/form_field.html" with field=form.plan %}
+{% include "components/form_field.html" with field=form.paid %}
+<div class="pl-memberships-form__own" x-show="paid !== 'comped'">{% include "components/form_field.html" with field=form.own_price %}</div>

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import Any, cast
 
 from django import forms
 from django.core.exceptions import ValidationError
@@ -149,6 +149,11 @@ class AddMemberForm(forms.Form):
         label="Status",
         help_text="Membership status. Active members get a login-ready account right away.",
     )
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # Placeholder plans are not offered once real ones exist (#1894).
+        cast(forms.ModelChoiceField, self.fields["membership_plan"]).queryset = MembershipPlan.objects.offered()
 
     def clean_email(self) -> str:
         email = self.cleaned_data["email"]
