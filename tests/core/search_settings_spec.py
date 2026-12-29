@@ -201,15 +201,16 @@ def describe_query_counts():
             GuildFactory(is_active=True)
             HubCardFactory(hub=EventHubFactory(), kind=HubCard.Kind.LEDGER)
         request = _request(_admin())
-        # 21 measured: the settings add a fixed few (the guild, the HQ, two change pages' rows, the switches).
-        with django_assert_max_num_queries(24):
+        # 26 measured: the settings add a fixed few (the guild, the HQ, two change pages' rows, the switches), and
+        # Reconciliation's gate reads the viewer's own standing since it needs Financials (#1892).
+        with django_assert_max_num_queries(27):
             index_for(request)
 
     def it_lands_a_show_arrival_in_a_bounded_number_of_queries(client: Client, django_assert_max_num_queries: Any):
         _world()
         client.force_login(_admin().user)
         client.get(reverse("hub_admin_features"))  # the first view warms the session and the singletons
-        with django_assert_max_num_queries(50):  # 46 measured, the page and its ring
+        with django_assert_max_num_queries(53):  # 52 measured, the page and its ring; Financials is a few (#1892)
             response = client.get(f"{reverse('hub_admin_features')}?show={SWITCH}")
         assert response.context["guidance_show"]["field"] == "id_help_page_enabled"
 

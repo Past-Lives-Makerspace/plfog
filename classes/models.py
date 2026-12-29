@@ -2895,6 +2895,35 @@ class ClassOffering(HeroCropMixin, models.Model):
             for run in others.filter(status=self.Status.PENDING).select_related("category"):
                 run._repoint_open_guild_lead_gate()
 
+    def other_upcoming_runs(self) -> "ClassOfferingQuerySet":
+        """This class's other public dates that have not started, soonest first (#1898).
+
+        Each date is its own run with its own price, so a price edit here reaches none of these
+        unless whoever edits it says so.
+        """
+        runs = type(self).objects.bookable().exclude(pk=self.pk)
+        return runs.filter(class_record_id=self.class_record_id, class_record__isnull=False)
+
+    @property
+    def short_dates(self) -> str:
+        """This run's dates in a few words ("Feb 7", "Oct 2, Oct 9"), or "Flexible" when it has none set (#1898)."""
+        from classes.templatetags.classes_tags import session_dates
+
+        return "Flexible" if self.is_flexible else session_dates(self.sessions.all())
+
+    def carry_price_to(self, runs: "Iterable[ClassOffering]") -> None:
+        """Give this run's price to ``runs``, other dates of its class (#1898).
+
+        One UPDATE, and a date listed on Eventbrite goes back to the retry set so its ticket gets the
+        new price. What anyone already paid is on their own signup and never moves. The caller says
+        which dates, because it knows which ones the person saving may edit.
+        """
+        pks = [run.pk for run in runs]
+        others = type(self).objects.filter(pk__in=pks).exclude(price_cents=self.price_cents)
+        with transaction.atomic():
+            others.mark_eventbrite_edit_saved()
+            others.update(price_cents=self.price_cents, updated_at=timezone.now())
+
     def clean(self) -> None:
         """A run may not take a title another class in its Class Type already holds (#1260)."""
         super().clean()
@@ -7508,17 +7537,19 @@ class DiscountCodeQuerySet(models.QuerySet["DiscountCode"]):
     def best_auto_apply_for(
         self, offering: "ClassOffering", base_price_cents: int, *, member: "Member | None"
     ) -> "DiscountCode | None":
-        """The auto-apply code aimed at this class (its own or its instructor's) that drops ``base_price_cents`` furthest.
+        """The auto-apply code for this class and buyer that drops ``base_price_cents`` furthest.
 
         Walks this offering's currently-valid, approved, active auto-apply codes
         and returns the one yielding the lowest final price, or ``None`` when no
-        such code qualifies. Site wide codes never auto apply, and a Members only
-        code is skipped unless the buyer ``member`` could type it (#1072).
+        such code qualifies. A code qualifies when it is aimed at this class (its own
+        or its instructor's), or when it is site wide and Members only, which is how
+        MEMBER10 reaches every class (#1901). Any other site wide code never auto applies, and a
+        Members only code is skipped unless the buyer ``member`` could type it (#1072).
         """
         best: DiscountCode | None = None
         best_price: int | None = None
         for code in (
-            self.scoped_to(offering)
+            (self.scoped_to(offering) | self.everywhere().filter(members_only=True))
             .usable_by(member)
             .filter(
                 is_active=True,
@@ -7698,7 +7729,8 @@ class DiscountCode(models.Model):
 
         The buyer is the signed in user's member, so ``None`` (signed out, or an account with no
         member) is never one. Former, Guest, Invited and Suspended are not either. This is the
-        one place checkout asks who is buying (#557: no automatic member price anywhere else).
+        one place checkout asks who is buying: a member's price is always a Members only code, typed or
+        applied by itself, and never a price of its own (#557).
         """
         from membership.models import Member
 

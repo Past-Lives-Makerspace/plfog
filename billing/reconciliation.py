@@ -288,6 +288,9 @@ class RecipientAllocation:
     # The part of ``total_cents`` that is tour and referral credits (#1311), no payment's money: kept out of Disbursed
     # To Producers, and frozen in a snapshot so its totals still balance.
     tour_credit_cents: int = 0
+    # Live producer rows (#1896): the part of ``owed_now_cents`` that is credits waiting for a choice, which Mark all
+    # paid settles as cash, so its confirm names it.
+    owed_credit_cents: int = 0
     # A snapshot row that froze its Owed now, Not yet due and Sent through Stripe (#985 on), so the audit report can
     # check today's transactions against them (#986). Live rows and rows frozen before #985 are False.
     status_frozen: bool = False
@@ -314,6 +317,7 @@ class TourCreditRow:
     paid_cents: int = 0
     credit_cents: int = 0
     owed_keys: list[AdjustmentKey] = field(default_factory=list)
+    can_send: bool = False  # Stripe can pay them now, so the owed credits offer Send through Stripe (#1896)
 
     @property
     def owed_keys_param(self) -> str:
@@ -342,6 +346,7 @@ def tour_credit_rows(lines: Iterable[TransactionLine], window: PanelWindow) -> l
         if state.owed_in(window.start_dt, window.end_dt):
             row.owed_cents += cents
             row.owed_keys.append((line.source_kind, line.source_pk))
+            row.can_send = state.can_send
         elif state.state in (LineState.SENT, LineState.TAKEN_BACK) or state.paid_in(window.start_dt, window.end_dt):
             row.paid_cents += cents
         elif state.credit_in(window.start_dt, window.end_dt):
@@ -1170,7 +1175,7 @@ def note_tour_credits(
     due_earlier: list[TransactionLine],
 ) -> None:
     """Give each row the tour and referral credits it holds (#1311): their cents in its Amount, from the lines in these
-    dates as the totals count them, and on a producer row what each credit is for, in date order."""
+    dates as the totals count them, and on a producer row what each credit is for, in date order, and how much of its Owed now they are (#1896)."""
     rows = {(alloc.kind.value, alloc.recipient_id): alloc for allocs in groups.values() for alloc in allocs}
     for line in lines:
         alloc = rows.get(next(iter(line.shares))) if line.source_kind == "tour_credit" and not line.omitted else None
@@ -1183,6 +1188,7 @@ def note_tour_credits(
         alloc = rows.get(next(iter(line.shares)))
         if alloc is not None and alloc.kind is not RecipientKind.TOUR_CREDIT:
             alloc.tour_credit_texts.append(line.item)
+            alloc.owed_credit_cents += sum(line.shares[key] for key, state in line.payouts.items() if state.owed)
 
 
 class ShareSource:

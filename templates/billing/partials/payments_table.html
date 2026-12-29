@@ -48,7 +48,8 @@ initial render and the post-refund HTMX refresh (refund-done).
           {% if row.item_url %}<a href="{{ row.item_url }}" class="pl-payer-link">{{ row.item }}</a>{% else %}{{ row.item }}{% endif %}
           {% if row.booking_url %}<a href="{{ row.booking_url }}" class="pl-text-muted" style="text-decoration:none; margin-left:0.35rem;">Booking ↗</a>{% endif %}
         </td>
-        <td class="text-right">
+        <td class="text-right"{% if row.amount_hidden %} data-payments-hidden{% endif %}>
+          {% if row.amount_hidden %}Hidden{% else %}
           {{ row.amount_cents|cents_as_dollars }}
           {% if row.credit_cents %}<span class="pl-refund-line" data-payments-credit>{{ row.credit_cents|cents_as_dollars }} paid with credit, not in Collected</span>{% endif %}
           {% for refund in row.succeeded_refunds %}
@@ -56,6 +57,7 @@ initial render and the post-refund HTMX refresh (refund-done).
           {% if refund.credit_cents %}<span class="pl-refund-line" data-payments-refund-credit>− {{ refund.credit_cents|cents_as_dollars }} refunded to credit</span>{% endif %}
           {% endfor %}
           {% if row.direct_refunded_cents %}<span class="pl-refund-line">− {{ row.direct_refunded_cents|cents_as_dollars }} refunded</span>{% endif %}
+          {% endif %}
         </td>
         <td>
           {% if row.status == "paid" %}<span class="pl-badge pl-badge--ok">Paid</span>

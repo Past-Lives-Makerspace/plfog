@@ -10,6 +10,7 @@ from django.apps import apps
 from django.contrib import admin
 from django.contrib.sites.models import Site
 from django.db import models
+from django.http import HttpRequest
 from unfold.admin import ModelAdmin as UnfoldModelAdmin
 
 # Models intentionally NOT registered in the Django admin. Guild was moved out
@@ -113,6 +114,68 @@ def create_model_admin(model):
 
 def is_model_registered(model):
     return model in admin.site._registry
+
+
+#: The app whose tables hold payments, so every model in it needs Financials (#1892), one added tomorrow included.
+PAYMENTS_APP = "billing"
+
+#: The payments app's models that hold no payment: its settings (superusers only already) and public prices.
+OPEN_PAYMENTS_APP_MODELS = {("billing", "billingsettings"), ("billing", "product")}
+
+#: Payments kept in other apps. A sale's artist rows name the sale, and a sale's own text is its amount.
+PAYMENT_MODELS_ELSEWHERE = {("membership", "cubbypayment"), ("sell", "sale"), ("sell", "saleartist")}
+
+
+def needs_financials(model: type[models.Model]) -> bool:
+    """True when only a holder of Financials may open ``model`` in the Django admin (#1892)."""
+    key = (model._meta.app_label, model._meta.model_name)
+    if key[0] == PAYMENTS_APP:
+        return key not in OPEN_PAYMENTS_APP_MODELS
+    return key in PAYMENT_MODELS_ELSEWHERE
+
+
+def _holds_financials(request: HttpRequest) -> bool:
+    """:func:`membership.financials.is_holder`, read once per request: the index asks it for every model."""
+    from membership import financials
+
+    cache: dict[str, bool] = request.__dict__
+    if "_holds_financials" not in cache:
+        cache["_holds_financials"] = financials.is_holder(request.user)
+    return cache["_holds_financials"]
+
+
+class FinancialsOnlyAdmin(UnfoldModelAdmin):
+    """Every permission a model admin answers, refused without Financials (#1892).
+
+    The list, add, change, delete, history, actions, autocomplete, related popups, search and the index all ask
+    these, so a direct URL answers 403 and nothing links to one. :func:`guard_payment_models` puts it in front of a
+    model's own admin, whose answer still stands for a holder.
+    """
+
+    def has_module_permission(self, request: HttpRequest) -> bool:
+        return _holds_financials(request) and super().has_module_permission(request)
+
+    def has_view_permission(self, request: HttpRequest, obj: models.Model | None = None) -> bool:
+        return _holds_financials(request) and super().has_view_permission(request, obj)
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return _holds_financials(request) and super().has_add_permission(request)
+
+    def has_change_permission(self, request: HttpRequest, obj: models.Model | None = None) -> bool:
+        return _holds_financials(request) and super().has_change_permission(request, obj)
+
+    def has_delete_permission(self, request: HttpRequest, obj: models.Model | None = None) -> bool:
+        return _holds_financials(request) and super().has_delete_permission(request, obj)
+
+
+def guard_payment_models() -> None:
+    """Put :class:`FinancialsOnlyAdmin` on every registered model that :func:`needs_financials`, hand written or not."""
+    for model, model_admin in list(admin.site._registry.items()):
+        if needs_financials(model) and not isinstance(model_admin, FinancialsOnlyAdmin):
+            admin_class = type(model_admin)
+            guarded = type(admin_class.__name__, (FinancialsOnlyAdmin, admin_class), {"__module__": __name__})
+            admin.site.unregister(model)
+            admin.site.register(model, guarded)
 
 
 def register_all_models():

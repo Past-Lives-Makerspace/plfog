@@ -55,11 +55,12 @@
           {% if form.seats %}<div class="pl-seats-count__left" x-show="spots !== null" x-text="seatsLeftText()"></div>{% endif %}
           {# The quote for the email, code, Use my credit and gift code as they stand; swapped whole by the HTMX refresh those inputs carry. #}
           <div id="reg-price-summary">
+            {% include "classes/public/_member_discount.html" %}
             {% if form.shows_bill or form.seats %}
               {% if form.seat_count > 1 %}
               <ul class="pl-reg-bill"><li class="pl-reg-bill__row"><span>{% if form.choice %}{{ form.choice.name }}{% else %}Class{% endif %} &times; {{ form.seat_count }}</span><span><span class="pl-reg-bill__each{% if offering.seat_people_note or form.choice.people > 1 %} pl-reg-bill__each--seat{% endif %}">{{ quoted_price_cents|cents_as_dollars }} {% if offering.seat_people_note or form.choice.people > 1 %}per seat{% else %}each{% endif %}</span> {{ quoted_total_cents|cents_as_dollars }}</span></li></ul>
               {% else %}
-              <ul class="pl-reg-bill"><li class="pl-reg-bill__row"><span>{% if form.choice %}{{ form.choice.name }}{% else %}Class{% endif %}</span><span>{% if offering.sale_is_active %}<span class="reg-was">{{ form.full_price_cents|cents_as_dollars }}</span> {% endif %}{{ quoted_price_cents|cents_as_dollars }}</span></li></ul>
+              <ul class="pl-reg-bill"><li class="pl-reg-bill__row"><span>{% if form.choice %}{{ form.choice.name }}{% else %}Class{% endif %}</span><span>{% if offering.sale_is_active %}<span class="reg-was">{{ form.full_price_cents|cents_as_dollars }}</span> {% elif form.member_discount %}<span class="reg-was">{{ form.undiscounted_total_cents|cents_as_dollars }}</span> {% endif %}{{ quoted_price_cents|cents_as_dollars }}</span></li></ul>
               {% endif %}
               {% if form.shows_credit_line %}
               <div class="pl-credit-line">
@@ -78,7 +79,7 @@
               <div class="total"><span class="reg-was">{{ form.full_price_cents|cents_as_price }}</span> {{ quoted_price_cents|cents_as_price }}</div>
               <div class="reg-sale-badge">{{ offering.sale_savings_display }}</div>
             {% else %}
-              <div class="total">{{ quoted_price_cents|cents_as_price }}</div>
+              <div class="total">{% if form.member_discount %}<span class="reg-was">{{ form.undiscounted_total_cents|cents_as_price }}</span> {% endif %}{{ quoted_price_cents|cents_as_price }}</div>
             {% endif %}
             {# None is a flexible class: no seat cap, no seat line (#545). Swapped with the quote, so it follows the option picked (#1842). #}
             {% if spots_remaining is None %}{% elif form.choice and not form.holds_seat and form.choice.people > spots_remaining %}<div style="font-size:11px;color:var(--red);margin-top:6px" data-option-too-big>{{ spots_remaining }} spot{{ spots_remaining|pluralize }} left. This option needs {{ form.choice.people }}.</div>
@@ -171,7 +172,7 @@
             </div>
           </div>
           {% if form.discount_code %}
-          <div class="reg-field">
+          <div class="reg-field" id="reg-discount-field">
             <label for="{{ form.discount_code.id_for_label }}">Discount code (optional)</label>
             {{ form.discount_code }}
             {% if form.discount_code.errors %}<ul class="reg-errors">{% for e in form.discount_code.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}

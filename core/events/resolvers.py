@@ -964,9 +964,16 @@ def _past_due_cubby_rentals() -> dict[str, QuerySet[Any]]:
 
 
 def _owed_tour_credits() -> dict[str, QuerySet[Any]]:
+    from django.utils import timezone
+
     from billing.models import Payout, TourCredit
 
-    owed = TourCredit.objects.filter(payout__status=Payout.Status.OWED_MANUALLY, payout__paid_by_hand_at__isnull=True)
+    # Due ones only (#1896): a snapshot can record one before it falls due, when nothing can be chosen yet.
+    owed = TourCredit.objects.filter(
+        payout__status=Payout.Status.OWED_MANUALLY,
+        payout__paid_by_hand_at__isnull=True,
+        payout__due_at__lte=timezone.now(),
+    )
     return {"tour_credit_owed": owed}
 
 
@@ -981,7 +988,7 @@ _OPEN_CHECKS: dict[str, OpenCheckFn] = {
     "cubbies.rental_past_due": _open_by_request(_past_due_cubby_rentals),
     # #1299: dropped once the request is confirmed, declined, cancelled or its time has passed.
     "orientation.waiting_to_lead": _open_by_request(_waiting_orientation_requests),
-    # #1311: dropped once the credit is marked paid by hand.
+    # #1311: dropped once the credit is marked paid, or an admin chose to send it through Stripe (#1896).
     "billing.tour_credit_owed_admin": _open_by_request(_owed_tour_credits),
     # #894 part 4: FYI notices (a signup, a booking); nothing decides them.
     "new_member_joined": always_open,

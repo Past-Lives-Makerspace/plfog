@@ -102,7 +102,7 @@ def _receipts(address: str = SAM["email"]) -> list[Any]:
 
 def describe_the_activity_log_line():
     @respx.mock
-    def it_posts_one_line_naming_buyer_piece_artists_and_price_with_a_payments_link(
+    def it_posts_one_line_naming_buyer_piece_and_artists_with_a_payments_link(
         stripe, django_capture_on_commit_callbacks
     ):
         config = SiteConfiguration.load()
@@ -117,7 +117,7 @@ def describe_the_activity_log_line():
         day = timezone.localtime(sale.sold_at).date().isoformat()
         link = f"/billing/admin/dashboard/?tab=payments&source=piece&start={day}&end={day}"
         content = json.loads(route.calls[0].request.content)["content"]
-        assert content.startswith("Sam bought Speckled Moon Mug from Wren and Ada for $28.00 · [Link](<")
+        assert content.startswith("Sam bought Speckled Moon Mug from Wren and Ada · [Link](<")
         assert content.endswith(f"{link}>)")
 
     def it_writes_one_row_per_sale_however_often_the_webhook_comes(stripe, django_capture_on_commit_callbacks):
@@ -135,8 +135,8 @@ def describe_the_activity_log_line():
     def it_names_the_buyer_by_first_name_only_on_discord_and_in_full_in_the_feed():
         sale = _sale(buyer_name="Sam  Rivera")
         row = SiteActivity.log(SiteActivity.Kind.PIECE_SOLD, target=sale)
-        assert activity_message(row).startswith("Sam bought Speckled Moon Mug from Wren and Ada for $28.00 · ")
-        assert row.line.headline == "Sam  Rivera bought Speckled Moon Mug from Wren and Ada for $28.00"
+        assert activity_message(row).startswith("Sam bought Speckled Moon Mug from Wren and Ada · ")
+        assert row.line.headline == "Sam  Rivera bought Speckled Moon Mug from Wren and Ada"
         assert row.by == ""  # the headline names the buyer; nothing beside it, never "System"
 
 
@@ -144,7 +144,7 @@ def describe_the_buyer():
     @pytest.mark.parametrize("name", ["", "   "])
     def it_reads_a_shopper_when_stripe_collected_no_name(name: str):
         row = SiteActivity.log(SiteActivity.Kind.PIECE_SOLD, target=_sale(buyer_name=name))
-        assert activity_message(row).startswith("A shopper bought Speckled Moon Mug from Wren and Ada for $28.00")
+        assert activity_message(row).startswith("A shopper bought Speckled Moon Mug from Wren and Ada")
         assert row.line.headline.startswith("A shopper bought")
 
     def it_keeps_the_name_and_email_checkout_collected_from_the_webhook(stripe, django_capture_on_commit_callbacks):
@@ -237,5 +237,5 @@ def describe_the_activity_feed():
         for _ in range(3):
             SiteActivity.log(SiteActivity.Kind.PIECE_SOLD, target=_sale(buyer_name="Sam Rivera", piece=piece))
         lines, four_sales = read()
-        assert lines == ["Sam Rivera bought Speckled Moon Mug from Wren and Ada for $28.00"] * 4
+        assert lines == ["Sam Rivera bought Speckled Moon Mug from Wren and Ada"] * 4
         assert four_sales == one_sale

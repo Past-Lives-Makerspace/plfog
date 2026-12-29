@@ -13,6 +13,7 @@ from django.contrib.auth.models import User
 from django.test import RequestFactory
 from django.urls import reverse
 
+from billing.spec.financials import give_financials
 from core.guidance import GUIDANCE
 from core.help_registry import HELP_KEYS
 from core.search import GATES, SearchEntry, index_for, ring_payload
@@ -78,6 +79,7 @@ def describe_index_for():
 
     def it_gives_an_admin_every_feature_whatever_its_audience():
         member = _member(fog_role=Member.FogRole.ADMIN)
+        give_financials(member.user)
         GuildFactory(is_active=True)
         keys = _keys(member)
         assert {"admin.manage-members", "admin.discord-settings", "classes.teach", "guild.staff"} <= keys
@@ -260,8 +262,13 @@ def describe_admin_entries_mirror_each_pages_gate():
 
     def it_gives_an_admin_every_gated_entry():
         member = _member(fog_role=Member.FogRole.ADMIN)
+        give_financials(member.user)
         GuildFactory(is_active=True)
         assert GATED <= _keys(member)
+
+    def it_leaves_reconciliation_out_for_an_admin_without_financials():
+        # #1892: their Reports is their own share, and Reconciliation's steps are not theirs to do.
+        assert "admin.reconciliation" not in _keys(_member(fog_role=Member.FogRole.ADMIN))
 
     def it_gives_an_admin_previewing_as_a_member_none_of_them():
         member = _member(fog_role=Member.FogRole.ADMIN)
@@ -428,7 +435,9 @@ def describe_controls_follow_their_own_gate():
 
     def it_gives_an_admin_refunds_and_reconciliation_ringing_their_controls(monkeypatch):
         monkeypatch.setattr("plfog.version.CHANGELOG", [])
-        entries = _entries(_member(fog_role=Member.FogRole.ADMIN))
+        member = _member(fog_role=Member.FogRole.ADMIN)
+        give_financials(member.user)
+        entries = _entries(member)
         assert entries["admin.refunds"].url.endswith("?tab=payments&show=admin.refunds")
         assert entries["admin.reconciliation"].url.endswith("?show=admin.reconciliation")
 

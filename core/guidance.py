@@ -1288,6 +1288,7 @@ _GUIDANCE_LIST = (
             "Open Reconciliation from Admin Tools.",
             "Owed now is what to pay instructors, Orientors and equipment managers by hand. Not yet due lists shares whose class has not happened yet.",
             "A transfer Stripe is retrying shows in its own column. Do not pay it by hand.",
+            "A tour or referral credit waits for you. Open its ... menu and pick Send through Stripe, Paid by hand or Paid by credit.",
         ),
     ),
     Guidance(

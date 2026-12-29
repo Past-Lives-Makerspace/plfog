@@ -16,6 +16,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from billing.models import Payout, PaymentRefund, TabCharge, TourCredit
 
 logger = logging.getLogger(__name__)
@@ -152,7 +154,8 @@ def _payout_item(payout: Payout) -> str:
 def _counted_note(payout: Payout) -> str:
     """What happens next for this share, in the words its current state supports.
 
-    "Pay it by hand" only once the row has given up: until then a transfer may still land.
+    "Pay it by hand" only once the row has given up: until then a transfer may still land. A tour or referral
+    credit (#1896) is never only a matter of paying it: it goes back to waiting for a choice.
     """
     from billing.models import Payout as PayoutModel
 
@@ -163,13 +166,22 @@ def _counted_note(payout: Payout) -> str:
         else ""
     )
     if payout.status == PayoutModel.Status.OWED_MANUALLY:
+        if payout.tour_credit_id is not None:
+            return f"{counted}It will not be retried: it waits for you to choose money or credit."
         return f"{counted}It will not be retried: pay it by hand."
     if payout.status == PayoutModel.Status.PENDING:
         return (
             f"{counted}plfog could not confirm with Stripe whether it was sent, so do not pay it yet. "
             "It stays on the Reconciliation tab until Stripe answers."
         )
+    if payout.tour_credit_id is not None:
+        return "plfog retries it daily. If it still fails at the month end snapshot, it waits for you to choose again."
     return "plfog retries it daily. If it still fails when its month is snapshotted, it is owed by hand."
+
+
+def _round(began: datetime | None) -> str:
+    """What a ``period`` ends with to tell the same thing again (#1896): when this round began, nothing for the first."""
+    return "" if began is None else f":{began:%Y%m%d%H%M%S}"
 
 
 def notify_admins_payout_failed(payout: Payout, *, owed: bool = False) -> None:
@@ -177,7 +189,8 @@ def notify_admins_payout_failed(payout: Payout, *, owed: bool = False) -> None:
 
     The ``period`` is per share and not per attempt, so the daily retries stay quiet. The
     give up (``owed``, "pay it by hand") has its own period, so a share already alerted as
-    failed or unconfirmed still gets the alert that says to pay it.
+    failed or unconfirmed still gets the alert that says to pay it. A credit an admin chose to send (#1896)
+    is alerted once per choice, so one chosen again and rejected again is told again.
     """
     from core.events.emit import emit
 
@@ -194,24 +207,37 @@ def notify_admins_payout_failed(payout: Payout, *, owed: bool = False) -> None:
             "admin_url": _member_url(f"{reverse('billing_admin_dashboard')}?tab=reconciliation"),
         },
         url=f"{reverse('billing_admin_dashboard')}?tab=reconciliation",
-        period=f"payout:{payout.pk}:{'owed' if owed else 'failed'}",
+        period=f"payout:{payout.pk}:{'owed' if owed else 'failed'}{_round(payout.stripe_chosen_at)}",
     )
 
 
 def tour_credit_owed_url(credit_pk: int) -> str:
-    """The Reconciliation tab, at the Tour and Referral Credits card, for one credit (#1311).
+    """One credit on Reconciliation's Tour and Referral Credits card (#1311), whichever month that is when it is opened
+    (#1896): a digest line is written once and may wait for weeks.
 
-    The fragment names the credit so each digest line has its own link: the still-open check
-    keeps or drops lines by link.
+    It names the credit, so each digest line has its own link: the still-open check keeps or drops lines by link.
     """
-    return f"{reverse('billing_admin_dashboard')}?tab=reconciliation#tour-credit-{credit_pk}"
+    return reverse("billing_reconciliation_tour_credit", args=[credit_pk])
 
 
-def notify_admins_tour_credit_owed(payout: Payout) -> None:
-    """Put a tour or referral credit owed by hand in the Billing Administrators' 8 AM digest (#1311).
+def tour_credit_told(payout: Payout) -> bool:
+    """True when the Billing Administrators were ever told ``payout``'s credit is waiting (#1896)."""
+    from django.db.models import Q
 
-    Once per credit (``period``); the line goes out every morning until the credit is marked paid
-    (``core.events.resolvers``).
+    from core.models import EventDelivery
+
+    period = f"tour_credit_owed:{payout.tour_credit_id}"
+    return EventDelivery.objects.filter(
+        Q(period=period) | Q(period__startswith=f"{period}:"), event_key="billing.tour_credit_owed_admin"
+    ).exists()
+
+
+def notify_admins_tour_credit_owed(payout: Payout, *, again: datetime | None = None) -> None:
+    """Put a tour or referral credit waiting for an admin's choice in the Billing Administrators' 8 AM digest (#1311).
+
+    Once per credit (``period``); the line goes out every morning until the credit is settled or sent
+    (``core.events.resolvers``), and is then dropped. A credit that comes back to Owed now (Stripe gave up on it, or
+    its mark was undone, #1896) passes ``again``, when that began, so it is told anew.
     """
     from core.events.emit import emit
 
@@ -224,11 +250,10 @@ def notify_admins_tour_credit_owed(payout: Payout) -> None:
         context={
             "earner_name": payout.payee.staff_label,
             "line_text": credit.line_text,
-            "amount": f"${payout.amount_cents / 100:.2f}",
             "admin_url": _member_url(url),
         },
         url=url,
-        period=f"tour_credit_owed:{credit.pk}",
+        period=f"tour_credit_owed:{credit.pk}{_round(again)}",
     )
 
 
@@ -254,6 +279,11 @@ def send_payouts_invite(payout: Payout) -> None:
             "item_title": _payout_item(payout),
             "amount": f"${payout.amount_cents / 100:.2f}",
             "setup_url": _member_url(settings_url),
+            "this_share": (
+                "It is paid at the end of the month, as usual."
+                if payout.tour_credit_id is None
+                else "Past Lives pays it as money or as credit on your membership."
+            ),
             **_invite_timing(payout),
         },
         url=settings_url,

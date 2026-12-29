@@ -1,10 +1,10 @@
-"""The monthly money report email (#1830): the month end Reconciliation snapshot, sent to the admins.
+"""The monthly money report email (#1830): the month end Reconciliation snapshot, sent to the holders of Financials.
 
 When ``take_reconciliation_snapshot`` takes a month's automatic snapshot, :meth:`ReconciliationSnapshot.take`
 enqueues :func:`send_money_report` on commit. The task runs in the ``db_worker`` process (the Docker
 background worker on Render, so WeasyPrint's Pango and HarfBuzz are there; the 15 minute cron is a native
-Python service without them). It claims the month (``MoneyReportSend``) and then emails every admin
-once: the headline numbers, a button to the snapshot page, the print page as a PDF and
+Python service without them). It claims the month (``MoneyReportSend``) and then emails every holder of
+Financials (#1892) once: the headline numbers, a button to the snapshot page, the print page as a PDF and
 the snapshot's CSV. A PDF that fails to render is logged and the email still goes, with the CSV and a line
 that the PDF is on the snapshot page. A snapshot taken by hand sends nothing.
 """
@@ -34,27 +34,20 @@ class MoneyReportNotDeliveredError(Exception):
     """Some recipients' copies failed to send; each failure is in the Email Log. Raised so the task alerts."""
 
 
+class MoneyReportNoRecipientsError(Exception):
+    """Nobody holds Financials, so the month's report has nobody to go to (#1892). Raised so the task alerts."""
+
+
 def report_recipients() -> list[str]:
-    """Every admin's email address, each person once (#1830).
+    """The email address of every holder of Financials (#1892), each person once, in one query.
 
-    An admin is an Active member with the Admin FOG role, as ``hub.view_as`` grants the role; Felix narrowed
-    the report to admins on 2026-12-21, so a Billing Administrator who is not an admin gets none. One query.
-    An admin with no account, an account without an address, or a deactivated account has nowhere to deliver to.
+    A holder is :func:`membership.financials.holders`' own: Active, with an account that can sign in. The
+    Admin role alone gets none. An account without an address has nowhere to deliver to.
     """
-    from django.contrib.auth.models import User
+    from membership import financials
 
-    from membership.models import Member
-
-    users = (
-        User.objects.filter(
-            member__fog_role=Member.FogRole.ADMIN,
-            member__status=Member.Status.ACTIVE,
-            is_active=True,
-        )
-        .exclude(email="")
-        .order_by("pk")
-    )
-    return list(users.values_list("email", flat=True))
+    holders = financials.holders().exclude(user__email="").order_by("user_id")
+    return list(holders.values_list("user__email", flat=True))
 
 
 @dataclass(frozen=True)
@@ -191,16 +184,33 @@ class MoneyReport:
 
 @task
 def send_money_report(snapshot_id: int) -> None:
-    """Email ``snapshot_id``'s money report to every admin, once per month.
+    """Email ``snapshot_id``'s money report to every holder of Financials, once per month.
 
-    Claimed first (:meth:`MoneyReportSend.claim`, by the month), so a second enqueue, a rerun, or the month's
-    automatic snapshot deleted and taken again sends nothing. Each copy sends on its own: one address failing still sends the rest, and then the task fails so
-    the Webmasters are alerted, the failed copies standing in the Email Log.
+    The month is claimed (:meth:`MoneyReportSend.claim`) before the first copy goes, so a second enqueue, a rerun,
+    or the month's automatic snapshot deleted and taken again sends nothing. Each copy sends on its own: one
+    address failing still sends the rest, and then the task fails so the Webmasters are alerted, the failed
+    copies standing in the Email Log.
+
+    With nobody to send to (#1892) the month is left unclaimed and the task fails the same way. The 15 minute
+    ``take_reconciliation_snapshot`` job enqueues it again while the just ended month is unclaimed, so it goes
+    out by itself once someone holds Financials.
+
+    Raises:
+        MoneyReportNoRecipientsError: Nobody holds Financials, or no holder has an email address.
+        MoneyReportNotDeliveredError: Some copies did not send.
     """
     from billing.models import MoneyReportSend, ReconciliationSnapshot
     from core.email import send
 
     snapshot = ReconciliationSnapshot.objects.get(pk=snapshot_id)
+    if MoneyReportSend.objects.filter(period_start=snapshot.period_start).exists():
+        return
+    recipients = report_recipients()
+    if not recipients:
+        raise MoneyReportNoRecipientsError(
+            f"Nobody holds Financials, so the {snapshot.period_start:%B %Y} money report has not gone out. Give someone "
+            "Financials on their Permissions tab and it sends within 15 minutes, until the next month ends."
+        )
     if not MoneyReportSend.claim(snapshot.period_start):
         return
     report = MoneyReport.for_snapshot(snapshot)
@@ -208,7 +218,6 @@ def send_money_report(snapshot_id: int) -> None:
     context = report.email_context(pdf_attached=pdf_attached)
     text_body = render_to_string("billing/email/monthly_money_report.txt", context)
     html_body = render_to_string("billing/email/monthly_money_report.html", context)
-    recipients = report_recipients()
     failed = 0
     for address in recipients:
         log = send(

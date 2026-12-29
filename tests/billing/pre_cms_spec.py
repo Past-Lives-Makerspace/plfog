@@ -28,6 +28,7 @@ from billing.reconciliation import (
     stream_reconciliation_csv,
 )
 from billing.scope import PaymentsScope
+from billing.spec.financials import give_financials
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from classes.models import LEGACY_SIGNUP_SOURCE, ClassOffering, CmsActivity, Registration
 from membership.models import Member
@@ -145,7 +146,7 @@ def _instructor_row(result: ReconciliationResult, instructor: Member) -> Any:
 
 
 def _admin(client: Client) -> Client:
-    User.objects.create_superuser(username="treasurer", password="pass", email="treasurer@example.com")
+    give_financials(User.objects.create_superuser(username="treasurer", password="pass", email="treasurer@example.com"))
     client.login(username="treasurer", password="pass")
     return client
 

@@ -1,0 +1,17 @@
+bump = "minor"
+audience = ["members"]
+feature = "classes.catalog"
+guidance = "shots"
+target = "classes.member-discount"
+date = "2026-12-28"
+title = "Your member discount is applied for you"
+changes = [
+  "Sign in and register for a class: your 10% member discount is already on the price, and the page says so.",
+  "If you would rather pay the regular price, press Remove Discount before you pay.",
+]
+
+[[shots]]
+caption = "Your discount is already on, with what it saves and what you pay without it."
+
+[[shots]]
+caption = "Press Remove Discount to pay the regular price. Use My Discount puts it back."
