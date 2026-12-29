@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from core.models import SiteActivity, TransactionalEmailLog
 from membership import memberships
-from membership.memberships import AlreadyOnFileError, MembershipError, Terms
+from membership.memberships import AlreadyOnFileError, EditClashError, EditValues, MembershipError, Terms
 from membership.models import DiscordRemoval, Member, MembershipPlan
 from tests.membership.factories import MemberFactory, MembershipPlanFactory
 
@@ -207,6 +207,47 @@ def describe_edit():
             _edit(member, admin, starts_on=None)
 
 
+def describe_edit_from_a_window_left_open():
+    def _opened(member: Member) -> EditValues:
+        return EditValues.of(Member.objects.get(pk=member.pk))
+
+    def _save(member, admin, opened: EditValues, **typed) -> Member:
+        values = {**{name: getattr(opened, name) for name in ("plan", "own_price", "starts_on", "note")}, **typed}
+        terms = Terms(values["plan"], values["own_price"])
+        return memberships.edit(
+            member, terms=terms, starts_on=values["starts_on"], note=values["note"], by=admin, opened=opened
+        )
+
+    def it_never_puts_back_what_another_admin_changed(admin, plan):
+        member = MemberFactory()
+        opened = _opened(member)
+        _save(member, admin, opened, plan=plan, own_price=Decimal(80))
+        after = _save(member, admin, opened, note="Pays by check")
+        assert (after.plan, after.own_monthly_price, after.notes) == (plan, Decimal(80), "Pays by check")
+        assert _rows(member)[-1].line.note == "Changed: note."
+
+    def it_refuses_the_same_field_changed_to_something_else(admin, plan):
+        member = MemberFactory()
+        opened = _opened(member)
+        _save(member, admin, opened, plan=plan)
+        with pytest.raises(EditClashError) as refused:
+            _save(member, admin, opened, plan=None, note="Mine")
+        assert (refused.value.clashes, refused.value.changed) == ({"plan"}, {"plan", "note"})
+        member.refresh_from_db()
+        assert (member.plan, member.notes) == (plan, "")
+
+    def it_accepts_the_same_change_made_twice(admin, plan):
+        member = MemberFactory()
+        opened = _opened(member)
+        _save(member, admin, opened, plan=plan)
+        assert _save(member, admin, opened, plan=plan).plan == plan
+        assert len(_rows(member)) == 1
+
+    def it_saves_a_note_for_someone_airtable_starts_later(admin):
+        member = MemberFactory(join_date=_later())
+        assert _save(member, admin, _opened(member), note="x").notes == "x"
+
+
 def describe_cancel():
     def it_ends_at_once_today_with_everything_that_follows(admin):
         member = MemberFactory(discord_user_id="555")
@@ -238,12 +279,20 @@ def describe_cancel():
 
 
 def describe_undo_cancel():
-    def it_clears_the_last_day_and_the_reason(admin):
-        member = memberships.cancel(MemberFactory(), last_day=_later(), reason="Moving", by=admin)
-        kept = memberships.undo_cancel(member, by=admin)
-        assert (kept.membership_ends_on, kept.cancellation_date, kept.leaving_reason) == (None, None, "")
+    @pytest.mark.parametrize("before", ["", "Too far away, in 2023"])
+    def it_clears_the_last_day_and_puts_back_the_reason_from_before(admin, before):
+        member = memberships.cancel(MemberFactory(leaving_reason=before), last_day=_later(), reason="Moving", by=admin)
+        again = memberships.cancel(member, last_day=_later(20), reason="Moving soon", by=admin)
+        kept = memberships.undo_cancel(again, by=admin)
+        assert (kept.membership_ends_on, kept.cancellation_date, kept.leaving_reason) == (None, None, before)
+        assert kept.membership_undo == {}
         assert kept.status == Member.Status.ACTIVE
         assert _rows(kept)[-1].kind == Kind.MEMBERSHIP_CANCEL_UNDONE
+
+    def it_leaves_a_reason_edited_in_airtable_since(admin):
+        member = memberships.cancel(MemberFactory(), last_day=_later(), reason="Moving", by=admin)
+        Member.objects.filter(pk=member.pk).update(leaving_reason="Found a studio")
+        assert memberships.undo_cancel(member, by=admin).leaving_reason == "Found a studio"
 
     def it_refuses_when_nothing_is_waiting(admin):
         with pytest.raises(MembershipError, match="no cancellation to undo"):
@@ -256,6 +305,21 @@ def describe_remove_start():
         assert (member.status, member.membership_starts_on) == (Member.Status.GUEST, None)
         assert (member.plan, member.own_monthly_price) == (None, None)
         assert _rows(member)[-1].kind == Kind.MEMBERSHIP_START_REMOVED
+
+    def it_puts_back_the_terms_a_former_member_had(admin, plan):
+        old = MembershipPlanFactory(name="Old")
+        former = MemberFactory(status=Member.Status.FORMER, membership_plan=old, own_monthly_price=Decimal("75.50"))
+        waiting = memberships.start(former, starts_on=_later(), terms=Terms(plan, None), by=admin)
+        waiting = memberships.start(waiting, starts_on=_later(20), terms=Terms(None, Decimal(1)), by=admin)
+        back = memberships.remove_start(waiting, by=admin)
+        assert (back.plan, back.own_monthly_price, back.membership_undo) == (old, Decimal("75.50"), {})
+
+    def it_leaves_no_plan_when_the_old_one_is_gone(admin, plan):
+        old = MembershipPlanFactory(name="Old")
+        former = MemberFactory(status=Member.Status.FORMER, membership_plan=old)
+        waiting = memberships.start(former, starts_on=_later(), terms=Terms(plan, None), by=admin)
+        old.delete()
+        assert memberships.remove_start(waiting, by=admin).plan is None
 
     def it_refuses_someone_not_waiting(admin):
         with pytest.raises(MembershipError, match="not waiting to start"):

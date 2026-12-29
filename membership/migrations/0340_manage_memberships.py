@@ -69,6 +69,16 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name="member",
+            name="membership_undo",
+            field=models.JSONField(
+                blank=True,
+                db_default={},
+                default=dict,
+                help_text="What a later start or a coming last day replaced, so removing the start or undoing the cancellation can put it back. Written by membership.memberships; empty when neither is waiting.",
+            ),
+        ),
+        migrations.AddField(
+            model_name="member",
             name="own_monthly_price",
             field=models.DecimalField(
                 blank=True,

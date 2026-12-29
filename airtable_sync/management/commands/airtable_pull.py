@@ -106,7 +106,7 @@ class Command(BaseCommand):
         self.stdout.write(f"  Found {len(at_records)} Airtable records")
         results = {"created": 0, "updated": 0, "deleted": 0, "skipped": 0}
         for rec in at_records:
-            kwargs = plan_from_airtable(rec["fields"])
+            kwargs = plan_from_airtable(rec["fields"], rec["id"])
             if not kwargs["name"]:
                 results["skipped"] += 1
                 continue
@@ -172,14 +172,15 @@ class Command(BaseCommand):
         no_plan = MembershipPlan.objects.no_plan()
         plans = {plan.airtable_record_id: plan for plan in MembershipPlan.objects.exclude(airtable_record_id=None)}
         results = {"created": 0, "updated": 0, "skipped": 0}
-        at_record_ids = set()
+        at_record_ids = {rec["id"] for rec in at_records}
 
         for rec in at_records:
             record_id = rec["id"]
-            at_record_ids.add(record_id)
             django_kwargs = member_from_airtable(rec["fields"], record_id=record_id)
             plan = plans.get(plan_record_id_from_airtable(rec["fields"]), no_plan)
-            self._upsert_member(Member, record_id, django_kwargs, plan, dry_run, results, read_at=read_at)
+            self._upsert_member(
+                Member, record_id, django_kwargs, plan, dry_run, results, read_at=read_at, at_record_ids=at_record_ids
+            )
 
         self._report_orphaned_members(Member, at_record_ids)
         counts = f"created={results['created']}, updated={results['updated']}, skipped={results['skipped']}"
@@ -189,7 +190,14 @@ class Command(BaseCommand):
     def _portal_keeps(
         self, member: Member, django_kwargs: dict[str, Any], plan: MembershipPlan | None, read_at: datetime
     ) -> dict[str, Any]:
-        """``django_kwargs`` and the plan, less what the portal owns or still owes Airtable (#1894)."""
+        """``django_kwargs`` and the plan, less what the portal owns or still owes Airtable (#1894).
+
+        A last day set on Manage Memberships follows the Cancellation Date once Airtable has it: somebody who
+        clears or moves that date there has changed their mind about the same cancellation, and Airtable is the
+        master list, so holding on to the old day would cut off a person it says is staying. That is the only
+        thing a pulled date may do. An Active member with no last day set here is never given one, because 25
+        of them carried a date left over from an earlier time they left.
+        """
         # The portal owns a member's preferred name once they exist: Airtable rarely carries one, and
         # writing its blank back cleared every name a member set in Settings (2026-11-17).
         held = {"preferred_name", *held_fields(member, read_at)}
@@ -202,6 +210,11 @@ class Command(BaseCommand):
         kept = {k: v for k, v in pulled.items() if k not in held}
         if member.plan is None and "membership_plan" in kept and kept["membership_plan"].is_placeholder:
             del kept["membership_plan"]  # Already no plan; which placeholder row holds them means nothing.
+        sent_before = member.airtable_pushed_at is not None
+        if sent_before and member.membership_ends_on is not None and "cancellation_date" in kept:
+            kept["membership_ends_on"] = kept["cancellation_date"]
+            if kept["cancellation_date"] is None:
+                kept["membership_undo"] = {}
         return kept
 
     @transaction.atomic
@@ -215,6 +228,7 @@ class Command(BaseCommand):
         results: dict[str, int],
         *,
         read_at: datetime | None = None,
+        at_record_ids: frozenset[str] | set[str] = frozenset(),
     ) -> None:
         """Create or update one member, under their row lock so a change an admin is saving is never overwritten.
 
@@ -226,6 +240,8 @@ class Command(BaseCommand):
             dry_run: Report only.
             results: The run's counts, added to in place.
             read_at: When Airtable was read; now, when the caller has just read this one record.
+            at_record_ids: Every record id this pull read. A member linked to one of them is never handed to
+                another record with the same email; one whose record is gone may be.
         """
         read_at = read_at or timezone.now()
         locked = model.objects.select_for_update(of=("self",)).select_related("membership_plan")
@@ -237,7 +253,16 @@ class Command(BaseCommand):
             return
 
         email = django_kwargs.get("_pre_signup_email", "").strip().lower()
-        existing_by_email = locked.filter(_pre_signup_email__iexact=email).first() if email else None
+        same_email = list(locked.filter(_pre_signup_email__iexact=email)) if email else []
+        existing_by_email = next((m for m in same_email if m.airtable_record_id not in at_record_ids), None)
+        if same_email and existing_by_email is None:
+            logger.warning(
+                "Airtable record %s has the email of record %s, which a member is linked to; it was skipped.",
+                record_id,
+                same_email[0].airtable_record_id,
+            )
+            results["skipped"] += 1
+            return
         if existing_by_email:
             if not dry_run:
                 update_kwargs = self._portal_keeps(existing_by_email, django_kwargs, default_plan, read_at)

@@ -13,22 +13,21 @@ Nothing here charges, refunds or emails a bill.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import date
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
 from django.utils import timezone
 
 from airtable_sync.config import MEMBERSHIP_FIELDS
-from airtable_sync.membership_push import enqueue_unsent, mark, push_membership
+from airtable_sync.membership_push import START_TERMS, enqueue_unsent, mark, owed, push_membership
 from core.models import SiteActivity
 from core.services.guest_account import known_member_for_email, member_for_email
 from core.tasks import enqueue_on_commit
 
 if TYPE_CHECKING:
-    from decimal import Decimal
-
     from django.contrib.auth.models import User
 
     from membership.models import Member, MembershipPlan
@@ -68,6 +67,31 @@ class Terms:
 
     plan: MembershipPlan | None
     own_price: Decimal | None
+
+
+@dataclass(frozen=True)
+class EditValues:
+    """The four things Edit Membership changes, as they stood at one moment."""
+
+    plan: MembershipPlan | None
+    own_price: Decimal | None
+    starts_on: date | None
+    note: str
+
+    @classmethod
+    def of(cls, member: Member) -> EditValues:
+        """``member``'s values now; the start date is the one still to come when they are waiting for it."""
+        return cls(member.plan, member.own_monthly_price, member.membership_starts_on or member.join_date, member.notes)
+
+
+class EditClashError(MembershipError):
+    """Somebody else changed the same field while the window was open, so nothing was saved."""
+
+    def __init__(self, clashes: set[str], changed: set[str], current: EditValues) -> None:
+        super().__init__("Someone else changed this membership while the window was open.")
+        self.clashes = clashes
+        self.changed = changed
+        self.current = current
 
 
 def _locked(member: Member) -> Member:
@@ -113,7 +137,7 @@ def _save(member: Member) -> None:
         member.save()
     finally:
         del member._skip_airtable_sync  # type: ignore[attr-defined]
-    if member.airtable_pending and member.membership_starts_on is None:
+    if owed(member):
         enqueue_on_commit(push_membership, member.pk)
 
 
@@ -173,15 +197,19 @@ def start(member: Member, *, starts_on: date, by: User | None, terms: Terms | No
         MembershipError: They already have a membership, or it is suspended.
     """
     person = _locked(member)
-    if person.status == person.Status.ACTIVE:
-        raise MembershipError(f"{person.staff_label} is already a member.")
-    if person.status == person.Status.SUSPENDED:
-        raise MembershipError(f"{person.staff_label} is suspended. Change that on Manage Members first.")
+    _refuse_a_second_membership(person)
     returning = person.status == person.Status.FORMER
+    waiting_already = person.membership_starts_on is not None
+    before = _start_undo(person)
     if terms is not None:
         _set(person, **_terms_values(person, terms))
+        if not person.airtable_record_id:
+            # Airtable may hold them under this email with other terms, so these go even when nothing changed here.
+            mark(person, START_TERMS)
     if starts_on > timezone.localdate():
         person.membership_starts_on = starts_on
+        if not waiting_already:
+            person.membership_undo = before
         if person.status == person.Status.INVITED:
             # The first sign in turns Invited into Active; a guest waits for the day.
             person.status = person.Status.GUEST
@@ -189,6 +217,7 @@ def start(member: Member, *, starts_on: date, by: User | None, terms: Terms | No
     else:
         person.membership_starts_on = None
         person.membership_ends_on = None
+        person.membership_undo = {}
         _set(person, status=person.Status.ACTIVE, join_date=starts_on, cancellation_date=None)
         if not person.airtable_record_id:
             # Airtable may hold them under this email, with an old Cancellation Date the portal has never read.
@@ -203,6 +232,23 @@ def start(member: Member, *, starts_on: date, by: User | None, terms: Terms | No
         kind = _Kind.MEMBERSHIP_RESTARTED if returning else _Kind.MEMBERSHIP_ADDED
     _log(kind, person, by, note)
     return person
+
+
+def _refuse_a_second_membership(member: Member) -> None:
+    if member.status == member.Status.ACTIVE:
+        raise MembershipError(f"{member.staff_label} is already a member.")
+    if member.status == member.Status.SUSPENDED:
+        raise MembershipError(f"{member.staff_label} is suspended. Change that on Manage Members first.")
+
+
+def _start_undo(member: Member) -> dict[str, Any]:
+    """The terms and their unsent marks as they stand, for :func:`remove_start` to put back."""
+    price = member.own_monthly_price
+    return {
+        "membership_plan": member.membership_plan_id,
+        "own_monthly_price": None if price is None else str(price),
+        "pending": {name: stamp for name, stamp in member.airtable_pending.items() if name in START_TERMS},
+    }
 
 
 def _give_login(member: Member) -> None:
@@ -223,12 +269,30 @@ _EDIT_WORDS = {
 
 
 @transaction.atomic
-def edit(member: Member, *, terms: Terms, starts_on: date | None, note: str, by: User) -> Member:
+def edit(
+    member: Member,
+    *,
+    terms: Terms,
+    starts_on: date | None,
+    note: str,
+    by: User,
+    opened: EditValues | None = None,
+) -> Member:
     """Change a membership's plan, own price, start date and private note; only what differs is saved and sent.
 
     Someone waiting for a later start whose date is moved to today starts now.
 
+    Args:
+        member: Who to change.
+        terms: The plan and own price.
+        starts_on: The start date.
+        note: The private note.
+        by: Who did it.
+        opened: What the window showed when it opened. Only the fields that differ from it are applied, so saving
+            a window left open never puts back a value somebody else has changed since. None compares with now.
+
     Raises:
+        EditClashError: Somebody else changed one of the same fields since, to something else.
         MembershipError: A membership that has started cannot be given a later start, one still to come needs
             a date, and a person with no membership has none to edit.
     """
@@ -236,12 +300,21 @@ def edit(member: Member, *, terms: Terms, starts_on: date | None, note: str, by:
     upcoming = person.membership_starts_on is not None
     if not upcoming and not person.has_membership:
         raise MembershipError(f"{person.staff_label} has no membership to edit.")
+    now = EditValues.of(person)
+    chosen, had = EditValues(terms.plan, terms.own_price, starts_on, note), opened or now
+    touched = {f.name for f in fields(EditValues) if getattr(chosen, f.name) != getattr(had, f.name)}
+    clashes = {name for name in touched if getattr(now, name) not in (getattr(had, name), getattr(chosen, name))}
+    if clashes:
+        raise EditClashError(clashes, touched, now)
+    final = {f.name: getattr(chosen if f.name in touched else now, f.name) for f in fields(EditValues)}
+    starts_on, terms = final["starts_on"], Terms(final["plan"], final["own_price"])
+    moved = "starts_on" in touched
     if upcoming and starts_on is None:
         raise MembershipError("Pick the day this membership starts.")
-    if not upcoming and starts_on is not None and starts_on > timezone.localdate():
+    if moved and not upcoming and starts_on is not None and starts_on > timezone.localdate():
         raise MembershipError("This membership has already started. Pick today or an earlier day.")
     started_field = "membership_starts_on" if upcoming else "join_date"
-    changed = _set(person, **{**_terms_values(person, terms), started_field: starts_on, "notes": note})
+    changed = _set(person, **{**_terms_values(person, terms), started_field: starts_on, "notes": final["note"]})
     if not changed:
         return person
     _save(person)
@@ -255,26 +328,41 @@ def edit(member: Member, *, terms: Terms, starts_on: date | None, note: str, by:
 def cancel(member: Member, *, last_day: date, reason: str, by: User) -> Member:
     """End a membership after ``last_day``, the last day with access; today or earlier ends it at once.
 
+    An empty ``reason`` leaves whatever Airtable already has there.
+
     Raises:
         MembershipError: They have no membership to cancel.
     """
     person = _locked(member)
     if not person.has_membership:
         raise MembershipError(f"{person.staff_label} has no membership to cancel.")
-    _set(person, cancellation_date=last_day, leaving_reason=reason)
+    before = _reason_before(person)
+    _set(person, cancellation_date=last_day, leaving_reason=reason or before)
     if last_day > timezone.localdate():
         person.membership_ends_on = last_day
+        person.membership_undo = {"leaving_reason": before, "typed": reason}
     else:
         person.membership_ends_on = None
+        person.membership_undo = {}
         _set(person, status=person.Status.FORMER)
     _save(person)
     _log(_Kind.MEMBERSHIP_CANCELLED, person, by, f"Last day {_day(last_day)}.")
     return person
 
 
+def _reason_before(member: Member) -> str:
+    """The reason on file before the cancellation now waiting, if one is and its reason still stands.
+
+    A reason edited in Airtable since then is Airtable's, so it is what is on file.
+    """
+    if member.membership_ends_on is not None and member.typed_leaving_reason:
+        return str(member.membership_undo["leaving_reason"])
+    return member.leaving_reason
+
+
 @transaction.atomic
 def undo_cancel(member: Member, *, by: User) -> Member:
-    """Keep a membership whose last day is still to come: the last day and the reason typed with it are cleared.
+    """Keep a membership whose last day is still to come: the last day goes, and the reason is what it was before.
 
     Raises:
         MembershipError: No cancellation is waiting.
@@ -282,8 +370,10 @@ def undo_cancel(member: Member, *, by: User) -> Member:
     person = _locked(member)
     if person.membership_ends_on is None:
         raise MembershipError(f"{person.staff_label} has no cancellation to undo.")
+    before = _reason_before(person)
     person.membership_ends_on = None
-    _set(person, cancellation_date=None, leaving_reason="")
+    person.membership_undo = {}
+    _set(person, cancellation_date=None, leaving_reason=before)
     _save(person)
     _log(_Kind.MEMBERSHIP_CANCEL_UNDONE, person, by)
     return person
@@ -293,18 +383,25 @@ def undo_cancel(member: Member, *, by: User) -> Member:
 def remove_start(member: Member, *, by: User) -> Member:
     """Take someone off the members starting soon; they stay the guest or former member they were.
 
-    The terms chosen for them go too, and nothing is owed to Airtable, so the next pull reads theirs again.
+    Their plan and price are what they were before, with only what was owed to Airtable then: a cancellation it
+    has not received yet is still sent.
 
     Raises:
         MembershipError: They are not waiting to start.
     """
+    from membership.models import MembershipPlan
+
     person = _locked(member)
     if person.membership_starts_on is None:
         raise MembershipError(f"{person.staff_label} is not waiting to start.")
+    undo, price = person.membership_undo, person.membership_undo["own_monthly_price"]
+    plan = MembershipPlan.objects.filter(pk=undo["membership_plan"]).first()
+    person.membership_plan = plan or MembershipPlan.objects.no_plan()  # Deleted in Airtable meanwhile: no plan.
+    person.own_monthly_price = None if price is None else Decimal(price)
+    others = {name: stamp for name, stamp in person.airtable_pending.items() if name not in START_TERMS}
+    person.airtable_pending = {**others, **undo["pending"]}
     person.membership_starts_on = None
-    for name, value in _terms_values(person, Terms(plan=None, own_price=None)).items():
-        setattr(person, name, value)
-    person.airtable_pending = {}
+    person.membership_undo = {}
     _save(person)
     _log(_Kind.MEMBERSHIP_START_REMOVED, person, by)
     return person
@@ -318,6 +415,7 @@ def _start_if_due(member: Member, today: date) -> bool:
     if person.has_membership:
         # Made Active another way, or suspended while waiting: nothing is left for the calendar to do.
         person.membership_starts_on = None
+        person.membership_undo = {}
         _save(person)
         return False
     start(person, starts_on=person.membership_starts_on, by=None)
@@ -331,6 +429,7 @@ def _end_if_due(member: Member, today: date) -> bool:
         return False
     _set(person, status=person.Status.FORMER, cancellation_date=person.membership_ends_on)
     person.membership_ends_on = None
+    person.membership_undo = {}
     _save(person)
     _log(_Kind.MEMBERSHIP_ENDED, person, None)
     return True

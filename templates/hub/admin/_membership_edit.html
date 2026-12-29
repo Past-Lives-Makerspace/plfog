@@ -3,6 +3,7 @@
   {% csrf_token %}
   <p class="pl-memberships-form__who">{{ member.staff_label }}</p>
   {% include "hub/admin/_membership_form_errors.html" %}
+  {{ form.opened }}
   <div class="pl-memberships-form__grid">
     {% include "hub/admin/_membership_terms.html" %}
     {% include "components/form_field.html" with field=form.starts_on %}

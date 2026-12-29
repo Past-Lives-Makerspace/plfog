@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import html
+import re
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
@@ -288,6 +290,82 @@ def describe_add_new_member():
         assert "Enter a valid email address." in body and "data-membership-on-file" not in body
 
 
+def _opened(client: Client, url: str, name: str = "opened") -> str:
+    """The hidden opening values an edit window was drawn with."""
+    body = client.get(url, **HTMX).content.decode()
+    return html.unescape(re.search(rf'name="{name}" value="([^"]*)"', body)[1])
+
+
+def describe_an_edit_window_left_open():
+    @pytest.fixture()
+    def member(plan):
+        return MemberFactory(membership_plan=plan, notes=" kept\nas is ")
+
+    @pytest.fixture()
+    def url(member):
+        return reverse("hub_admin_membership_edit", args=[member.pk])
+
+    def _data(plan, opened: str, **typed) -> dict:
+        return _terms(plan, **{"starts_on": "2024-01-01", "note": "kept\r\nas is", "opened": opened, **typed})
+
+    def it_leaves_another_admins_plan_alone_when_saving_a_note(admin, plan, member, url):
+        opened, other = _opened(admin, url), MembershipPlanFactory(name="Studio")
+        Member.objects.filter(pk=member.pk).update(membership_plan=other)
+        assert admin.post(url, _data(plan, opened, note="Mine"), **HTMX).status_code == 204
+        member.refresh_from_db()
+        assert (member.plan, member.notes) == (other, "Mine")
+
+    def it_counts_no_edit_when_only_the_browser_changed_the_spacing(admin, plan, member, url):
+        admin.post(url, _data(plan, _opened(admin, url)), **HTMX)
+        member.refresh_from_db()
+        assert member.notes == " kept\nas is "
+        assert not SiteActivity.objects.filter(kind=SiteActivity.Kind.MEMBERSHIP_EDITED).exists()
+
+    def it_refuses_a_clash_beside_the_field_then_saves_on_a_second_press(admin, plan, member, url):
+        opened, other = _opened(admin, url), MembershipPlanFactory(name="Studio", monthly_price=200)
+        Member.objects.filter(pk=member.pk).update(membership_plan=other, own_monthly_price=60)
+        refused = admin.post(url, _data(None, opened), **HTMX)
+        body = refused.content.decode()
+        assert "Someone changed this to Studio, $200 a month while this window was open." in body
+        assert 'value="60.00"' in body  # Their price, which this admin never touched, is up to date.
+        assert set(refused.context["form"].errors) == {"plan"}
+        fresh = html.unescape(re.search(r'name="opened" value="([^"]*)"', body)[1])
+        assert admin.post(url, _data(None, fresh, own_price="60.00"), **HTMX).status_code == 204
+        member.refresh_from_db()
+        assert (member.plan, member.own_monthly_price) == (None, Decimal(60))
+
+    @pytest.mark.parametrize(
+        ("theirs", "typed", "words", "field"),
+        [
+            ({"own_monthly_price": 0}, {"own_price": "50"}, "to Comped while", "own_price"),
+            ({"own_monthly_price": 70}, {"paid": "comped"}, "to $70 while", "paid"),
+            ({"join_date": "2025-02-03"}, {"starts_on": "2025-05-05"}, "to Feb 3, 2025 while", "starts_on"),
+            ({"join_date": None}, {"starts_on": "2025-05-05"}, "to no date while", "starts_on"),
+            ({"notes": "Hers"}, {"note": "Mine"}, 'to "Hers" while', "note"),
+            ({"notes": ""}, {"note": "Mine"}, "to an empty note while", "note"),
+        ],
+    )
+    def it_names_what_the_field_holds_now(admin, plan, member, url, theirs, typed, words, field):
+        opened = _opened(admin, url)
+        Member.objects.filter(pk=member.pk).update(**theirs)
+        form = admin.post(url, _data(plan, opened, **typed), **HTMX).context["form"]
+        assert set(form.errors) == {field}
+        assert words in form.errors[field][0]
+
+    def it_names_the_plan_price_when_their_own_was_taken_away(admin, plan, member, url):
+        Member.objects.filter(pk=member.pk).update(
+            own_monthly_price=90, membership_plan=MembershipPlan.objects.no_plan()
+        )
+        opened = _opened(admin, url)
+        Member.objects.filter(pk=member.pk).update(own_monthly_price=None)
+        body = admin.post(url, _data(None, opened, own_price="50"), **HTMX).content.decode()
+        assert "Someone changed this to the plan price while" in body
+
+    @pytest.mark.parametrize("opened", ["", "not json", "[]"])
+    def it_asks_to_open_again_when_the_opening_values_are_missing(admin, plan, url, opened):
+        assert "Close this window and open it again." in admin.post(url, _data(plan, opened), **HTMX).content.decode()
+
+
 def describe_the_windows():
     def _url(action: str, member: Member) -> str:
         return reverse(f"hub_admin_membership_{action}", args=[member.pk])
@@ -304,7 +382,8 @@ def describe_the_windows():
 
     def it_saves_an_edit_and_refreshes_the_list(admin, plan):
         member = MemberFactory(membership_plan=plan, notes="one\ntwo")
-        data = _terms(plan, own_price="99.50", starts_on="2024-01-01", note="one\r\ntwo")
+        opened = _opened(admin, _url("edit", member))
+        data = _terms(plan, own_price="99.50", starts_on="2024-01-01", note="one\r\ntwo", opened=opened)
         response = admin.post(_url("edit", member), data, **HTMX)
         assert (response.status_code, response["HX-Refresh"]) == (204, "true")
         member.refresh_from_db()
@@ -314,15 +393,21 @@ def describe_the_windows():
 
     def it_lets_a_record_with_no_start_date_keep_none(admin, plan):
         member = MemberFactory(membership_plan=plan, join_date=None)
-        admin.post(_url("edit", member), _terms(plan, own_price="5", starts_on="", note=""), **HTMX)
+        admin.post(
+            _url("edit", member),
+            _terms(plan, own_price="5", starts_on="", note="", opened=_opened(admin, _url("edit", member))),
+            **HTMX,
+        )
         member.refresh_from_db()
         assert (member.join_date, member.own_monthly_price) == (None, Decimal(5))
 
     def it_keeps_a_refused_edit_in_the_window(admin, plan):
         member = MemberFactory(membership_plan=plan)
-        too_late = admin.post(_url("edit", member), _terms(plan, starts_on=_later().isoformat(), note=""), **HTMX)
+        opened = _opened(admin, _url("edit", member))
+        late = _terms(plan, starts_on=_later().isoformat(), note="", opened=opened)
+        too_late = admin.post(_url("edit", member), late, **HTMX)
         assert "already started" in too_late.content.decode()
-        blank = admin.post(_url("edit", member), _terms(plan, starts_on="", note=""), **HTMX)
+        blank = admin.post(_url("edit", member), _terms(plan, starts_on="", note="", opened=opened), **HTMX)
         assert "This field is required." in blank.content.decode()
 
     def it_cancels_naming_the_consequence(admin, plan):
@@ -345,6 +430,13 @@ def describe_the_windows():
         member.refresh_from_db()
         assert (member.membership_ends_on, member.cancellation_date) == (None, None)
         assert "no cancellation to undo" in _said(admin.post(_url("undo_cancel", member)))
+
+    def it_opens_cancel_with_no_old_reason_but_keeps_one_just_typed(admin):
+        member = MemberFactory(leaving_reason="Too far, in 2023")
+        assert "Too far" not in admin.get(_url("cancel", member), **HTMX).content.decode()
+        admin.post(_url("cancel", member), {"last_day": _later().isoformat(), "reason": "Moving"}, **HTMX)
+        body = admin.get(_url("cancel", member), **HTMX).content.decode()
+        assert "Moving" in body and "Too far" not in body
 
     def it_restarts_someone_who_left(admin, plan):
         member = MemberFactory(status=Member.Status.FORMER, membership_plan=plan, cancellation_date=_later(-5))
@@ -376,6 +468,8 @@ def describe_the_plans_tab():
 
     def _post(client, action: str, plan: MembershipPlan | None = None, **values):
         prefix = f"p{plan.pk}" if plan else "add"
+        if action == "edit" and "opened" not in values:
+            values["opened"] = _opened(client, reverse(PLANS), f"{prefix}-opened")
         data = {f"{prefix}-{name}": value for name, value in values.items()}
         return client.post(reverse(f"hub_admin_membership_plan_{action}", args=[plan.pk] if plan else []), data)
 
@@ -421,6 +515,28 @@ def describe_the_plans_tab():
         assert set(plan.airtable_pending) == {"monthly_price"}
         assert Member.objects.get(pk=shared.pk).price_label == "$140"
         assert Member.objects.get(pk=own.pk).price_label == "$90"
+
+    def it_never_puts_back_a_price_another_admin_changed(admin, plan):
+        opened = _opened(admin, reverse(PLANS), f"p{plan.pk}-opened")
+        _post(admin, "edit", plan, name="Standard", monthly_price="140")
+        _post(admin, "edit", plan, name="Classic", monthly_price="130.00", opened=opened)
+        plan.refresh_from_db()
+        assert (plan.name, plan.monthly_price) == ("Classic", Decimal(140))
+
+    @pytest.mark.parametrize(("theirs", "words"), [(Decimal(140), "to $140 while"), (None, "to no price while")])
+    def it_refuses_a_price_two_admins_changed_then_saves_on_a_second_press(admin, plan, theirs, words):
+        opened = _opened(admin, reverse(PLANS), f"p{plan.pk}-opened")
+        MembershipPlan.objects.filter(pk=plan.pk).update(monthly_price=theirs, name="Classic")
+        body = _post(admin, "edit", plan, name="Standard", monthly_price="150", opened=opened).content.decode()
+        assert words in body and 'value="Classic"' in body and 'value="150"' in body
+        fresh = html.unescape(re.search(rf'name="p{plan.pk}-opened" value="([^"]*)"', body)[1])
+        _post(admin, "edit", plan, name="Classic", monthly_price="150", opened=fresh)
+        plan.refresh_from_db()
+        assert (plan.name, plan.monthly_price) == ("Classic", Decimal(150))
+
+    def it_asks_to_open_a_plan_again_when_its_opening_values_are_missing(admin, plan):
+        body = _post(admin, "edit", plan, name="Standard", monthly_price="1", opened="").content.decode()
+        assert "Close this window and open it again." in body
 
     def it_sends_nothing_for_a_plan_left_as_it_was(admin, plan):
         with patch("hub.membership_forms.enqueue_on_commit") as queued:

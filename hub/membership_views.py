@@ -32,7 +32,7 @@ from hub.membership_forms import (
 )
 from hub.view_as import fog_admin_required
 from membership import memberships
-from membership.memberships import MembershipError
+from membership.memberships import EditClashError, MembershipError
 from membership.models import Member, MembershipPlan, PlanDeleteError
 
 if TYPE_CHECKING:
@@ -127,9 +127,11 @@ def _window(
     member: Member,
     form: forms.Form,
     template: str,
-    save: Callable[[], str],
+    save: Callable[[], str | None],
 ) -> HttpResponse:
     """One membership window: its form, or once a post saves, a refresh of the list behind it.
+
+    ``save`` returns what to say, or None when it refused and put its reasons on the form itself.
 
     Opened by its address rather than from the list, there is no window to fill, so it goes to the list.
     """
@@ -140,10 +142,11 @@ def _window(
             except MembershipError as exc:
                 form.add_error(None, str(exc))
             else:
-                messages.success(request, message)
-                response = HttpResponse(status=204)
-                response["HX-Refresh"] = "true"
-                return response
+                if message is not None:
+                    messages.success(request, message)
+                    response = HttpResponse(status=204)
+                    response["HX-Refresh"] = "true"
+                    return response
     elif not wants_fragment(request):
         return redirect("hub_admin_memberships")
     return render(request, template, {"member": member, "form": form, "action": request.path})
@@ -160,8 +163,12 @@ def hub_admin_membership_edit(request: HttpRequest, pk: int) -> HttpResponse:
     member = _member(pk)
     form = EditMembershipForm(member, request.POST or None)
 
-    def save() -> str:
-        form.save(by=_admin(request))
+    def save() -> str | None:
+        try:
+            form.save(by=_admin(request))
+        except EditClashError as clash:
+            form.show_clashes(clash)
+            return None
         return f"Saved {member.staff_label}'s membership."
 
     return _window(request, member, form, "hub/admin/_membership_edit.html", save)

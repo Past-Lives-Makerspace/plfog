@@ -1033,6 +1033,15 @@ class Member(HeroCropMixin):
         blank=True,
         help_text="The later day a membership set on Manage Memberships starts; blank once it has started.",
     )
+    membership_undo = models.JSONField(
+        default=dict,
+        db_default={},
+        blank=True,
+        help_text=(
+            "What a later start or a coming last day replaced, so removing the start or undoing the cancellation "
+            "can put it back. Written by membership.memberships; empty when neither is waiting."
+        ),
+    )
     airtable_pending = models.JSONField(
         default=dict,
         db_default={},
@@ -3225,6 +3234,12 @@ class Member(HeroCropMixin):
         return self.status in (self.Status.ACTIVE, self.Status.SUSPENDED)
 
     @property
+    def typed_leaving_reason(self) -> str:
+        """The reason typed with the cancellation now waiting, or "" when none was, or Airtable has another since."""
+        typed = str(self.membership_undo.get("typed", ""))
+        return typed if self.membership_ends_on is not None and typed == self.leaving_reason else ""
+
+    @property
     def plan(self) -> MembershipPlan | None:
         """The plan they are on, or None when they have none (the row then holds a placeholder, #1894)."""
         return None if self.membership_plan.is_placeholder else self.membership_plan
@@ -3290,8 +3305,9 @@ class Member(HeroCropMixin):
         if field is None or getattr(self, field) is None:
             return
         setattr(self, field, None)
+        self.membership_undo = {}
         if save_kwargs.get("update_fields") is not None:
-            save_kwargs["update_fields"] = {*save_kwargs["update_fields"], field}
+            save_kwargs["update_fields"] = {*save_kwargs["update_fields"], field, "membership_undo"}
 
     def _turning_former(self, update_fields: Iterable[str] | None) -> bool:
         """Whether this save moves an existing member from another status to Former.

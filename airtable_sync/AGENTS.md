@@ -21,8 +21,8 @@ Two-way Airtable sync. Members and Spaces are pulled IN; a member's Status, a Sp
 
 ## Manage Memberships (`airtable_sync/membership_push.py`, #1894)
 
-- `airtable_pending` on the row names each field changed here and not yet confirmed written, with a stamp. The task writes current values and clears only the stamps it wrote; the hourly `run_membership_dates` job queues what is left. The tasks raise, so the Webmasters hear.
-- The pull skips pending fields, and every membership field of a row written after the pull read Airtable (`held_fields`). Once written, an edit in Airtable wins.
+- `airtable_pending` on the row names each field changed here and not yet confirmed written, with a stamp. The task writes current values and clears only the stamps it wrote; the hourly `run_membership_dates` job queues what is left. The tasks raise, so the Webmasters hear. Every push passes `retry=False`: pyairtable's own retry repeats a create.
+- The pull skips pending fields, and every membership field of a row written after the pull read Airtable (`held_fields`). Once written, an edit in Airtable wins. While someone waits to start, only their new plan and price are held (`owed`).
 - Never written: Type, Stripe Price ID, deposits and the Members link.
 
 ## Client (`airtable_sync/client.py`)

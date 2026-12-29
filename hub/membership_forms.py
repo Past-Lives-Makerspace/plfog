@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
@@ -14,8 +15,8 @@ from airtable_sync.membership_push import mark, push_plan
 from core.tasks import enqueue_on_commit
 from membership import memberships
 from membership.forms import tidy_name
-from membership.memberships import Terms
-from membership.models import Member, MembershipPlan
+from membership.memberships import EditClashError, EditValues, Terms
+from membership.models import Member, MembershipPlan, plain_dollars
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -223,8 +224,55 @@ class AddMembershipForm(StartMembershipForm):
         )
 
 
+class OpenedField(forms.CharField):
+    """What an edit window showed when it opened, as JSON in a hidden input.
+
+    A save is compared with it, so a window left open changes only what its admin changed. It decides nothing
+    about access: a doctored one can only do what typing the values would.
+    """
+
+    widget = forms.HiddenInput
+
+    def __init__(self) -> None:
+        super().__init__(strip=False)
+
+    def to_python(self, value: Any) -> Any:
+        """The opening values; anything else refuses the save."""
+        try:
+            opened = json.loads(value or "")
+        except ValueError:
+            opened = None
+        if not isinstance(opened, dict):
+            raise ValidationError(self.default_error_messages["required"])
+        return opened
+
+    def validate(self, value: Any) -> None:
+        """Nothing more: :meth:`to_python` already refused a missing value."""
+
+
+#: Shown above the form when its opening values never arrived, whose own field nobody can see.
+_REOPEN = "Close this window and open it again."
+
+
+def _clash_message(shown: str) -> str:
+    return f"Someone changed this to {shown} while this window was open. Save again to use yours instead."
+
+
+def _price_shown(price: Decimal | None) -> str:
+    if price is None:
+        return "the plan price"
+    return "Comped" if price == 0 else plain_dollars(price)
+
+
+def _price_text(price: Decimal | None) -> str:
+    """A price as the hidden and number inputs carry it, "" for none."""
+    return "" if price is None else str(price)
+
+
 class EditMembershipForm(TermsForm):
     """Edit Membership: the terms, the start date and the private note."""
+
+    opened = OpenedField()
 
     starts_on = _date_field("Started")
     note = forms.CharField(
@@ -238,24 +286,96 @@ class EditMembershipForm(TermsForm):
         upcoming = member.membership_starts_on is not None
         self.member = member
         started = member.membership_starts_on if upcoming else member.join_date
-        super().__init__(data, initial={**self.initial_terms(member), "starts_on": started, "note": member.notes})
+        super().__init__(
+            data,
+            initial={
+                **self.initial_terms(member),
+                "starts_on": started,
+                "note": member.notes,
+                "opened": self._dump(EditValues.of(member)),
+            },
+        )
         self.fields["starts_on"].label = "Membership Starts" if upcoming else "Started"
         # Old records have no start date, and an edit of their price must not make an admin invent one.
         self.fields["starts_on"].required = started is not None
 
+    @staticmethod
+    def _dump(values: EditValues) -> str:
+        return json.dumps(
+            {
+                "plan": values.plan.pk if values.plan is not None else None,
+                "own_price": _price_text(values.own_price),
+                "starts_on": values.starts_on.isoformat() if values.starts_on is not None else "",
+                "note": values.note,
+            }
+        )
+
     def clean_note(self) -> str:
-        """The note as Airtable had it when only the browser's line endings differ, so opening it changes nothing."""
+        """The note with the browser's line endings undone."""
         return str(self.cleaned_data["note"]).replace("\r\n", "\n")
 
+    def clean(self) -> dict[str, Any]:
+        """Read back what the window opened with, for :meth:`save`."""
+        cleaned = super().clean() or {}
+        opened = cleaned.get("opened")
+        if opened is None:
+            raise ValidationError(_REOPEN)
+        self.opened_with = EditValues(
+            plan=MembershipPlan.objects.filter(pk=opened["plan"]).first(),
+            own_price=Decimal(opened["own_price"]) if opened["own_price"] else None,
+            starts_on=date.fromisoformat(opened["starts_on"]) if opened["starts_on"] else None,
+            note=opened["note"],
+        )
+        if cleaned.get("note") == self.opened_with.note.replace("\r\n", "\n").strip():
+            cleaned["note"] = self.opened_with.note  # Only spacing the browser dropped, which is no edit.
+        return cleaned
+
     def save(self, *, by: User) -> Member:
-        """Save what changed."""
+        """Save what changed since the window opened.
+
+        Raises:
+            EditClashError: Somebody else changed the same field; :meth:`show_clashes` puts that on the form.
+        """
         return memberships.edit(
             self.member,
             terms=self.terms(),
             starts_on=self.cleaned_data["starts_on"],
             note=self.cleaned_data["note"],
             by=by,
+            opened=self.opened_with,
         )
+
+    def show_clashes(self, error: EditClashError) -> None:
+        """Say beside each clashing field what it holds now, and bring the rest of the window up to date.
+
+        What this admin typed stays in their own fields; saving again then replaces the value they were just shown.
+        """
+        now = error.current
+        day = now.starts_on
+        current: dict[str, dict[str, Any]] = {
+            "plan": {"plan": now.plan.pk if now.plan is not None else ""},
+            "own_price": {
+                "paid": COMPED if now.own_price == 0 else OUTSIDE,
+                "own_price": "" if now.own_price == 0 else _price_text(now.own_price),
+            },
+            "starts_on": {"starts_on": day.isoformat() if day is not None else ""},
+            "note": {"note": now.note},
+        }
+        comped = self.cleaned_data["paid"] == COMPED
+        data = {name: self.data.get(name, "") for name in self.fields}
+        for name, values in current.items():
+            if name not in error.changed:
+                data.update(values)
+        self.data = {**data, "opened": self._dump(now)}
+        shown = {
+            "plan": now.plan.choice_label if now.plan is not None else "No Plan",
+            "own_price": _price_shown(now.own_price),
+            "starts_on": f"{day:%b} {day.day}, {day.year}" if day is not None else "no date",
+            "note": f'"{now.note}"' if now.note else "an empty note",
+        }
+        for name in sorted(error.clashes):
+            # A comped member's price box is hidden, so the message goes by Paid.
+            self.add_error("paid" if name == "own_price" and comped else name, _clash_message(shown[name]))
 
 
 class CancelMembershipForm(forms.Form):
@@ -272,10 +392,10 @@ class CancelMembershipForm(forms.Form):
     def __init__(self, member: Member, data: Any = None) -> None:
         self.member = member
         last_day: date = member.membership_ends_on or timezone.localdate()
-        super().__init__(data, initial={"last_day": last_day, "reason": member.leaving_reason})
+        super().__init__(data, initial={"last_day": last_day, "reason": member.typed_leaving_reason})
 
     def clean_reason(self) -> str:
-        """As :meth:`EditMembershipForm.clean_note`."""
+        """The reason with the browser's line endings undone."""
         return str(self.cleaned_data["reason"]).replace("\r\n", "\n")
 
     def save(self, *, by: User) -> Member:
@@ -286,7 +406,13 @@ class CancelMembershipForm(forms.Form):
 
 
 class MembershipPlanForm(forms.ModelForm):
-    """Add or edit a plan on the Plans tab; what changed is written to Airtable's PLANS table."""
+    """Add or edit a plan on the Plans tab; what changed is written to Airtable's PLANS table.
+
+    An edit takes its plan locked, and like :class:`EditMembershipForm` applies only what differs from what the
+    window opened with.
+    """
+
+    opened = OpenedField()
 
     class Meta:
         model = MembershipPlan
@@ -303,6 +429,47 @@ class MembershipPlanForm(forms.ModelForm):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.fields["monthly_price"].required = True
+        self.current = {"name": self.instance.name, "monthly_price": self.instance.monthly_price}
+        if self.instance.pk is None:
+            del self.fields["opened"]
+        else:
+            self.initial["opened"] = self._dump()
+
+    def _dump(self) -> str:
+        price = self.current["monthly_price"]
+        return json.dumps({"name": self.current["name"], "monthly_price": _price_text(price)})
+
+    def clean(self) -> dict[str, Any]:
+        """Keep a value somebody else changed since, unless this admin changed the same one: then refuse, naming it."""
+        cleaned = super().clean() or {}
+        if self.instance.pk is None:
+            return cleaned
+        opened = cleaned.get("opened")
+        if opened is None:
+            raise ValidationError(_REOPEN)
+        if self.errors:
+            return cleaned
+        had = {
+            "name": opened["name"],
+            "monthly_price": Decimal(opened["monthly_price"]) if opened["monthly_price"] else None,
+        }
+        typed = {name: cleaned[name] for name in self.current}
+        touched = {name for name in typed if typed[name] != had[name]}
+        clashes = [name for name in typed if name in touched and self.current[name] not in (had[name], typed[name])]
+        cleaned.update({name: value for name, value in self.current.items() if name not in touched})
+        if clashes:
+            price = self.current["monthly_price"]
+            shown = {
+                "name": self.current["name"],
+                "monthly_price": "no price" if price is None else plain_dollars(price),
+            }
+            fresh = {"name": self.current["name"], "monthly_price": _price_text(price)}
+            data = {key: self.data[key] for key in self.data}
+            data.update({self.add_prefix(name): value for name, value in fresh.items() if name not in touched})
+            self.data = {**data, self.add_prefix("opened"): self._dump()}
+            for name in clashes:
+                self.add_error(name, _clash_message(shown[name]))
+        return cleaned
 
     def clean_name(self) -> str:
         name = tidy_name(self.cleaned_data["name"])
@@ -319,9 +486,10 @@ class MembershipPlanForm(forms.ModelForm):
     def save(self, commit: bool = True) -> MembershipPlan:
         """Save the plan and queue its changed fields for Airtable; an unchanged one queues nothing."""
         plan: MembershipPlan = super().save(commit=False)
-        if not self.changed_data:
+        changed = [name for name, value in self.current.items() if self.cleaned_data[name] != value]
+        if not changed:
             return plan
-        mark(plan, self.changed_data)
+        mark(plan, changed)
         plan.save()
         enqueue_on_commit(push_plan, plan.pk)
         return plan

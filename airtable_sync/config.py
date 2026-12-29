@@ -79,9 +79,24 @@ def _decimal_to_float(d: Decimal | None) -> float | None:
     return float(d)
 
 
-def _to_decimal(value: float | None) -> Decimal | None:
-    """An Airtable currency value in dollars and cents, or None for an empty field."""
-    return None if value is None else Decimal(str(value)).quantize(Decimal("0.01"))
+#: One more than the largest amount a price column holds (8 digits, 2 of them cents).
+_MONEY_LIMIT = Decimal(1_000_000)
+
+
+def _money(fields: dict[str, Any], column: str, name: str, record_id: str) -> dict[str, Decimal | None]:
+    """``{name: amount}`` for an Airtable currency column, None for an empty one.
+
+    An amount no price column can hold is left out with a warning naming the record, so one mistyped price
+    keeps its old value here and never stops the pull for everybody else.
+    """
+    value = fields.get(column)
+    if value is None:
+        return {name: None}
+    amount = Decimal(str(value))
+    if not amount.is_finite() or abs(amount) >= _MONEY_LIMIT - Decimal("0.005"):
+        logger.warning("Airtable record %s has a %s out of range; it was left unchanged.", record_id, column)
+        return {}
+    return {name: amount.quantize(Decimal("0.01"))}
 
 
 def _str_to_date(s: str | None) -> date | None:
@@ -107,7 +122,7 @@ def member_from_airtable(fields: dict[str, Any], record_id: str = "") -> dict[st
 
     Args:
         fields: The Airtable record's fields.
-        record_id: The Airtable record id, used only to name the member in that warning.
+        record_id: The Airtable record id, used only to name the member in a warning.
     """
     display_name = fields.get("Member Name", "")
     legal_name = fields.get("Legal name (if different)", "")
@@ -122,7 +137,7 @@ def member_from_airtable(fields: dict[str, Any], record_id: str = "") -> dict[st
         "join_date": _str_to_date(fields.get("Join Date")),
         "cancellation_date": _str_to_date(fields.get("Cancellation Date")),
         # Airtable leaves an empty field out of the record, so a missing one means none (#1894).
-        "own_monthly_price": _to_decimal(fields.get("Custom Monthly Price")),
+        **_money(fields, "Custom Monthly Price", "own_monthly_price", record_id),
         "leaving_reason": fields.get("Reason for leaving", ""),
         # Shown beside the plan only: member_type stays as "Role" below has it (guild voting counts by it).
         "airtable_type": fields.get("Type", ""),
@@ -220,13 +235,16 @@ def new_member_to_airtable(member: Member) -> dict[str, Any]:
 PLAN_FIELDS: dict[str, str] = {"name": "Plan Name", "monthly_price": "Monthly Price"}
 
 
-def plan_from_airtable(fields: dict[str, Any]) -> dict[str, Any]:
-    """Convert Airtable plan fields to MembershipPlan field kwargs; ``name`` is "" for the table's blank rows."""
-    deposit = fields.get("Deposit Amount") if fields.get("Deposit Required") else None
+def plan_from_airtable(fields: dict[str, Any], record_id: str) -> dict[str, Any]:
+    """Convert Airtable plan fields to MembershipPlan field kwargs; ``name`` is "" for the table's blank rows.
+
+    ``record_id`` only names the plan in a warning about an amount that is out of range.
+    """
+    wants_deposit = bool(fields.get("Deposit Required"))
     return {
         "name": fields.get("Plan Name", "").strip(),
-        "monthly_price": _to_decimal(fields.get("Monthly Price")),
-        "deposit_required": _to_decimal(deposit),
+        **_money(fields, "Monthly Price", "monthly_price", record_id),
+        **_money(fields if wants_deposit else {}, "Deposit Amount", "deposit_required", record_id),
     }
 
 

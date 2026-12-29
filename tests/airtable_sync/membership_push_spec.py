@@ -64,6 +64,11 @@ def _run(capture, action):
         return action()
 
 
+def _found(record_id: str, created: str = "2024-01-01T00:00:00.000Z", **fields) -> dict:
+    """A record as a search answers with it."""
+    return {"id": record_id, "createdTime": created, "fields": fields}
+
+
 def _pull_member(airtable, record_id: str, **fields) -> None:
     airtable.members.all.return_value = [{"id": record_id, "fields": fields}]
     Command()._pull_members(dry_run=False)
@@ -103,7 +108,7 @@ def describe_a_new_member():
         assert airtable.members.create.call_count == 1
 
     def it_is_linked_when_the_email_is_already_there(admin, plan, airtable, django_capture_on_commit_callbacks):
-        airtable.members.all.return_value = [{"id": "recOLD", "fields": {}}]
+        airtable.members.all.return_value = [_found("recOLD")]
         member = _run(django_capture_on_commit_callbacks, lambda: _add(admin, plan))
         member.refresh_from_db()
         assert member.airtable_record_id == "recOLD"
@@ -117,12 +122,13 @@ def describe_a_new_member():
             "Status": "Active",
             "Join Date": timezone.localdate().isoformat(),
             "PLAN": ["recPLAN1"],
+            "Custom Monthly Price": None,
             "Cancellation Date": None,
         }
 
     def it_never_takes_a_record_that_is_someone_elses(admin, plan, airtable):
         MemberFactory(airtable_record_id="recOLD")
-        airtable.members.all.return_value = [{"id": "recOLD", "fields": {}}]
+        airtable.members.all.return_value = [_found("recOLD")]
         member = _add(admin, plan)
         with pytest.raises(ValueError, match="already belongs to another"):
             membership_push.push_membership_to_airtable(member.pk)
@@ -164,6 +170,82 @@ def describe_a_new_member():
         assert (sent["Member Name"], sent["Legal name (if different)"]) == ("Wren", "Quinn Ashdown")
         assert sent["Custom Monthly Price"] == 80.0
 
+    @pytest.mark.parametrize(
+        ("records", "chosen"),
+        [
+            ([_found("recNEWER", "2025-02-02"), _found("recOLDER", "2024-02-02")], "recOLDER"),
+            ([_found("recOLDER", "2024-02-02"), _found("recACTIVE", "2025-02-02", Status="Active")], "recACTIVE"),
+        ],
+    )
+    def it_picks_one_of_several_records_and_names_them(admin, plan, airtable, caplog, records, chosen):
+        airtable.members.all.return_value = records
+        member = _add(admin, plan)
+        membership_push.push_membership_to_airtable(member.pk)
+        member.refresh_from_db()
+        assert member.airtable_record_id == chosen
+        airtable.members.create.assert_not_called()
+        assert all(record["id"] in caplog.text for record in records)
+        assert "robin@example.com" not in caplog.text.casefold()
+
+    def it_sends_terms_that_match_the_rows_defaults_to_a_record_never_read(admin, airtable):
+        airtable.members.all.return_value = [_found("recOLD")]
+        guest = MemberFactory(status=Member.Status.GUEST, membership_plan=MembershipPlan.objects.no_plan())
+        Member.objects.filter(pk=guest.pk).update(own_monthly_price=0)
+        memberships.start(guest, starts_on=timezone.localdate(), terms=Terms(None, Decimal(0)), by=admin)
+        membership_push.push_membership_to_airtable(guest.pk)
+        sent = airtable.members.update.call_args.args[1]
+        assert (sent["PLAN"], sent["Custom Monthly Price"]) == ([], 0.0)
+
+
+def describe_a_later_start_after_an_unsent_cancellation():
+    """Airtable is down for the cancellation, then the person is set to come back on a later day."""
+
+    @pytest.fixture()
+    def waiting(admin, plan, airtable):
+        member = MemberFactory(airtable_record_id="recMEM", membership_plan=plan, _pre_signup_email="mo@example.com")
+        memberships.cancel(member, last_day=timezone.localdate(), reason="Moving", by=admin)
+        later = timezone.localdate() + timedelta(days=9)
+        return memberships.start(member, starts_on=later, terms=Terms(None, Decimal(20)), by=admin)
+
+    OWED = {"Status", "Cancellation Date", "Reason for leaving"}
+
+    def it_still_sends_the_cancellation_and_holds_the_new_terms(waiting, airtable, django_capture_on_commit_callbacks):
+        assert _run(django_capture_on_commit_callbacks, memberships.run_due).unsent == 1
+        sent = airtable.members.update.call_args.args[1]
+        assert set(sent) == OWED and sent["Status"] == "Former"
+        waiting.refresh_from_db()
+        assert set(waiting.airtable_pending) == {"membership_plan", "own_monthly_price"}
+        assert _run(django_capture_on_commit_callbacks, memberships.run_due).unsent == 0
+
+    def it_keeps_the_cancellation_when_the_start_is_removed(admin, plan, waiting, airtable):
+        memberships.remove_start(waiting, by=admin)
+        _pull_member(airtable, "recMEM", **_record(waiting, PLAN=["recPLAN1"]))
+        waiting.refresh_from_db()
+        assert (waiting.status, waiting.leaving_reason, waiting.plan) == (Member.Status.FORMER, "Moving", plan)
+        membership_push.push_membership_to_airtable(waiting.pk)
+        assert set(airtable.members.update.call_args.args[1]) == OWED
+
+    def it_puts_back_a_price_that_was_still_owed(admin, plan, airtable):
+        member = MemberFactory(airtable_record_id="recMEM", membership_plan=plan)
+        memberships.edit(member, terms=Terms(plan, Decimal(90)), starts_on=member.join_date, note="", by=admin)
+        memberships.cancel(member, last_day=timezone.localdate(), reason="", by=admin)
+        later = timezone.localdate() + timedelta(days=9)
+        memberships.start(member, starts_on=later, terms=Terms(None, Decimal(20)), by=admin)
+        memberships.remove_start(member, by=admin)
+        membership_push.push_membership_to_airtable(member.pk)
+        sent = airtable.members.update.call_args.args[1]
+        assert sent["Custom Monthly Price"] == 90.0 and "PLAN" not in sent
+
+    def it_leaves_someone_airtable_does_not_have_until_they_start(admin, plan, airtable):
+        member = MemberFactory(membership_plan=plan)
+        memberships.cancel(member, last_day=timezone.localdate(), reason="", by=admin)
+        later = timezone.localdate() + timedelta(days=9)
+        memberships.start(member, starts_on=later, terms=Terms(plan, None), by=admin)
+        assert membership_push.push_membership_to_airtable(member.pk) is False
+        member.refresh_from_db()
+        assert "status" in member.airtable_pending
+        airtable.members.create.assert_not_called()
+
 
 def describe_a_change_to_someone_in_airtable():
     @pytest.fixture()
@@ -200,6 +282,16 @@ def describe_a_change_to_someone_in_airtable():
             {"Cancellation Date": last_day.isoformat(), "Reason for leaving": "Moving"},
             {"Cancellation Date": None, "Reason for leaving": ""},
         ]
+
+    def it_sends_no_reason_when_none_was_typed(admin, member, airtable, django_capture_on_commit_callbacks):
+        Member.objects.filter(pk=member.pk).update(leaving_reason="Too far, in 2023")
+        last_day = timezone.localdate() + timedelta(days=9)
+        _run(
+            django_capture_on_commit_callbacks,
+            lambda: memberships.cancel(member, last_day=last_day, reason="", by=admin),
+        )
+        _run(django_capture_on_commit_callbacks, lambda: memberships.undo_cancel(member, by=admin))
+        assert _sent(airtable) == [{"Cancellation Date": last_day.isoformat()}, {"Cancellation Date": None}]
 
     def it_sends_the_status_once_when_it_ends_today(admin, member, airtable, django_capture_on_commit_callbacks):
         today = timezone.localdate()
@@ -333,6 +425,58 @@ def describe_the_nightly_pull():
         _pull_member(airtable, "recNIA", **fields)
         assert Member.objects.get(airtable_record_id="recNIA").price_label == "$130"
 
+    def describe_a_last_day_set_on_the_page():
+        @pytest.fixture()
+        def ending(admin, member, airtable):
+            """Ending in nine days, with Airtable told."""
+            last_day = timezone.localdate() + timedelta(days=9)
+            memberships.cancel(member, last_day=last_day, reason="Moving", by=admin)
+            membership_push.push_membership_to_airtable(member.pk)
+            return Member.objects.get(pk=member.pk)
+
+        def it_goes_when_airtable_clears_the_date(ending, airtable):
+            _pull_member(airtable, "recMEM", **_record(ending))
+            ending.refresh_from_db()
+            assert (ending.status, ending.membership_ends_on, ending.membership_undo) == ("active", None, {})
+
+        def it_follows_a_date_moved_in_airtable(ending, airtable):
+            moved = timezone.localdate() + timedelta(days=40)
+            _pull_member(airtable, "recMEM", **_record(ending, **{"Cancellation Date": moved.isoformat()}))
+            ending.refresh_from_db()
+            assert ending.membership_ends_on == moved
+
+        def it_stays_while_airtable_has_not_been_told(admin, member, airtable):
+            last_day = timezone.localdate() + timedelta(days=9)
+            Member.objects.filter(pk=member.pk).update(airtable_pushed_at=timezone.now() - timedelta(days=3))
+            memberships.cancel(member, last_day=last_day, reason="", by=admin)
+            _pull_member(airtable, "recMEM", **_record(member))
+            member.refresh_from_db()
+            assert member.membership_ends_on == last_day
+
+    def it_never_hands_a_linked_member_to_a_second_record_with_their_email(member, airtable, caplog):
+        airtable.members.all.return_value = [
+            {"id": "recMEM", "fields": _record(member, Status="Former")},
+            {"id": "recTWIN", "fields": _record(member, PLAN=["recPLAN1"])},
+        ]
+        counts = Command()._pull_members(dry_run=False)
+        member.refresh_from_db()
+        assert (member.airtable_record_id, member.status) == ("recMEM", Member.Status.FORMER)
+        assert counts == "created=0, updated=1, skipped=1"
+        assert "recTWIN" in caplog.text and "mo@example.com" not in caplog.text
+
+    def it_links_again_when_the_old_record_is_gone(member, airtable):
+        _pull_member(airtable, "recAGAIN", **_record(member))
+        member.refresh_from_db()
+        assert member.airtable_record_id == "recAGAIN"
+
+    @pytest.mark.parametrize("price", [99_999_999, 999_999.999, -1_000_000, float("inf")])
+    def it_carries_on_past_a_price_no_column_holds(member, airtable, caplog, price):
+        Member.objects.filter(pk=member.pk).update(own_monthly_price=Decimal(40))
+        _pull_member(airtable, "recMEM", **_record(member, Phone="555", **{"Custom Monthly Price": price}))
+        member.refresh_from_db()
+        assert (member.own_monthly_price, member.phone) == (Decimal(40), "555")
+        assert "recMEM has a Custom Monthly Price out of range" in caplog.text
+
 
 def describe_the_plans_pull():
     def _pull(airtable, *records, dry_run=False) -> str:
@@ -349,6 +493,17 @@ def describe_the_plans_pull():
         assert MembershipPlan.objects.get(airtable_record_id="recC").monthly_price is None
         assert set(MembershipPlan.objects.offered().values_list("name", flat=True)) == {"Standard", "Other"}
         assert old not in MembershipPlan.objects.offered()
+
+    def it_carries_on_past_a_price_no_column_holds(plan, airtable, caplog):
+        _pull(
+            airtable,
+            ("recPLAN1", {"Plan Name": "Classic", "Monthly Price": 10**12}),
+            ("recB", {"Plan Name": "Fine", "Monthly Price": 5}),
+        )
+        plan.refresh_from_db()
+        assert (plan.name, plan.monthly_price) == ("Classic", Decimal(130))
+        assert MembershipPlan.objects.get(airtable_record_id="recB").monthly_price == 5
+        assert "recPLAN1 has a Monthly Price out of range" in caplog.text
 
     def it_follows_a_rename_and_a_new_price(plan, airtable):
         _pull(airtable, ("recPLAN1", {"Plan Name": "Classic", "Monthly Price": 140}))
@@ -407,7 +562,7 @@ def describe_pushing_a_plan():
         airtable.members.update.assert_called_once_with("recMEM", {"PLAN": ["recNEWplans"]})
 
     def it_links_a_plan_of_that_name_instead_of_making_another(airtable):
-        airtable.plans.all.return_value = [{"id": "recOWL", "fields": {}}]
+        airtable.plans.all.return_value = [_found("recOWL")]
         mine = MembershipPlanFactory(name="Night Owl", airtable_pending={"monthly_price": "b"})
         membership_push.push_plan_to_airtable(mine.pk)
         mine.refresh_from_db()

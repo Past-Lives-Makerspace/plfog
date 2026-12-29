@@ -45,7 +45,8 @@ Specs live in `tests/membership/`; factories in `tests/membership/factories.py`.
 ## Memberships (#1894)
 
 - `membership/memberships.py` is the only writer of `membership_starts_on` and `membership_ends_on`: `add`, `start`, `edit`, `cancel`, `undo_cancel`, `remove_start`, and `run_due` (the hourly `run_membership_dates` job). Each locks the row, saves through `Member.save` and writes one `SiteActivity` row. `start` is the one way someone becomes a member there; call it for any new way in.
-- The last day is the last day with access. Never infer it from `cancellation_date`, which Airtable fills and old Active records still carry.
+- The last day is the last day with access. Never infer it from `cancellation_date`, which Airtable fills and old Active records still carry; the pull only moves or clears a last day already set here and already sent.
+- `membership_undo` holds what a later start or a coming last day replaced. `edit(opened=)` applies only what the window changed and refuses a clash.
 - Someone waiting for a later start is a Guest (or still Former), never Invited, which a first sign in turns Active.
 - An own price of $0 is comped. `airtable_type` is for show; `member_type` alone counts in guild voting.
 
