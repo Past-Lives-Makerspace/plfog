@@ -1,0 +1,21 @@
+bump = "minor"
+date = "2026-12-29"
+audience = ["guild-leads", "guild-staff", "treasurers", "admins"]
+feature = "guild.fines"
+target = "guild.members-actions"
+guidance = "shots"
+title = "Guild officers can fine a member"
+changes = [
+  "Guild leads, Co-Leads, Secretaries, Treasurers and admins: the Actions menu beside a member now has Fine Member. Say what happened, pick a tier and the portal works out the amount.",
+  "The member gets the notice by email and has 48 hours to contest it. After that they get an invoice and pay by card.",
+  "Sent one by mistake? Cancel it from the fine's page before the 48 hours are up.",
+]
+
+[[shots]]
+caption = "Press the three dots beside a member, then Fine Member."
+
+[[shots]]
+caption = "Say what happened, then pick the tier. The page shows what it comes to."
+
+[[shots]]
+caption = "Press Send the Notice. The member has 48 hours to contest it."

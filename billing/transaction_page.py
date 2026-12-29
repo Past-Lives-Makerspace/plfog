@@ -26,6 +26,8 @@ from django.utils import timezone
 from billing.models import (
     PAYOUT_LOOKUP_UNREACHABLE,
     Credit,
+    Fine,
+    FineSplit,
     GiftCertificate,
     LateCancellationFee,
     PaymentRefund,
@@ -207,7 +209,15 @@ class TransactionPage:
         return ", ".join(f"{part.label} {dollars(part.cents)}" for part in self.split)
 
     @property
+    def pays_out(self) -> bool:
+        """Whether the send job or the treasurer pays this kind's shares. While nothing does (a fine's labor and parts,
+        #1676) the page says whose they are and how the engine words it, and no How, Due or next step."""
+        return self.kind in _SOURCE_FIELDS
+
+    @property
     def payouts_title(self) -> str:
+        if not self.pays_out:
+            return f"Owed to {self.people[0].name}" if len(self.people) == 1 else "Owed to Each Person"
         return f"Payout to {self.people[0].name}" if len(self.people) == 1 else "Payouts"
 
     @property
@@ -355,6 +365,7 @@ class _Source:
     piece: Any = None
     certificate: GiftCertificate | None = None
     charge: TabCharge | None = None
+    fine_lines: list[FineSplit] = field(default_factory=list)
 
 
 def _class_source(found: _Found) -> _Source:
@@ -579,6 +590,25 @@ def _late_fee_source(found: _Found) -> _Source:
     return source
 
 
+def _fine_source(found: _Found) -> _Source:
+    """A paid fine (#1676). What came before its payment is told only to someone who may open the fine itself."""
+    fine = Fine.objects.select_related("decided_by").get(pk=found.pk)
+    row = cast(PaymentRow, found.row)
+    source = _Source(paid_words="by card", payment_ids=[(fine.stripe_payment_id, "")])
+    if found.sight is not Sight.NO_AMOUNTS:
+        source.fine_lines = list(fine.splits.all())
+    if not row.item_url:
+        return source
+    source.facts.append(Fact("item", "Fine", [Link("Open the fine", row.item_url)]))
+    source.events += [Event("The notice went out", fine.sent_at), Event("The invoice went out", fine.invoiced_at)]
+    if fine.contested_at is not None:
+        source.events.append(Event("The member contested it", fine.contested_at))
+    if fine.decided_by is not None:
+        by = f" by {fine.decided_by.finance_name}" if found.everything else ""
+        source.events.append(Event(f"The fine was {fine.get_decision_display().lower()}{by}", fine.decided_at))
+    return source
+
+
 def _certificate_source(found: _Found) -> _Source:
     certificate = GiftCertificate.objects.get(pk=found.pk)
     source = _Source(
@@ -675,6 +705,7 @@ _SOURCES: dict[str, Callable[[_Found], _Source]] = {
     "cubby": _cubby_source,
     "piece": _piece_source,
     "late_fee": _late_fee_source,
+    "fine": _fine_source,
     "certificate": _certificate_source,
     "tab": _tab_source,
     PURCHASE: _tab_source,
@@ -820,6 +851,8 @@ def _share_notes(found: _Found, source: _Source) -> dict[RecipientKey, str]:
         }
     if line.gross_cents == line.refunded_cents:
         return dict.fromkeys(line.shares, "Nothing is left to share after the refund")
+    if found.kind == "fine":
+        return _fine_notes(line, source)
     base = "what is left after the card fee" if source.piece is not None else dollars(line.net_cents)
     if source.piece is None and line.refunded_cents:
         base += " left after the refund"
@@ -838,6 +871,25 @@ def _share_notes(found: _Found, source: _Source) -> dict[RecipientKey, str]:
             notes[key] = f"{weights[key[1]]}% of {everyone}" if weights else f"An even part of {everyone}"
         else:
             notes[key] = f"{_percent(line.percents[key[0]])} of {base}"
+    return notes
+
+
+def _fine_notes(line: TransactionLine, source: _Source) -> dict[RecipientKey, str]:
+    """What each share of a fine is for, as its own split lines name it, and how much of the fine that is."""
+    named: dict[RecipientKey, list[str]] = {}
+    for split in source.fine_lines:
+        key: RecipientKey = (RecipientKind.PL.value, None)
+        if split.member_id is not None:
+            key = (RecipientKind.FINE_PAYEE.value, split.member_id)
+        elif split.guild_id is not None:
+            key = (RecipientKind.GUILD.value, split.guild_id)
+        named.setdefault(key, []).append(split.label)
+    whole = line.net_cents - line.held_cents
+    notes: dict[RecipientKey, str] = {}
+    for key, cents in line.shares.items():
+        mine = cents - (line.held_cents if key[0] == RecipientKind.PL.value else 0)
+        part = f"{_part_of(mine, whole)} of {dollars(whole)}" if whole else "Nothing of the fine stands"
+        notes[key] = ". ".join(filter(None, [", ".join(named.get(key, [])), part]))
     return notes
 
 
@@ -861,7 +913,7 @@ def _share_label(found: _Found, source: _Source, key: RecipientKey) -> str:
     """Whose share it is. A guild's cubby share is the guild's to a lead, whoever it is paid to."""
     line = cast("TransactionLine", found.line)
     kind = key[0]
-    if kind == RecipientKind.PL.value or kind == RecipientKind.GUILD.value:
+    if kind in (RecipientKind.PL.value, RecipientKind.GUILD.value, RecipientKind.FINE_PAYEE.value):
         return line.labels[key]
     if kind == RecipientKind.CUBBY_PAYEE.value and key not in found.people:
         return source.guild
@@ -1016,7 +1068,11 @@ def _whole_money(found: _Found, source: _Source, records: dict[str, StripeFeeRec
         Amount("share", _share_label(found, source, key), dollars(line.shares[key]), notes[key]) for key in keys
     ]
     past_lives = next((line.shares[key] for key in keys if key[0] == RecipientKind.PL.value), 0)
-    amounts += [_fee_amount(fee), *_kept_amounts(line), _keeps(past_lives - sum(line.paid_over.values()), fee)]
+    amounts += [_fee_amount(fee), *_kept_amounts(line)]
+    if line.held_cents:
+        why = "Past Lives holds it until its refund goes through"
+        amounts.append(Amount("held", f"Goes back to {found.payer}", dollars(-line.held_cents), why))
+    amounts.append(_keeps(past_lives - sum(line.paid_over.values()) - line.held_cents, fee))
     return _Money(amounts, _segments(line, keys), _who_pays(found, fee))
 
 
@@ -1063,7 +1119,7 @@ def _who_pays(found: _Found, fee: _Fee) -> list[str]:
     if line is None or line.omitted or line.pre_cms:
         return ["Past Lives pays Stripe's card fee."]
     said = "Past Lives pays Stripe's card fee out of its own part. Every other share is worked out before the fee."
-    return [said, _PAYOUTS_BILL] if found.payees else [said]
+    return [said, _PAYOUTS_BILL] if found.payees and found.kind in _SOURCE_FIELDS else [said]
 
 
 def _segments(line: TransactionLine, keys: list[RecipientKey]) -> list[Segment]:
@@ -1118,7 +1174,7 @@ def _still_due(found: _Found, source: _Source) -> dict[RecipientKey, LinePayout]
     """The states whose day, and what follows it, are worth telling: a share with nothing left in it is due nobody, and
     one the send job holds falls due only when that ends."""
     line = found.line
-    if line is None or line.pre_cms:
+    if line is None or line.pre_cms or found.kind not in _SOURCE_FIELDS:
         return {}
     return {
         key: state
@@ -1295,7 +1351,8 @@ def _refund_words(found: _Found, refund: PaymentRefund) -> str:
         return words
     if refund.source == PaymentRefund.Source.STRIPE_DASHBOARD:
         words += ", made in Stripe"
-    if refund.reason:
+    # On a fine the reason is what was decided on it, for whoever may open the fine (#1676).
+    if refund.reason and (refund.fine_id is None or cast(PaymentRow, found.row).item_url):
         words += f". Reason: {refund.reason}"
     if refund.share_reversal_error:
         words += f". Stripe refused to take the share back ({refund.share_reversal_error}), so Past Lives covered it"

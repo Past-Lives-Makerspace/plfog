@@ -60,6 +60,7 @@ _CHECKOUT_COMPLETED_HANDLERS = [
     membership_webhook_handlers.handle_cubby_checkout_completed,
     webhook_handlers.handle_late_fee_checkout_completed,
     webhook_handlers.handle_orientation_bill_checkout_completed,
+    webhook_handlers.handle_fine_checkout_completed,
     webhook_handlers.handle_gift_certificate_checkout_completed,
     sell_webhook_handlers.handle_checkout_session_completed,
 ]
@@ -71,10 +72,11 @@ _CHECKOUT_EXPIRED_HANDLERS = [
     webhook_handlers.handle_late_fee_checkout_expired,
 ]
 # ``checkout.session.async_payment_failed`` fires for delayed-notification methods (bank
-# debits) whose money never arrives. Classes only: an orientation hold's release is written
+# debits) whose money never arrives. Classes and fines only: an orientation hold's release is written
 # against a session that was never completed, and an async failure is not that shape.
 _CHECKOUT_ASYNC_FAILED_HANDLERS = [
     classes_webhook_handlers.handle_checkout_session_async_payment_failed,
+    webhook_handlers.handle_fine_checkout_payment_failed,
 ]
 
 
@@ -418,8 +420,11 @@ def _payments_panel_context(request: HttpRequest) -> dict[str, object]:
     filters = {key: value for key, value in chosen.items() if value and value != "all"}
     page = Paginator(ledger.rows, PER_PAGE).get_page(request.GET.get("page", "1"))
     payments_query = urlencode({**period.params, **filters, **({"page": page.number} if page.number > 1 else {})})
-    # A piece sale and a gift certificate are nobody's guild or class, so a scoped viewer is not offered them (#1294).
+    # A piece sale and a gift certificate are nobody's guild or class, so a scoped viewer is not offered them (#1294),
+    # nor fines when they may open none (#1676).
     unlisted = {"piece", "certificate"} if scope.is_scoped else set()
+    if not scope.sees_fines:
+        unlisted.add("fine")
     return {
         "ledger": ledger,
         "payments_page": page,

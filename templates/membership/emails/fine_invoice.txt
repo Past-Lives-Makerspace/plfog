@@ -1,0 +1,16 @@
+{% autoescape off %}Hi {{ first_name }},
+
+You owe {{ fine.amount_display }}. This is the invoice for your fine from {{ incident_day }}{% if fine.guild %} at {{ fine.guild.name }}{% endif %}. {{ standing }}
+
+What happened:
+{{ fine.description }}
+
+{{ fine.tier_label }}: {{ fine.amount_display }}{% if basis and not fine.is_reduced %}
+{{ basis }}{% endif %}
+
+Pay {{ fine.amount_display }}: {{ fine_url }}
+
+You pay by card on the fine's page, and we'll email you a receipt.{% if guild_url %}
+{{ fine.guild.name }}: {{ guild_url }}{% endif %}
+
+{% include "membership/emails/_footer.txt" %}{% endautoescape %}

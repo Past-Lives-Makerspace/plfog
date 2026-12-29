@@ -1,0 +1,10 @@
+{% comment %}The Contest modal's body (#1676): one box, sent once. After a refusal it comes back open with what was typed.{% endcomment %}
+<form method="post" action="{% url 'hub_fine_contest' fine.pk %}" data-pl-busy-submit data-pl-busy-label="Sending...">
+  {% csrf_token %}
+  {% for error in contest_form.non_field_errors %}<p class="pl-field-error" role="alert">{{ error }}</p>{% endfor %}
+  {% include "components/form_field.html" with field=contest_form.text %}
+  <div class="pl-modal__actions pl-fine-actions">
+    <button type="submit" class="pl-btn pl-btn--primary" data-pl-busy>Contest</button>
+    <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'fine-contest')">Cancel</button>
+  </div>
+</form>

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import re
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -20,8 +21,10 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from billing import fines
 from billing.models import (
     Credit,
+    Fine,
     GiftCertificate,
     PaymentRefund,
     Payout,
@@ -39,13 +42,16 @@ from billing.spec.financials import give_financials
 from classes.models import CmsActivity, RegistrationSource
 from membership.models import AdminCapability, Member
 from tests.billing.factories import (
+    FineFactory,
     LateCancellationFeeFactory,
     PaymentRefundFactory,
     TabEntryFactory,
     TabEntrySplitFactory,
 )
 from tests.billing.ledger_world import World, _Builder, add_settled_states, build_world
-from tests.membership.factories import GuildFactory, MemberFactory
+from tests.billing.fine_payments_spec import FakeStripe
+from tests.billing.fines_spec import _executor
+from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, MemberFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -62,6 +68,7 @@ _KINDS = {
     "TabEntry": PURCHASE,
     "LateCancellationFee": "late_fee",
     "GiftCertificate": "certificate",
+    "Fine": "fine",
 }
 _ADDRESSES = ("billing_transaction", "billing_transaction_pane", "billing_transaction_print")
 
@@ -260,7 +267,7 @@ def describe_every_kind():
             assert sum(line.shares.values()) + taken == line.gross_cents - line.refunded_cents, line.item
             assert taken == 0 or line.source_kind == "piece"
             seen.add(line.source_kind)
-        assert seen == {"class", "orientation", "reservation", "cubby", "piece", "tab"}
+        assert seen == {"class", "orientation", "reservation", "cubby", "piece", "tab", "fine"}
 
     def it_shows_each_of_those_shares(client: Client, world: World, holder: User):
         client.force_login(holder)
@@ -1796,3 +1803,217 @@ def describe_the_focus():
     def it_sends_the_keyboard_back_to_actions_after_the_pane_is_swapped(client: Client, world: World, holder: User):
         client.force_login(holder)
         assert "@htmx:after-swap.self=" in Page(client, world.rows["owed"]).html  # driven in the e2e
+
+
+def describe_a_fine():
+    """A paid $148.00 fine for Woodworkers (#1676): Parker's $40 of parts, Wendy's $70 of labor, the rest shared."""
+
+    @pytest.fixture(autouse=True)
+    def _stripe() -> Iterator[FakeStripe]:
+        fake = FakeStripe()
+        with fake.patched():
+            yield fake
+
+    def _names(world: World) -> tuple[str, str]:
+        fine = world.rows["fine"]
+        return fine.parts_payee.finance_name, fine.labor_payee.finance_name
+
+    def _officer(client: Client, world: World, role: str = "treasurer", **fields: Any) -> Member:
+        officer = MemberFactory(full_legal_name="Orla Finch", preferred_name="")
+        GuildStaffMembershipFactory(guild=world.wood, member=officer, role=role, **fields)
+        return _login(client, officer)
+
+    def _change(world: World, amount: int | None) -> Fine:
+        executor = _executor()
+        decision = "void" if amount is None else "reduce"
+        money = None if amount is None else Decimal(amount)
+        return fines.decide(world.rows["fine"], by=executor, decision=decision, note="Shared blame", amount=money)
+
+    def _items(page: Page) -> list[str]:
+        head = page.html.split("<script>", 1)[0]
+        return [_words(item) for item in re.findall(r'role="menuitem"[^>]*>(.*?)</(?:a|button)>', head, re.S)]
+
+    def it_says_who_gets_labor_parts_and_the_rest(client: Client, world: World, holder: User):
+        client.force_login(holder)
+        fine = world.rows["fine"]
+        page = Page(client, fine)
+        parts, labor = _names(world)
+        assert page.page.title == fine.item_label
+        assert page.page.number == f"Fine #{fine.pk}"
+        assert page.amount("paid") == "Quinn Ellery paid by card $148.00"
+        shares = [amount for amount in page.page.amounts if amount.key == "share"]
+        stored: dict[str, Decimal] = {}
+        for split in fine.splits.all():
+            name = "Past Lives" if split.recipient_type == "admin" else split.recipient_name
+            stored[name] = stored.get(name, Decimal(0)) + split.amount
+        assert {share.label: share.value for share in shares} == {k: f"${v:,.2f}" for k, v in stored.items()}
+        notes = {share.label: share.note for share in shares}
+        assert notes[parts] == "Parts at cost. 27% of $148.00"
+        assert notes[labor].startswith("Labor. ")
+        assert notes[world.wood.name].startswith("Guild share of parts, Guild share of labor. ")
+        assert page.amount("fee").endswith("−$4.59")
+        assert "Past Lives pays Stripe's card fee out of its own part." in page.text
+
+    def it_words_what_is_owed_as_the_engine_does_with_no_day_and_no_next_step(
+        client: Client, world: World, holder: User
+    ):
+        client.force_login(holder)
+        fine = world.rows["fine"]
+        line = transaction_line("fine", fine.pk, now=NOW)
+        assert line is not None
+        page = Page(client, fine)
+        if page.page.pays_out:  # once a payout can come from a fine, it reads like any other share
+            assert "Due" in page.text
+            return
+        assert "Owed to Each Person" in page.text
+        assert len(page.payouts) == 2
+        for row, part in zip(page.payouts, line.payout_parts, strict=True):
+            assert row.startswith(part.label)
+            assert row.endswith(part.payout.badge.label)
+        table = page.html.split("data-transaction-payouts", 1)[1].split("</section>", 1)[0]
+        for word in ("By hand", "by hand", "Due", "How", "No date yet"):
+            assert word not in table, word
+        assert not any(line_.startswith("Next") or "due" in line_ for line_ in page.log)
+        assert "Stripe also bills" not in page.text
+        assert "By hand" not in _everything(client, fine)
+
+    def it_tells_its_story_from_stored_times(client: Client, world: World, holder: User):
+        client.force_login(holder)
+        assert Page(client, world.rows["fine"]).log == [
+            "Dec 12 The notice went out",
+            "Dec 15 The invoice went out",
+            "Dec 15 Quinn Ellery paid $148.00 by card",
+        ]
+        fine = _change(world, 74)
+        page = Page(client, fine)
+        assert f"Dec 20 The fine was reduced by {fine.decided_by.finance_name}" in page.log
+        assert any("A refund of $74.00 went back to the card" in line for line in page.log)
+        assert page.amount("refunded") == "Refunded −$74.00"
+        Fine.objects.filter(pk=fine.pk).update(contested_at=NOW - timedelta(days=7))
+        assert "Dec 13 The member contested it" in Page(client, fine).log
+
+    def it_holds_what_goes_back_apart_from_what_past_lives_keeps(
+        client: Client, world: World, holder: User, _stripe: FakeStripe
+    ):
+        client.force_login(holder)
+        before = Page(client, world.rows["fine"]).amount("keeps")
+        _stripe.refusing = True
+        fine = _change(world, None)
+        page = Page(client, fine)
+        assert page.amount("held") == (
+            "Goes back to Quinn Ellery Past Lives holds it until its refund goes through −$148.00"
+        )
+        assert page.amount("keeps") == "Past Lives keeps −$4.59"
+        assert before != page.amount("keeps")
+        assert "Nothing of the fine stands" in page.text
+        assert all("Nothing to pay" in row for row in page.payouts)
+
+    def it_offers_only_what_its_row_does(client: Client, world: World, holder: User, _stripe: FakeStripe):
+        client.force_login(holder)
+        assert _items(Page(client, world.rows["fine"])) == []
+        _stripe.refusing = True
+        fine = _change(world, None)
+        page = Page(client, fine)
+        assert _items(page) == ["Retry Refund"]
+        retry = reverse("billing_payment_refund_retry", args=[PaymentRefund.objects.get(fine=fine).pk])
+        assert f'hx-post="{retry}"' in page.html
+        _stripe.refusing = False
+        response = client.post(retry)
+        assert "refund-done" in response["HX-Trigger"]
+        after = Page(client, fine, "billing_transaction_pane")
+        assert _items(after) == []
+        assert "held" not in [amount.key for amount in after.page.amounts]
+
+    def it_links_the_fine_to_someone_who_may_open_it_and_to_no_one_else(client: Client, world: World, holder: User):
+        client.force_login(holder)
+        fine = _change(world, 74)
+        link = reverse("hub_fine", args=[fine.pk])
+        assert f'href="{link}"' in Page(client, fine).html
+        assert client.get(link).status_code == 200
+        # A treasurer who is no admin and no officer sees the money, and nothing the fine's own page would tell them.
+        treasurer = MemberFactory(full_legal_name="Tru Penny", preferred_name="")
+        _login(client, treasurer)
+        give_financials(treasurer.user)
+        assert client.get(link).status_code == 404
+        page = Page(client, fine)
+        assert page.amount("paid") == "Quinn Ellery paid by card $148.00"
+        whole = _everything(client, fine)
+        for told in (link, "notice went out", "invoice went out", "was reduced", "Shared blame"):
+            assert told not in whole, told
+
+    def it_opens_to_an_officer_with_their_guild_s_share_alone(client: Client, world: World):
+        _officer(client, world)
+        fine = world.rows["fine"]
+        page = Page(client, fine)
+        assert [amount.key for amount in page.page.amounts] == ["paid", "share", "yours"]
+        assert page.amount("share").startswith(world.wood.name)
+        assert reverse("hub_fine", args=[fine.pk]) in page.html
+        assert page.payouts == [] and _items(page) == []
+        whole = _everything(client, fine)
+        for secret in (*_names(world), "pi_ledger", "dashboard.stripe.com", "$4.59", "$40.00", "$70.00"):
+            assert secret not in whole, secret
+
+    def it_hides_every_amount_from_an_admin_without_financials(client: Client, world: World):
+        _admin(client)
+        fine = _change(world, 74)
+        page = Page(client, fine)
+        assert "Amounts are hidden" in page.text
+        assert reverse("hub_fine", args=[fine.pk]) in page.html
+        whole = _everything(client, fine)
+        for secret in (*_names(world), "$148.00", "$74.00", "$4.59", "pi_ledger", "Shared blame"):
+            assert secret not in whole, secret
+
+    def it_keeps_the_fine_s_own_story_from_a_billing_administrator_who_cannot_open_it(client: Client, world: World):
+        fine = _change(world, 74)
+        member = _login(client, MemberFactory(full_legal_name="Billie Dunn", preferred_name=""))
+        member.admin_capabilities.create(capability=AdminCapability.Capability.BILLING_APPROVER)
+        page = Page(client, fine)
+        assert page.log == ["Dec 15 Quinn Ellery paid", "Dec 20 A refund was made"]
+        assert reverse("hub_fine", args=[fine.pk]) not in _everything(client, fine)
+
+    def it_is_a_404_to_everyone_else(client: Client, world: World):
+        """The payees, the member fined, another guild's lead, an Orientor and a custom title of the same guild."""
+        fine = world.rows["fine"]
+        others = [fine.labor_payee, fine.parts_payee, fine.member, world.by_hand, world.guide]
+        for role, fields in (("orientator", {}), ("custom", {"custom_role_label": "Blade Changer"})):
+            member = MemberFactory()
+            GuildStaffMembershipFactory(guild=world.wood, member=member, role=role, **fields)
+            others.append(member)
+        for member in others:
+            _login(client, member)
+            for name in _ADDRESSES:
+                assert client.get(_url(fine, name)).status_code == 404, (member, name)
+        _lead(client, world)  # Metalworkers'
+        assert client.get(_url(fine)).status_code == 404
+
+    def it_is_named_on_no_other_page_of_someone_who_cannot_see_it(client: Client, world: World):
+        """A guild's Orientor opens its class payments; none of them, nor the tabs, says a fine exists."""
+        orientor = MemberFactory()
+        GuildStaffMembershipFactory(guild=world.wood, member=orientor, role="orientator")
+        _login(client, orientor)
+        assert "fine" not in Page(client, world.rows["ahead"]).text.lower()
+        for tab in ("payments", "transactions"):
+            body = client.get("/billing/admin/dashboard/", {"tab": tab, **world.params}).content.decode()
+            assert "/transactions/fine/" not in body
+            assert f"{world.rows['fine'].item_label}" not in html.unescape(body)
+
+    def it_is_found_by_a_paid_fine_alone(client: Client, world: World, holder: User):
+        client.force_login(holder)
+        assert client.get(reverse("billing_transaction", args=["fine", FineFactory().pk])).status_code == 404
+        assert transaction_line("fine", FineFactory().pk) is None
+
+    def it_reads_no_more_for_more_refunds(client: Client, world: World, holder: User):
+        client.force_login(holder)
+        fine = _change(world, 100)
+
+        def count() -> int:
+            client.get(_url(fine))
+            with CaptureQueriesContext(connection) as queries:
+                assert client.get(_url(fine)).status_code == 200
+            return len(queries)
+
+        before = count()
+        for amount in (90, 80, 70):
+            fines.decide(fine, by=fine.decided_by, decision="reduce", note="Again", amount=Decimal(amount))
+        assert PaymentRefund.objects.filter(fine=fine).count() == 4
+        assert count() == before

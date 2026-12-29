@@ -269,6 +269,7 @@ def describe_billing_fan_in_router():
             webhook_handlers.handle_cubby_checkout_completed,
             billing_handlers.handle_late_fee_checkout_completed,
             billing_handlers.handle_orientation_bill_checkout_completed,
+            billing_handlers.handle_fine_checkout_completed,
             billing_handlers.handle_gift_certificate_checkout_completed,
             sell_handlers.handle_checkout_session_completed,
         ]

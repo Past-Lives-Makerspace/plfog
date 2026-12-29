@@ -20,6 +20,11 @@
     <p style="margin:0 0 0.25rem;">{{ booking.slot.starts_at|date:"l, F j" }} at {{ booking.slot.starts_at|time:"g:i A" }}{% if booking.slot.location %} · {{ booking.slot.location }}{% endif %}</p>
     <p class="hub-text-muted" style="margin:0 0 0.25rem;">Runs with: {% if booking.slot.orienter %}{{ booking.slot.orienter.staff_label }}{% else %}Any orientor{% endif %}</p>
     <p class="hub-text-muted" style="margin:0 0 0.25rem;">Status: {{ booking.get_status_display }}</p>
+    {% if booking.starts_membership %}
+    <p class="pl-orient-respond-membership" data-booking-starts-membership>{% if booking.needs_mark_oriented %}<span class="hub-pill hub-pill--warn">Needs Mark Oriented</span> Their membership is waiting. <a href="{% url 'hub_orientations' %}?view=bookings&amp;show=past&amp;search={{ booking.member.full_legal_name|urlencode }}">Mark them oriented or a no-show on the Bookings tab</a>.{% else %}Membership starts when marked oriented.{% endif %}</p>
+    {% elif booking.started_membership_at %}
+    <p class="pl-orient-respond-membership" data-booking-started-membership>Marking this oriented started their membership on {{ booking.started_membership_at|date:"M j, Y" }}.{% if booking.keeps_started_membership %}{% if booking.status == "cancelled" %} Cancelling this orientation did not cancel it.{% elif not booking.is_completed %} Undoing that did not cancel it.{% endif %}{% endif %}{% if viewer_is_admin %} <a href="{% url 'hub_admin_memberships' %}?status=all&amp;q={{ booking.member.primary_email|urlencode }}">Open Their Membership</a>{% endif %}</p>
+    {% endif %}
     {% if booking.hold_state == "held" or booking.hold_state == "released" %}
     {# A card hold (#1128): money in hand only once confirming charges it. #}
     <p style="margin:0.5rem 0 0.25rem; display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
@@ -109,14 +114,17 @@
     {% endif %}
     <button type="button" class="hub-btn hub-btn--sm hub-btn--danger" @click="$dispatch('open-confirm', 'respond-cancel')">Cancel this orientation</button>
     {% url 'hub_orientation_lead_cancel' booking.pk as lead_cancel_url %}
+    {% firstof booking.keeps_started_membership|yesno:" The membership it started stays.," as membership_stays %}
     {% if booking.amount_paid_cents %}
     {% with cancel_price=booking.amount_paid_cents|cents_as_price %}
-    {% with cancel_msg="Cancelling refunds their "|add:cancel_price|add:" automatically. The member will be notified by email." %}
+    {% with cancel_msg="Cancelling refunds their "|add:cancel_price|add:" automatically. The member will be notified by email."|add:membership_stays %}
     {% include "components/confirm_modal.html" with confirm_id="respond-cancel" confirm_title="Cancel this orientation?" confirm_message=cancel_msg confirm_action_url=lead_cancel_url confirm_button_text="Cancel orientation" %}
     {% endwith %}
     {% endwith %}
     {% else %}
-    {% include "components/confirm_modal.html" with confirm_id="respond-cancel" confirm_title="Cancel this orientation?" confirm_message="The member will be notified by email." confirm_action_url=lead_cancel_url confirm_button_text="Cancel orientation" %}
+    {% with cancel_msg="The member will be notified by email."|add:membership_stays %}
+    {% include "components/confirm_modal.html" with confirm_id="respond-cancel" confirm_title="Cancel this orientation?" confirm_message=cancel_msg confirm_action_url=lead_cancel_url confirm_button_text="Cancel orientation" %}
+    {% endwith %}
     {% endif %}
   </div>
   {% else %}

@@ -1,0 +1,50 @@
+{% extends "hub/base.html" %}
+{% comment %}
+Manage Memberships' Plans tab (#1894): hub.membership_views. Each plan has an Edit Plan window whose Save opens a
+confirm saying how many people a new price reaches; the confirm posts the form. A refused post renders the page
+with its window open. A plan somebody is on has no Delete, and its menu says how many are.
+{% endcomment %}
+{% load classes_tags static %}
+{% block title %}Membership Plans{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/memberships.css' %}">{% endblock %}
+{% block content %}
+<div class="pl-memberships" x-data>
+{% include "hub/admin/_membership_tabs.html" with active="plans" action_include="hub/admin/_membership_plans_add_button.html" %}
+<section class="hub-card pl-memberships-card" data-membership-plans>
+  {% if plan_windows %}
+  <table class="pl-members-table pl-people-table pl-memberships-table">
+    <thead><tr><th scope="col">Plan</th><th scope="col">Price a Month</th><th scope="col">Active Members</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+      {% for window in plan_windows %}{% with plan=window.plan %}
+      <tr data-plan="{{ plan.pk }}">
+        <td data-label="Name">{{ plan.name }}</td>
+        <td data-label="Price a Month">{{ plan.price_label }}</td>
+        <td data-label="Active Members">{{ plan.active_people }}</td>
+        <td class="pl-people-table__actions">
+          {% concat "Actions for " plan.name as actions_label %}
+          {% include "components/row_actions.html" with menu_include="hub/admin/_membership_plan_menu.html" menu_label=actions_label menu_script_off=True %}
+          {% if not plan.people %}
+          {% url 'hub_admin_membership_plan_delete' plan.pk as delete_url %}
+          {% concat window.key "-delete" as delete_id %}
+          {% concat plan.name " is deleted here and in Airtable. This cannot be undone." as delete_message %}
+          {% include "components/confirm_modal.html" with confirm_id=delete_id confirm_title="Delete This Plan?" confirm_message=delete_message confirm_action_url=delete_url confirm_button_text="Delete Plan" %}
+          {% endif %}
+        </td>
+      </tr>
+      {% endwith %}{% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="hub-text-muted pl-memberships-empty" data-plans-empty>No plans yet. They come in from Airtable each night, or press + Add Plan.</p>
+  {% endif %}
+</section>
+{% include "components/row_actions_script.html" %}
+{% for window in windows %}
+{% include "components/modal.html" with modal_id=window.key modal_title=window.title modal_size="sm" modal_static=True modal_body_include="hub/admin/_membership_plan_form.html" %}
+{% concat window.key "-confirm" as confirm_id %}
+{% concat "document.getElementById('" window.key "-form').requestSubmit()" as confirm_js %}
+{% if window.plan %}{% include "components/confirm_modal.html" with confirm_title="Save This Plan?" confirm_message=window.confirm_message confirm_button_text="Save Plan" confirm_button_style="primary" %}{% else %}{% include "components/confirm_modal.html" with confirm_title="Add This Plan?" confirm_message=window.confirm_message confirm_button_text="Add Plan" confirm_button_style="primary" %}{% endif %}
+{% endfor %}
+{% if open_window %}<div x-init="$nextTick(() => $dispatch('open-modal', '{{ open_window }}'))" hidden></div>{% endif %}
+</div>
+{% endblock %}

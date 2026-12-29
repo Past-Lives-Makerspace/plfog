@@ -125,9 +125,8 @@ def _auto_create_member_for_user(instance: Any) -> None:
 
     from .models import MemberEmail, MembershipPlan
 
-    try:
-        plan = MembershipPlan.objects.order_by("pk").earliest("pk")
-    except MembershipPlan.DoesNotExist:
+    plan = MembershipPlan.objects.starting()
+    if plan is None:
         logger.warning(
             "Cannot auto-create Member for user %s: no MembershipPlan exists.",
             instance.username,

@@ -9,7 +9,7 @@
 | `billing/` | Stripe tab system: Tab, TabEntry, TabCharge, StripeAccount, Product |
 | `core/` | Auth + platform infra: Invite, SiteConfiguration, PushSubscription, notifications/triggers, transactional email (`core.email.send`), SiteActivity, scheduled tasks |
 | `hub/` | Member-facing views (guild voting, directory, tab, profile, guild pages) |
-| `airtable_sync/` | Airtable bidirectional sync for members, spaces, leases, votes |
+| `airtable_sync/` | Airtable bidirectional sync for members, plans, spaces, leases, votes |
 | `kiln/` | Ceramics Guild kiln tickets (#691), a tab on that guild's page: tickets with photos and flags, loading, unloading with ready for pickup notices, the kiln log, the clay and glaze lists; see `kiln/AGENTS.md` |
 | `polls/` | Polls (#708, back in #925): one site-wide poll on Home while open, one per guild on its page's Polls tab, Past Polls at `/polls/`, Admin Tools > Polls at `/polls/manage/`; never in the Spotlight. See `polls/AGENTS.md` |
 | `hq/` | The Holiday Bizarre HQ (Track C): one hub page per event with a hero band, goal chips and four door cards (RSVP, Volunteer Sign-up, Vendor Tables, the PL Ledger), for admins and guild officers only (#1307); `manage.py seed_holiday_bizarre --event <pk>` writes Lee's hub, doors, goals and shifts from `hq/holiday_bizarre.py`; see `hq/AGENTS.md` |
@@ -33,7 +33,7 @@ Those thirteen plus `plfog/` are the whole of `INSTALLED_APPS` for this project.
 
 ### membership
 - `Member` — makerspace member; has Status, MemberType, FogRole; linked 1:1 to User via allauth
-- `MembershipPlan` — tiered pricing (monthly_price, deposit_required)
+- `MembershipPlan` — tiered pricing (monthly_price, deposit_required), read from Airtable's PLANS table; a placeholder row (`is_placeholder`) means no plan. `membership/memberships.py` starts, edits and ends memberships (#1894). `OrientationStart` is an upcoming member waiting for an orientation to be marked oriented (#1895)
 - `Guild` — interest guild; members vote on which guild receives funding
 - `GuildStaffMembership` — guild staff roles (co-lead/secretary/treasurer/orienter); each grants full lead authority
 - `AdminCapability` — scoped admin authority per member (class/space/discount/calendar/billing approver, Tour Guide); routes the matching approval/alert notifications AND grants the action, decoupled from the `fog_role=admin` tier
@@ -55,6 +55,7 @@ Those thirteen plus `plfog/` are the whole of `INSTALLED_APPS` for this project.
 - `Tab` — one per member; accumulates entries; holds stripe_customer_id + payment_method
 - `TabEntry` — single line item; pending until included in a TabCharge
 - `TabCharge` — batched Stripe charge; status: pending→processing→succeeded|failed
+- `Fine`, `FineSplit` — a member's fine under the Fines Policy and its split lines (#1676); rules in `billing/fines.py`, pages in `hub/fine_views.py`
 
 ### core
 - `SiteConfiguration` — singleton (pk=1); controls RegistrationMode (open / invite_only)

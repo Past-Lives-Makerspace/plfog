@@ -200,6 +200,30 @@ def describe_create_checkout_session():
         assert "custom_text" not in params
         assert params["line_items"][0]["price_data"]["product_data"] == {"name": "Lathe orientation"}
 
+    def it_offers_cards_only_when_asked():
+        # A fine (#1676): nothing that settles days later.
+        assert _create(_mock_client(), cards_only=True)["payment_method_types"] == ["card"]
+
+    def it_sends_stripe_exactly_what_it_did_for_every_other_caller():
+        assert _create(_mock_client()) == {
+            "mode": "payment",
+            "line_items": [
+                {
+                    "quantity": 1,
+                    "price_data": {
+                        "currency": "usd",
+                        "unit_amount": 1500,
+                        "product_data": {"name": "Lathe orientation"},
+                    },
+                }
+            ],
+            "metadata": {"kind": "orientation_booking"},
+            "payment_intent_data": {"metadata": {"kind": "orientation_booking"}},
+            "success_url": "https://x/s",
+            "cancel_url": "https://x/c",
+            "customer_email": "a@example.com",
+        }
+
     def it_fills_in_the_email_a_caller_passes():
         assert _create(_mock_client())["customer_email"] == "a@example.com"
 
@@ -236,6 +260,7 @@ def describe_create_checkout_session():
         assert len(callers) >= 7
         for where, keywords in callers:
             assert ("customer_email" in keywords) == (where != "sell/sales.py"), where
+            assert ("cards_only" in keywords) == (where == "billing/fines.py"), where
 
     def it_holds_the_card_with_manual_capture_and_says_so_when_asked():
         # #1128: an orientation checkout authorizes the card and charges it only on confirm.

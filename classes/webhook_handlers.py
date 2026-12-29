@@ -36,7 +36,7 @@ from classes.models import (
 from classes.pricing import PriceChoice
 
 if TYPE_CHECKING:
-    from billing.models import LateCancellationFee
+    from billing.models import Fine, LateCancellationFee
     from membership.models import EquipmentReservation
     from sell.models import Sale
 
@@ -700,18 +700,18 @@ def _handle_class_payment_link(session: dict[str, Any]) -> None:
 
 def _refundable_source_for_payment_intent(
     payment_intent_id: str,
-) -> Registration | LateCancellationFee | EquipmentReservation | Sale | None:
+) -> Registration | LateCancellationFee | EquipmentReservation | Sale | Fine | None:
     """Resolve a Stripe PaymentIntent id to a refundable source row.
 
-    Registrations, late cancellation fees (#456) and paid equipment reservations (#749)
-    are matched on their ``stripe_payment_id`` (a signup also on ``balance_payment_id``, its
+    Registrations, late cancellation fees (#456), paid equipment reservations (#749) and paid
+    fines (#1676) are matched on their ``stripe_payment_id`` (a signup also on ``balance_payment_id``, its
     second charge, #1583), so a refund issued in the Stripe dashboard
     for any of them reconciles into the ledger; so are piece sales (#1744), on their
     ``stripe_payment_intent_id``. Orientation bookings are still absent from
     this lookup (a separate gap). ``None`` means the payment is not a refundable source we
     know — e.g. a Tab charge (reconciliation deferred) or an unknown payment.
     """
-    from billing.models import LateCancellationFee
+    from billing.models import Fine, LateCancellationFee
     from membership.models import EquipmentReservation
 
     registration = Registration.objects.filter(
@@ -725,16 +725,19 @@ def _refundable_source_for_payment_intent(
     reservation = EquipmentReservation.objects.filter(stripe_payment_id=payment_intent_id).first()
     if reservation is not None:
         return reservation
+    fine = Fine.objects.filter(stripe_payment_id=payment_intent_id).first()
+    if fine is not None:
+        return fine
     from sell.models import Sale
 
     return Sale.objects.filter(stripe_payment_intent_id=payment_intent_id).first()
 
 
 def _lock_source(
-    source: Registration | LateCancellationFee | EquipmentReservation | Sale,
-) -> Registration | LateCancellationFee | EquipmentReservation | Sale:
+    source: Registration | LateCancellationFee | EquipmentReservation | Sale | Fine,
+) -> Registration | LateCancellationFee | EquipmentReservation | Sale | Fine:
     """Re-fetch ``source`` under ``select_for_update``; call inside the handler's transaction."""
-    from billing.models import LateCancellationFee
+    from billing.models import Fine, LateCancellationFee
     from membership.models import EquipmentReservation
     from sell.models import Sale
 
@@ -744,6 +747,8 @@ def _lock_source(
         return Sale.objects.select_for_update().get(pk=source.pk)
     if isinstance(source, EquipmentReservation):
         return EquipmentReservation.objects.select_for_update().get(pk=source.pk)
+    if isinstance(source, Fine):
+        return Fine.objects.select_for_update().get(pk=source.pk)
     return LateCancellationFee.objects.select_for_update().get(pk=source.pk)
 
 

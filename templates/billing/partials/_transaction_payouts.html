@@ -1,14 +1,14 @@
 {# Each person's share and how it reaches them (#1897), on the page and its print sheet; needs page and table_class. in_print writes a state in plain words. #}
 {% with several=page.people|length %}
 <table class="{{ table_class }}">
-  <thead><tr>{% if several > 1 %}<th scope="col">Person</th>{% endif %}<th scope="col" class="pl-tx-num">Share</th><th scope="col">How</th><th scope="col">Due</th><th scope="col">State</th></tr></thead>
+  <thead><tr>{% if several > 1 %}<th scope="col">Person</th>{% endif %}<th scope="col" class="pl-tx-num">Share</th>{% if page.pays_out %}<th scope="col">How</th><th scope="col">Due</th>{% endif %}<th scope="col">State</th></tr></thead>
   <tbody>
     {% for person in page.people %}
     <tr data-payout="{{ person.pk }}" data-payout-state="{{ person.state }}">
       {% if several > 1 %}<td class="pl-tx-table__name" data-label="Person">{{ person.name }}</td>{% endif %}
       <td class="pl-tx-num" data-label="Share">{{ person.share }}</td>
-      <td data-label="How">{{ person.how }}{% if person.why %}<span class="pl-tx-sub">{{ person.why }}</span>{% endif %}</td>
-      <td class="pl-tx-table__when" data-label="Due">{{ person.due }}</td>
+      {% if page.pays_out %}<td data-label="How">{{ person.how }}{% if person.why %}<span class="pl-tx-sub">{{ person.why }}</span>{% endif %}</td>
+      <td class="pl-tx-table__when" data-label="Due">{{ person.due }}</td>{% endif %}
       <td class="pl-tx-table__wide pl-tx-table__payout" data-label="State">
         {% if in_print %}{{ person.badge.label }}{% else %}<span class="pl-tx-state"><span class="pl-status-badge pl-status-badge--{{ person.badge.tone }}">{{ person.badge.label }}</span></span>{% endif %}
         {% for note in person.notes %}<span class="pl-tx-sub" data-payout-note>{{ note }}</span>{% endfor %}

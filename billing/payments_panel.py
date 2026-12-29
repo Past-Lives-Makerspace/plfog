@@ -2,7 +2,7 @@
 
 The panel is a merge over the existing money tables (``TabCharge`` rows, paid
 ``Registration`` rows, paid orientation bookings, paid equipment reservations, paid late
-cancellation fees, cubby rent, piece sales and issued gift certificates). Each source keeps its own lifecycle; this module
+cancellation fees, paid fines, cubby rent, piece sales and issued gift certificates). Each source keeps its own lifecycle; this module
 only derives one row shape (:class:`PaymentRow`) with a source-neutral identity
 and a per-source status badge, then sorts and caps the merged list.
 """
@@ -40,6 +40,7 @@ SOURCE_LABELS = {
     "orientation": "Orientation",
     "reservation": "Reservation",
     "late_fee": "Late fee",
+    "fine": "Fine",
     "cubby": "Cubby",
     "piece": "Piece sale",
     "certificate": "Gift certificate",
@@ -124,6 +125,9 @@ class PaymentRow:
     tab_pk: int | None = None  # tab rows keep the existing tab-detail modal opener
     stripe_url: str = ""  # muted "Stripe" link on tab rows, "Refund in Stripe" on certificate rows
     pending_age: str = ""  # e.g. "2 h" when status == "refund_pending"
+    # Fine rows (#1676): the refused refunds still owed, each with its own Retry Refund. A fine has no refund form to
+    # open, since its money only goes back by changing the fine.
+    retry_refund_pks: tuple[int, ...] = ()
     item_url: str = ""  # orientation, reservation and late fee rows: the owner page the item text links to
     booking_url: str = ""  # orientation rows: the linked booking's respond page
     # Cubby rows (#1294): a cubby refund is a Stripe refund id on the payment, not a PaymentRefund row.
@@ -185,7 +189,8 @@ class PaymentRow:
 
     def has_menu(self, *, may_refund: bool) -> bool:
         """True when the row has an action that will work, beside opening its page (#1897)."""
-        return bool(self.tab_pk or self.stripe_url or (may_refund and self.refund_form_url))
+        sends_back = bool(self.refund_form_url or self.retry_refund_pks)
+        return bool(self.tab_pk or self.stripe_url or (may_refund and sends_back))
 
     @property
     def status_label(self) -> str:
@@ -616,6 +621,46 @@ def _late_fee_rows(which: PanelWindow | Q, *, viewer_is_admin: bool, scope: Paym
     return rows
 
 
+def _fine_rows(which: PanelWindow | Q, *, viewer_is_admin: bool, scope: PaymentsScope) -> list[PaymentRow]:
+    """Paid fines (#1676) in the window, dated by when they were paid.
+
+    No refund action: money goes back only by reducing or voiding the fine, so the row offers Retry on a
+    refund Stripe refused and nothing else. ``item_url`` is the fine's own page, for a viewer who may open it.
+    """
+    from django.urls import reverse
+
+    from billing.models import Fine
+
+    fines = (
+        rows_picked(scope.restrict("fine", Fine.objects.filter(paid_at__isnull=False)), which, between("paid_at"))
+        .select_related("member", "guild")
+        .prefetch_related("refunds")
+    )
+    rows: list[PaymentRow] = []
+    for fine in fines:
+        refunds = tuple(fine.refunds.all())
+        status, pending_age = _refund_status(fine.refund_state, refunds)
+        may_open = viewer_is_admin or fine.guild_id in scope.fine_guild_ids
+        rows.append(
+            PaymentRow(
+                source_kind="fine",
+                source_pk=fine.pk,
+                payer_name=fine.member.finance_name,
+                payer_url=reverse("hub_admin_member_edit", args=[fine.member_id]) if viewer_is_admin else None,
+                item=fine.item_label,
+                amount_cents=fine.paid_cents,
+                status=status,
+                # paid_at is non-null here: the queryset filters on it above.
+                date=cast(datetime, fine.paid_at),
+                refund_rows=refunds,
+                pending_age=pending_age,
+                retry_refund_pks=tuple(owed.refund.pk for owed in fine.failed_refunds),
+                item_url=reverse("hub_fine", args=[fine.pk]) if may_open else "",
+            )
+        )
+    return rows
+
+
 def _cubby_rows(which: PanelWindow | Q, *, scope: PaymentsScope) -> list[PaymentRow]:
     """Paid cubby invoices (#979) in the window, dated by when Stripe took them (#1294).
 
@@ -747,6 +792,7 @@ def _row_builders(
         "orientation": lambda which: _orientation_rows(which, viewer_is_admin=viewer_is_admin, scope=scope),
         "reservation": lambda which: _reservation_rows(which, viewer_is_admin=viewer_is_admin, scope=scope),
         "late_fee": lambda which: _late_fee_rows(which, viewer_is_admin=viewer_is_admin, scope=scope),
+        "fine": lambda which: _fine_rows(which, viewer_is_admin=viewer_is_admin, scope=scope),
         "cubby": lambda which: _cubby_rows(which, scope=scope),
         "piece": lambda which: _piece_rows(which, scope=scope),
         "certificate": lambda which: _certificate_rows(which, scope=scope),

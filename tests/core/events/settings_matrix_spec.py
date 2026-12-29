@@ -731,6 +731,15 @@ def describe_padlocked_rows():
         "billing.orientation_bill": "Billing",
         # Its reminders at 7, 14 and 30 days (#1120): the same money, still owed.
         "billing.orientation_bill_reminder": "Billing",
+        # A fine's notice starts the member's 48 hours to contest it, and its decision says what they owe (#1676).
+        "billing.fine_notice": "Billing",
+        "billing.fine_decided": "Billing",
+        "billing.fine_cancelled": "Billing",
+        # Its invoice, its receipt, and a change to what they owe after the invoice.
+        "billing.fine_invoice": "Billing",
+        "billing.fine_paid": "Billing",
+        "billing.fine_changed": "Billing",
+        "billing.fine_refunded": "Billing",
         # A permission someone turned on for the member (#1163): a duty they must know they hold.
         "permission.granted": "Membership",
         # A class short of its minimum a day before registration closes (#1182).
@@ -747,6 +756,9 @@ def describe_padlocked_rows():
         # Money that went back or came up short is never silent: a gift certificate's payment, a piece's code.
         "billing.gift_certificate_reversed",
         "sell.gift_code_short",
+        # A fine that waits on this admin's approval, or on their decision (#1676).
+        "billing.fine_needs_approval",
+        "billing.fine_contested",
         # The request reaches only the Orientors who must act on it (#1127).
         "orientation_requested",
     }

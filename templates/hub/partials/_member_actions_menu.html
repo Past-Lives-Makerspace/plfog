@@ -14,6 +14,7 @@ A user with no member record has only Email and Edit. Each removal's confirm sit
 {% include "hub/partials/_member_action.html" with option=menu.staff %}
 {% include "hub/partials/_member_action.html" with option=menu.teach %}
 {% for removal in menu.teacher_removals %}<button type="button" class="pl-row-menu__item" role="menuitem" data-testid="member-action-unteach" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ removal.confirm_id }}')">{{ removal.label }}</button>{% endfor %}
+{% if menu.fine_url %}<a href="{{ menu.fine_url }}" class="pl-row-menu__item" role="menuitem" data-testid="member-action-fine">Fine Member</a>{% endif %}
 {% if menu.edit_url %}
 {% if menu.cubby %}<div class="pl-row-menu__divider" role="separator"></div>{% endif %}
 <a href="{{ menu.edit_url }}" class="pl-row-menu__item" role="menuitem" data-testid="member-action-edit" hx-boost="false">{{ menu.edit_label }}</a>

@@ -188,6 +188,19 @@ def guest_user_for_email(email: str, *, name: str) -> User:
     return user
 
 
+def known_member_for_email(email: str) -> Member | None:
+    """The person ``email`` already belongs to, by any address on file and whatever the letter case, or None.
+
+    Nothing is made or linked: see :func:`member_for_email`, which also makes a guest for a new address.
+    """
+    from membership.models import Member
+
+    address = email.strip().lower()
+    user = find_user_for_email(address)
+    known = Member.objects.filter(user=user).first() if user is not None else None
+    return known or Member.objects.unlinked_with_email(address).order_by("pk").first()
+
+
 def member_for_email(email: str, *, name: str) -> tuple[Member, bool]:
     """The person ``email`` belongs to, or a new guest named ``name``, and whether they are new (#1893).
 
@@ -202,10 +215,7 @@ def member_for_email(email: str, *, name: str) -> tuple[Member, bool]:
     from membership.models import Member
 
     address = email.strip().lower()
-    user = find_user_for_email(address)
-    known = Member.objects.filter(user=user).first() if user is not None else None
-    if known is None:
-        known = Member.objects.unlinked_with_email(address).order_by("pk").first()
+    known = known_member_for_email(address)
     if known is not None:
         return known, False
     first_name, _, last_name = name.strip().partition(" ")

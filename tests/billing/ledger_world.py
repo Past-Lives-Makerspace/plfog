@@ -14,10 +14,12 @@ from typing import Any
 
 from django.utils import timezone
 
+from billing import fines
 from billing.models import (
     PAYOUT_LOOKUP_UNREACHABLE,
     BillingSettings,
     Credit,
+    Fine,
     GiftCertificate,
     PaymentRefund,
     Payout,
@@ -37,6 +39,7 @@ from classes.models import LEGACY_SIGNUP_SOURCE, CmsActivity, Registration
 from membership.models import CubbyPayment, Guild, Member, OrientationBooking
 from sell.models import Sale
 from tests.billing.factories import (
+    FineFactory,
     LateCancellationFeeFactory,
     PaymentRefundFactory,
     TabChargeFactory,
@@ -86,6 +89,7 @@ class World:
     orientor: Member
     guide: Member  # earns tour credits and nothing else
     artist: Member
+    worker: Member  # owed the labor on a Wood fine, and nothing else
     rows: dict[str, Any]
 
     @property
@@ -201,6 +205,33 @@ class _Builder:
             )
         return charge
 
+    def fine(self, guild: Guild, worker: Member, *, paid: float) -> Fine:
+        """A paid $148.00 fine (#1676): $40 of parts and 20% on them, and two hours of ``worker``'s labor."""
+        fine = fines.save_draft(
+            FineFactory(
+                member=person("Quinn Ellery"),
+                guild=guild,
+                tier=Fine.Tier.DAMAGE,
+                parts_cost=Decimal(40),
+                parts_payee=person("Parker Lane"),
+                labor_hours=Decimal(2),
+                labor_payee=worker,
+            )
+        )
+        sent, at = self.ago(paid + 3), self.ago(paid)
+        Fine.objects.filter(pk=fine.pk).update(
+            status=Fine.Status.SENT,
+            sent_at=sent,
+            contest_deadline=sent + timedelta(hours=48),
+            original_amount=fine.amount,
+            invoiced_at=at,
+            paid_at=at,
+            paid_cents=14800,
+            stripe_payment_id=self.intent(cents=14800, fee=459),
+        )
+        fine.refresh_from_db()
+        return fine
+
     def sale(self, artist: Member, title: str, *, sold: float, refunded: bool = False) -> Sale:
         piece = PieceFactory(created_by=artist, title=title)
         piece.set_artists([], [100])
@@ -239,6 +270,7 @@ def build_world(now: datetime | None = None, *, again: str = "") -> World:
     guide = person("Robin Vale")
     artist = person("Mika Thornbury")
     manager = person("Morgan Diaz")
+    worker = person("Wes Holm")
     cubby_payee = person("Jordan Pike")
     rows: dict[str, Any] = {}
 
@@ -332,6 +364,7 @@ def build_world(now: datetime | None = None, *, again: str = "") -> World:
     rows["cubby"] = CubbyPaymentFactory(rental=rental, payee=cubby_payee, amount_cents=2000)
     CubbyPayment.objects.filter(pk=rows["cubby"].pk).update(paid_at=b.ago(7))
     rows["tab"] = b.tab_charge(metal, wood, paid=3)
+    rows["fine"] = b.fine(wood, worker, paid=5)
     rows["piece"] = b.sale(artist, "Thistledown Teapot with a Bamboo Handle", sold=6)
     rows["piece_refunded"] = b.sale(artist, "Salt Pig", sold=5, refunded=True)
     # The orientor's credit is held in their Orientors row; the guide has no other row.
@@ -354,6 +387,7 @@ def build_world(now: datetime | None = None, *, again: str = "") -> World:
         orientor=orientor,
         guide=guide,
         artist=artist,
+        worker=worker,
         rows=rows,
     )
 

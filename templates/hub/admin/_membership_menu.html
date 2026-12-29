@@ -1,0 +1,13 @@
+{# A membership's "..." menu (#1894), inside components/row_actions.html. Reads member from memberships.html; each window loads into #membership-window. #}
+{% if member.has_membership %}
+<button type="button" class="pl-row-menu__item" role="menuitem" hx-get="{% url 'hub_admin_membership_edit' member.pk %}" hx-target="#membership-window-body" hx-swap="innerHTML" @click="closeAndRefocus(); $dispatch('modal-title', {id: 'membership-window', title: 'Edit Membership'}); $dispatch('open-modal', 'membership-window')" data-membership-edit>Edit Membership</button>
+{% else %}
+<button type="button" class="pl-row-menu__item" role="menuitem" hx-get="{% url 'hub_admin_membership_restart' member.pk %}" hx-target="#membership-window-body" hx-swap="innerHTML" @click="closeAndRefocus(); $dispatch('modal-title', {id: 'membership-window', title: 'Restart Membership'}); $dispatch('open-modal', 'membership-window')" data-membership-restart>Restart Membership</button>
+{% endif %}
+<a href="{% url 'hub_admin_member_edit' member.pk %}" class="pl-row-menu__item" role="menuitem">Open in Manage Members</a>
+{% if member.membership_ends_on %}
+<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'undo-cancel-{{ member.pk }}')" data-membership-undo>Undo Cancellation</button>
+{% endif %}
+{% if member.has_membership %}
+<button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" hx-get="{% url 'hub_admin_membership_cancel' member.pk %}" hx-target="#membership-window-body" hx-swap="innerHTML" @click="closeAndRefocus(); $dispatch('modal-title', {id: 'membership-window', title: 'Cancel Membership'}); $dispatch('open-modal', 'membership-window')" data-membership-cancel>Cancel Membership</button>
+{% endif %}

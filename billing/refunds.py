@@ -7,7 +7,8 @@ orientation bookings when the paid-orientations spec lands. Source models stay
 thin: each implements the small :class:`RefundableSource` protocol and a
 one-line ``issue_refund`` delegate. Late cancellation fees (#456) are the
 third source, equipment reservations (#749) the fourth and piece sales (#1744), refunded only in
-the Stripe dashboard, the fifth.
+the Stripe dashboard, the fifth, and fines (#1676) the sixth: a paid one is refunded by reducing or
+voiding it (:func:`billing.fines.decide`), which issues the difference here.
 
 Race guard (deliberate, documented tradeoff): ``issue_refund`` holds a
 ``select_for_update`` lock on the SOURCE row across one short Stripe call, and
@@ -32,7 +33,7 @@ from billing.exceptions import (
     RefundError,
     RefundNotPossibleError,
 )
-from billing.models import LateCancellationFee, PaymentRefund
+from billing.models import Fine, LateCancellationFee, PaymentRefund
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -82,6 +83,8 @@ def source_field_name(source: Any) -> str:
         return "orientation_booking"
     if isinstance(source, LateCancellationFee):
         return "late_fee"
+    if isinstance(source, Fine):
+        return "fine"
     if isinstance(source, EquipmentReservation):
         return "reservation"
     raise TypeError(f"Not a refundable source: {type(source).__name__}")
@@ -239,26 +242,57 @@ def retry_refund(refund: PaymentRefund, *, actor: User | None = None) -> Payment
     failed attempt's cached error. Same row, not a new one — the ledger shows one
     refund with N attempts, which is the truth.
 
+    A fine's (#1676) sends only what is still owed of it now (:func:`_fit_to_fine`), which may be nothing.
+
     Raises:
-        RefundError: The row is not FAILED, or Stripe rejected the retry.
+        RefundError: The row is not FAILED, Stripe rejected the retry, or nothing is owed on a fine's any more.
     """
     error: RefundError | None = None
     with transaction.atomic():
-        _locked(refund.source_object)
+        source = _locked(refund.source_object)
         refund.refresh_from_db()
         if refund.status != PaymentRefund.Status.FAILED:
             raise RefundError("Only a failed refund can be retried.")
-        refund.attempt += 1
-        refund.status = PaymentRefund.Status.PENDING
-        refund.failure_reason = ""
-        refund.settled_at = None
-        if actor is not None:
-            refund.initiated_by = actor
-        refund.save(update_fields=["attempt", "status", "failure_reason", "settled_at", "initiated_by"])
-        error = _call_stripe(refund, refund.source_object)
+        if refund.fine_id is None or _fit_to_fine(refund, cast(Fine, source)):
+            refund.attempt += 1
+            refund.status = PaymentRefund.Status.PENDING
+            refund.failure_reason = ""
+            refund.settled_at = None
+            if actor is not None:
+                refund.initiated_by = actor
+            refund.save(update_fields=["attempt", "status", "failure_reason", "settled_at", "initiated_by"])
+            error = _call_stripe(refund, refund.source_object)
+        else:
+            # Raised after the commit, which keeps any refund _fit_to_fine found at Stripe.
+            error = RefundError("That money already went back another way, so nothing was sent.")
     if error is not None:
         raise error
     return refund
+
+
+def _fit_to_fine(refund: PaymentRefund, fine: Fine) -> bool:
+    """Bring a locked fine's refused refund down to what is still owed of it; False when that is nothing.
+
+    Stripe is asked first which refunds it has, because one that timed out here may have gone through, and
+    its webhook may not have landed yet.
+
+    Raises:
+        RefundError: Stripe could not answer, so nothing was sent.
+    """
+    try:
+        known = stripe_utils.list_refunds_for_payment_intent(payment_intent_id=fine.stripe_payment_id)
+    except stripe.StripeError as exc:
+        raise RefundError("Stripe could not be reached, so nothing was sent. Try again in a minute.") from exc
+    for item in known:
+        if item["status"] not in ("failed", "canceled"):
+            reconcile_dashboard_refund(
+                fine, stripe_refund_id=item["id"], amount_cents=item["amount"], stripe_status=item["status"]
+            )
+    owed = next((owed.cents for owed in fine.failed_refunds if owed.refund.pk == refund.pk), 0)
+    if owed and owed != refund.amount_cents:
+        refund.amount_cents = owed
+        refund.save(update_fields=["amount_cents"])
+    return bool(owed)
 
 
 def reconcile_dashboard_refund(
@@ -440,10 +474,15 @@ def _emit_refund_receipt(refund: PaymentRefund, source: RefundableSource) -> Non
     ``period`` is ``pay-refund:{pk}`` so a second partial actually delivers
     (a per-source period would dedupe it away). The receipt always emails the
     address on the source row, so guest payers with no linked member are
-    reached too.
+    reached too. A fine's (#1676) is its own event, since there is no booking to view.
     """
     from core.events.emit import emit
 
+    if refund.fine_id is not None:
+        from billing.fines import send_refund_receipt
+
+        send_refund_receipt(refund)
+        return
     ctx = source.refund_receipt_context()
     emit(
         "refund_issued",
@@ -485,6 +524,12 @@ def _refund_admin_url(refund: PaymentRefund) -> str:
     if refund.sale_id is not None:
         # A piece sale (#1744) is refunded in the Stripe dashboard; its row is on the Payments tab.
         return _absolute_url(cast("Any", refund.sale).activity_url)
+    if refund.fine_id is not None:
+        # The ledger, not the fine's page: a Billing Administrator who is not an admin can't open that page. Payments
+        # opens on this month, so the link names the day the fine was paid, which is where its row is.
+        paid = timezone.localtime(cast("Any", refund.fine).paid_at).date().isoformat()
+        dashboard = reverse("billing_admin_dashboard")
+        return _absolute_url(f"{dashboard}?tab=payments&source=fine&status=failed&start={paid}&end={paid}")
     return _absolute_url(f"{reverse('billing_admin_dashboard')}?tab=payments&source=late_fee&status=failed")
 
 

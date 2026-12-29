@@ -324,6 +324,21 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         excluded_cadences=_excluding(_HOURLY_AND_BELOW, _NEXT_15_MINUTES),
     ),
     ScheduledJob(
+        key="run_membership_dates",
+        name="Membership dates",
+        description=(
+            "Starts each membership on the day set on Manage Memberships, ends each one after its last day, "
+            "and sends Airtable any membership change it has not received."
+        ),
+        command="run_membership_dates",
+        schedule_label="Hourly",
+        cadence=Cadence.HOURLY,
+        excluded_cadences=_excluding(
+            (Cadence.WEEKLY, Cadence.MONTHLY),
+            "A last day or a start date set for this week would be acted on days late.",
+        ),
+    ),
+    ScheduledJob(
         key="send_council_reminders",
         name="Council Meeting reminders",
         description=(
@@ -666,6 +681,17 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
                 "Sends only the latest step due, so a run a month apart skips the 7 and 14 day reminders.",
             ),
         ),
+    ),
+    ScheduledJob(
+        key="send_fine_invoices",
+        name="Fine invoices",
+        description=(
+            "Emails a member the invoice for a fine once their 48 hours to contest it are over. A fine that was "
+            "upheld or reduced is invoiced when it is decided; this sends any that did not go out then."
+        ),
+        command="send_fine_invoices",
+        schedule_label="Hourly",
+        cadence=Cadence.HOURLY,
     ),
     ScheduledJob(
         key="send_wiki_guild_digest",
