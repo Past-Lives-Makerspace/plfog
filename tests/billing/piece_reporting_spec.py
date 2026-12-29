@@ -286,6 +286,7 @@ def describe_the_set_up_payouts_invite():
     def it_keeps_the_teaching_words_for_anyone_else():
         class _NoSale:
             sale_id = None
+            fine_id = None
 
         assert _invite_timing(_NoSale())["earned_when"] == "you teach"  # type: ignore[arg-type]
 

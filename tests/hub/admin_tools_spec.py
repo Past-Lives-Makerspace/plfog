@@ -329,6 +329,7 @@ _ADMIN_SECTION = (
         "Slideshow",
         "Spotlight",
         "Usage",
+        "Violation Register",
     ],
 )
 _WEBMASTER_SECTION = (
@@ -388,7 +389,7 @@ def describe_admin_tools_sections():
     def it_puts_every_card_in_exactly_one_section(client: Client):
         _login_webmaster(client, "sections_once")
         titles = _card_titles(client)
-        assert len(titles) == len(set(titles)) == 26
+        assert len(titles) == len(set(titles)) == 27
 
     def it_never_offers_instructor_inquiries(client: Client):
         # Retired outright (#1295): its address 404s (classes/spec/views/teach_why_spec.py).

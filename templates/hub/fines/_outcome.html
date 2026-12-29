@@ -1,0 +1,2 @@
+{# A fine's outcome pill (#1676), on its own page and on the violation register: Paid or Unpaid once it is invoiced, else the decision or where it stands. Context: fine. #}
+<span class="hub-pill {% if fine.is_void or fine.is_cancelled %}hub-pill--neutral{% elif fine.is_paid %}hub-pill--ok{% elif fine.status == 'contested' or fine.is_unsent or fine.is_payable %}hub-pill--warn{% else %}hub-pill--info{% endif %}" data-fine-outcome>{{ fine.payment_label|default:fine.outcome_label }}</span>

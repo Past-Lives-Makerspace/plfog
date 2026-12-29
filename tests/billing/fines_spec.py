@@ -383,7 +383,7 @@ def describe_submit():
             connection,
         ) as queries:
             fines.submit(fine)
-        assert any("FOR UPDATE" in q["sql"] and "billing_fine" in q["sql"] for q in queries)
+        assert any("FOR NO KEY UPDATE" in q["sql"] and "billing_fine" in q["sql"] for q in queries)
 
 
 def describe_the_database():

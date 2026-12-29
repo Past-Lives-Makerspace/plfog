@@ -8,8 +8,10 @@ Set ``FINES_SHOTS=<folder>`` to also save each screen in both themes, on a deskt
 from __future__ import annotations
 
 import os
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import User
@@ -19,7 +21,8 @@ from django.utils import timezone
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from billing import fines
-from billing.models import Fine
+from billing.models import BillingSettings, Fine, Payout, PayoutAccount
+from billing.payouts import run_payouts
 from billing.spec.financials import give_financials
 from billing.webhook_handlers import handle_fine_checkout_completed
 from membership.models import GuildStaffMembership, Member
@@ -454,12 +457,136 @@ def describe_fines_on_the_books():
             assert page.locator("[data-recon-mark-all]").count() == 0
             for payee, amount in ((worker, "$35.00"), (buyer, "$20.00")):
                 owed = page.locator(f'[data-recon-row="fine_payee:{payee.pk}"]')
-                assert owed.locator("[data-recon-not-due]").inner_text() == amount
+                assert owed.locator("[data-recon-not-due]").inner_text().startswith(amount)  # then the day it is due
                 assert owed.locator("[data-recon-owed-now]").inner_text() == "$0.00"
             _each_width("transactions", "tab=transactions")
             page.goto(f"{dashboard}?tab=reconciliation")
             page.locator(f'[data-recon-row="fine_payee:{worker.pk}"] [data-recon-count]').click()
             line = page.locator(f'[data-transaction="fine:{fine.pk}"]')
-            line.get_by_text("Owed, not paid out yet").wait_for()
+            line.get_by_text("Not yet due, falls due").wait_for()
             assert line.locator("[data-recon-viewer-share]").inner_text() == "$35.00"
             assert line.get_by_role("button").count() == 0
+
+
+def describe_a_fine_paid_out_and_on_the_register():
+    def it_pays_the_labor_and_the_parts_and_is_on_the_violation_register(live_server, page, login_via_code):
+        guild = GuildFactory(name="Wood Shop")
+        officer, fined, worker, buyer, executor, holder = (
+            _person(name)
+            for name in (
+                "Olive Officer",
+                "Finn Fined",
+                "Wendy Worker",
+                "Pip Parts",
+                "Casey Decider",
+                "Hollis Holder",
+            )
+        )
+        GuildStaffMembershipFactory(guild=guild, member=officer, role=GuildStaffMembership.Role.TREASURER)
+        LeadershipRoleFactory(listing=LeadershipListingFactory(member=executor), title="Guild Executor")
+        Member.objects.filter(pk=holder.pk).update(fog_role=Member.FogRole.ADMIN)
+        give_financials(holder.user)
+        now = timezone.now()
+        settings_obj = BillingSettings.load()
+        settings_obj.connect_enabled = True
+        settings_obj.save()
+        BillingSettings.objects.update(payouts_on_since=now - timedelta(days=60))
+        PayoutAccount.objects.create(
+            member=worker,
+            stripe_account_id="acct_worker",
+            livemode=False,
+            status=PayoutAccount.Status.ACTIVE,
+            active_since=now - timedelta(days=50),
+        )
+        # An older $20 fine, past the 6 months, and one paid three days ago for labor and parts.
+        old = _small_fine(guild, officer, fined)
+        Fine.objects.filter(pk=old.pk).update(sent_at=now - timedelta(days=200))
+        fine = fines.submit(
+            fines.save_draft(
+                Fine(
+                    member=fined,
+                    guild=guild,
+                    issued_by=officer,
+                    source_of_authority=officer,
+                    incident_date=timezone.localdate(),
+                    description="Broke the band saw blade.",
+                    tier=Fine.Tier.DAMAGE,
+                    parts_cost=Decimal(40),
+                    parts_payee=buyer,
+                    labor_hours=Decimal(2),
+                    labor_payee=worker,
+                )
+            )
+        )
+        Fine.objects.filter(pk=fine.pk).update(contest_deadline=fine.sent_at)
+        fines.send_due_invoices()
+        fines.mark_paid(fine, payment_intent="pi_out", session_id="cs_out", amount_total=14800)
+        Fine.objects.filter(pk=fine.pk).update(paid_at=now - timedelta(days=3))
+        with (
+            patch("billing.stripe_utils.charge_for_payment_intent", return_value="ch_out"),
+            patch("billing.stripe_utils.create_transfer", return_value="tr_out") as transfer,
+        ):
+            assert run_payouts().sent == 1
+        assert transfer.call_args.kwargs["amount_cents"] == 7000
+        assert Payout.objects.get(payee=buyer).status == Payout.Status.OWED_MANUALLY
+
+        def _open(path: str) -> None:
+            """The page with no offer of a tour over it, which every new person gets."""
+            page.goto(f"{live_server.url}{path}")
+            page.evaluate("() => document.querySelectorAll('[data-pl-tour-offer]').forEach((el) => el.remove())")
+
+        def _each_width(name: str, path: str) -> None:
+            for width, size in (("phone", PHONE), ("desktop", DESKTOP)):
+                page.set_viewport_size(size)
+                _open(path)  # a fresh load, so a phone starts with its sidebar closed
+                page.wait_for_function(NO_SIDEWAYS_SCROLL)
+                _shoot(page, f"{name}-{width}")
+
+        # The treasurer: Stripe sent the labor, and the parts wait to be paid by hand.
+        login_via_code(holder.user.email)
+        start = (timezone.localdate() - timedelta(days=20)).isoformat()
+        dates = f"start={start}&end={timezone.localdate().isoformat()}"
+        dashboard = reverse("billing_admin_dashboard")
+        _each_width("payout-reconciliation", f"{dashboard}?tab=reconciliation&{dates}")
+        owed = page.locator(f'[data-recon-row="fine_payee:{buyer.pk}"]')
+        assert owed.locator("[data-recon-owed-now]").inner_text() == "$40.00"
+        _each_width("payout-transactions", f"{dashboard}?tab=transactions&{dates}")
+        line = page.locator(f'[data-transaction="fine:{fine.pk}"]')
+        assert line.locator('[data-line-payout-state="sent"]').count() == 1
+        mark = page.get_by_role("menuitem", name="Pip Parts Paid by Hand")
+        _open_menu(page, line.get_by_role("button", name="Actions for Fine"), mark).click()
+        page.get_by_role("dialog").get_by_role("button", name="Paid by Hand").click()
+        line.locator('[data-line-payout-state="paid_by_hand"]').wait_for()
+        assert Payout.objects.get(payee=buyer).is_paid_by_hand
+        _each_width("payout-transactions-paid-by-hand", f"{dashboard}?tab=transactions&{dates}")
+
+        # Admin Tools has the register for an admin.
+        _each_width("register-admin-tools", reverse("hub_admin_tools"))
+        page.locator("[data-tool-violations]").click()
+        page.wait_for_url(f"**{reverse('hub_violation_register')}")
+
+        # Who did the work sees their own share, and nothing of the fine.
+        page.context.clear_cookies()
+        login_via_code(worker.user.email)
+        _each_width("payout-payee", f"{reverse('hub_user_settings')}?tab=payouts")
+        card = page.locator("[data-payouts-earnings]").inner_text()
+        assert "Labor" in card and "$70.00" in card and "fine" not in card.lower() and "Finn" not in card
+
+        # The Guild Executor finds the register on Admin Tools too, narrows it, and opens the fine.
+        page.context.clear_cookies()
+        login_via_code(executor.user.email)
+        _each_width("register", reverse("hub_violation_register"))
+        assert page.locator("[data-violation]").count() == 2
+        _each_width("register-6-months", f"{reverse('hub_violation_register')}?period=6-months")
+        _open(reverse("hub_admin_tools"))
+        page.locator("[data-tool-violations]").click()
+        page.get_by_role("link", name="Last 6 Months").click()
+        page.wait_for_url("**period=6-months")
+        assert page.locator("[data-violation]").count() == 1
+        view = page.get_by_role("menuitem", name="View Fine")
+        _open_menu(page, page.get_by_role("button", name="Actions for Finn Fined's fine"), view).click()
+        page.wait_for_url(f"**{reverse('hub_fine', args=[fine.pk])}")
+        # Changing it now asks nothing about the share already sent: whoever got it keeps it.
+        page.locator("[data-fine-decide]").wait_for()
+        assert page.locator("[name=share_decision]").count() == 0
+        _each_width("decide-after-payout", reverse("hub_fine", args=[fine.pk]))

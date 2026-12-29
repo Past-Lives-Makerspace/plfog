@@ -129,11 +129,13 @@ def describe_directory_title_queries():
             LeadershipRoleFactory(listing=listing, title=f"Role A {n}")
             LeadershipRoleFactory(listing=listing, title=f"Role B {n}")
 
-    def it_loads_every_cards_titles_in_the_same_two_queries_for_2_members_as_for_14(client: Client):
+    def it_loads_every_cards_titles_in_the_same_queries_for_2_members_as_for_14(client: Client):
         _login(client)
         _holders(0, 2)
         few = _title_queries(client)
         _holders(2, 12)
         many = _title_queries(client)
-        assert few == many == 2
+        assert (
+            few == many == 3
+        )  # two for the cards, and the sidebar asking whether the viewer is Guild Executor (#1676)
         assert client.get(_DIRECTORY).content.decode().count('class="pl-directory-titles"') == 14

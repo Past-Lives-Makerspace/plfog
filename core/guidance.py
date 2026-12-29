@@ -141,6 +141,7 @@ PAGE_NAMES = {
     "hub_orientations": "Orientations",
     "hub_spaces": "Spaces",
     "hub_user_settings": "Settings",
+    "hub_violation_register": "Admin Tools › Violation Register",
     "hub_wiki_home": "Member Wiki",
     "manage_activity": "Admin Tools › Activity Log",
     "polls:mine": "Polls",
@@ -1398,6 +1399,21 @@ _GUIDANCE_LIST = (
             "Upcoming Members lists who starts later. + Add Upcoming Member starts someone when their orientation is marked oriented; book it then or later.",
             "A later start date keeps the person there until that day. A later last day keeps their access through it.",
             "The Plans tab adds a plan and changes its name or price. Airtable gets every change; nothing here charges anyone.",
+        ),
+    ),
+    # The violation register (#1676): every fine sent, for admins and the Guild Executor.
+    Guidance(
+        key="admin.violations",
+        audiences=("admins",),
+        title="Violation Register",
+        keywords=("fines", "violations", "penalties", "fine register"),
+        summary="Every fine a member was sent, and what became of it.",
+        url_name="hub_violation_register",
+        steps=(
+            "Open Violation Register from Admin Tools. Only admins and the Guild Executor see it.",
+            "Each row is one fine: who was fined, the guild, the tier, the amount, the outcome, who issued it and the source of authority.",
+            "Press Last 6 Months to see only the fines sent in the last 6 months.",
+            "Press ... beside a fine, then View Fine, to open it. Drafts and fines waiting for approval are not listed.",
         ),
     ),
     Guidance(

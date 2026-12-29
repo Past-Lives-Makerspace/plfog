@@ -136,7 +136,7 @@ def notify_admin_charge_failed(charge: TabCharge) -> None:
 
 def _payout_item(payout: Payout) -> str:
     """What the share was for: the class title, the orientation's owner name, the reserved item (#749), the cubby
-    (#979), or the piece sold (#1484)."""
+    (#979), or the piece sold (#1484). A fine's (#1676) is what the payee did, since the payee reads this too."""
     if payout.registration is not None:
         return payout.registration.class_offering.title
     if payout.reservation is not None:
@@ -148,6 +148,10 @@ def _payout_item(payout: Payout) -> str:
         return f"{payout.sale.piece.title} sale"
     if payout.tour_credit is not None:
         return payout.tour_credit.line_text
+    if payout.fine is not None:
+        from billing.payouts import fine_share_words
+
+        return f"{fine_share_words(payout.fine, payout.payee_id)}, {payout.fine.guild_label}"
     return f"{payout.source.orientation_type.owner_name} orientation"
 
 
@@ -321,11 +325,17 @@ def send_tour_credit_earned(credit: TourCredit) -> None:
 
 
 def _invite_timing(payout: Payout) -> dict[str, str]:
-    """When the invite says a share is paid: after a piece sells for an artist (#1484), else after the teaching."""
+    """When the invite says a share is paid: after a piece sells for an artist (#1484), after a repair is paid for on a
+    fine (#1676, which is not named), else after the teaching."""
     if payout.sale_id is not None:
         return {
             "earned_when": "a piece sells",
             "each_share": "your share of each piece you sell reaches your bank 48 hours after it sells",
+        }
+    if payout.fine_id is not None:
+        return {
+            "earned_when": "your work or parts are paid for",
+            "each_share": "what you are owed for work or parts reaches your bank 48 hours after it is paid for",
         }
     return {
         "earned_when": "you teach",

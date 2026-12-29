@@ -12,7 +12,7 @@ their own (#1897).
 <p class="pl-tx-notice pl-tx-notice--warn" data-recon-unassigned>{{ reconciliation.unassigned_note_count }} payment(s) had no instructor, manager or guild set, so that share went to Past Lives. Set them on the class, booking or equipment to reattribute.</p>
 {% endif %}
 {% if not reconciliation_scoped and reconciliation.kept_share_count %}
-<p class="pl-tx-notice pl-tx-notice--warn" data-payee-kept-share>{{ reconciliation.kept_share_count }} refunded payment(s) left the payee with a share already sent through Stripe, so Past Lives covered the refund. Marked "Payee kept share" on the Transactions tab.</p>
+<p class="pl-tx-notice pl-tx-notice--warn" data-payee-kept-share>{{ reconciliation.kept_share_count }} refunded payment(s) left the payee with a share already paid, so Past Lives covered the refund. Marked "Payee kept share" on the Transactions tab.</p>
 {% endif %}
 {% if reconciliation.omitted_count %}
 <p class="pl-tx-notice" data-recon-omitted>{{ reconciliation.omitted_count }} transaction(s) omitted from this allocation.</p>
@@ -36,7 +36,7 @@ their own (#1897).
 {% for kind, heading, rows in reconciliation_tables %}
 {% if not reconciliation_scoped and kind.is_producer %}{% ifchanged kind.is_producer %}
 {# #905: the payout badges come from the same rule as the columns, so this line holds. #}
-<p class="pl-tx-notice" data-recon-pay-lead>Pay by hand only the shares marked Owed now on the Transactions tab. Owed now counts every share that fell due in these dates, whenever it was paid; a share whose class, orientation or reservation has not happened yet is Not yet due. Stripe pays the rest. Never pay a Stripe retrying share by hand: Stripe keeps retrying it. A tour or referral credit waits for you to choose money or credit. Labor and parts on a fine are owed to that member, but the portal doesn't pay them out yet.</p>
+<p class="pl-tx-notice" data-recon-pay-lead>Pay by hand only the shares marked Owed now on the Transactions tab. Owed now counts every share that fell due in these dates, whenever it was paid; a share whose class, orientation or reservation has not happened yet is Not yet due. Stripe pays the rest. Never pay a Stripe retrying share by hand: Stripe keeps retrying it. A tour or referral credit waits for you to choose money or credit.</p>
 {% endifchanged %}{% endif %}
 {% include "billing/partials/_recipient_table.html" %}
 {% endfor %}

@@ -21,7 +21,7 @@ flag; each POST checks again. A GET never charges: Pay posts, and answers with a
         <p class="pl-fine-total" data-fine-amount>{{ fine.amount_display }}{% if fine.is_reduced %} <s class="pl-fine-total__was">{{ fine.original_amount_display }}</s>{% endif %}</p>
         <p class="pl-fine-head__tier">{{ fine.tier_label }}</p>
       </div>
-      <span class="hub-pill {% if fine.is_void or fine.is_cancelled %}hub-pill--neutral{% elif fine.is_paid %}hub-pill--ok{% elif fine.status == 'contested' or fine.is_unsent or fine.is_payable %}hub-pill--warn{% else %}hub-pill--info{% endif %}" data-fine-outcome>{{ fine.payment_label|default:fine.outcome_label }}</span>
+      {% include "hub/fines/_outcome.html" %}
     </div>
 
     {% if fine.decision %}

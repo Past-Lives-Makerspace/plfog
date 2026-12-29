@@ -378,7 +378,8 @@ def describe_the_row_menus():
         assert "Actions for" not in _menu(client, world, "old_site")
         assert ">Omit</button>" in _menu(client, world, "tab", "tab")
         assert "Actions for" not in _menu(client, world, "piece_refunded", "piece")
-        assert "Actions for" not in _menu(client, world, "fine", "fine")
+        fine = _menu(client, world, "fine", "fine")  # its labor and parts are owed by hand, and it is never adjusted
+        assert "Wes Holm Paid by Hand" in fine and ">Adjust Split</button>" not in fine
         credit = _menu(client, world, "own_credit", "tour_credit")
         assert ">Paid by Credit</button>" in credit and ">Adjust Split</button>" not in credit
         assert "data-tour-credit-send" not in credit  # Stripe cannot pay this earner

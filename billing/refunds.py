@@ -91,8 +91,14 @@ def source_field_name(source: Any) -> str:
 
 
 def _locked(source: RefundableSource) -> RefundableSource:
-    """Re-fetch ``source`` under ``select_for_update`` — call inside a transaction."""
-    return type(source)._default_manager.select_for_update().get(pk=source.pk)  # type: ignore[attr-defined]
+    """Re-fetch ``source`` under ``select_for_update`` — call inside a transaction.
+
+    ``no_key`` still shuts out every other lock and write of the row, and only lets a row that points at it commit.
+    A transaction that holds the source's ``Payout`` and saves it twice (a send, a take back) must read the source's
+    key as it commits; a plain ``FOR UPDATE`` refuses that while the refund waits for the same ``Payout``, a deadlock
+    that can undo the record of a transfer Stripe already made (#1676).
+    """
+    return type(source)._default_manager.select_for_update(no_key=True).get(pk=source.pk)  # type: ignore[attr-defined]
 
 
 def _check_refundable(source: RefundableSource, amount_cents: int | None) -> None:
@@ -162,6 +168,7 @@ def issue_refund(
     reaches, the newest charge first, so Stripe is never asked for more than one charge holds (#1583);
     each row sends its own receipt. A refused charge stops the rest and raises.
 
+    A fine's refund (#1676) always says Past Lives covers it: whoever was paid for its labor or parts keeps it.
     ``share_decision`` is the admin's answer when the payment's producer share was already
     sent through Stripe (``PaymentRefund.ShareDecision``, #662): the refund form requires it
     then. Left empty, a refund that turns out to touch a sent share records Not asked.
@@ -198,7 +205,7 @@ def issue_refund(
                 source=PaymentRefund.Source.IN_APP,
                 reason=reason,
                 initiated_by=actor,
-                share_decision=share_decision,
+                share_decision=_share_decision(locked, share_decision),
             )
             rows.append(refund)
             if part_credit:
@@ -219,6 +226,11 @@ def issue_refund(
         raise error
     # The row still settling, if any, so the caller says Stripe is still processing.
     return next((row for row in rows if row.status != PaymentRefund.Status.SUCCEEDED), rows[-1])
+
+
+def _share_decision(source: RefundableSource, chosen: str) -> str:
+    """What a refund of ``source`` says about a share already paid: ``chosen``, but never a choice on a fine (#1676)."""
+    return PaymentRefund.ShareDecision.PL_COVERS if isinstance(source, Fine) else chosen
 
 
 def _card_parts(source: RefundableSource, card_cents: int) -> list[tuple[str, int]]:
@@ -324,6 +336,7 @@ def reconcile_dashboard_refund(
             status=PaymentRefund.Status.PENDING,
             source=PaymentRefund.Source.STRIPE_DASHBOARD,
             initiated_by=None,
+            share_decision=_share_decision(source, ""),
         )
     if stripe_status == "succeeded":
         _mark_succeeded(refund)

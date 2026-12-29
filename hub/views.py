@@ -39,6 +39,7 @@ from django.utils.formats import date_format
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_POST, require_http_methods
 
+from billing import fines
 from billing.exceptions import NoPaymentMethodError, TabLimitExceededError, TabLockedError
 from billing.models import BillingSettings, Tab, TabCharge
 from classes.access import class_access
@@ -5261,8 +5262,8 @@ def _tools_page_title(request: HttpRequest, member: Member | None) -> str | None
     :func:`~hub.guild_tools.runs_a_guild`, so an admin previewing as the member they are when
     they lead a guild sees the page as that viewer would. Then,
     unchanged, "Admin Tools" for an instructor (by the public profile flag or by actually
-    teaching, same as :func:`_can_compose`), a Billing Administrator (Payments and Reports) or a
-    Calendar Administrator (Manage Events). Tour Guide no longer counts: Tours has its own sidebar
+    teaching, same as :func:`_can_compose`), a Billing Administrator (Payments and Reports), a
+    Calendar Administrator (Manage Events) or the Guild Executor (Violation Register, #1676). Tour Guide no longer counts: Tours has its own sidebar
     entry (#1278). An actual admin previewing below admin who runs no
     guild gets None, as before, and so does a member with none of these roles.
 
@@ -5286,14 +5287,19 @@ def _tools_page_title(request: HttpRequest, member: Member | None) -> str | None
     unlocks_a_tool = (
         member.is_instructor
         or _compose_editable_classes(request, member).exists()
-        # One query for every grant: this runs on every hub page through the sidebar.
-        or member.admin_capabilities.filter(
-            capability__in=[
-                AdminCapability.Capability.BILLING_APPROVER,
-                AdminCapability.Capability.FINANCIALS,
-                AdminCapability.Capability.EVENTS_APPROVER,
-            ]
-        ).exists()
+        # One query for every grant and the Guild Executor's title: this runs on every hub page through the sidebar.
+        or Member.objects.filter(pk=member.pk)
+        .filter(
+            Q(
+                admin_capabilities__capability__in=[
+                    AdminCapability.Capability.BILLING_APPROVER,
+                    AdminCapability.Capability.FINANCIALS,
+                    AdminCapability.Capability.EVENTS_APPROVER,
+                ]
+            )
+            | Q(pk__in=fines.executors().values("pk"))
+        )
+        .exists()
     )
     return ADMIN_TOOLS_TITLE if unlocks_a_tool else None
 
@@ -6476,7 +6482,7 @@ class ToolCard(NamedTuple):
 # shows its cards alphabetically by title (#1286, :func:`admin_tool_sections`), so the order written here is not the
 # order on the page, and a viewer sees every section they qualify for.
 # - "admin": admins; a Billing Administrator alone gets Payments (Reports is Reconciliation, admins only, #250 and
-#   #1294), a Calendar Administrator alone Events.
+#   #1294), a Calendar Administrator alone Events, the Guild Executor alone Violation Register (#1676).
 # - "webmaster": only an admin holding the Webmaster capability. Tile visibility only: each page keeps its own gate.
 # - "guild": one guild's cards under that guild's name, for its lead or staff who is not viewing as an admin (#921).
 #   Payments and Reports (#1294) open the billing pages, scoped to every guild the viewer runs.
@@ -6661,6 +6667,18 @@ ADMIN_TOOL_SECTIONS: tuple[tuple[str, tuple[ToolCard, ...]], ...] = (
                     "page views",
                     "analytics",
                     "traffic",
+                ),
+            ),
+            ToolCard(
+                "violations",
+                "Violation Register",
+                "tool_violations",
+                "Every fine a member was sent, and what became of it.",
+                (
+                    "fines",
+                    "violations",
+                    "penalties",
+                    "fine register",
                 ),
             ),
         ),
@@ -7128,6 +7146,8 @@ def tools_page(request: HttpRequest) -> ToolsPage | None:
         "tool_slideshow": is_admin,
         "tool_spotlight": is_admin,
         "tool_usage": is_admin,
+        # The Guild Executor opens it too (#1676), so the page's own gate says who.
+        "tool_violations": fines.can_see_register(request),
         # Webmaster (#1291, Felix): only an admin holding the Webmaster capability sees these twelve tiles. Each page
         # behind them keeps its own gate, so another admin still opens them by URL; this is the tiles alone.
         "tool_webmaster": is_admin

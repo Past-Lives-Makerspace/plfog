@@ -736,20 +736,23 @@ def _refundable_source_for_payment_intent(
 def _lock_source(
     source: Registration | LateCancellationFee | EquipmentReservation | Sale | Fine,
 ) -> Registration | LateCancellationFee | EquipmentReservation | Sale | Fine:
-    """Re-fetch ``source`` under ``select_for_update``; call inside the handler's transaction."""
+    """Re-fetch ``source`` under ``select_for_update``; call inside the handler's transaction.
+
+    ``no_key``, as :func:`billing.refunds._locked`, so a payout being sent for it can commit meanwhile.
+    """
     from billing.models import Fine, LateCancellationFee
     from membership.models import EquipmentReservation
     from sell.models import Sale
 
     if isinstance(source, Registration):
-        return Registration.objects.select_for_update().get(pk=source.pk)
+        return Registration.objects.select_for_update(no_key=True).get(pk=source.pk)
     if isinstance(source, Sale):
-        return Sale.objects.select_for_update().get(pk=source.pk)
+        return Sale.objects.select_for_update(no_key=True).get(pk=source.pk)
     if isinstance(source, EquipmentReservation):
-        return EquipmentReservation.objects.select_for_update().get(pk=source.pk)
+        return EquipmentReservation.objects.select_for_update(no_key=True).get(pk=source.pk)
     if isinstance(source, Fine):
-        return Fine.objects.select_for_update().get(pk=source.pk)
-    return LateCancellationFee.objects.select_for_update().get(pk=source.pk)
+        return Fine.objects.select_for_update(no_key=True).get(pk=source.pk)
+    return LateCancellationFee.objects.select_for_update(no_key=True).get(pk=source.pk)
 
 
 def handle_charge_refunded(event: dict[str, Any]) -> None:
@@ -860,7 +863,10 @@ def _reconcile_order_refunds(
     unsplit: list[dict[str, Any]] = []
     with transaction.atomic():
         locked = list(
-            Registration.objects.select_for_update().filter(pk__in=[seat.pk for seat in seats]).order_by("pk")
+            # no_key: as _lock_source.
+            Registration.objects.select_for_update(no_key=True)
+            .filter(pk__in=[seat.pk for seat in seats])
+            .order_by("pk")
         )
         for item in refund_items:
             recorded = list(_split_refund_rows(item["id"]))

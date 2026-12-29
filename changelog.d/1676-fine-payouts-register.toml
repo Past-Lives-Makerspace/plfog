@@ -1,0 +1,17 @@
+bump = "minor"
+date = "2026-12-29"
+audience = ["admins"]
+feature = "admin.violations"
+guidance = "shots"
+title = "A list of every fine, and payouts for whoever did the repair"
+changes = [
+  "Admins and the Guild Executor: Admin Tools has a new Violation Register. It lists every fine sent, with who issued it, the guild, the tier, the amount and what became of it.",
+  "Show all of them or only the last 6 months.",
+  "When a fine is paid, whoever did the work or bought the parts is paid their share 48 hours later, like any other payout.",
+]
+
+[[shots]]
+caption = "Open Admin Tools and pick Violation Register."
+
+[[shots]]
+caption = "Every fine sent is listed. Press Last 6 Months to see only the recent ones."

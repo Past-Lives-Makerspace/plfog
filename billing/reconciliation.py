@@ -75,9 +75,7 @@ class RecipientKind(str, Enum):
     MANAGER = "manager"  # an equipment item's picked manager, paid from its reservations (#749)
     CUBBY_PAYEE = "cubby_payee"  # a guild's cubby payee, paid the guild's share of its cubby rent (#979)
     ARTIST = "artist"  # an artist of a sold piece, paid their share of its net (#1484)
-    # A member who did the work, or bought the parts, a fine charged for (#1676). Nothing pays these yet, so each share
-    # counts in Not yet due.
-    FINE_PAYEE = "fine_payee"
+    FINE_PAYEE = "fine_payee"  # a member who did the work, or bought the parts, a fine charged for (#1676)
     # A member owed a $50 tour or referral credit (#1311) who has no other producer row in the window. A member who
     # has one carries the credit there instead (``_fold_tour_credits``); either way the money is held once.
     TOUR_CREDIT = "tour_credit"
@@ -1139,47 +1137,65 @@ def _dollars(cents: int) -> str:
     return f"${cents / 100:.2f}"
 
 
-def _fine_lines(window: PanelWindow) -> list[TransactionLine]:
-    """Paid fines (#1676) in the window, one line each, filed under when they were paid."""
+def paid_fines() -> Any:
+    """Paid fines (#1676) with what their lines read."""
     from billing.models import Fine
 
-    fines = (
-        Fine.objects.filter(paid_at__gte=window.start_dt, paid_at__lt=window.end_dt)
+    return (
+        Fine.objects.filter(paid_at__isnull=False)
         .select_related("member", "guild")
-        .prefetch_related("refunds", "splits__guild", "splits__member")
+        .prefetch_related("refunds", "payouts", "splits__guild", "splits__member")
     )
-    return [_fine_line(fine) for fine in fines]
+
+
+def _fine_lines(window: PanelWindow) -> list[TransactionLine]:
+    """Paid fines (#1676) in the window, one line each, filed under when they were paid."""
+    return [_fine_line(fine) for fine in paid_fines().filter(paid_at__gte=window.start_dt, paid_at__lt=window.end_dt)]
+
+
+def _fine_parts(fine: Any) -> list[tuple[Any, int]]:
+    """A paid fine's split lines with the cents each gets, of what the fine comes to now and never more than is left."""
+    kept = min(fine.paid_cents - fine.amount_refunded_cents, fine.owed_cents)
+    splits = list(fine.splits.all())
+    return list(zip(splits, split_by_weight(kept, [_dollars_to_cents(split.amount) for split in splits]), strict=True))
 
 
 def _fine_line(fine: Any) -> TransactionLine:
     """One paid fine's line: its own split lines, admin's part to Past Lives, a member's labor and parts to them.
 
-    The split always adds up to what the fine comes to now. A refund still on its way, or refused, leaves more
-    than that collected: Past Lives holds the rest until it goes back, and the note says so, so nobody is shown
-    as owed a part of money that is the fined member's. When less is left, a refund made in the Stripe
-    dashboard, the split takes it in proportion. Never adjusted or omitted.
+    Whoever was already paid for labor or parts keeps it, whatever the fine comes to now: their share is what they were
+    paid. Everyone else's follows the fine, and Past Lives has the rest of what is collected: less than nothing when it
+    covers more than it kept, and more than its part while a refund is still on its way or refused. The note says both.
+    Never adjusted or omitted.
     """
     pl_key: RecipientKey = ("pl", None)
     refunded = fine.amount_refunded_cents
     net = fine.paid_cents - refunded
-    splits = list(fine.splits.all())
-    owed = fine.owed_cents
-    held = max(0, net - owed)
-    cents = split_by_weight(min(net, owed), [_dollars_to_cents(split.amount) for split in splits])
-    shares: dict[RecipientKey, int] = {pl_key: held}
+    shares: dict[RecipientKey, int] = {}
     labels: dict[RecipientKey, str] = {pl_key: PL_LABEL}
-    parts: list[str] = []
-    for split, part in zip(splits, cents, strict=True):
-        if split.member is not None:
-            key: RecipientKey = ("fine_payee", split.member_id)
-            if part:
-                parts.append(f"{split.label}: {split.member.finance_name} {_dollars(part)}")
-        else:
-            key = pl_key if split.guild is None else ("guild", split.guild_id)
+    words: dict[RecipientKey, list[str]] = {}
+    for split, part in _fine_parts(fine):
+        if split.member is None and split.guild is None:
+            continue
+        key: RecipientKey = ("guild", split.guild_id) if split.member is None else ("fine_payee", split.member_id)
         shares[key] = shares.get(key, 0) + part
-        labels[key] = PL_LABEL if key == pl_key else split.recipient_name
-    if held:
-        parts.append(f"{PL_LABEL} holds {_dollars(held)} until its refund goes back")
+        labels[key] = split.recipient_name
+        if split.member is not None and part:
+            words.setdefault(key, []).append(f"{split.label}: {split.member.finance_name} {_dollars(part)}")
+    covered = 0
+    paid_out = _fine_paid_out(fine)
+    for key, share in shares.items():
+        paid = paid_out.get(cast(int, key[1]), share) if key[0] == "fine_payee" else share
+        if paid != share:
+            words[key] = [f"{labels[key]} was already paid {_dollars(paid)} and keeps it"]
+        covered += max(0, paid - share)
+        shares[key] = paid
+    shares[pl_key] = net - sum(shares.values())
+    parts = [word for said in words.values() for word in said]
+    if covered:
+        parts.append(f"{PL_LABEL} covered {_dollars(covered)} of it")
+    if net > fine.owed_cents:
+        parts.append(f"{PL_LABEL} holds {_dollars(net - fine.owed_cents)} until its refund goes back")
     return TransactionLine(
         source_kind="fine",
         source_pk=fine.pk,
@@ -1191,9 +1207,20 @@ def _fine_line(fine: Any) -> TransactionLine:
         net_cents=net,
         shares=shares,
         labels=labels,
+        payee_kept_share=covered > 0,
         note="; ".join(parts),
         stripe_payment_intent_id=fine.stripe_payment_id,
     )
+
+
+def _fine_paid_out(fine: Any) -> dict[int, int]:
+    """What each payee of a fine was paid for its labor and parts, sent through Stripe or marked paid by hand, by member
+    pk: theirs for good (#1676)."""
+    return {
+        row.payee_id: row.amount_cents
+        for row in fine.payouts.all()
+        if row.status == row.Status.SENT or row.is_paid_by_hand
+    }
 
 
 def tour_credits() -> Any:
@@ -1347,9 +1374,18 @@ class ShareSource:
         split = sale.split(sale.refunded_cents if refunded_cents is None else refunded_cents)
         return next((cents for row, cents in split.artists if row.member_id == payee_pk), 0)
 
+    @staticmethod
+    def for_fine(fine: Any, payee_pk: int) -> int:
+        """``payee_pk``'s labor and parts on a paid fine (#1676): what they were paid, else their part of what the fine
+        comes to now; 0 for someone it does not pay."""
+        paid = _fine_paid_out(fine).get(payee_pk)
+        if paid is not None:
+            return paid
+        return sum(cents for split, cents in _fine_parts(fine) if split.member_id == payee_pk)
+
     def for_payout(self, payout: Any, refunded_cents: int | None = None) -> int:
         """The share ``payout`` records, as the split reads it now: a class's part for its payee (#780), a piece
-        sale's for its artist."""
+        sale's for its artist. Never asked about a fine's, whose payee keeps what they were paid (#1676)."""
         if payout.registration_id is not None:
             return self.for_registration(payout.registration, payout.payee, refunded_cents)
         if payout.sale_id is not None:
@@ -1760,8 +1796,8 @@ def _due_earlier_lines(
     cubby_percents: dict[str, Decimal],
     adjustments: dict[AdjustmentKey, TransactionAdjustment],
 ) -> list[TransactionLine]:
-    """Class, orientation, reservation, cubby, piece and tour credit lines paid before ``window`` whose share may fall due
-    inside it (#985).
+    """Class, orientation, reservation, cubby, piece, tour credit and fine lines paid before ``window`` whose share may
+    fall due inside it (#985).
 
     The queries narrow by the recorded ``Payout.due_at``, else the base ``run_payouts`` uses
     (``fell_due_between``), or by a give up or a snapshot that placed the share in this window;
@@ -1769,7 +1805,7 @@ def _due_earlier_lines(
     (``_owed_for``). A payment inside a period a
     snapshot froze before #985 is left out: that snapshot already counted its share as owed. An
     old class site signup (#1003) is never owed, so it is left out too.
-    Eleven queries for any number of lines.
+    A fixed number of queries for any number of lines.
     """
     from datetime import timedelta
 
@@ -1840,6 +1876,10 @@ def _due_earlier_lines(
     credits = (
         tour_credits().filter(created_at__lt=window.start_dt).annotate(due_base=F("created_at")).filter(due("payout"))
     )
+    # So does a fine's labor or parts, 48 hours after it is paid, with a row per payee (#1676).
+    fines = unique_rows(
+        paid_fines().filter(paid_at__lt=window.start_dt).annotate(due_base=F("paid_at")).filter(due("payouts"))
+    )
     lines = [
         *(_class_line(reg, class_percents, adjustments) for reg in registrations),
         *(_orientation_line(booking, orientation_percents, adjustments) for booking in bookings),
@@ -1847,6 +1887,7 @@ def _due_earlier_lines(
         *(_cubby_line(payment, cubby_percents, adjustments) for payment in cubby_payments),
         *(_piece_line(sale) for sale in sales),
         *(_tour_credit_line(credit) for credit in credits),
+        *(_fine_line(fine) for fine in fines),
     ]
     if not lines:
         return []
@@ -2089,15 +2130,14 @@ def _with_payout(line: TransactionLine, states: dict[ShareKey, LinePayout]) -> T
     happened, so it is Not yet due with no date (#985), or Not owed for an old class site signup
     (#1003); an omitted line, or a share with nothing left, gets no state.
     """
-    from billing.payouts import NOT_DUE_UNDATED, NOT_OWED_PRE_CMS, OWED_ON_A_FINE
+    from billing.payouts import NOT_DUE_UNDATED, NOT_OWED_PRE_CMS
 
     payouts: dict[RecipientKey, LinePayout] = {}
     for key, cents in _producer_shares(line):
         # Absent when the share has no earning (no sessions yet, nothing left to pay, or omitted).
         state = states.get((line.source_kind, line.source_pk, cast(int, key[1])))
         if state is None and not line.omitted and cents:
-            waiting = OWED_ON_A_FINE if line.source_kind == "fine" else NOT_DUE_UNDATED
-            state = NOT_OWED_PRE_CMS if line.pre_cms else waiting
+            state = NOT_OWED_PRE_CMS if line.pre_cms else NOT_DUE_UNDATED
         if state is not None:
             payouts[key] = state
     return replace(line, payouts=payouts) if payouts else line
@@ -2116,13 +2156,13 @@ def _badge_producers(
     says who Stripe pays. A row with nothing in Sent through Stripe reads Paid by hand, as its
     lines and Owed now do. A row that still has shares recorded through Stripe (sent,
     pending or taken back before the switch went off) reads Payouts switched off instead, since
-    part of it is not the treasurer's to pay. A fine's payees (#1676) have no badge: nothing pays them yet.
+    part of it is not the treasurer's to pay.
     """
     from billing.payouts import PayoutBadge, account_badge
 
     switched_off = PayoutBadge("Payouts switched off", "warn")
     for kind in GROUP_ORDER:
-        if not kind.is_producer or kind is RecipientKind.FINE_PAYEE:
+        if not kind.is_producer:
             continue
         for alloc in groups[kind]:
             if payouts_switched_on:
@@ -2451,7 +2491,6 @@ _AUDIT_STATUS: dict[str, AuditStatus] = {
     "not_due": AuditStatus.NOT_DUE,
     "stripe_not_due": AuditStatus.NOT_DUE,
     "due_later": AuditStatus.DUE_LATER,
-    "fine": AuditStatus.NOT_DUE,
     "pre_cms": AuditStatus.NOT_OWED,
 }
 

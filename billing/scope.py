@@ -181,6 +181,9 @@ class PaymentsScope:
         if self.member_id is not None:
             keys |= {("orientator", self.member_id), ("manager", self.member_id), ("artist", self.member_id)}
             keys.add(("tour_credit", self.member_id))  # their own tour and referral credits (#1311)
+            # Their labor and parts, on the fines of guilds they may fine for alone: anywhere else a payee is never
+            # shown the fine, so theirs is on their Payouts tab only (#1676).
+            keys.add(("fine_payee", self.member_id))
         return frozenset(keys)
 
     def _filter(self, kind: str) -> Q | None:
@@ -313,6 +316,7 @@ class PaymentsScope:
             RecipientKind.MANAGER,
             RecipientKind.CUBBY_PAYEE,
             RecipientKind.ARTIST,
+            RecipientKind.FINE_PAYEE,
             RecipientKind.TOUR_CREDIT,
         ):
             groups[kind] = rebuilt[kind]
@@ -479,7 +483,7 @@ def _scoped_producer_groups(
     due_earlier: list[TransactionLine],
     wanted: frozenset[RecipientKey] | set[RecipientKey],
 ) -> dict[RecipientKind, list[RecipientAllocation]]:
-    """The viewer's producer rows (instructor, orientor, manager, a guild's cubby payee), built from
+    """The viewer's producer rows (instructor, orientor, manager, fine payee, a guild's cubby payee), built from
     scoped lines only.
 
     The reconciliation's own aggregation (``_aggregate_lines``, ``_build_groups``) runs over the
