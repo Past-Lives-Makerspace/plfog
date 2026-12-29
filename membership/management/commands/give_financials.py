@@ -1,6 +1,6 @@
-"""Management command to give Financials when every holder is gone (#1892).
+"""Management command to give Financials from the server, whoever holds it now (#1892).
 
-Refused while anyone can still use it: they give it on the member's Permissions tab. ``--by`` (an admin with a login
+A holder can also give it on the member's Permissions tab. ``--by`` (an admin with a login
 account) is named in the permission row (#1361).
 """
 
@@ -15,9 +15,9 @@ from membership.management.by_option import add_by_argument, find_member, resolv
 
 
 class Command(BaseCommand):
-    """Give one member Financials while nobody holds it."""
+    """Give one member Financials."""
 
-    help = "Give a member Financials when nobody who holds it is left."
+    help = "Give a member Financials."
 
     def add_arguments(self, parser: CommandParser) -> None:
         """Define the options."""
@@ -32,7 +32,7 @@ class Command(BaseCommand):
         if member is None:
             raise CommandError(f"No member found with email '{email}'.")
         try:
-            financials.recover(member, by=by)
+            financials.give_from_server(member, by=by)
         except financials.FinancialsGrantError as error:
             raise CommandError(str(error)) from error
         self.stdout.write(self.style.SUCCESS(f"{member} now holds Financials."))
