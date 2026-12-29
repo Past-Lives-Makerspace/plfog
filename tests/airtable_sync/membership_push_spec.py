@@ -327,13 +327,19 @@ def describe_a_change_to_someone_in_airtable():
 
         assert membership_to_airtable(guest, ["status"]) == {}
 
-    def it_uses_a_record_another_task_made_meanwhile(admin, member, plan, airtable):
-        fresh = MemberFactory(membership_plan=plan)
-        memberships.edit(fresh, terms=Terms(plan, Decimal(70)), starts_on=fresh.join_date, note="", by=admin)
-        real = Member.objects.select_related("membership_plan", "user").get(pk=fresh.pk)
-        Member.objects.filter(pk=fresh.pk).update(airtable_record_id="recRACE")
-        with patch.object(type(Member.objects.all()), "get", side_effect=[real, "recRACE", real.airtable_pending]):
-            membership_push.push_membership_to_airtable(fresh.pk)
+    def it_uses_a_record_another_task_made_meanwhile(admin, airtable):
+        unsent = MembershipPlanFactory(name="Brand New")
+        fresh = MemberFactory(membership_plan=unsent)
+        memberships.edit(fresh, terms=Terms(unsent, Decimal(70)), starts_on=fresh.join_date, note="", by=admin)
+
+        def _linked_meanwhile(fields: dict) -> dict:
+            # The plan is written after the member was read and before their row is locked.
+            Member.objects.filter(pk=fresh.pk).update(airtable_record_id="recRACE")
+            return {"id": "recPLAN9"}
+
+        airtable.plans.all.return_value = []
+        airtable.plans.create.side_effect = _linked_meanwhile
+        membership_push.push_membership_to_airtable(fresh.pk)
         airtable.members.create.assert_not_called()
         assert airtable.members.update.call_args.args[0] == "recRACE"
 
