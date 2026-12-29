@@ -812,6 +812,17 @@ def orientation_no_show_context(data: SampleData) -> dict[str, Any]:
     }
 
 
+def orientation_staff_note_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``membership.orientations.locked_out_message_email``: a guest's booking still ahead."""
+    from membership.models import OrientationBookingMessage
+
+    note = OrientationBookingMessage(booking=data.booking, body="Bring closed toe shoes. See you Saturday!")
+    return {
+        "subject": f"A message about your {data.booking.orientation_type.owner_name} orientation",
+        "template_context": _orientation_context(data, staff_message=note, can_cancel=True, locked_out=True),
+    }
+
+
 def orientation_time_proposed_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``membership.orientations.propose_orientation_time``: a time two days later."""
     from datetime import timedelta

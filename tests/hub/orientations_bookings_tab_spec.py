@@ -773,7 +773,7 @@ def describe_add_member():
         member = MemberFactory(full_legal_name="Added Personname")
         response = client.post(
             reverse("hub_orientation_add_member"),
-            {"member": member.pk, "slot": slot.pk, "next": "/orientations/?view=bookings&show=all"},
+            {"member": member.staff_label, "slot": slot.pk, "next": "/orientations/?view=bookings&show=all"},
             follow=True,
         )
         assert response.redirect_chain[0][0] == "/orientations/?view=bookings&show=all"
@@ -789,12 +789,16 @@ def describe_add_member():
     def it_flashes_an_error_on_invalid_input(client: Client):
         _login(client, "bt_am_err", fog_role=Member.FogRole.ADMIN)
         response = client.post(reverse("hub_orientation_add_member"), {}, follow=True)
-        assert any("Couldn't add the member. Pick" in str(m) for m in response.context["messages"])
+        assert [str(m) for m in response.context["messages"]] == [
+            "Couldn't add them. Pick a person from the list. Pick a time."
+        ]
 
     def it_forbids_a_member_who_runs_nothing(client: Client):
         _login(client, "bt_am_reg")
         slot = OrientationSlotFactory()
-        response = client.post(reverse("hub_orientation_add_member"), {"member": MemberFactory().pk, "slot": slot.pk})
+        response = client.post(
+            reverse("hub_orientation_add_member"), {"member": MemberFactory().staff_label, "slot": slot.pk}
+        )
         assert response.status_code == 403
         assert OrientationBooking.objects.count() == 0
 
@@ -808,7 +812,9 @@ def describe_add_member():
         slot = OrientationSlotFactory(equipment_owned=True, orientation_type=orientation_type)
         member = MemberFactory()
         assert (
-            client.post(reverse("hub_orientation_add_member"), {"member": member.pk, "slot": slot.pk}).status_code
+            client.post(
+                reverse("hub_orientation_add_member"), {"member": member.staff_label, "slot": slot.pk}
+            ).status_code
             == 302
         )
         assert OrientationBooking.objects.get(member=member).guild is None

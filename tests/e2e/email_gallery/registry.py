@@ -915,6 +915,22 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         context_builder="orientation_change_not_made_context",
     ),
     GalleryEmail(
+        key="orientation_staff_note",
+        name="Orientation message (no portal account)",
+        section="Guilds & Orientations",
+        renderer=Renderer.SHELL_TEMPLATE,
+        trigger_note=(
+            "Sent when an Orientor writes on the booking of a guest or former member (#1893), who cannot "
+            "sign in to read it. Carries the message and the cancel link that works without signing in."
+        ),
+        edit_pointer=_tpl("membership/emails", "orientation_staff_note"),
+        audience="A booked guest or former member.",
+        event_keys=frozenset({"orientation.message_to_member"}),
+        text_template="membership/emails/orientation_staff_note.txt",
+        html_template="membership/emails/orientation_staff_note.html",
+        context_builder="orientation_staff_note_context",
+    ),
+    GalleryEmail(
         key="orientation_thankyou",
         name="Orientation thank-you",
         section="Guilds & Orientations",

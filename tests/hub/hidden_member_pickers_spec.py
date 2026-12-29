@@ -67,10 +67,10 @@ def describe_orientation_add_member_form():
         shown = MemberFactory()
         hidden = MemberFactory(hide_from_directory=True)
 
-        queryset = OrientationAddMemberForm().fields["member"].queryset  # type: ignore[attr-defined]
+        labels = [label for label, _email in OrientationAddMemberForm().member_options]
 
-        assert shown in queryset
-        assert hidden not in queryset
+        assert shown.staff_label in labels
+        assert hidden.staff_label not in labels
 
 
 def describe_equipment_staff_add_form():

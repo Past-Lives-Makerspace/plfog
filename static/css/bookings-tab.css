@@ -102,6 +102,10 @@
 .pl-bookings-table .hub-pill {
     white-space: nowrap;
 }
+/* "Not a member" beside the name (#1893), clear of it. */
+.pl-bookings-table .pl-bookings-table__nonmember {
+    margin-left: 0.25rem;
+}
 .pl-bookings-table__paid {
     display: block;
     margin-top: 0.25rem;
@@ -166,9 +170,20 @@
 .pl-bookings-bill-pay {
     margin: 0.5rem 0 0;
 }
+/* The Add a Member window (#1893): the switch, the chosen side, then the slot, each clear of the next. */
+.pl-bookings-add__side {
+    margin: 1.5rem 0 1rem;
+}
+.pl-bookings-add .pl-form-group input,
+.pl-bookings-add .pl-form-group select {
+    max-width: 520px;
+}
 .pl-bookings-add__note {
     font-size: 0.85rem;
-    margin: 0.5rem 0 0;
+    margin: 0.75rem 0 0;
+}
+.pl-bookings-add__actions {
+    justify-content: flex-end;
 }
 /* Light theme (Slate) contrast for the status pills, matching the Announcements list. */
 [data-theme="light"] .pl-bookings-table .hub-pill--ok { color: #1f7a52; }

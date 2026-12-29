@@ -20,6 +20,11 @@ STANDARD_THANKYOU_BODY = (
     "and we'll see you around. Welcome to the guild!"
 )
 
+#: The same email for someone who is not a member (#1893): it clears nobody to use the space.
+STANDARD_NONMEMBER_THANKYOU_BODY = (
+    "Thanks for coming in. Your orientation is complete. We hope you had a good time, and we'd love to see you again."
+)
+
 
 def standard_thankyou_subject(guild_name: str) -> str:
     """The default thank-you subject line for a guild with no custom subject set."""

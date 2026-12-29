@@ -427,7 +427,7 @@ def describe_booking_notice():
         slot = _slot_ahead(_guild_with_notice(24), 1)
         member = MemberFactory()
         client.login(username="bn_staff", password="pass")
-        client.post(reverse("hub_orientation_add_member"), {"member": member.pk, "slot": slot.pk})
+        client.post(reverse("hub_orientation_add_member"), {"member": member.staff_label, "slot": slot.pk})
         assert OrientationBooking.objects.filter(member=member, slot=slot).exists()
 
     def it_shows_the_member_line_on_both_pages_only_with_a_notice(client: Client):
