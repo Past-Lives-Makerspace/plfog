@@ -8,7 +8,7 @@ What happened:
 {{ fine.tier_label }}: {{ fine.amount_display }}{% if basis %}
 {{ basis }}{% endif %}
 
-You have 48 hours to contest it. That is until {{ deadline }}. If you contest it, you owe nothing until it is decided. If you don't, it goes on your tab.
+You have 48 hours to contest it. That is until {{ deadline }}. If you contest it, you owe nothing until it is decided. If you don't, we'll email you an invoice.
 
 Contest this fine: {{ fine_url }}
 

@@ -84,8 +84,9 @@ EXPECTED_PAIRS = {
     "gift_certificate",
     "gift_certificate_receipt",
     "monthly_money_report",
-    # The notice of a fine (#1676)
+    # The notice of a fine and its invoice (#1676)
     "fine_notice",
+    "fine_invoice",
     # account (allauth overrides)
     "login_code",
     "unknown_account",
@@ -131,7 +132,7 @@ def describe_email_gallery_completeness():
     def it_discovers_the_expected_pairs():
         """Pins the discovery rule so it never silently sweeps in (or drops) templates."""
         assert discover_template_pairs() == EXPECTED_PAIRS
-        assert len(EXPECTED_PAIRS) == 77
+        assert len(EXPECTED_PAIRS) == 78
 
     def it_excludes_shells_and_partials():
         discovered = discover_template_pairs()

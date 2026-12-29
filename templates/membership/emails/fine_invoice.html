@@ -1,0 +1,15 @@
+{% extends "membership/emails/notification_shell.html" %}{% comment %}billing.fine_invoice (#1676): the invoice for a fine that stands, sent once by billing.fines.invoice. The button opens the fine's page, whose own Pay button opens Stripe Checkout, so following the link never charges. In the branded notification shell.{% endcomment %}{% block content %}
+<p style="margin: 0 0 6px; font-size: 13px; color: #5B6B77; text-transform: uppercase; letter-spacing: 0.06em;">{% if guild_url %}<a href="{{ guild_url }}" style="color: #5B6B77; text-decoration: none;">{{ fine.guild.name }}</a> · {% endif %}Invoice for a fine</p>
+<h1 style="margin: 0 0 14px; font-size: 24px; line-height: 1.25; color: #092E4C;">You owe {{ fine.amount_display }}</h1>
+<p style="margin: 0 0 16px;">Hi {{ first_name }}, this is the invoice for <a href="{{ fine_url }}" style="color: #092E4C; font-weight: 700;">your fine</a> from {{ incident_day }}. {{ standing }}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 22px; border: 1px solid #e3e7ec; background-color: #f6f8fa; border-radius: 10px;">
+  <tr><td style="padding: 16px;">
+    <p style="margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #5B6B77;">What happened</p>
+    <p style="margin: 0 0 16px; color: #33424F;">{{ fine.description|linebreaksbr }}</p>
+    <p style="margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #5B6B77;">{{ fine.tier_label }}</p>
+    <p style="margin: 0; color: #33424F;"><strong style="font-size: 20px; color: #092E4C;">{{ fine.amount_display }}</strong>{% if basis and not fine.is_reduced %}<br><span style="font-size: 14px; color: #5B6B77;">{{ basis }}</span>{% endif %}</p>
+  </td></tr>
+</table>
+<p style="margin: 0 0 24px; text-align: center;"><a href="{{ fine_url }}" style="display: inline-block; padding: 13px 26px; border-radius: 8px; background: #EEB44B; color: #092E4C; font-weight: 700; text-decoration: none;">Pay {{ fine.amount_display }}</a></p>
+<p style="margin: 0; font-size: 14px; color: #5B6B77;">You pay by card on the fine's page, and we'll email you a receipt.</p>
+{% endblock %}

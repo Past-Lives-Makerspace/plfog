@@ -424,6 +424,53 @@ def handle_orientation_bill_checkout_completed(event: dict[str, Any]) -> None:
     _send_orphan_payment_alert(session, reason=reason, item="orientation bill")
 
 
+def handle_fine_checkout_completed(event: dict[str, Any]) -> None:
+    """Mark a fine paid via the one shared :func:`billing.fines.mark_paid` (#1676).
+
+    Only acts on sessions tagged ``kind=fine``. Idempotent and race safe: ``mark_paid`` re-reads the row under
+    a lock, so a re-delivery or the return page racing the webhook records the payment once. A payment for a
+    fine that is gone, or that another payment already paid, is money with no in-app home: logged at ERROR
+    and alerted to the Billing Administrators. One that lands after the fine was reduced or voided has a home,
+    and ``mark_paid`` refunds the difference.
+    """
+    from billing import fines
+    from billing.models import Fine
+    from membership.webhook_handlers import _send_orphan_payment_alert
+
+    session = event["data"]["object"]
+    metadata = session.get("metadata") or {}
+    if metadata.get("kind") != fines.CHECKOUT_KIND:
+        return
+    if session["payment_status"] != "paid":
+        logger.info("checkout.session.completed: ignoring unpaid fine session %s", session["id"])
+        return
+    fine = Fine.objects.filter(pk=int(metadata["fine_id"])).first()
+    outcome = (
+        "gone"
+        if fine is None
+        else fines.mark_paid(
+            fine,
+            payment_intent=session["payment_intent"],
+            session_id=session["id"],
+            amount_total=session["amount_total"],
+        )
+    )
+    if outcome in ("paid", "already"):
+        return
+    reason = (
+        f"Fine {metadata['fine_id']} no longer exists."
+        if outcome == "gone"
+        else f"Fine {metadata['fine_id']} was already paid by another payment."
+    )
+    logger.error(
+        "checkout.session.completed: PAID fine session %s (payment intent %s): %s Refund from the Stripe dashboard.",
+        session["id"],
+        session["payment_intent"],
+        reason,
+    )
+    _send_orphan_payment_alert(session, reason=reason, item="fine")
+
+
 def handle_gift_certificate_checkout_completed(event: dict[str, Any]) -> None:
     """Issue a paid gift certificate via the one shared :func:`billing.gift_certificates.mark_issued` (#1490).
 

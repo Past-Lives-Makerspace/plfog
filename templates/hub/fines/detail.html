@@ -1,12 +1,13 @@
 {% extends "hub/base.html" %}
-{% load static photo_viewer %}
+{% load static photo_viewer classes_tags %}
 {% block title %}Fine · Past Lives{% endblock %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'css/fines.css' %}">{% endblock %}
 {% block content %}
 {% comment %}
-A fine's own page (#1676): what the notice email links. The fined member sees the notice and Contest while
-the 48 hours run, never who is paid what. Officers, the source of authority, admins and whoever decides
-also see the split and the buttons they may use. The view decides every flag; each POST checks again.
+A fine's own page (#1676): what the notice and the invoice emails link. The fined member sees the notice,
+Contest while the 48 hours run and Pay once it is invoiced, never who is paid what. Officers, the source of
+authority, admins and whoever decides also see the split and the buttons they may use. The view decides every
+flag; each POST checks again. A GET never charges: Pay posts, and answers with a redirect to Stripe Checkout.
 {% endcomment %}
 {% if is_fined %}
 {% include "components/page_header.html" with title="Your Fine" %}
@@ -20,7 +21,7 @@ also see the split and the buttons they may use. The view decides every flag; ea
         <p class="pl-fine-total" data-fine-amount>{{ fine.amount_display }}{% if fine.is_reduced %} <s class="pl-fine-total__was">{{ fine.original_amount_display }}</s>{% endif %}</p>
         <p class="pl-fine-head__tier">{{ fine.tier_label }}</p>
       </div>
-      <span class="hub-pill {% if fine.is_void or fine.is_cancelled %}hub-pill--neutral{% elif fine.status == 'contested' or fine.is_unsent %}hub-pill--warn{% else %}hub-pill--info{% endif %}" data-fine-outcome>{{ fine.outcome_label }}</span>
+      <span class="hub-pill {% if fine.is_void or fine.is_cancelled %}hub-pill--neutral{% elif fine.is_paid %}hub-pill--ok{% elif fine.status == 'contested' or fine.is_unsent or fine.is_payable %}hub-pill--warn{% else %}hub-pill--info{% endif %}" data-fine-outcome>{{ fine.payment_label|default:fine.outcome_label }}</span>
     </div>
 
     {% if fine.decision %}
@@ -34,17 +35,30 @@ also see the split and the buttons they may use. The view decides every flag; ea
     <div class="pl-fine-callout">{% if is_fined %}You contested this fine. You owe nothing until it is decided, and we'll email you then.{% else %}Contested on {{ fine.contested_at|date:"F j, Y" }}. It is on hold until it is decided.{% endif %}</div>
     {% elif contest_open %}
     <div class="pl-fine-callout" data-fine-window>
-      {% if is_fined %}<strong>You have until {{ deadline }} to contest this.</strong> If you do, you owe nothing until it is decided. If you don't, it goes on your tab.{% else %}Sent {{ sent_on }}. They have until {{ deadline }} to contest it.{% endif %}
+      {% if is_fined %}<strong>You have until {{ deadline }} to contest this.</strong> If you do, you owe nothing until it is decided. If you don't, we'll email you an invoice.{% else %}Sent {{ sent_on }}. They have until {{ deadline }} to contest it.{% endif %}
     </div>
     {% elif not fine.is_unsent %}
-    <div class="pl-fine-callout" data-fine-stands>It was not contested by {{ deadline }}, so this fine stands.</div>
+    <div class="pl-fine-callout" data-fine-stands>It was not contested by {{ deadline }}, so this fine stands.{% if awaits_invoice and is_fined %} We'll email you an invoice.{% endif %}</div>
     {% elif fine.status == 'awaiting_approval' %}
-    <div class="pl-fine-callout"><strong>Waiting for an admin to approve it.</strong> {{ reasons|join:" " }} Nothing was sent yet.</div>
+    <div class="pl-fine-callout"><strong>Waiting for an admin to approve it.</strong> {% if reasons %}{{ reasons|join:" " }}{% else %}It no longer needs approval: an admin can approve it as it is{% if writer_may_edit %}, or {{ fine.issued_by.display_name }} can press Edit and send it{% endif %}.{% endif %} Nothing was sent yet.</div>
     {% elif fine.status == 'approved' %}
     <div class="pl-fine-callout"><strong>Approved by {{ fine.approved_by.display_name }}, but the notice did not go out.</strong> Send it again.</div>
     {% else %}
     <div class="pl-fine-callout"><strong>This is a draft. Nothing was sent.</strong>{% if missing %} It still needs {{ missing|join:", " }}.{% elif reasons %} An admin approves it before it goes out. {{ reasons|join:" " }}{% endif %}</div>
     {% endif %}
+
+    {% if payment_pending %}
+    <div class="pl-fine-callout" data-fine-pending role="status"><strong>Stripe has not confirmed your payment yet.</strong> Refresh in a moment.</div>
+    {% endif %}
+    {% if awaits_invoice and not is_fined and not is_reachable %}
+    <div class="pl-fine-callout" data-fine-unreachable>{{ fine.member.finance_name }} has no working account and email, so the invoice can't reach them.</div>
+    {% endif %}
+    {% for refund in fine.failed_refunds %}
+    <div class="pl-fine-callout" data-fine-refund-failed>
+      {% if is_fined %}<strong>We owe you a {{ refund.amount_cents|cents_as_dollars }} refund.</strong> It didn't go through, and we'll send it again.{% else %}<strong>The {{ refund.amount_cents|cents_as_dollars }} refund didn't go through.</strong> {{ refund.failure_reason }}
+      {% if can_retry_refund %}<form class="pl-fine-actions" hx-post="{% url 'billing_payment_refund_retry' refund.pk %}" hx-swap="none" x-data @refund-done.window="window.location.reload()">{% csrf_token %}<button type="submit" class="pl-btn pl-btn--secondary" data-fine-refund-retry>Retry Refund</button></form>{% endif %}{% endif %}
+    </div>
+    {% endfor %}
 
     <dl class="pl-fine-facts">
       {% if not is_fined %}<div class="pl-fine-fact"><dt>Member</dt><dd>{{ fine.member.finance_name }}</dd></div>{% endif %}
@@ -57,6 +71,9 @@ also see the split and the buttons they may use. The view decides every flag; ea
       {% if fine.approved_by %}<div class="pl-fine-fact"><dt>Approved by</dt><dd>{{ fine.approved_by.display_name }}, {{ fine.approved_at|date:"F j, Y" }}</dd></div>{% endif %}{% endif %}
       {% if sent_on %}<div class="pl-fine-fact"><dt>Notice sent</dt><dd>{{ sent_on }}</dd></div>{% endif %}
       {% if fine.contest_text %}<div class="pl-fine-fact"><dt>{% if is_fined %}What you said{% else %}What they said{% endif %}</dt><dd>{{ fine.contest_text|linebreaksbr }}</dd></div>{% endif %}
+      {% if fine.invoiced_at %}<div class="pl-fine-fact"><dt>Invoice sent</dt><dd>{{ fine.invoiced_at|date:"l, F j, Y" }}</dd></div>{% endif %}
+      {% if fine.is_paid %}<div class="pl-fine-fact" data-fine-paid><dt>Paid</dt><dd>{{ fine.paid_display }} on {{ fine.paid_at|date:"l, F j, Y" }}</dd></div>{% endif %}
+      {% for refund in refunds %}{% if refund.status == 'succeeded' %}<div class="pl-fine-fact" data-fine-refunded><dt>Refunded</dt><dd>{{ refund.amount_cents|cents_as_dollars }} on {{ refund.settled_at|date:"l, F j, Y" }}</dd></div>{% elif refund.status == 'pending' %}<div class="pl-fine-fact"><dt>Refund on its way</dt><dd>{{ refund.amount_cents|cents_as_dollars }}</dd></div>{% endif %}{% endfor %}
     </dl>
     {% if fine.photo %}
     {% url 'hub_fine_photo' fine.pk as photo_url %}
@@ -66,6 +83,12 @@ also see the split and the buttons they may use. The view decides every flag; ea
     <div class="pl-fine-actions">
       <button type="button" class="pl-btn pl-btn--primary" @click="$dispatch('open-modal', 'fine-contest')" data-fine-contest>Contest This Fine</button>
     </div>
+    {% endif %}
+    {% if is_fined and fine.is_payable %}
+    <form method="post" action="{% url 'hub_fine_pay' fine.pk %}" hx-boost="false" class="pl-fine-actions" data-pl-busy-submit>
+      {% csrf_token %}
+      <button type="submit" class="pl-btn pl-btn--primary" data-pl-busy data-fine-pay>Pay {{ fine.amount_display }}</button>
+    </form>
     {% endif %}
   </section>
 
@@ -93,7 +116,7 @@ also see the split and the buttons they may use. The view decides every flag; ea
 
   {% if decision_form %}
   <section class="hub-card pl-fine-card" data-fine-decide>
-    <h2 class="pl-fine-card__title">Decide This Fine</h2>
+    <h2 class="pl-fine-card__title">{% if fine.can_change %}Reduce or Void This Fine{% else %}Decide This Fine{% endif %}</h2>
     <form method="post" action="{% url 'hub_fine_decide' fine.pk %}" novalidate data-pl-busy-submit x-data="{ decision: '{{ decision_form.decision.value|default:''|escapejs }}' }">
       {% csrf_token %}
       {% include "components/radio_group.html" with field=decision_form.decision %}

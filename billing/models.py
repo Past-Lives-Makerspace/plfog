@@ -1535,14 +1535,14 @@ class PaymentRefundQuerySet(models.QuerySet["PaymentRefund"]):
 
     def for_source(self, source: Any) -> PaymentRefundQuerySet:
         """Refunds belonging to one refundable source row (a Registration, an OrientationBooking, a LateCancellationFee,
-        an EquipmentReservation or a piece's Sale)."""
+        an EquipmentReservation, a piece's Sale or a Fine)."""
         from billing.refunds import source_field_name
 
         return self.filter(**{source_field_name(source): source})
 
 
 #: The refundable sources a ``PaymentRefund`` row points at, one FK each.
-_REFUND_SOURCES = ("registration", "orientation_booking", "late_fee", "reservation", "sale")
+_REFUND_SOURCES = ("registration", "orientation_booking", "late_fee", "reservation", "sale", "fine")
 
 
 def _one_refund_source() -> Q:
@@ -1563,8 +1563,8 @@ class PaymentRefund(models.Model):
     its own actor, reason, attempt count, and failure state; (d) two source
     apps must share one ledger without either owning the other.
 
-    Exactly one of ``registration`` / ``orientation_booking`` / ``late_fee`` / ``reservation`` / ``sale``
-    is set (DB-enforced).
+    Exactly one of ``registration`` / ``orientation_booking`` / ``late_fee`` / ``reservation`` / ``sale`` /
+    ``fine`` is set (DB-enforced).
     """
 
     class Status(models.TextChoices):
@@ -1623,6 +1623,14 @@ class PaymentRefund(models.Model):
         on_delete=models.PROTECT,
         related_name="refunds",
         help_text="Set for piece sale refunds (#1744). Exactly one source FK is set per row.",
+    )
+    fine = models.ForeignKey(
+        "billing.Fine",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="refunds",
+        help_text="Set for refunds of a paid fine (#1676). Exactly one source FK is set per row.",
     )
     stripe_refund_id = models.CharField(
         max_length=255,
@@ -1729,6 +1737,7 @@ class PaymentRefund(models.Model):
             models.Index(fields=["late_fee", "status"], name="idx_refund_late_fee_status"),
             models.Index(fields=["reservation", "status"], name="idx_refund_reservation_status"),
             models.Index(fields=["sale", "status"], name="idx_refund_sale_status"),
+            models.Index(fields=["fine", "status"], name="idx_refund_fine_status"),
         ]
         constraints = [
             models.CheckConstraint(
@@ -1753,7 +1762,7 @@ class PaymentRefund(models.Model):
     @property
     def source_object(self) -> Any:
         """Whichever source row this refund belongs to (Registration, OrientationBooking, LateCancellationFee,
-        EquipmentReservation or a piece's Sale)."""
+        EquipmentReservation, a piece's Sale or a Fine)."""
         if self.registration_id is not None:
             return self.registration
         if self.orientation_booking_id is not None:
@@ -1762,12 +1771,14 @@ class PaymentRefund(models.Model):
             return self.reservation
         if self.sale_id is not None:
             return self.sale
+        if self.fine_id is not None:
+            return self.fine
         return self.late_fee
 
     @property
     def source_kind(self) -> str:
-        """``"class"``, ``"orientation"``, ``"reservation"``, ``"piece"`` or ``"late_fee"``: the ledger's source
-        vocabulary."""
+        """``"class"``, ``"orientation"``, ``"reservation"``, ``"piece"``, ``"fine"`` or ``"late_fee"``: the
+        ledger's source vocabulary."""
         if self.registration_id is not None:
             return "class"
         if self.orientation_booking_id is not None:
@@ -1776,6 +1787,8 @@ class PaymentRefund(models.Model):
             return "reservation"
         if self.sale_id is not None:
             return "piece"
+        if self.fine_id is not None:
+            return "fine"
         return "late_fee"
 
 
@@ -5071,6 +5084,11 @@ class FineQuerySet(models.QuerySet["Fine"]):
         same = self.not_void().filter(member_id=fine.member_id, incident_date=fine.incident_date)
         return same.filter(guild__isnull=True) if fine.guild_id is None else same.filter(guild_id=fine.guild_id)
 
+    def awaiting_invoice(self, now: datetime) -> FineQuerySet:
+        """Fines whose invoice is due at ``now`` and has not gone out; :meth:`Fine.awaits_invoice` for one row."""
+        uncontested = Q(status=Fine.Status.SENT, contest_deadline__lte=now)
+        return self.not_void().filter(uncontested | Q(status=Fine.Status.DECIDED), invoiced_at__isnull=True)
+
 
 class Fine(models.Model):
     """A fine under the Fines & Remediation Charges Policy v1.0.0 (#1676): what happened, what it costs, where it stands.
@@ -5080,6 +5098,10 @@ class Fine(models.Model):
     ``sent_at`` is set only once that email went out, in the same transaction, so a fine whose notice
     failed is still unsent and stands against nobody. ``amount`` always equals the sum of its
     :class:`FineSplit` lines.
+
+    ``invoiced_at`` works the same way for the invoice. The member pays through Stripe Checkout, never the
+    tab or credit; ``paid_cents`` is what Stripe took, so what a later reduction or void sends back is
+    ``paid_cents`` less what is still owed (the ``RefundableSource`` surface below).
     """
 
     class Tier(models.IntegerChoices):
@@ -5238,6 +5260,19 @@ class Fine(models.Model):
         help_text="Who cancelled it after it was sent: its writer, or an admin.",
     )
     cancelled_at = models.DateTimeField(null=True, blank=True, help_text="When it was cancelled.")
+    invoiced_at = models.DateTimeField(
+        null=True, blank=True, help_text="When the invoice email went out. Blank means it can't be paid yet."
+    )
+    stripe_session_id = models.CharField(
+        max_length=255, blank=True, default="", help_text="The newest Stripe Checkout Session opened to pay it, if any."
+    )
+    stripe_payment_id = models.CharField(
+        max_length=255, blank=True, default="", help_text="The Stripe PaymentIntent that paid it; blank until paid."
+    )
+    paid_at = models.DateTimeField(null=True, blank=True, help_text="When Stripe confirmed the payment.")
+    paid_cents = models.PositiveIntegerField(
+        default=0, help_text="What Stripe took, in cents, before any refund. A later reduction never changes it."
+    )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When the fine was first saved.")
     updated_at = models.DateTimeField(auto_now=True, help_text="When the row last changed.")
 
@@ -5295,6 +5330,18 @@ class Fine(models.Model):
                     | (~Q(status="cancelled") & Q(cancelled_at__isnull=True, cancelled_by__isnull=True))
                 ),
                 name="ck_fine_cancel_is_signed",
+            ),
+            # Only a fine that stands is invoiced: never one still contested, or cancelled.
+            models.CheckConstraint(
+                condition=Q(invoiced_at__isnull=True) | Q(status__in=("sent", "decided")),
+                name="ck_fine_invoiced_stands",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(paid_at__isnull=True, paid_cents=0, stripe_payment_id="")
+                    | (Q(paid_at__isnull=False, paid_cents__gt=0, invoiced_at__isnull=False) & ~Q(stripe_payment_id=""))
+                ),
+                name="ck_fine_paid_is_stamped",
             ),
         ]
 
@@ -5363,6 +5410,116 @@ class Fine(models.Model):
             and self.contest_deadline is not None
             and (now or timezone.now()) < self.contest_deadline
         )
+
+    # --- The invoice and its payment ----------------------------------------
+
+    def awaits_invoice(self, now: datetime | None = None) -> bool:
+        """Whether its invoice is due at ``now`` and has not gone out: nobody contested it in time, or it was upheld or reduced."""
+        if self.invoiced_at is not None:
+            return False
+        if self.status == self.Status.DECIDED:
+            return not self.is_void
+        return (
+            self.status == self.Status.SENT
+            and self.contest_deadline is not None
+            and (now or timezone.now()) >= self.contest_deadline
+        )
+
+    @property
+    def is_paid(self) -> bool:
+        return self.paid_at is not None
+
+    @property
+    def can_change(self) -> bool:
+        """Whether it may still be reduced or voided after its invoice, paid or not."""
+        return self.invoiced_at is not None and not self.is_void
+
+    @property
+    def is_payable(self) -> bool:
+        """Whether the member can pay it now: invoiced, not paid, not voided."""
+        return self.can_change and not self.is_paid
+
+    @property
+    def payment_label(self) -> str:
+        """Unpaid, Paid or Refunded once it is invoiced; "" before that, and for a voided one, which reads Voided."""
+        if self.is_void:
+            return ""
+        if self.is_paid:
+            return "Refunded" if self.refund_state == "full" else "Paid"
+        return "Unpaid" if self.is_payable else ""
+
+    @property
+    def paid_display(self) -> str:
+        return f"${cents_to_dollars(self.paid_cents):,.2f}"
+
+    @property
+    def owed_cents(self) -> int:
+        """What the fine comes to as it stands: its amount, or nothing once voided or cancelled."""
+        return 0 if self.is_void or self.is_cancelled else dollars_to_cents(self.amount)
+
+    @property
+    def excess_cents(self) -> int:
+        """What was paid past what the fine now comes to, that no refund row covers yet.
+
+        A FAILED refund counts as covered: it is still owed, and Retry sends that same row again, so issuing
+        a second one for it could send the money back twice.
+        """
+        return max(0, self.paid_cents - self.owed_cents - sum(refund.amount_cents for refund in self.refunds.all()))
+
+    # --- Refund engine surface (billing.refunds.RefundableSource) -----------
+
+    @property
+    def refund_payment_intent_id(self) -> str:
+        return self.stripe_payment_id
+
+    @property
+    def amount_refunded_cents(self) -> int:
+        """Sum of succeeded refunds. Iterates ``refunds.all()`` so a prefetching caller pays no query per row."""
+        return sum(r.amount_cents for r in self.refunds.all() if r.status == PaymentRefund.Status.SUCCEEDED)
+
+    @property
+    def refundable_cents(self) -> int:
+        return self.paid_cents - self.amount_refunded_cents
+
+    @property
+    def failed_refunds(self) -> list[PaymentRefund]:
+        """The refunds Stripe refused that the member is still owed, newest first; none once the money went back another way."""
+        if self.refundable_cents <= self.owed_cents:
+            return []
+        return [r for r in self.refunds.all() if r.status == PaymentRefund.Status.FAILED]
+
+    @property
+    def refund_state(self) -> str:
+        """``"none" | "partial" | "full" | "failed"``: the Payments panel's badge vocabulary."""
+        if self.failed_refunds:
+            return "failed"
+        if self.amount_refunded_cents == 0:
+            return "none"
+        return "partial" if self.refundable_cents > 0 else "full"
+
+    @property
+    def item_label(self) -> str:
+        """What was paid for, on Stripe's page, the receipts and the ledger: "Fine, Tier 2: Labor, Wood Shop"."""
+        return ", ".join(["Fine", self.tier_label, *([] if self.guild is None else [self.guild.name])])
+
+    def refund_receipt_context(self) -> dict[str, Any]:
+        """The documented context keys the shared refund service reads (see the protocol)."""
+        from django.urls import reverse
+
+        from billing.fines import fine_url
+
+        return {
+            "item_title": self.item_label,
+            "recipient_email": self.member.primary_email,
+            "recipient_name": self.member.display_name,
+            "payer_name": self.member.staff_label,
+            "member": self.member,
+            "manage_url": fine_url(self),
+            "in_app_url": reverse("hub_fine", args=[self.pk]),
+        }
+
+    def on_fully_refunded(self, reason: str, actor: User | None) -> None:
+        """Nothing to flip: whether a fine was refunded is read off its refund rows (:attr:`refund_state`)."""
 
 
 class FineSplit(models.Model):

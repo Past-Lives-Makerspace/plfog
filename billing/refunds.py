@@ -7,7 +7,8 @@ orientation bookings when the paid-orientations spec lands. Source models stay
 thin: each implements the small :class:`RefundableSource` protocol and a
 one-line ``issue_refund`` delegate. Late cancellation fees (#456) are the
 third source, equipment reservations (#749) the fourth and piece sales (#1744), refunded only in
-the Stripe dashboard, the fifth.
+the Stripe dashboard, the fifth, and fines (#1676) the sixth: a paid one is refunded by reducing or
+voiding it (:func:`billing.fines.decide`), which issues the difference here.
 
 Race guard (deliberate, documented tradeoff): ``issue_refund`` holds a
 ``select_for_update`` lock on the SOURCE row across one short Stripe call, and
@@ -32,7 +33,7 @@ from billing.exceptions import (
     RefundError,
     RefundNotPossibleError,
 )
-from billing.models import LateCancellationFee, PaymentRefund
+from billing.models import Fine, LateCancellationFee, PaymentRefund
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -82,6 +83,8 @@ def source_field_name(source: Any) -> str:
         return "orientation_booking"
     if isinstance(source, LateCancellationFee):
         return "late_fee"
+    if isinstance(source, Fine):
+        return "fine"
     if isinstance(source, EquipmentReservation):
         return "reservation"
     raise TypeError(f"Not a refundable source: {type(source).__name__}")
@@ -485,6 +488,9 @@ def _refund_admin_url(refund: PaymentRefund) -> str:
     if refund.sale_id is not None:
         # A piece sale (#1744) is refunded in the Stripe dashboard; its row is on the Payments tab.
         return _absolute_url(cast("Any", refund.sale).activity_url)
+    if refund.fine_id is not None:
+        # The ledger, not the fine's page: a Billing Administrator who is not an admin can't open that page.
+        return _absolute_url(f"{reverse('billing_admin_dashboard')}?tab=payments&source=fine&status=failed")
     return _absolute_url(f"{reverse('billing_admin_dashboard')}?tab=payments&source=late_fee&status=failed")
 
 

@@ -110,7 +110,15 @@ def describe_the_same_options_everywhere():
         assert (
             _labels(_roster_menu(client, guild))
             == _labels(_menu(client, olive))
-            == ["Email", "Mark Oriented", "Book an Orientation", "Assign Cubby", "Add to Staff", "Approve to Teach"]
+            == [
+                "Email",
+                "Mark Oriented",
+                "Book an Orientation",
+                "Assign Cubby",
+                "Add to Staff",
+                "Approve to Teach",
+                "Fine Member",
+            ]
         )
         OrientationRecordFactory(member=olive, orientation_type=bed)
         guild.approved_teachers.add(olive)
@@ -125,6 +133,7 @@ def describe_the_same_options_everywhere():
                 "Assign Cubby",
                 "Add to Staff",
                 "Remove from Teachers",
+                "Fine Member",
             ]
         )
 
@@ -144,6 +153,7 @@ def describe_the_same_options_everywhere():
                 "Assign Cubby",
                 "Add to Staff",
                 "Approve to Teach",
+                "Fine Member",
                 "Edit Member",
             ]
         )
@@ -306,6 +316,74 @@ def describe_the_guild_choice():
             assert client.get(url, {"guild": bad}).status_code == 404
         _login(client, "ma_pick_plain")
         assert client.get(url, {"guild": guild.pk}).status_code == 403
+
+
+def describe_fine_member():
+    @pytest.mark.parametrize("role", ["co_lead", "secretary", "treasurer"])
+    def it_opens_the_form_with_the_member_picked_and_the_guild_on_its_own_page(client: Client, role):
+        guild = GuildFactory()
+        GuildStaffMembershipFactory(guild=guild, member=_login(client, f"ma_fine_{role}"), role=role)
+        olive = _olive()
+        GuildMembershipFactory(guild=guild, member=olive)
+        form = reverse("hub_fine_new")
+        assert f'href="{form}?member={olive.pk}"' in _menu(client, olive)
+        on_the_guild = html.unescape(_roster_menu(client, guild))
+        assert f'href="{form}?member={olive.pk}&guild={guild.pk}"' in on_the_guild
+        opened = client.get(form, {"member": olive.pk, "guild": guild.pk}).context["form"]
+        assert (opened["member"].value(), opened["guild"].value()) == (olive.pk, str(guild.pk))
+
+    def it_is_a_link_and_never_pick_a_guild_for_several_guilds(client: Client):
+        lead = _login(client, "ma_fine_two")
+        GuildFactory(guild_lead=lead), GuildFactory(guild_lead=lead)
+        olive = _olive()
+        assert f'href="{reverse("hub_fine_new")}?member={olive.pk}"' in _menu(client, olive)
+        refused = reverse("hub_member_action_guild", args=[olive.pk, "fine"])
+        assert client.get(refused, {"guild": lead.led_guilds.first().pk}).status_code == 404
+
+    def it_is_not_an_orientors_nor_a_custom_titles_and_not_for_a_guild_they_only_orient_for(client: Client):
+        olive, guild = _olive(), GuildFactory()
+        GuildMembershipFactory(guild=guild, member=olive)
+        orientor = _login(client, "ma_fine_orientor")
+        GuildStaffMembershipFactory(guild=guild, member=orientor, role="orienter")
+        assert "Fine Member" not in _labels(_menu(client, olive))
+        assert "Fine Member" not in _labels(_roster_menu(client, guild))
+        # A Treasurer elsewhere may fine there: on the directory, and still not on this guild's page.
+        GuildStaffMembershipFactory(guild=GuildFactory(), member=orientor, role="treasurer")
+        assert "Fine Member" in _labels(_menu(client, olive))
+        assert "Fine Member" not in _labels(_roster_menu(client, guild))
+
+    def it_follows_an_admins_preview(client: Client):
+        admin, olive = _admin(client), _olive()
+        GuildStaffMembershipFactory(guild=GuildFactory(), member=admin, role="orienter")
+        assert "Fine Member" in _labels(_menu(client, olive))
+        _preview(client, "member")
+        assert "Fine Member" not in _labels(_menu(client, olive))
+
+    def it_leaves_out_the_viewer_and_anyone_not_an_active_member(client: Client):
+        admin = _admin(client)
+        guild = GuildFactory()
+        GuildMembershipFactory(guild=guild, member=admin)
+        former = _olive(status=Member.Status.FORMER)
+        GuildMembershipFactory(guild=guild, member=former)
+        for member in (admin, former):
+            assert "Fine Member" not in _labels(_menu(client, member))
+        assert "Fine Member" not in client.get(reverse("hub_guild_detail", args=[guild.slug])).content.decode()
+
+    def it_asks_who_may_fine_once_for_the_whole_roster(client: Client):
+        guild = GuildFactory(guild_lead=_login(client, "ma_fine_count"))
+        url = reverse("hub_guild_detail", args=[guild.slug])
+
+        def _queries() -> int:
+            with CaptureQueriesContext(connection) as queries:
+                client.get(url)
+            return len(queries)
+
+        GuildMembershipFactory(guild=guild, member=_olive())
+        client.get(url)
+        few = _queries()
+        for number in range(3):
+            GuildMembershipFactory(guild=guild, member=_olive(_pre_signup_email=f"o{number}@example.com"))
+        assert _queries() == few
 
 
 def describe_the_removals():

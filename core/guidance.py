@@ -671,6 +671,23 @@ _GUIDANCE_LIST = (
         ),
         summary="See who follows your guild and who is oriented.",
     ),
+    # Fines (#1676): Fine Member in the Members tab's Actions menu; the same option is on the Member Directory.
+    _guild_tab(
+        "guild.fines",
+        ("guild-staff",),
+        "Fine a Member",
+        "members",
+        (
+            "Guild leads, Co-Leads, Secretaries, Treasurers and admins: open your guild's page and press the Members tab.",
+            "Press the ... menu on the member's row, then Fine Member. The same option is on the Member Directory.",
+            "Say what happened and pick a tier. The form works out the amount.",
+            "Press Send the Notice. The member gets it by email and has 48 hours to contest it.",
+            "If they don't contest it, the portal emails them an invoice and they pay by card.",
+        ),
+        target="guild.members-actions",
+        keywords=("fine", "penalty", "violation", "damage", "sawstop", "dumpster", "broke a rule"),
+        summary="Fine a member who broke a rule or damaged something in your guild's space.",
+    ),
     # Kiln Tickets (#691): the kiln guild's Kiln Tickets tab; a ticket's photos open full screen (#1364).
     Guidance(
         key="guild.kiln-tickets",

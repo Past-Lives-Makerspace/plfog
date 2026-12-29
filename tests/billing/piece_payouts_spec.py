@@ -365,6 +365,7 @@ def describe_stripe_fees():
             "orientation",
             "reservation",
             "late_fee",
+            "fine",
             "cubby",
             "piece",
             "gift_certificate",

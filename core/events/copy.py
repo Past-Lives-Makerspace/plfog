@@ -3046,6 +3046,118 @@ _CURATED: dict[str, EventCopy] = {
             ),
         },
     ),
+    # billing.fine_invoice: the invoice for a fine that stands (#1676). What ships is
+    # membership/emails/fine_invoice.{html,txt}; this is the plain copy behind it.
+    "billing.fine_invoice": EventCopy(
+        placeholders=("member_name", "guild_name", "fine_tier", "fine_amount", "fine_url"),
+        sample_context={
+            "member_name": "Robin Vale",
+            "guild_name": "Wood Shop",
+            "fine_tier": "Tier 2: Labor",
+            "fine_amount": "$50.00",
+            "fine_url": "https://pastlives.example/fines/12/",
+        },
+        channels={
+            Channel.IN_APP: ChannelCopy(
+                subject="Invoice for your {{ fine_amount }} fine",
+                body_text="You owe {{ fine_amount }}. Pay it on the fine's page.",
+            ),
+            Channel.EMAIL: ChannelCopy(
+                subject="Invoice for your {{ fine_amount }} fine",
+                body_text=(
+                    "Hi {{ member_name }},\n\n"
+                    "You owe {{ fine_amount }} for your fine ({{ fine_tier }}, {{ guild_name }}).\n\n"
+                    "Pay it: {{ fine_url }}\n\nPast Lives Makerspace"
+                ),
+                body_html=(
+                    "<p>Hi {{ member_name }},</p>"
+                    "<p>You owe <strong>{{ fine_amount }}</strong> for your fine ({{ fine_tier }}, {{ guild_name }}).</p>"
+                    '<p><a href="{{ fine_url }}">Pay it</a></p>'
+                ),
+            ),
+        },
+    ),
+    # billing.fine_paid: the receipt for a fine paid through Stripe Checkout (#1676).
+    "billing.fine_paid": EventCopy(
+        placeholders=("member_name", "guild_name", "fine_tier", "fine_amount", "fine_url", "paid_amount", "paid_on"),
+        sample_context={
+            "member_name": "Robin Vale",
+            "guild_name": "Wood Shop",
+            "fine_tier": "Tier 2: Labor",
+            "fine_amount": "$50.00",
+            "fine_url": "https://pastlives.example/fines/12/",
+            "paid_amount": "$50.00",
+            "paid_on": "Wednesday, December 30 at 3:15 PM",
+        },
+        channels={
+            Channel.IN_APP: ChannelCopy(
+                subject="We got your {{ paid_amount }} payment",
+                body_text="You paid {{ paid_amount }} for your fine. Thank you.",
+            ),
+            Channel.EMAIL: ChannelCopy(
+                subject="Receipt for your fine",
+                body_text=(
+                    "Hi {{ member_name }},\n\n"
+                    "You paid {{ paid_amount }} for your fine on {{ paid_on }}. Thank you.\n\n"
+                    "For: {{ fine_tier }}, {{ guild_name }}\n\n"
+                    "See the fine: {{ fine_url }}\n\nPast Lives Makerspace"
+                ),
+                body_html=(
+                    "<p>Hi {{ member_name }},</p>"
+                    "<p>You paid <strong>{{ paid_amount }}</strong> for your fine on {{ paid_on }}. Thank you.</p>"
+                    "<p>For: {{ fine_tier }}, {{ guild_name }}</p>"
+                    '<p><a href="{{ fine_url }}">See the fine</a></p>'
+                ),
+            ),
+        },
+    ),
+    # billing.fine_changed: a fine was reduced or voided after its invoice (#1676). What it means for the member's
+    # money arrives as one built sentence, since the renderer has no conditionals.
+    "billing.fine_changed": EventCopy(
+        placeholders=(
+            "member_name",
+            "guild_name",
+            "fine_tier",
+            "fine_amount",
+            "fine_url",
+            "outcome_line",
+            "money_line",
+            "decision_note",
+        ),
+        sample_context={
+            "member_name": "Robin Vale",
+            "guild_name": "Wood Shop",
+            "fine_tier": "Tier 2: Labor",
+            "fine_amount": "$50.00",
+            "fine_url": "https://pastlives.example/fines/12/",
+            "outcome_line": "Your fine was reduced from $100.00 to $50.00.",
+            "money_line": "You already paid it, so $50.00 goes back to your card.",
+            "decision_note": "The repair took less time than first thought.",
+        },
+        channels={
+            Channel.IN_APP: ChannelCopy(
+                subject="Your fine was changed",
+                body_text="{{ outcome_line }} {{ money_line }}",
+            ),
+            Channel.EMAIL: ChannelCopy(
+                subject="Your fine was changed",
+                body_text=(
+                    "Hi {{ member_name }},\n\n"
+                    "{{ outcome_line }} {{ money_line }}\n\n"
+                    "Why: {{ decision_note }}\n\n"
+                    "For: {{ fine_tier }}, {{ guild_name }}\n\n"
+                    "See the fine: {{ fine_url }}\n\nPast Lives Makerspace"
+                ),
+                body_html=(
+                    "<p>Hi {{ member_name }},</p>"
+                    "<p><strong>{{ outcome_line }}</strong> {{ money_line }}</p>"
+                    "<p>Why: {{ decision_note }}</p>"
+                    "<p>For: {{ fine_tier }}, {{ guild_name }}</p>"
+                    '<p><a href="{{ fine_url }}">See the fine</a></p>'
+                ),
+            ),
+        },
+    ),
     # billing.fine_needs_approval: a fine over $200, or paying its own writer for labor, waits for an admin (#1676).
     "billing.fine_needs_approval": EventCopy(
         placeholders=(

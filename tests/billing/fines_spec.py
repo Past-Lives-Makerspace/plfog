@@ -326,15 +326,18 @@ def describe_submit():
         assert not mail.outbox
 
     def it_reads_the_source_of_authority_again():
-        fine = _draft()
-        GuildStaffMembership.objects.filter(member=fine.issued_by).update(role="orienter")
+        fine, authority = _draft(), _person("Auth Ority")
+        fine.source_of_authority = authority
+        fine.save()
         with pytest.raises(fines.FineError, match="no longer an officer of .* Change the source of authority"):
             fines.submit(fine)
-        admin = _person("Ad Min", admin=True)
-        unguilded = _draft(guild=None, issued_by=admin)
-        Member.objects.filter(pk=admin.pk).update(fog_role=Member.FogRole.MEMBER)
+        admins = [_person("Ad Min", admin=True) for _ in range(2)]
+        unguilded = _draft(guild=None, issued_by=admins[0])
+        unguilded.source_of_authority = admins[1]
+        unguilded.save()
+        Member.objects.filter(pk=admins[1].pk).update(fog_role=Member.FogRole.MEMBER)
         with pytest.raises(fines.FineError, match="no longer an admin. Change the source of authority"):
-            fines.submit(unguilded)
+            fines.submit(Fine.objects.get(pk=unguilded.pk))
         assert not mail.outbox
 
     @pytest.mark.parametrize(
@@ -697,7 +700,7 @@ def describe_decide():
         done = fines.decide(fine, by=executor, decision="uphold", note="The camera shows it.")
         assert (done.status, done.decision, done.decided_by, done.amount) == ("decided", "uphold", executor, 20)
         assert done.decided_at is not None and done.outcome_label == "Upheld"
-        [email] = mail.outbox
+        email = mail.outbox[0]
         assert email.to == [fine.member.user.email]
         assert "Your fine stands. You owe $20.00." in email.body and "The camera shows it." in email.body
 
@@ -729,9 +732,9 @@ def describe_decide():
         admin, executor, fine = _person("Ad Min", admin=True), _executor(), _contested()
         with pytest.raises(fines.FineError, match="can't decide"):
             fines.decide(fine, by=admin, decision="void", note="Mine now.")
-        fines.decide(fine, by=executor, decision="uphold", note="Yes.")
+        fines.decide(fine, by=executor, decision="void", note="Yes.")
         with pytest.raises(fines.FineError, match="not waiting for a decision"):
-            fines.decide(fine, by=executor, decision="void", note="Again.")
+            fines.decide(fine, by=executor, decision="uphold", note="Again.")
 
 
 def describe_recent_fines():

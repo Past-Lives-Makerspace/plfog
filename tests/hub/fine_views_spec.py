@@ -1,4 +1,4 @@
-"""BDD specs for the fines pages (#1676, part 1): who may write, see, approve, contest and decide one, and the form."""
+"""BDD specs for the fines pages (#1676): who may write, see, approve, contest and decide one, and the form."""
 
 from __future__ import annotations
 
@@ -342,11 +342,6 @@ def describe_the_form():
         fined = _officer(guild)
         data = _data(fined, guild, fined, tier="2", labor_hours="1", labor_payee=fined.pk)
         assert set(_errors(client.post(NEW, data))) == {"source_of_authority", "labor_payee"}
-
-    def it_offers_no_link_to_itself_anywhere(shop):
-        guild, _officer_, _target, client = shop
-        for url in (reverse("hub_guild_detail", args=[guild.slug]), reverse("hub_member_directory"), "/tools/"):
-            assert "/fines/" not in client.get(url, follow=True).content.decode()
 
     def it_shows_the_members_fines_from_the_last_6_months(shop):
         guild, officer, target, client = shop
@@ -790,8 +785,9 @@ def describe_deciding():
         assert (contested.decision, contested.amount, contested.decided_by) == ("reduce", 10, executor)
         assert contested.decided_at is not None
         assert bad["HX-Push-Url"] == page
-        assert "already decided" in _said(client.post(url, voiding))
         assert "Your fine was reduced from $20.00 to $10.00." in _as(contested.member).get(page).content.decode()
+        client.post(url, voiding)  # it was invoiced with the decision, so it can still be voided
+        assert "already decided" in _said(client.post(url, voiding))
 
     def it_counts_a_line_break_in_the_note_once(contested):
         note = "\n".join(["x" * 99] * 20)
@@ -833,6 +829,7 @@ def it_answers_only_posts_on_every_move():
         "hub_fine_delete",
         "hub_fine_contest",
         "hub_fine_decide",
+        "hub_fine_pay",
     ):
         assert name in get_resolver().reverse_dict
         assert client.get(reverse(name, args=[1])).status_code == 405

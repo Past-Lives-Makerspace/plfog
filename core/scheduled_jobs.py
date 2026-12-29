@@ -668,6 +668,17 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         ),
     ),
     ScheduledJob(
+        key="send_fine_invoices",
+        name="Fine invoices",
+        description=(
+            "Emails a member the invoice for a fine once their 48 hours to contest it are over. A fine that was "
+            "upheld or reduced is invoiced when it is decided; this sends any that did not go out then."
+        ),
+        command="send_fine_invoices",
+        schedule_label="Hourly",
+        cadence=Cadence.HOURLY,
+    ),
+    ScheduledJob(
         key="send_wiki_guild_digest",
         name="Guild wiki digest",
         description=(

@@ -1,4 +1,4 @@
-"""Fines under real concurrency (#1676): one notice however many times it is sent, and a contest racing a decision.
+"""Fines under real concurrency (#1676): one notice, one invoice and one payment, whatever races them.
 
 SQLite takes no row locks, so these run in CI's ``postgres-only`` job on PostgreSQL.
 """
@@ -6,14 +6,20 @@ SQLite takes no row locks, so these run in CI's ``postgres-only`` job on Postgre
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
+from datetime import timedelta
+from decimal import Decimal
 
 import pytest
 from django.core import mail
 from django.db import connection
+from django.utils import timezone
 
 from billing import fines
 from billing.models import Fine
+from billing.webhook_handlers import handle_fine_checkout_completed
+from tests.billing.fine_payments_spec import FakeStripe
 from tests.billing.fines_spec import _draft, _executor, _person
 
 pytestmark = [pytest.mark.postgres_only, pytest.mark.django_db(transaction=True)]
@@ -57,7 +63,7 @@ def it_records_one_contest_and_one_decision():
     ]
     said = _at_once(
         lambda: fines.decide(fine, by=executor, decision="void", note="A"),
-        lambda: fines.decide(fine, by=executor, decision="uphold", note="B"),
+        lambda: fines.decide(fine, by=executor, decision="void", note="B"),
     )
     assert said == ["", "This fine is not waiting for a decision."]
 
@@ -96,3 +102,96 @@ def it_never_deletes_a_fine_being_sent():
     )
     assert said.count("") == 1
     assert Fine.objects.count() == len(mail.outbox)
+
+
+def _due_invoice() -> Fine:
+    """A sent fine whose 48 hours have just run out."""
+    fine = fines.submit(_draft())
+    Fine.objects.update(sent_at=fine.sent_at - fines.CONTEST_WINDOW, contest_deadline=fine.sent_at)
+    mail.outbox.clear()
+    return Fine.objects.get(pk=fine.pk)
+
+
+def _payable() -> Fine:
+    fine = _due_invoice()
+    assert fines.invoice(fine) == "sent"
+    mail.outbox.clear()
+    return Fine.objects.get(pk=fine.pk)
+
+
+def it_sends_one_invoice_when_two_runs_overlap():
+    _due_invoice()
+    assert _at_once(fines.send_due_invoices, fines.send_due_invoices) == ["", ""]
+    assert [message.subject for message in mail.outbox] == ["Invoice for your $20.00 fine"]
+
+
+@pytest.mark.parametrize("move", ["contest", "cancel"])
+def it_invoices_or_is_contested_or_cancelled_and_never_both(move):
+    """The deadline passes while both wait: whichever holds the row first decides, and the other sees it."""
+    writer = _person("Wri Ter")
+    fine = fines.submit(_draft(issued_by=writer))
+    Fine.objects.update(contest_deadline=timezone.now() + timedelta(milliseconds=300))
+    fine = Fine.objects.get()
+    taking_back = (
+        (lambda: fines.contest(fine, text="Not me.")) if move == "contest" else (lambda: fines.cancel(fine, by=writer))
+    )
+
+    def _at_deadline(run: Callable[[], object], *, early: float = 0) -> Callable[[], object]:
+        def _run() -> object:
+            time.sleep(max(0.0, (fine.contest_deadline - timezone.now()).total_seconds() - early))
+            return run()
+
+        return _run
+
+    _at_once(_at_deadline(taking_back, early=0.01), _at_deadline(lambda: fines.invoice(fine)))
+    assert fines.invoice(fine) != "failed"
+    fine.refresh_from_db()
+    assert (fine.invoiced_at is None) is (fine.status != "sent")
+
+
+def it_opens_one_checkout_for_two_windows():
+    fine, stripe = _payable(), FakeStripe()
+    pages: list[str] = []
+    with stripe.patched():
+        assert _at_once(*(lambda: pages.append(fines.start_checkout(fine)) for _ in range(2))) == ["", ""]
+    assert len(stripe.opened) == 1 and pages[0] == pages[1]
+
+
+def it_records_one_payment_when_the_webhook_and_the_return_page_race():
+    fine, stripe = _payable(), FakeStripe()
+    with stripe.patched():
+        fines.start_checkout(fine)
+        fine.refresh_from_db()
+        event = stripe.pay("cs_1")
+        _at_once(lambda: handle_fine_checkout_completed(event), lambda: fines.reconcile(fine))
+    assert [message.subject for message in mail.outbox] == ["Receipt for your fine"]
+    assert Fine.objects.get().paid_cents == 2000
+
+
+@pytest.mark.parametrize(("decision", "keeps"), [("void", 0), ("reduce", 500)])
+def it_keeps_only_what_is_owed_when_a_payment_races_a_change(decision, keeps):
+    executor, fine, stripe = _executor(), _payable(), FakeStripe()
+    with stripe.patched():
+        fines.start_checkout(fine)
+        event = stripe.pay("cs_1")
+        said = _at_once(
+            lambda: handle_fine_checkout_completed(event),
+            lambda: fines.decide(
+                fine, by=executor, decision=decision, note="Less.", amount=Decimal(5) if keeps else None
+            ),
+        )
+    fine.refresh_from_db()
+    assert said == ["", ""]
+    assert (fine.decision, fine.paid_cents, fine.excess_cents) == (decision, 2000, 0)
+    assert stripe.refunds == [("pi_cs_1", 2000 - keeps)]
+
+
+def it_never_leaves_a_page_at_the_old_amount_when_pay_races_a_reduction():
+    executor, fine, stripe = _executor(), _payable(), FakeStripe()
+    with stripe.patched():
+        _at_once(
+            lambda: fines.start_checkout(fine),
+            lambda: fines.decide(fine, by=executor, decision="reduce", note="Less.", amount=Decimal(5)),
+        )
+    still_open = [session["amount_total"] for session in stripe.sessions.values() if session["status"] == "open"]
+    assert still_open in ([], [500])

@@ -1,4 +1,4 @@
-"""End-to-end: an officer fines a member, the member contests it, and the Guild Executor reduces it (#1676).
+"""End-to-end: an officer fines a member from their Actions menu; it is contested, reduced, invoiced and paid (#1676).
 
 The form's inputs follow the tier and its amount comes back from the server, so only a real browser shows
 that each tier adds up as the officer picks it. Waits are on what the page shows, never a fixed sleep.
@@ -13,14 +13,19 @@ from pathlib import Path
 
 from django.contrib.auth.models import User
 from django.core import mail
+from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from billing import fines
 from billing.models import Fine
+from billing.webhook_handlers import handle_fine_checkout_completed
 from membership.models import GuildStaffMembership, Member
+from tests.billing.fine_payments_spec import FakeStripe
 from tests.membership.factories import (
     GuildFactory,
+    GuildMembershipFactory,
     GuildStaffMembershipFactory,
     LeadershipListingFactory,
     LeadershipRoleFactory,
@@ -215,3 +220,156 @@ def describe_a_fine():
                 _shoot(page, f"cancelled-{'member' if who is fined else 'officer'}-{width}")
         page.get_by_text("This fine was cancelled. You owe nothing.").wait_for()
         assert page.get_by_role("button", name="Contest This Fine").count() == 0
+
+
+def _small_fine(guild, officer: Member, fined: Member) -> Fine:
+    """A sent $20 fine whose 48 hours are over."""
+    fine = fines.submit(
+        fines.save_draft(
+            Fine(
+                member=fined,
+                guild=guild,
+                issued_by=officer,
+                source_of_authority=officer,
+                incident_date=timezone.localdate(),
+                description="Left the dust collector off.",
+                tier=Fine.Tier.NUISANCE,
+            ),
+            nuisance_amount=Decimal(20),
+        )
+    )
+    Fine.objects.update(contest_deadline=fine.sent_at)
+    return Fine.objects.get(pk=fine.pk)
+
+
+def _open_fine_member(page):
+    """Finn's Actions menu, opened unless it already is: its Fine Member option.
+
+    Any scroll closes an open menu and these pages scroll smoothly, so one that closed is opened again.
+    """
+    item = page.get_by_role("menuitem", name="Fine Member")
+    trigger = page.get_by_role("button", name="Actions for Finn Fined")
+    trigger.scroll_into_view_if_needed()
+    for _ in range(4):
+        page.wait_for_timeout(400)  # a scroll still under way closes the menu now, not after the check
+        if item.is_visible():
+            return item
+        if trigger.get_attribute("aria-expanded") != "true":
+            trigger.click()
+        try:
+            item.wait_for(timeout=5000)
+        except PlaywrightTimeoutError:
+            continue
+    item.wait_for(timeout=5000)
+    return item
+
+
+def describe_fine_member_in_the_menus():
+    def it_opens_the_form_with_the_member_picked_from_all_three_pages(live_server, page, login_via_code):
+        guild = GuildFactory(name="Wood Shop")
+        admin, fined = _person("Ada Admin"), _person("Finn Fined")
+        Member.objects.filter(pk=admin.pk).update(fog_role=Member.FogRole.ADMIN)
+        GuildMembershipFactory(guild=guild, member=fined)
+        page.set_viewport_size(DESKTOP)
+        login_via_code(admin.user.email)
+        form = f"{reverse('hub_fine_new')}?member={fined.pk}"
+        places = {
+            "directory": (reverse("hub_member_directory"), form),
+            "manage-members": (reverse("hub_admin_members"), form),
+            "guild": (
+                f"{reverse('hub_guild_detail', args=[guild.slug])}?tab=members",
+                f"{form}&guild={guild.pk}",
+            ),
+        }
+        for name, (path, opens) in places.items():
+            for width, size in (("phone", PHONE), ("desktop", DESKTOP)):
+                page.set_viewport_size(size)
+                page.goto(f"{live_server.url}{path}")
+                page.wait_for_function(NO_SIDEWAYS_SCROLL)
+                item = _open_fine_member(page)
+                for theme in ("light", "dark") if os.environ.get("FINES_SHOTS") else ():
+                    page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
+                    page.wait_for_timeout(400)
+                    item = _open_fine_member(page)
+                    page.screenshot(path=str(Path(os.environ["FINES_SHOTS"], f"menu-{name}-{width}-{theme}.png")))
+            item.click()
+            page.wait_for_url(f"**{opens}")
+            assert page.get_by_label("Member", exact=True).input_value() == str(fined.pk)
+            assert page.get_by_label("Guild", exact=True).input_value() == (str(guild.pk) if name == "guild" else "")
+
+
+def describe_an_invoiced_fine():
+    def it_is_paid_through_checkout_then_reduced_and_refunded(live_server, page, login_via_code, settings):
+        settings.MEMBER_BASE_URL = live_server.url
+        guild = GuildFactory(name="Wood Shop")
+        officer, fined, executor = (_person(name) for name in ("Olive Officer", "Finn Fined", "Casey Decider"))
+        GuildStaffMembershipFactory(guild=guild, member=officer, role=GuildStaffMembership.Role.TREASURER)
+        LeadershipRoleFactory(listing=LeadershipListingFactory(member=executor), title="Guild Executor")
+        fine = _small_fine(guild, officer, fined)
+        mail.outbox.clear()
+        assert fines.send_due_invoices().sent == 1
+        [invoice] = mail.outbox
+        url = f"{live_server.url}{reverse('hub_fine', args=[fine.pk])}"
+        assert url in invoice.body
+        if os.environ.get("FINES_SHOTS"):
+            page.set_content(invoice.alternatives[0][0])
+            for width, size in (("phone", PHONE), ("desktop", DESKTOP)):
+                page.set_viewport_size(size)
+                _shoot(page, f"invoice-email-{width}")
+
+        def _each_width(name: str) -> None:
+            for width, size in (("phone", PHONE), ("desktop", DESKTOP)):
+                page.set_viewport_size(size)
+                page.goto(url)  # a fresh load, so a phone starts with its sidebar closed
+                page.wait_for_function(NO_SIDEWAYS_SCROLL)
+                _shoot(page, f"{name}-{width}")
+
+        def _switch_to(member: Member) -> None:
+            """Sign the browser in as someone else with a session of their own.
+
+            Not through the login screens: signing in there changes the session key, and a request the last
+            person's pages left under way can answer with the old one and end the new login.
+            """
+            client = Client()
+            client.force_login(member.user)
+            Member.objects.filter(pk=member.pk).update(welcome_dismissed_at=timezone.now())
+            page.goto("about:blank")
+            page.context.clear_cookies()
+            page.context.add_cookies(
+                [{"name": "sessionid", "value": client.cookies["sessionid"].value, "url": live_server.url}]
+            )
+
+        stripe = FakeStripe()
+        page.route("https://checkout.stripe.com/**", lambda route: route.fulfill(body="<h1>Stripe Checkout</h1>"))
+        with stripe.patched():
+            page.set_viewport_size(DESKTOP)
+            login_via_code(fined.user.email)
+            _each_width("unpaid-member")
+            assert not stripe.opened  # looking at the invoice charges nothing
+            page.get_by_role("button", name="Pay $20.00").click()
+            page.wait_for_url("https://checkout.stripe.com/cs_1")
+            assert stripe.opened[0]["amount_cents"] == 2000
+
+            page.goto(stripe.opened[0]["success_url"])
+            page.locator("[data-fine-pending]").wait_for()
+            handle_fine_checkout_completed(stripe.pay("cs_1"))
+            page.reload(wait_until="commit")  # the message goes away by itself, so wait for it from the start
+            page.locator(".plt-msg", has_text="Paid. Thank you. Your receipt is on its way.").wait_for()
+            assert page.locator("[data-fine-outcome]").inner_text() == "Paid"
+            assert page.get_by_role("button", name="Pay $20.00").count() == 0
+            assert mail.outbox[-1].subject == "Receipt for your fine"
+            _each_width("paid-member")
+
+            _switch_to(executor)
+            _each_width("paid-decider")
+            page.get_by_label("Reduce").check()
+            page.get_by_label("New amount ($)").fill("5")
+            page.get_by_label("Why").fill("The collector was already broken.")
+            page.get_by_role("button", name="Save Decision").click()
+            page.locator("[data-fine-refunded]", has_text="$15.00").wait_for()
+            assert stripe.refunds == [("pi_cs_1", 1500)]
+            _each_width("refunded-officer")
+
+            _switch_to(fined)
+            _each_width("refunded-member")
+            page.locator("[data-fine-refunded]", has_text="$15.00").wait_for()

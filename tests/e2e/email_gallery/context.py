@@ -1638,8 +1638,8 @@ def cubby_rental_refunded_context(data: SampleData) -> dict[str, Any]:
     return _cubby_context(data, "You've been refunded for B3", refunded="$22")
 
 
-def fine_notice_context(data: SampleData) -> dict[str, Any]:
-    """Mirrors ``billing.fines.submit``'s notice: parts at cost and two hours of labor, written by the guild's lead."""
+def _sent_fine(data: SampleData) -> Any:
+    """A fine for parts at cost and two hours of labor, written by the guild's lead, its notice just sent."""
     from decimal import Decimal
 
     from billing import fines
@@ -1662,9 +1662,28 @@ def fine_notice_context(data: SampleData) -> dict[str, Any]:
         )
     )
     fine.sent_at, fine.contest_deadline = now, now + fines.CONTEST_WINDOW
+    return fine
+
+
+def fine_notice_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``billing.fines.submit``'s notice."""
+    from billing import fines
+
+    fine = _sent_fine(data)
     return {
         "subject": f"You've been fined {fine.amount_display}",
         "template_context": fines.notice_context(fine),
+    }
+
+
+def fine_invoice_context(data: SampleData) -> dict[str, Any]:
+    """Mirrors ``billing.fines.invoice`` for a fine nobody contested."""
+    from billing import fines
+
+    fine = _sent_fine(data)
+    return {
+        "subject": f"Invoice for your {fine.amount_display} fine",
+        "template_context": fines.invoice_context(fine),
     }
 
 

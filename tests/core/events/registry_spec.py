@@ -71,6 +71,9 @@ _BRAND_NEW_KEYS = {
     "billing.fine_cancelled",
     "billing.fine_needs_approval",
     "billing.fine_contested",
+    "billing.fine_invoice",
+    "billing.fine_paid",
+    "billing.fine_changed",
     "billing.payout_failed_admin",
     "billing.payouts_invite",
     "billing.payout_reversal_failed_admin",
@@ -247,8 +250,9 @@ def describe_event_registry():
                 # went back, and a piece sale's gift code came up short.
                 "billing.gift_certificate_reversed",
                 "sell.gift_code_short",
-                # A fine's notice is its email alone: a bell would claim a fine whose notice failed (#1676).
+                # A fine's notice and invoice are their email alone: a bell would claim one that failed (#1676).
                 "billing.fine_notice",
+                "billing.fine_invoice",
                 # A Council Meeting reminder is an email the guild officers can turn off, no bell (#1737).
                 "council.meeting_reminder",
                 # The Monthly Update is an email with its own row, no bell (#1778).

@@ -7,7 +7,7 @@ saved fine and for the form's live amount alike.
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from django import forms
@@ -322,7 +322,7 @@ class ContestForm(forms.Form):
 
 
 class DecisionForm(forms.Form):
-    """Uphold, reduce or void a contested fine, and say why."""
+    """Uphold, reduce or void a contested fine, and say why. An invoiced one already stands, so it is reduced or voided."""
 
     decision = forms.ChoiceField(
         label="Decision",
@@ -350,6 +350,9 @@ class DecisionForm(forms.Form):
     def __init__(self, *args: Any, fine: Fine, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.fine = fine
+        if fine.can_change:
+            decision = cast("forms.ChoiceField", self.fields["decision"])
+            decision.choices = [(Fine.Decision.REDUCE, "Reduce"), (Fine.Decision.VOID, "Void")]
 
     def clean(self) -> dict[str, Any]:
         cleaned = super().clean() or self.cleaned_data

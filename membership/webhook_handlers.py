@@ -43,7 +43,7 @@ def _send_orphan_payment_alert(session: dict[str, Any], *, reason: str, item: st
     so the alert links the payment directly. The period is the Checkout session, so an
     alert for a second session is its own slot and a Stripe re-delivery of the same
     one is not re-sent. ``item`` names what was paid for ("orientation", or "reservation" for
-    an equipment reservation, #749) in the subject and the first line.
+    an equipment reservation, #749, or "fine", #1676) in the subject and the first line.
     """
     from core.events.senders import emit_flat_email
 
@@ -56,7 +56,7 @@ def _send_orphan_payment_alert(session: dict[str, Any], *, reason: str, item: st
         else "https://dashboard.stripe.com/payments"
     )
     body = (
-        f"A paid {item} Checkout landed with no {'reservation' if item == 'reservation' else 'booking'} to credit.\n\n"
+        f"A paid {item} Checkout landed with no {item if item in ('reservation', 'fine') else 'booking'} to credit.\n\n"
         f"{reason}\n\n"
         f"The member paid {amount} and has nothing in the app to show for it. "
         f"Refund the payment from the Stripe dashboard.\n\n"

@@ -31,6 +31,7 @@
 .pl-fine-head .hub-pill { flex: 0 0 auto; }
 .pl-fine-head__tier { margin: 0.25rem 0 0; color: var(--hub-text-muted); }
 [data-theme="light"] .pl-fine-head .hub-pill--warn { color: #7a5300; }
+[data-theme="light"] .pl-fine-head .hub-pill--ok { color: #1f7a52; }
 [data-theme="light"] .pl-fine-head .hub-pill--neutral { color: #5b6675; }
 
 .pl-fine-callout { margin-top: 1.25rem; padding: 1rem; border: 1px solid var(--hub-border-strong); border-left: 4px solid var(--color-tuscan-yellow); border-radius: 8px; background: var(--hub-surface); font-size: 0.9375rem; line-height: 1.6; color: var(--hub-text); overflow-wrap: anywhere; }

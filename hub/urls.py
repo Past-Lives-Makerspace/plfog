@@ -381,7 +381,7 @@ urlpatterns = [
         views.hub_late_fee_checkout_cancelled,
         name="hub_late_fee_checkout_cancelled",
     ),
-    # Fines (#1676): writing one, its page, and each move between its states. Nothing links here until part 2 bills.
+    # Fines (#1676): writing one, its page, and each move between its states.
     path("fines/new/", fine_views.hub_fine_new, name="hub_fine_new"),
     path("fines/preview/", fine_views.hub_fine_preview, name="hub_fine_preview"),
     path("fines/history/", fine_views.hub_fine_history, name="hub_fine_history"),
@@ -394,6 +394,8 @@ urlpatterns = [
     path("fines/<int:pk>/cancel/", fine_views.hub_fine_cancel, name="hub_fine_cancel"),
     path("fines/<int:pk>/contest/", fine_views.hub_fine_contest, name="hub_fine_contest"),
     path("fines/<int:pk>/decide/", fine_views.hub_fine_decide, name="hub_fine_decide"),
+    path("fines/<int:pk>/pay/", fine_views.hub_fine_pay, name="hub_fine_pay"),
+    path("fines/<int:pk>/return/", fine_views.hub_fine_return, name="hub_fine_return"),
     # The Orientations page (#502) and its Bookings tab (#626); manage/ is the old dashboard, now a redirect to the tab.
     path("orientations/", orientations_views.hub_orientations, name="hub_orientations"),
     path("orientations/bookings/", orientations_views.hub_orientations_bookings, name="hub_orientations_bookings"),

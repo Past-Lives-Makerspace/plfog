@@ -549,6 +549,9 @@ BILLING_FINE_NEEDS_APPROVAL = "billing.fine_needs_approval"  # a fine waits for 
 BILLING_FINE_CONTESTED = "billing.fine_contested"  # a member contested a fine you decide (#1676)
 BILLING_FINE_CANCELLED = "billing.fine_cancelled"  # a fine you were sent was taken back: you owe nothing (#1676)
 BILLING_FINE_DECIDED = "billing.fine_decided"  # the fine you contested was upheld, reduced or voided (#1676)
+BILLING_FINE_INVOICE = "billing.fine_invoice"  # the invoice for a fine that stands, with its Pay button (#1676)
+BILLING_FINE_PAID = "billing.fine_paid"  # the receipt for a fine you paid (#1676)
+BILLING_FINE_CHANGED = "billing.fine_changed"  # your fine was reduced or voided after its invoice (#1676)
 BILLING_PAYOUT_FAILED_ADMIN = "billing.payout_failed_admin"  # Stripe rejected a payout transfer (#662)
 BILLING_PAYOUTS_INVITE = "billing.payouts_invite"  # a payee's first owed share: set up payouts (#662)
 BILLING_PAYOUT_REVERSAL_FAILED_ADMIN = "billing.payout_reversal_failed_admin"  # a share take back failed (#662)
@@ -1319,8 +1322,8 @@ _NEW_EVENTS: list[EventType] = [
         channels=(_IN_APP_ON, _EMAIL_FORCED),
         activity_kind=None,
     ),
-    # Fines (#1676). The notice is email only: billing.fines stamps the fine sent only when that email went
-    # out, so no bell may claim a fine whose notice failed. No activity rows: the fine records every move.
+    # Fines (#1676). The notice and the invoice are email only: billing.fines stamps the fine sent, or invoiced,
+    # only when that email went out, so no bell may claim one that failed. No activity rows: the fine records every move.
     EventType(
         key=BILLING_FINE_NOTICE,
         label="Fine notice",
@@ -1343,6 +1346,33 @@ _NEW_EVENTS: list[EventType] = [
         key=BILLING_FINE_CANCELLED,
         label="Fine cancelled",
         description="A fine you were sent was cancelled. You owe nothing.",
+        category="Billing",
+        recipient=Recipients.SINGLE_USER,
+        channels=(_IN_APP_ON, _EMAIL_FORCED),
+        activity_kind=None,
+    ),
+    EventType(
+        key=BILLING_FINE_INVOICE,
+        label="Fine invoice",
+        description="The invoice for a fine that stands, with a link to pay it.",
+        category="Billing",
+        recipient=Recipients.SINGLE_USER,
+        channels=(_EMAIL_FORCED,),
+        activity_kind=None,
+    ),
+    EventType(
+        key=BILLING_FINE_PAID,
+        label="Fine paid",
+        description="Your receipt for a fine you paid.",
+        category="Billing",
+        recipient=Recipients.SINGLE_USER,
+        channels=(_IN_APP_ON, _EMAIL_FORCED),
+        activity_kind=None,
+    ),
+    EventType(
+        key=BILLING_FINE_CHANGED,
+        label="Fine reduced or voided",
+        description="A fine you were invoiced for was reduced or voided.",
         category="Billing",
         recipient=Recipients.SINGLE_USER,
         channels=(_IN_APP_ON, _EMAIL_FORCED),

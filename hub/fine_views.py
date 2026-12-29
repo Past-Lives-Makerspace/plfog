@@ -4,12 +4,14 @@ Every rule is :mod:`billing.fines`'s; these views only read the request and answ
 to anyone who may not fine (:func:`membership.permissions.can_fine`). A fine itself is a 404 to anyone who
 may not see it, so a guessed number says nothing, and a 403 to someone who may see it but not do that.
 
-No page, menu or search entry links to the form yet: it opens on ``?member=<pk>`` and ``?guild=<pk>``, and
-the member Actions menu gets its Fine Member option once a fine can be billed (part 2).
+Fine Member in the member Actions menu (``hub/member_actions.py``) opens the form on ``?member=<pk>``, and on
+``?guild=<pk>`` from a guild's page. The fine's page is also its invoice: a GET never charges, and Pay posts
+to :func:`hub_fine_pay`, which opens Stripe Checkout.
 """
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
@@ -27,6 +29,7 @@ from billing import fines
 from billing.models import Fine
 from core.htmx import wants_fragment
 from hub.fine_forms import NO_GUILD, ContestForm, DecisionForm, FineForm
+from hub.view_as import has_refund_authority
 from membership.models import Guild, Member
 from membership.permissions import actionable_members, can_fine, fining_guilds, is_effective_staff
 
@@ -34,6 +37,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from django.http import HttpRequest
+
+logger = logging.getLogger(__name__)
 
 SENDING = "send"
 
@@ -280,8 +285,12 @@ def _fine_page(
     *,
     decision_form: DecisionForm | None = None,
     refused_contest: ContestForm | None = None,
+    payment_pending: bool = False,
 ) -> HttpResponse:
-    """The fine's page; after a refused post, with that form, its errors and everything typed in it."""
+    """The fine's page; after a refused post, with that form, its errors and everything typed in it.
+
+    ``payment_pending`` is the return from Stripe before Stripe has confirmed the payment.
+    """
     from hub.views import _get_hub_context
 
     own = getattr(request.user, "member", None)
@@ -305,6 +314,12 @@ def _fine_page(
                 "splits": [] if is_fined else fine.splits.select_related("guild", "member"),
                 "missing": list(fines.missing(fine).values()) if fine.is_unsent else [],
                 "reasons": fines.approval_reasons(fine) if fine.is_unsent else [],
+                "writer_may_edit": fine.is_unsent and fines.writer_may_edit(fine),
+                "awaits_invoice": fine.awaits_invoice(),
+                "is_reachable": fines.is_reachable(fine.member),
+                "payment_pending": payment_pending,
+                "refunds": fine.refunds.all(),
+                "can_retry_refund": has_refund_authority(request),
                 "can_edit": fines.can_edit(request, fine),
                 "can_send": fines.can_send(request, fine),
                 "can_cancel": fine.contest_open() and fines.may_cancel(request, fine),
@@ -394,6 +409,11 @@ def hub_fine_cancel(request: HttpRequest, pk: int) -> HttpResponse:
     name = cancelled.member.display_name
     if cancelled.told:
         messages.success(request, f"Cancelled. We emailed {name} that they owe nothing.")
+    elif not fines.is_reachable(cancelled.member):
+        messages.success(
+            request,
+            f"Cancelled. {cancelled.member.finance_name} has no working account and email, so nobody was emailed.",
+        )
     else:
         messages.warning(request, f"Cancelled, but we couldn't email {name}. Tell them they owe nothing.")
     return redirect("hub_fine", pk=pk)
@@ -403,9 +423,7 @@ def hub_fine_cancel(request: HttpRequest, pk: int) -> HttpResponse:
 @require_POST
 def hub_fine_contest(request: HttpRequest, pk: int) -> HttpResponse:
     """The fined member contests, within 48 hours of the notice; anyone else who can see it gets a 403."""
-    fine = _visible_fine(request, pk)
-    if _own_member(request).pk != fine.member_id:
-        raise PermissionDenied
+    fine = _own_fine(request, pk)
     form = ContestForm(request.POST)
     if not form.is_valid():
         return _fine_page(request, fine, refused_contest=form)
@@ -421,7 +439,7 @@ def hub_fine_contest(request: HttpRequest, pk: int) -> HttpResponse:
 @login_required
 @require_POST
 def hub_fine_decide(request: HttpRequest, pk: int) -> HttpResponse:
-    """The Guild Executor, or an admin when nobody holds that title, settles a contested fine."""
+    """The Guild Executor, or an admin when nobody holds that title, settles a contested fine or changes an invoiced one."""
     fine = _visible_fine(request, pk)
     if not fines.can_decide(request, fine):
         if fine.status == Fine.Status.DECIDED:
@@ -445,4 +463,45 @@ def hub_fine_decide(request: HttpRequest, pk: int) -> HttpResponse:
     else:
         name = decided.member.display_name
         messages.success(request, f"Decided. We {'emailed' if decided.told else 'could not email'} {name}.")
+        if decided.awaits_invoice():
+            messages.warning(request, "The invoice did not go out. We try again every hour.")
+        if decided.failed_refunds:
+            messages.error(request, "Stripe refused the refund. We told the Billing Administrators.")
     return redirect("hub_fine", pk=pk)
+
+
+def _own_fine(request: HttpRequest, pk: int) -> Fine:
+    """The fine, when the viewer is the member it fines; 403 to anyone else who may see it, 404 to the rest."""
+    fine = _visible_fine(request, pk)
+    if _own_member(request).pk != fine.member_id:
+        raise PermissionDenied
+    return fine
+
+
+@login_required
+@require_POST
+def hub_fine_pay(request: HttpRequest, pk: int) -> HttpResponse:
+    """The fined member pays: opens Stripe Checkout for what the fine comes to now."""
+    fine = _own_fine(request, pk)
+    try:
+        return redirect(fines.start_checkout(fine))
+    except fines.FineError as error:
+        messages.error(request, str(error))
+    except Exception:
+        logger.exception("Fine %s: could not open Checkout.", pk)
+        messages.error(request, "We couldn't open the payment page just now. Try again in a minute.")
+    return redirect("hub_fine", pk=pk)
+
+
+@login_required
+@require_GET
+def hub_fine_return(request: HttpRequest, pk: int) -> HttpResponse:
+    """Where Stripe sends the member back after paying: asks Stripe at once, so the page normally reads Paid.
+
+    Until Stripe has confirmed it, the page says so at this address, and a refresh asks again.
+    """
+    fine = _own_fine(request, pk)
+    if fines.reconcile(fine):
+        messages.success(request, "Paid. Thank you. Your receipt is on its way.")
+        return redirect("hub_fine", pk=pk)
+    return _fine_page(request, fine, payment_pending=True)
