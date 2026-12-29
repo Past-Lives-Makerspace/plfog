@@ -9,7 +9,8 @@ You were marked as missing your orientation for {{ owner_name }}.
 {{ late_fee_pay_url }}
 You can book again once it's paid, and you'll get a receipt.
 
-{% endif %}If this is a mistake, reply on the booking's messages:
+{% endif %}{% if locked_out %}If this is a mistake, tell whoever set up your orientation.
+{% else %}If this is a mistake, reply on the booking's messages:
 {{ messages_url }}
-
+{% endif %}
 {% include "membership/emails/_footer.txt" %}

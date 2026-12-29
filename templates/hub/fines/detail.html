@@ -51,7 +51,7 @@ flag; each POST checks again. A GET never charges: Pay posts, and answers with a
     <div class="pl-fine-callout" data-fine-pending role="status"><strong>Stripe has not confirmed your payment yet.</strong> Refresh in a moment.</div>
     {% endif %}
     {% if awaits_invoice and not is_fined and not is_reachable %}
-    <div class="pl-fine-callout" data-fine-unreachable>{{ fine.member.finance_name }} has no working account and email, so the invoice can't reach them.</div>
+    <div class="pl-fine-callout" data-fine-unreachable>{{ fine.member.finance_name }} can't use the portal or has no email, so the invoice can't reach them.</div>
     {% endif %}
     {% for owed in fine.failed_refunds %}
     <div class="pl-fine-callout" data-fine-refund-failed>

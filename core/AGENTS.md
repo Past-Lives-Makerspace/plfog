@@ -14,6 +14,7 @@ Site configuration, auth plumbing, notifications and push, scheduled jobs and th
 | `Announcement` | Home ticker (Spotlight). `body` sanitized by `sanitize_announcement_html`, at most `ANNOUNCEMENT_MAX_CHARS` visible characters. `Announcement.objects.live(now)`; `reorder(pks)` uses `bulk_update` so `updated_at` (and a member's closed ticker) holds. Shown, never sent. API: `SpotlightViewSet` at `/api/v1/spotlight/`, fog admins, through `hub.spotlight_forms.SpotlightApiForm` |
 | `QueuedDiscordMessage`, `DiscordChannelCursor` | Discord @everyone or guild role pings awaiting review (job `queue_discord_pings`). Never live until approved; a discarded row stays so the message never returns. `approve` builds the `Announcement` and `GuildAnnouncement` rows directly so `notify_members` never runs. A row no longer waiting raises `QueuedMessageHandledError` |
 | `PageView`, `PageViewWeek` | Usage log (below) |
+| `PortalTokenCall` | One call to a portal page made with an API token (below) |
 | `FeedbackRequest`, `FeedbackComment`, `FeedbackRequestPhoto` | Feedback inbox (below) |
 | `MailchimpSeriesEntry` | A contact entered a Mailchimp series; unique on email and series |
 | `FeatureSwitch`, `FeatureAccess` | A registry feature's state (`core/features.py`) and, for Admins and chosen people (#1815), its chosen members. Write both only through `core/feature_access.py` (`set_state`, `grant`, `revoke`), which Manage Features shares with the admin API (`FeatureViewSet` at `/api/v1/features/`, fog admins: `PATCH` a state, `POST people/` and `DELETE people/<member>/`). `features_for(request)` is the per visitor answer (`visitor_has`); `is_on` stays site wide for billing and the kiosk. `hub/feature_gate.py` refuses a chosen people feature's `Feature.pages` to everyone else |
@@ -43,11 +44,31 @@ One conversation model for feedback requests, orientation bookings and equipment
 
 - `AdminRedirectAccountAdapter.pre_login` refuses sign in on the members surface only (book still works). A guest may sign in while `kiln_tickets_open` is on.
 - `biometric_unlock` always refuses and revokes the credentials.
-- `MemberLockoutMiddleware` never logs out (the cookie is shared with book). Members surface: everything redirects to `account_locked` except it, logout, `/static/` and `/health/`; a guest also gets `/kiln/` while `kiln_tickets_open`, `/hq/`, and `GUEST_EVENT_URL_NAMES`. Book: only `settings.LOCKED_OUT_BOOK_PATH_PREFIXES`, because `MEMBER_ONLY_PATH_PREFIXES` is a blocklist.
+- `MemberLockoutMiddleware` never logs out (the cookie is shared with book). Members surface: everything redirects to `account_locked` except it, logout, `/static/` and `/health/`; a guest also gets `/kiln/` while `kiln_tickets_open`, `/hq/`, and `GUEST_EVENT_URL_NAMES`. A guest or former member also gets `hub_orientation_action`, the signed link in an orientation email (#1893). Book: only `settings.LOCKED_OUT_BOOK_PATH_PREFIXES`, because `MEMBER_ONLY_PATH_PREFIXES` is a blocklist.
 
 ## Login length (`core/login_sessions.py`)
 
 A login lasts `settings.LOGIN_SESSION_AGE` (90 days) from the last visit (#1845). Django's `user_logged_in` signal starts it and `LoginSessionMiddleware` renews it at most once a day. Signed out visitors keep `SESSION_COOKIE_AGE` (two weeks). A login given any other length with `set_expiry` keeps it. The daily `clearsessions` job deletes expired rows.
+
+## API tokens on portal pages (`core/portal_token.py`)
+
+`Authorization: Token <key>` on any address outside `/api/` runs that page's own view as the token's person and answers in JSON (#1899). A new view or button needs nothing to be covered.
+
+- Who: a user id in `PORTAL_TOKEN_USER_IDS` (environment variable, comma separated, blank means nobody) that also passes `IsFogAdmin` at the call. Else 403; an unknown token is 401. `/api/v1/` never reads the list.
+- `PortalTokenMiddleware` sits directly inside `SessionMiddleware`. It takes the key off the request, drops every cookie, uses a session that is never saved, and sets the CSRF skip only after the token, list and admin rule passed. Every other middleware then runs as for a click. No answer sets a cookie, so what a view keeps in the session is gone at the next call.
+- A token never becomes a login. A 403 for every token: `REFUSED_AREAS` (`/accounts/`, `/admin/`, `/auth/`, `/o/`), the token forms on Settings, and any write to `REFUSED_WRITES` (every password view, and deleting the account). `ADMIN_EMAIL_WRITES` (the sign in emails on Manage Members and Users) are refused when the account is an admin of any status or a superuser, and open for everyone else. A new route named for a password or an email fails `tests/core/portal_token_spec.py` until it is refused here or listed there as harmless; a page that signs someone in under another name must be added by hand.
+- What a leaked token can still do: anything else its admin can, role changes included. It can make a member an admin, or take the role from an admin, change their sign in email and give it back; `/api/v1/members/<pk>/set-role/` changes roles too. The emergency stop is both of these: revoke the token on Settings > API, and clear the account from `PORTAL_TOKEN_USER_IDS`. Then read `PortalTokenCall` for what it did.
+- Answers (`core/portal_answer.py`): `ok`, `status`, `messages`, `errors` by field, `redirect`, `page`. JSON, files and streams pass through.
+- `ok` for a write, defined here and decided in `_was_done`:
+  - `true`: the portal confirmed it. A success message with no warning beside it, or an empty 2xx answer with no message.
+  - `false`, a 400: the portal refused it. An error message or toast; or a refused form or an error element on the page, with no success or warning message.
+  - `null`, a 200: the portal did not say. A warning, an info message, a redirect without a message, or a page drawn again. Read `messages`, `redirect` and `page.text`, and check before sending it again.
+  A 4xx or 5xx is always `false`. JSON a view sends itself passes through, so its status is the answer. A view that wants a token to know it worked leaves a success message.
+- `core/form_refusals.py` wraps `full_clean` of forms and formsets, once, to know which were refused; it records only during a token request, and rows marked for deletion are skipped.
+- `core/page_data.py` reads a page's title, text, links and controls with `html.parser`. An address set by Alpine (`:action`) is null.
+- `GET /api/v1/actions/?q=` (`core/portal_actions.py`) lists every route a token can use, from the running URLconf, once per process. `IsPortalTokenAccount` and `refused` read the middleware's own rules (`refused_account`, `refused_area`, `refused_write_rule`); a new refusal goes there, never in the list. The guide for agents is `docs/api/README.md` (Portal actions).
+- `core/action_fields.py` finds a view's field names by reading its source and its forms, never by running them. `fields_complete` is false wherever it cannot follow the request (a formset, a name built from a row's id). `require_POST` and a docstring make a view's row better; nothing else is needed.
+- `PortalTokenCall` is the log, read only in Django admin: the row is written before the view runs and its status after. No values, token or query string; without the row nothing runs.
 
 ## Background work
 

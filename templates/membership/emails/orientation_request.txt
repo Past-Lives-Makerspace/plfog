@@ -19,11 +19,11 @@ automatically as a full refund to your card.
 The folks who run this orientation will review your request and respond ASAP
 to confirm. We've
 attached a tentative calendar invite so you can hold the date.
-To change or cancel, use the links in this email. Answering the calendar
+{% if locked_out %}To cancel, use the link in this email.{% else %}To change or cancel, use the links in this email.{% endif %} Answering the calendar
 invite changes nothing.
 
-Manage your request: {{ owner_url }}
+{% if not locked_out %}Manage your request: {{ owner_url }}
 {% autoescape off %}Need a different time? Change time: {{ change_url }}{% endautoescape %}
-Need to cancel? {{ cancel_url }}
+{% endif %}Need to cancel? {{ cancel_url }}
 
 {% include "membership/emails/_footer.txt" %}

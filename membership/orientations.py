@@ -30,12 +30,13 @@ from core.email import add_invite_parties, invite_mimetype
 from core.events.discord import embed_color_from_hex
 from core.events.emit import emit
 from core.events.registry import Channel
-from core.events.senders import emit_with_email_shell
+from core.events.senders import email_shell_message, emit_with_email_shell
 from core.events.templates import rendered_message
 from core.models import SiteActivity
 from core.urls_util import member_absolute_url
 from core.tasks import enqueue_at_on_commit
 from hours.follow import lock_person
+from membership.orientation_copy import STANDARD_NONMEMBER_THANKYOU_BODY, STANDARD_THANKYOU_BODY
 from membership.orientation_pricing import PriceTerms
 
 if TYPE_CHECKING:
@@ -319,6 +320,8 @@ def _context(booking: OrientationBooking, **extra: Any) -> dict[str, Any]:
         "change_url": _absolute_url(booking.member_change_path),
         # The member's booking page, where they read and answer the booking's messages.
         "messages_url": _absolute_url(booking.member_messages_url),
+        # Someone who cannot sign in (#1893) gets no link into the portal: only the signed, no login ones.
+        "locked_out": member.is_locked_out,
         # The cancelled email's guarded fee block (#456): the row and its page, set by cancel_orientation.
         "late_fee": None,
         "late_fee_pay_url": "",
@@ -484,11 +487,53 @@ def request_orientation(
         OrientationError: Propagated from ``slot.book`` when the slot can't be booked, or its price changed.
     """
     with transaction.atomic():
-        _lock_people(slot.orienter_id, member)
-        _lock_used_equipment(slot.orientation_type)
-        booking = _lock_slot(slot).book(member, note=note, by_staff=by_staff, quote=quote)
+        booking = _book_locked(slot, member, note=note, by_staff=by_staff, quote=quote)
     _fan_out_request(booking, actor=actor)
     return booking
+
+
+def _book_locked(
+    slot: OrientationSlot, member: Member, *, note: str = "", by_staff: bool = False, quote: str = ""
+) -> OrientationBooking:
+    """Take every lock a booking needs, in order, and book ``slot``. Must run inside ``transaction.atomic()``."""
+    _lock_people(slot.orienter_id, member)
+    _lock_used_equipment(slot.orientation_type)
+    return _lock_slot(slot).book(member, note=note, by_staff=by_staff, quote=quote)
+
+
+@dataclass(frozen=True)
+class EmailBooking:
+    """What :func:`request_orientation_by_email` booked, and whether the person is new to us."""
+
+    booking: OrientationBooking
+    is_new_person: bool
+
+
+def request_orientation_by_email(slot: OrientationSlot, *, name: str, email: str, actor: User) -> EmailBooking:
+    """Staff seat someone by name and email who may not be a member (#1893), and email them as any request does.
+
+    The email's own person is booked when it belongs to one, their status untouched; otherwise a
+    guest account named ``name`` is made. The account and the booking commit together, so a time
+    that cannot be booked leaves no account behind, and two staff adding one new email at once make
+    one account: the second waits on the first's username, then finds that person.
+
+    Raises:
+        SuspendedPersonError: The email belongs to someone suspended.
+        OrientationError: The time can't be booked, or no account could be found or made.
+    """
+    from core.services.guest_account import member_for_email
+    from membership.models import Member, OrientationError, SuspendedPersonError
+
+    with transaction.atomic():
+        try:
+            member, is_new_person = member_for_email(email, name=name)
+        except ValueError as exc:
+            raise OrientationError("We couldn't make an account for that email. Try a different one.") from exc
+        if member.status == Member.Status.SUSPENDED:
+            raise SuspendedPersonError(f"{member.staff_label} is suspended, so they can't be booked.")
+        booking = _book_locked(slot, member, by_staff=True)
+    _fan_out_request(booking, actor=actor)
+    return EmailBooking(booking=booking, is_new_person=is_new_person)
 
 
 def _ensure_custom_requestable(
@@ -2909,6 +2954,9 @@ def complete_orientation(booking: OrientationBooking) -> None:
     booking.mark_completed()
     SiteActivity.log(SiteActivity.Kind.ORIENTATION_COMPLETED, actor=None, target=booking)
     send_thankyou_email(booking)
+    if booking.member.is_nonmember:
+        # "New member" would be untrue of a visitor (#1893).
+        return
     # Warm welcome to the guild's members — always fires (no opt-out), Discord only (no bell,
     # no email). A guild-scoped Discord event dual-routes: the central notify webhook AND the
     # guild's own; both post the one welcome embed built here.
@@ -2948,6 +2996,8 @@ def send_thankyou_email(booking: OrientationBooking) -> None:
     if email is None:
         return
     subject, body = email
+    if booking.member.is_nonmember and body == STANDARD_THANKYOU_BODY:
+        body = STANDARD_NONMEMBER_THANKYOU_BODY
     # Email-only thank-you (no in-app pair today) → suppress the in-app by giving the
     # registrant resolver no member; the email goes to the explicit member address.
     emit_with_email_shell(
@@ -2961,6 +3011,29 @@ def send_thankyou_email(booking: OrientationBooking) -> None:
         email_to=booking.member.primary_email,
         period=f"booking:{booking.pk}:thankyou",
     )
+
+
+def locked_out_message_email(message: OrientationBookingMessage) -> dict[Channel, Message]:
+    """The email of a staff message to someone who cannot sign in (#1893): its words, and no link into the portal.
+
+    Sent in place of the ``orientation.message_to_member`` copy, whose one button opens the
+    booking. A booking still ahead carries the no login cancel link.
+    """
+    from core.events.registry import ORIENTATION_MESSAGE_TO_MEMBER
+
+    booking = message.booking
+    can_cancel = (
+        booking.status in (booking.Status.REQUESTED, booking.Status.CONFIRMED)
+        and booking.slot.starts_at > timezone.now()
+    )
+    email = email_shell_message(
+        event_key=ORIENTATION_MESSAGE_TO_MEMBER,
+        subject=f"A message about your {booking.orientation_type.owner_name} orientation",
+        text_template="membership/emails/orientation_staff_note.txt",
+        html_template="membership/emails/orientation_staff_note.html",
+        template_context=_context(booking, staff_message=message, can_cancel=can_cancel),
+    )
+    return {Channel.EMAIL: email}
 
 
 def mark_no_show(booking: OrientationBooking, *, actor: User) -> LateCancellationFee | None:

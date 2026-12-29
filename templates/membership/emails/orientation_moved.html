@@ -2,15 +2,15 @@
 {% block content %}
 <p style="margin: 0 0 8px; font-size: 14px; color: #55697a;">Hi {{ greeting_name }},</p>
 <p style="margin: 0 0 16px; font-size: 18px; font-weight: 700; color: #33424f;">Your orientation has a new time</p>
-<p style="margin: 0 0 8px; font-size: 14px; color: #33424f; line-height: 1.6;">Your <strong><a href="{{ owner_url }}" style="color: #0d4876; text-decoration: none;">{{ owner_name }}</a></strong> orientation moved, and the new time is confirmed.</p>
+<p style="margin: 0 0 8px; font-size: 14px; color: #33424f; line-height: 1.6;">Your <strong>{% if locked_out %}{{ owner_name }}{% else %}<a href="{{ owner_url }}" style="color: #0d4876; text-decoration: none;">{{ owner_name }}</a>{% endif %}</strong> orientation moved, and the new time is confirmed.</p>
 <p style="margin: 0 0 4px; font-size: 13px; color: #55697a;">Was {{ old_starts_at|date:"l, F j" }} at {{ old_starts_at|time:"g:i A" }}</p>
 {% include "membership/emails/_slot.html" %}
 {% if move_message %}{% include "membership/emails/_booking_message.html" with message=move_message %}{% endif %}
 {% if charged_now %}{% load classes_tags %}<p data-hold-note style="margin: 0 0 8px; font-size: 13px; color: #55697a; line-height: 1.6;">Your orientation is confirmed, so we charged the {{ booking.amount_paid_cents|cents_as_price }} held on your card.</p>{% elif booking.amount_paid_cents %}<p style="margin: 0 0 8px; font-size: 13px; color: #55697a; line-height: 1.6;">Your payment stays with this booking. Nothing was refunded or charged.</p>{% endif %}
-<p style="margin: 0 0 16px; font-size: 13px; color: #55697a; line-height: 1.6;">We've attached an updated calendar invite. See you there! To change or cancel, use the links in this email. Answering the calendar invite changes nothing.</p>
-<div style="text-align: center; margin: 24px 0 0;">
+<p style="margin: 0 0 16px; font-size: 13px; color: #55697a; line-height: 1.6;">We've attached an updated calendar invite. See you there! {% if locked_out %}To cancel, use the link in this email.{% else %}To change or cancel, use the links in this email.{% endif %} Answering the calendar invite changes nothing.</p>
+{% if not locked_out %}<div style="text-align: center; margin: 24px 0 0;">
     <a href="{{ owner_url }}" style="display: inline-block; padding: 12px 32px; background-color: #0d4876; color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 6px;">View the {{ owner_page_label }}</a>
-</div>
+</div>{% endif %}
 <p style="margin: 16px 0 0; text-align: center; font-size: 12px; color: #55697a;">Can't make the new time? <a href="{{ cancel_url }}" style="color: #0d4876;">Cancel your orientation</a></p>
 <p style="margin: 8px 0 0; text-align: center; font-size: 12px; color: #55697a;">Because the time was moved for you, cancelling never costs a late fee.</p>
 {% endblock %}

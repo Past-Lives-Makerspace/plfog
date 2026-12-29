@@ -2,6 +2,6 @@
 
 {{ body|rich_email_text }}
 
-The {{ owner_page_label }}: {{ owner_url }}
+{% if not locked_out %}The {{ owner_page_label }}: {{ owner_url }}
 
-{% include "membership/emails/_footer.txt" %}
+{% endif %}{% include "membership/emails/_footer.txt" %}

@@ -74,7 +74,8 @@ def stream_orientations_csv(bookings: QuerySet[OrientationBooking]) -> Streaming
         for booking in bookings.iterator(chunk_size=500):
             yield writer.writerow(
                 [
-                    booking.member.staff_label,
+                    # Typed by anyone who books a class, or by staff for a visitor (#1893).
+                    _neutralise_formula(booking.member.staff_label),
                     booking.orientation_type.owner_name,
                     booking.orientation_type.name,
                     booking.slot.orienter.staff_label if booking.slot.orienter is not None else "",

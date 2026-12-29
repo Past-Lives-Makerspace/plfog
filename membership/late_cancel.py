@@ -108,12 +108,16 @@ def policy_for(
     """The policy governing a booking or a reservation that already exists.
 
     A guild orientation booking follows its guild's fee, an equipment owned booking and an
-    equipment reservation follow the equipment's fee. The site switch off means fee 0.
+    equipment reservation follow the equipment's fee. The site switch off means fee 0. So does
+    an orientation booking of someone who is not a member (#1893): staff seated them, and the page
+    a fee is paid on is one they cannot open.
     """
     from membership.models import EquipmentReservation
 
     if isinstance(target, EquipmentReservation):
         return policy_for_equipment(target.equipment, site=site)
+    if target.member.is_nonmember:
+        return _policy(0, site=site)
     return policy_for_type(target.orientation_type, site=site)
 
 

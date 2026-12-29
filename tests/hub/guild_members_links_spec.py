@@ -69,7 +69,7 @@ def describe_book_an_orientation():
         OrientationSlotFactory(guild=guild, starts_at=timezone.now() + timedelta(days=3))
         content = _bookings(client, guild, follower)
         assert ADD_MEMBER_OPEN in content
-        assert f'<option value="{follower.pk}" selected>' in content
+        assert f'name="member" value="{follower.staff_label}"' in content
 
     def it_ignores_a_stranger_another_guild_or_a_guild_the_viewer_does_not_run(client: Client):
         guild, follower, stranger = _setup(client, "ml_book_ignore")

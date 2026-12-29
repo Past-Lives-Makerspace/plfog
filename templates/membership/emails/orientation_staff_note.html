@@ -1,0 +1,9 @@
+{% extends "membership/emails/_base.html" %}
+{% comment %}A message from staff on the orientation booking of someone who cannot sign in (#1893): the message itself and the no login cancel link. Everyone else gets the orientation.message_to_member copy, which links the booking.{% endcomment %}
+{% block content %}
+<p style="margin: 0 0 8px; font-size: 14px; color: #55697a;">Hi {{ greeting_name }},</p>
+<p style="margin: 0 0 16px; font-size: 18px; font-weight: 700; color: #33424f;">A message about your {{ owner_name }} orientation</p>
+{% include "membership/emails/_slot.html" %}
+{% include "membership/emails/_booking_message.html" with message=staff_message %}
+{% if can_cancel %}<p style="margin: 16px 0 0; text-align: center; font-size: 12px; color: #55697a;">Can't make it? <a href="{{ cancel_url }}" style="color: #0d4876;">Cancel your orientation</a></p>{% endif %}
+{% endblock %}

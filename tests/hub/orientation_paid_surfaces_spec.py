@@ -8,6 +8,8 @@ import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 from django.urls import reverse
+from django.utils import timezone
+from django.utils.formats import date_format
 
 from billing.models import PaymentRefund
 from hub.forms import OrientationAddMemberForm, OrientationTypeForm
@@ -227,7 +229,7 @@ def describe_bookings_tab_staff_view():
         client.login(username="od2", password="pass")
         response = client.get(reverse("hub_orientations"), {"view": "bookings"})
         assert f'"{slot.pk}": "$15"' in response.context["paid_slot_prices_json"]
-        assert "Members you add here are not charged." in response.content.decode()
+        assert "Nobody you add here is charged." in response.content.decode()
 
     def it_names_the_hold_when_add_member_hits_a_hold_filled_slot(client: Client):
         _user_with_role("od3", fog_role=Member.FogRole.ADMIN)
@@ -236,7 +238,7 @@ def describe_bookings_tab_staff_view():
         client.login(username="od3", password="pass")
         response = client.post(
             reverse("hub_orientation_add_member"),
-            {"member": MemberFactory().pk, "slot": slot.pk},
+            {"member": MemberFactory().staff_label, "slot": slot.pk},
             follow=True,
         )
         assert any("finishing checkout" in str(m) for m in response.context["messages"])
@@ -246,7 +248,7 @@ def describe_bookings_tab_staff_view():
         slot = _paid_slot()
         target = MemberFactory()
         client.login(username="od4", password="pass")
-        client.post(reverse("hub_orientation_add_member"), {"member": target.pk, "slot": slot.pk})
+        client.post(reverse("hub_orientation_add_member"), {"member": target.staff_label, "slot": slot.pk})
         booking = OrientationBooking.objects.get(member=target)
         assert booking.status == OrientationBooking.Status.REQUESTED
         assert booking.amount_paid_cents == 0
@@ -278,7 +280,8 @@ def describe_add_member_label_fallback():
         slot = OrientationSlotFactory()
         form = OrientationAddMemberForm(slot_queryset=OrientationSlot.objects.with_pending_hold_count())
         labels = [label for _value, label in form.fields["slot"].choices]
-        assert str(slot) in labels
+        when = date_format(timezone.localtime(slot.starts_at), "D M j, g:i A")
+        assert f"{slot.orientation_type.name}, {when}, {slot.guild.name}" in labels
 
 
 def describe_no_login_action_page():

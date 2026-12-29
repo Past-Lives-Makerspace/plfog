@@ -1,0 +1,12 @@
+{% autoescape off %}Hi {{ greeting_name }},
+
+A message about your {{ owner_name }} orientation.
+
+  Orientation: {{ orientation_type.name }}
+  When: {{ slot.starts_at|date:"l, F j" }} at {{ slot.starts_at|time:"g:i A" }}{% if slot.with_label %} {{ slot.with_label }}{% endif %}
+
+{% include "membership/emails/_booking_message.txt" with message=staff_message %}
+{% if can_cancel %}
+Can't make it? Cancel here: {{ cancel_url }}
+{% endif %}
+{% include "membership/emails/_footer.txt" %}{% endautoescape %}

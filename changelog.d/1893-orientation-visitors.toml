@@ -1,0 +1,21 @@
+bump = "minor"
+date = "2026-12-28"
+audience = ["guild-staff", "admins"]
+feature = "orientations.bookings"
+target = "orientations.add-member"
+guidance = "shots"
+title = "Add someone who is not a member yet to an orientation"
+changes = [
+  "On Orientations, under Bookings, Add Member now has Someone New: type a name and an email, pick a time, and they are booked and emailed.",
+  "Their booking says \"Not a member\" beside their name. Being oriented does not make anyone a member.",
+  "You can now search for a member by name or email in the same window.",
+]
+
+[[shots]]
+caption = "On the Bookings tab, press + Add Member."
+
+[[shots]]
+caption = "Press Someone New, type their name and email, and pick a time."
+
+[[shots]]
+caption = "They are on the list, marked Not a member, and they get the usual emails."
