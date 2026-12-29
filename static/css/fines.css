@@ -39,6 +39,10 @@
 .pl-fine-callout .pl-fine-actions { margin-top: 1rem; }
 /* form_field strips the last group's margin inside a wrapper, so the approval form spaces its own rows. */
 .pl-fine-hold > .pl-form-group, .pl-fine-hold > [class*="pl-fine-input--"] { margin: 1.25rem 0 0; }
+.pl-fine-hold__row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1.25rem; margin: 1.25rem 0 0; }
+/* Approve and Cancel stay in view while a tall form scrolls behind them. */
+.pl-fine-hold > .pl-fine-actions { position: sticky; bottom: 0; margin: 1.25rem 0 -1.5rem; padding: 1rem 0 1.5rem; background: var(--hub-card-bg, #0f2d44); }
+[data-theme="light"] .pl-fine-hold > .pl-fine-actions { background: #fff; }
 .pl-fine-hold__lead { margin: 0 0 1.25rem; line-height: 1.6; color: var(--hub-text); }
 
 .pl-fine-facts { display: flex; flex-direction: column; gap: 1rem; margin: 1.5rem 0 0; }

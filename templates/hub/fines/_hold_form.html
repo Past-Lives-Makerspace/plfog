@@ -4,8 +4,10 @@
   <p class="pl-fine-hold__lead">The fine goes on hold, so they pay nothing until you mark the work done or not good enough.</p>
   {% include "components/radio_group.html" with field=hold_form.kind %}
   {% include "components/radio_group.html" with field=hold_form.scope %}
-  <div x-show="scope === 'part'" x-cloak class="pl-fine-input--short">{% include "components/form_field.html" with field=hold_form.covers %}</div>
-  <div class="pl-fine-input--date">{% include "components/form_field.html" with field=hold_form.due_on %}</div>
+  <div class="pl-fine-hold__row">
+    <div x-show="scope === 'part'" x-cloak class="pl-fine-input--short">{% include "components/form_field.html" with field=hold_form.covers %}</div>
+    <div class="pl-fine-input--date">{% include "components/form_field.html" with field=hold_form.due_on %}</div>
+  </div>
   {% include "components/form_field.html" with field=hold_form.note %}
   <div class="pl-modal__actions pl-fine-actions">
     <button type="submit" class="pl-btn pl-btn--primary" data-pl-busy>Approve</button>
