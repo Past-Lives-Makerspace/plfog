@@ -19,7 +19,7 @@ person's form is never the one on screen.
       <h2 class="hub-detail-label">Upcoming Members</h2>
       <p class="hub-text-muted pl-memberships-card__sub">Not members yet. Each one starts on their day, or when their orientation is marked oriented.</p>
     </div>
-    <a href="{% url 'hub_admin_membership_add' %}?starts=orientation" class="hub-btn hub-btn--primary hub-btn--sm" data-membership-add-upcoming>+ Add Upcoming Member</a>
+    <a data-guidance-target="memberships.add-upcoming" href="{% url 'hub_admin_membership_add' %}?starts=orientation" class="hub-btn hub-btn--primary hub-btn--sm" data-membership-add-upcoming>+ Add Upcoming Member</a>
   </div>
   {% if upcoming %}
   <table class="pl-members-table pl-people-table pl-memberships-table">
