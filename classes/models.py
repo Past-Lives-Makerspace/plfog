@@ -7508,17 +7508,19 @@ class DiscountCodeQuerySet(models.QuerySet["DiscountCode"]):
     def best_auto_apply_for(
         self, offering: "ClassOffering", base_price_cents: int, *, member: "Member | None"
     ) -> "DiscountCode | None":
-        """The auto-apply code aimed at this class (its own or its instructor's) that drops ``base_price_cents`` furthest.
+        """The auto-apply code for this class and buyer that drops ``base_price_cents`` furthest.
 
         Walks this offering's currently-valid, approved, active auto-apply codes
         and returns the one yielding the lowest final price, or ``None`` when no
-        such code qualifies. Site wide codes never auto apply, and a Members only
-        code is skipped unless the buyer ``member`` could type it (#1072).
+        such code qualifies. A code qualifies when it is aimed at this class (its own
+        or its instructor's), or when it is site wide and Members only, which is how
+        MEMBER10 reaches every class (#1901). Any other site wide code never auto applies, and a
+        Members only code is skipped unless the buyer ``member`` could type it (#1072).
         """
         best: DiscountCode | None = None
         best_price: int | None = None
         for code in (
-            self.scoped_to(offering)
+            (self.scoped_to(offering) | self.everywhere().filter(members_only=True))
             .usable_by(member)
             .filter(
                 is_active=True,
@@ -7698,7 +7700,8 @@ class DiscountCode(models.Model):
 
         The buyer is the signed in user's member, so ``None`` (signed out, or an account with no
         member) is never one. Former, Guest, Invited and Suspended are not either. This is the
-        one place checkout asks who is buying (#557: no automatic member price anywhere else).
+        one place checkout asks who is buying: a member's price is always a Members only code, typed or
+        applied by itself, and never a price of its own (#557).
         """
         from membership.models import Member
 

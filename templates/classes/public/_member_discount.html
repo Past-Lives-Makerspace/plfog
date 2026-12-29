@@ -1,0 +1,16 @@
+{# The member discount applied by itself (MEMBER10, #1901): says so, and one press takes it off or puts it back. Both presses re-fetch the price summary and the code box only, so nothing typed in the form is redrawn. They share an id, so focus stays on the button through the swap. #}
+{% load classes_tags %}
+{% if form.member_discount or form.removed_member_discount %}
+<div class="pl-member-discount{% if not form.member_discount %} pl-member-discount--off{% endif %}" role="status" data-member-discount="{% if form.member_discount %}on{% else %}off{% endif %}" data-guidance-target="classes.member-discount">
+  <div class="pl-member-discount__text">
+    {% if form.member_discount %}
+    <b>Since you are a member, {{ form.member_discount.code }} has been applied to your checkout.</b>
+    <span>You save {{ form.member_discount_savings_cents|cents_as_dollars }}. If you do not want this discount, press Remove Discount and you pay {{ form.undiscounted_total_cents|cents_as_dollars }}.</span>
+    {% else %}
+    <b>Your member discount is off.</b>
+    <span>You pay {{ form.undiscounted_total_cents|cents_as_dollars }}.</span>
+    {% endif %}
+  </div>
+  <button type="button" id="reg-member-discount-btn" class="pl-btn pl-btn--secondary" hx-get="{{ form.refresh_url }}" hx-vals='{"discount_code": "{% if not form.member_discount %}{{ form.removed_member_discount.code|escapejs }}{% endif %}"}' hx-include="{{ form.member_discount_include }}" hx-target="#reg-price-summary" hx-select="#reg-price-summary" hx-swap="outerHTML" hx-select-oob="{{ form.member_discount_oob }}" hx-sync="{{ form.refresh_sync }}">{% if form.member_discount %}Remove Discount{% else %}Use My Discount{% endif %}</button>
+</div>
+{% endif %}
