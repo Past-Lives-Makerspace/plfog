@@ -80,8 +80,8 @@ def held_fields(member: Member, read_at: datetime) -> set[str]:
 
 
 def owed(member: Member) -> dict[str, str]:
-    """The stamped fields to send now: all of them, less the terms of a membership still waiting for its day."""
-    waiting = member.membership_starts_on is not None
+    """The stamped fields to send now: all of them, less the terms of a membership still waiting to start."""
+    waiting = member.is_upcoming
     return {name: stamp for name, stamp in member.airtable_pending.items() if not (waiting and name in START_TERMS)}
 
 
@@ -143,7 +143,7 @@ def _addresses(member: Member) -> set[str]:
 def push_membership_to_airtable(member_id: int) -> bool:
     """Write the membership fields ``member_id`` still owes Airtable, making or finding their record first.
 
-    The terms of a membership that starts on a later day wait until it does. Someone with no record is looked up by
+    The terms of an upcoming member wait until they start. Someone with no record is looked up by
     every email on file before one is made, under their row lock, so a retry or a second task never makes two.
     Only an Active member gets a new record.
 
@@ -175,7 +175,7 @@ def push_membership_to_airtable(member_id: int) -> bool:
             if not member.airtable_record_id:
                 record_id = _record_id_for(table, "Email", _addresses(member), Member)
                 if not record_id:
-                    if member.membership_starts_on is not None:
+                    if member.is_upcoming:
                         return False  # Nothing there yet to correct; starting makes the record.
                     if member.status == Member.Status.ACTIVE:
                         record_id = table.create(new_member_to_airtable(member))["id"]
@@ -259,14 +259,15 @@ def delete_plan_from_airtable(record_id: str) -> None:
 def enqueue_unsent() -> int:
     """Queue every change Airtable still does not have (it was down, or refused), one task per row; return how many.
 
-    Someone waiting for a later start is queued only for what they owed before it: their new terms go when they start.
+    Someone waiting to start is queued only for what they owed before it: their new terms go when they start.
     """
     from membership.models import Member, MembershipPlan
 
     if not settings.AIRTABLE_SYNC_ENABLED:
         return 0
     plans = list(MembershipPlan.objects.exclude(airtable_pending={}).values_list("pk", flat=True))
-    members = [member.pk for member in Member.objects.exclude(airtable_pending={}) if owed(member)]
+    people = Member.objects.exclude(airtable_pending={}).select_related("orientation_start")
+    members = [member.pk for member in people if owed(member)]
     for pk in plans:
         enqueue_on_commit(push_plan, pk)
     for pk in members:

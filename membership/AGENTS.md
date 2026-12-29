@@ -44,10 +44,11 @@ Specs live in `tests/membership/`; factories in `tests/membership/factories.py`.
 
 ## Memberships (#1894)
 
-- `membership/memberships.py` is the only writer of `membership_starts_on` and `membership_ends_on`: `add`, `start`, `edit`, `cancel`, `undo_cancel`, `remove_start`, and `run_due` (the hourly `run_membership_dates` job). Each locks the row, saves through `Member.save` and writes one `SiteActivity` row. `start` is the one way someone becomes a member there; call it for any new way in.
+- `membership/memberships.py` is the only writer of `membership_starts_on`, `membership_ends_on` and `OrientationStart`: `add`, `start`, `edit`, `cancel`, `undo_cancel`, `remove_start`, and `run_due` (the hourly `run_membership_dates` job). Each locks the row, saves through `Member.save` and writes one `SiteActivity` row. `start` is the one way someone becomes a member there; call it for any new way in.
 - The last day is the last day with access. Never infer it from `cancellation_date`, which Airtable fills and old Active records still carry; the pull only moves or clears a last day already set here and already sent.
 - `membership_undo` holds what a later start or a coming last day replaced. `edit(opened=)` applies only what the window changed and refuses a clash.
 - Someone waiting for a later start is a Guest (or still Former), never Invited, which a first sign in turns Active.
+- **After an orientation (#1895).** An `OrientationStart` row is an upcoming member waiting on one tied booking; `Member.is_upcoming` covers both kinds of waiting. Only `orientations.mark_oriented`, a person's press, starts them, in the transaction that marks the booking. `auto_complete` skips a tied booking for good, so a past Confirmed booking may be one nobody has settled. A tie is live only while its booking `is_awaiting_orientation`, so an ending needs no hook. Only Manage Memberships and Add a Member's list tie (`request_orientation(for_membership=True)`); Someone New, records and bills never do. Locks: booking, then person; a road that books takes the booking locks before the person's row. Lock a row with no join and read its related rows after: PostgreSQL finds no row when one it joined was swapped while the lock waited.
 - An own price of $0 is comped. `airtable_type` is for show; `member_type` alone counts in guild voting.
 
 ## Roles and edit authority

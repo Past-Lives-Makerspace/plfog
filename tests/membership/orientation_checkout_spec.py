@@ -264,29 +264,20 @@ def describe_finalize_paid_booking():
         Resume, sweep) raised ``NotSupportedError`` for five days.
 
         SQLite never compiles a FOR UPDATE clause at all, so the two end-to-end specs below
-        are inert on CI and only bite on Postgres. The two shape specs are what actually
-        hold the fix in place on a SQLite run.
+        are inert on CI and only bite on Postgres. The shape spec is what actually
+        holds the fix in place on a SQLite run.
         """
 
-        def it_locks_only_the_booking_row():
+        def it_locks_the_booking_row_and_joins_nothing():
             # Asserts on the PRODUCTION queryset, not one this spec builds. Building it here
             # would only prove Django stores the kwarg it was just handed, and would pass
             # unchanged against the unfixed code.
             query = orientations.locked_booking_queryset().query
             assert query.select_for_update is True
-            assert query.select_for_update_of == ("self",), (
-                "finalize_paid_booking must lock only the booking row: guild is nullable, so "
-                "select_related reaches it through an outer join and Postgres refuses a bare FOR UPDATE"
+            assert query.select_related is False, (
+                "The locked booking must join nothing: Postgres refuses FOR UPDATE on the nullable guild join, and "
+                "finds no row when the slot it joined changed while it waited"
             )
-
-        def it_still_selects_the_related_rows_it_reads():
-            # Narrowing the lock must not narrow the fetch: the atomic block reads slot,
-            # guild and member out of this same SELECT.
-            assert orientations.locked_booking_queryset().query.select_related == {
-                "slot": {},
-                "guild": {},
-                "member": {},
-            }
 
         def it_finalizes_a_guild_scoped_booking():
             hold = OrientationBookingFactory(slot=_paid_slot(), status=OrientationBooking.Status.PENDING_PAYMENT)

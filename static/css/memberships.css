@@ -2,6 +2,14 @@
    are the house .pl-members-table with .pl-people-table's Actions column, which stack into cards on a phone. */
 .pl-memberships-card { margin-top: 1.75rem; }
 .pl-memberships-card__sub { margin: 0.5rem 0 1rem; }
+.pl-memberships-card__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 1.25rem;
+    margin-bottom: 1rem;
+}
 .pl-memberships-empty { margin: 0; padding: 1.5rem 0; }
 
 .pl-memberships-filters {
@@ -46,6 +54,12 @@
     border: 1px solid var(--hub-border);
     border-radius: 10px;
 }
+.pl-memberships-form__starts > .pl-form-label { margin: 0 0 0.5rem; }
+.pl-memberships-form__starts .pl-form-group { margin-bottom: 0; }
+.pl-memberships-form__side { margin-top: 1.25rem; }
+.pl-memberships-form__side p { margin-bottom: 0; }
+.pl-memberships-form__side > .pl-field-hint { margin-top: 0.5rem; }
+.pl-memberships-form__note { margin: 1rem 0 0; }
 .pl-memberships-form__actions { flex-wrap: wrap; justify-content: flex-end; }
 .pl-memberships .pl-row-menu__note { width: 15rem; text-align: left; white-space: normal; }
 .pl-memberships-form .pl-form-group input.pl-memberships-price { width: 7rem; }

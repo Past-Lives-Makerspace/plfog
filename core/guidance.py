@@ -1378,7 +1378,8 @@ _GUIDANCE_LIST = (
         url_name="hub_admin_memberships",
         steps=(
             "Open Memberships from Admin Tools. Press + Add New Member, or ... beside a member to edit, cancel or restart their membership.",
-            "A later start date lists the person under Starting Soon until that day. A later last day keeps their access through it.",
+            "Upcoming Members lists who starts later. + Add Upcoming Member starts someone when their orientation is marked oriented; book it then or later.",
+            "A later start date keeps the person there until that day. A later last day keeps their access through it.",
             "The Plans tab adds a plan and changes its name or price. Airtable gets every change; nothing here charges anyone.",
         ),
     ),

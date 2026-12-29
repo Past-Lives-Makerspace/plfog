@@ -2,13 +2,15 @@
 
 Every view is ``fog_admin_required``, reads included. The list renders on the server; Edit, Cancel and Restart load
 into one shared window over htmx and answer ``HX-Refresh`` once saved, so the list keeps its filters. What a
-button does is :mod:`membership.memberships`; nothing here charges, refunds or emails anyone.
+button does is :mod:`membership.memberships`; nothing here charges or refunds anyone, and only booking an
+orientation for an upcoming member (#1895) emails them.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date, datetime, time
 from typing import TYPE_CHECKING, cast
 from urllib.parse import urlencode
 
@@ -18,11 +20,13 @@ from django.db import transaction
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from core.htmx import wants_fragment
 from hub.membership_forms import (
     AddMembershipForm,
+    BookOrientationForm,
     CancelMembershipForm,
     EditMembershipForm,
     MembershipFilterForm,
@@ -33,11 +37,13 @@ from hub.membership_forms import (
 from hub.view_as import fog_admin_required
 from membership import memberships
 from membership.memberships import EditClashError, MembershipError
-from membership.models import Member, MembershipPlan, PlanDeleteError
+from membership.models import Member, MembershipPlan, OrientationError, PlanDeleteError
 
 if TYPE_CHECKING:
     from django import forms
     from django.contrib.auth.models import User
+
+    from membership.models import OrientationBooking
 
 PAGE_SIZE = 50
 
@@ -73,6 +79,44 @@ class MembershipRow:
         return member.cancellation_date if member.status == Member.Status.FORMER else member.membership_ends_on
 
 
+def _day(day: date) -> str:
+    return f"{day:%b} {day.day}, {day.year}"
+
+
+@dataclass(frozen=True)
+class UpcomingRow:
+    """One line of Upcoming Members (#1895): who, the orientation they wait for, and where that stands."""
+
+    member: Member
+
+    @property
+    def booking(self) -> OrientationBooking | None:
+        """The orientation tied to their membership, while it may still happen."""
+        return self.member.orientation_start.live_booking if self.member.waits_for_orientation else None
+
+    @property
+    def state(self) -> tuple[str, str]:
+        """The one state's words and pill colour."""
+        starts_on = self.member.membership_starts_on
+        if starts_on is not None:
+            return f"Starts {_day(starts_on)}", "neutral"
+        if self.booking is None:
+            return "No Orientation Yet", "warn"
+        return (
+            ("Needs Mark Oriented", "warn") if self.booking.needs_mark_oriented else ("Orientation Booked", "neutral")
+        )
+
+    @property
+    def order(self) -> tuple[bool, datetime]:
+        """Those with nothing booked first, then whoever starts soonest."""
+        if self.booking is not None:
+            return True, self.booking.slot.starts_at
+        starts_on = self.member.membership_starts_on
+        if starts_on is None:
+            return False, timezone.now()
+        return True, timezone.make_aware(datetime.combine(starts_on, time.min))
+
+
 def _admin(request: HttpRequest) -> User:
     return cast("User", request.user)
 
@@ -80,7 +124,7 @@ def _admin(request: HttpRequest) -> User:
 @require_GET
 @fog_admin_required
 def hub_admin_memberships(request: HttpRequest) -> HttpResponse:
-    """The Memberships tab: who starts soon, then every membership with search, filters and pages."""
+    """The Memberships tab: the upcoming members, then every membership with search, filters and pages."""
     from hub.views import _get_hub_context
 
     filters = MembershipFilterForm(request.GET)
@@ -92,7 +136,7 @@ def hub_admin_memberships(request: HttpRequest) -> HttpResponse:
         "base_params": urlencode(filters.params),
         "page": page,
         "rows": [MembershipRow(member) for member in page],
-        "starting_soon": Member.objects.starting_soon(),
+        "upcoming": sorted((UpcomingRow(m) for m in Member.objects.upcoming_members()), key=lambda row: row.order),
     }
     return render(request, "hub/admin/memberships.html", context)
 
@@ -100,15 +144,21 @@ def hub_admin_memberships(request: HttpRequest) -> HttpResponse:
 @require_http_methods(["GET", "POST"])
 @fog_admin_required
 def hub_admin_membership_add(request: HttpRequest) -> HttpResponse:
-    """Add New Member. An email on file comes back naming whose it is, with an offer to start theirs when it can."""
+    """Add New Member. An email on file comes back naming whose it is, with an offer to start theirs when it can.
+
+    + Add Upcoming Member opens it with ``?starts=orientation``: After an Orientation chosen (#1895).
+    """
     from hub.views import _get_hub_context
 
-    form = AddMembershipForm(request.POST or None)
+    initial = {"starts": request.GET["starts"]} if "starts" in request.GET else {}
+    form = AddMembershipForm(request.POST or None, initial=initial)
     if form.is_valid():
         try:
             member = form.save(by=_admin(request))
         except MembershipError as exc:
             form.add_error(None, str(exc))
+        except OrientationError as exc:
+            form.add_error("slot", str(exc))
         else:
             messages.success(request, _started_message(member))
             return redirect("hub_admin_memberships")
@@ -116,10 +166,14 @@ def hub_admin_membership_add(request: HttpRequest) -> HttpResponse:
 
 
 def _started_message(member: Member) -> str:
+    if member.waits_for_orientation:
+        if member.orientation_start.live_booking is None:
+            return f"{member.staff_label} is an upcoming member. Book their orientation when you are ready."
+        return f"{member.staff_label} becomes a member when their orientation is marked oriented."
     starts_on = member.membership_starts_on
     if starts_on is None:
         return f"{member.staff_label} is a member."
-    return f"{member.staff_label} starts on {starts_on:%b} {starts_on.day}, {starts_on.year}."
+    return f"{member.staff_label} starts on {_day(starts_on)}."
 
 
 def _window(
@@ -141,6 +195,8 @@ def _window(
                 message = save()
             except MembershipError as exc:
                 form.add_error(None, str(exc))
+            except OrientationError as exc:
+                form.add_error("slot", str(exc))
             else:
                 if message is not None:
                     messages.success(request, message)
@@ -159,7 +215,7 @@ def _member(pk: int) -> Member:
 @require_http_methods(["GET", "POST"])
 @fog_admin_required
 def hub_admin_membership_edit(request: HttpRequest, pk: int) -> HttpResponse:
-    """The Edit Membership window: plan, price, start date and note."""
+    """The Edit Membership window: plan, price, when it starts, and note."""
     member = _member(pk)
     form = EditMembershipForm(member, request.POST or None)
 
@@ -185,7 +241,7 @@ def hub_admin_membership_cancel(request: HttpRequest, pk: int) -> HttpResponse:
         ends_on = form.save(by=_admin(request)).membership_ends_on
         if ends_on is None:
             return f"{member.staff_label}'s membership has ended."
-        return f"{member.staff_label}'s last day is {ends_on:%b} {ends_on.day}, {ends_on.year}."
+        return f"{member.staff_label}'s last day is {_day(ends_on)}."
 
     return _window(request, member, form, "hub/admin/_membership_cancel.html", save)
 
@@ -201,6 +257,21 @@ def hub_admin_membership_restart(request: HttpRequest, pk: int) -> HttpResponse:
         return _started_message(form.start(member, by=_admin(request)))
 
     return _window(request, member, form, "hub/admin/_membership_restart.html", save)
+
+
+@require_http_methods(["GET", "POST"])
+@fog_admin_required
+def hub_admin_membership_book(request: HttpRequest, pk: int) -> HttpResponse:
+    """The Book Orientation window for an upcoming member with none yet (#1895)."""
+    member = _member(pk)
+    form = BookOrientationForm(member, request.POST or None)
+
+    def save() -> str:
+        booking = form.save(by=_admin(request))
+        when = timezone.localtime(booking.slot.starts_at)
+        return f"Booked {member.staff_label} on {booking.orientation_type.name}, {_day(when.date())}."
+
+    return _window(request, member, form, "hub/admin/_membership_book.html", save)
 
 
 def _press(request: HttpRequest, action: Callable[[], str]) -> HttpResponse:
@@ -228,12 +299,12 @@ def hub_admin_membership_undo_cancel(request: HttpRequest, pk: int) -> HttpRespo
 @require_POST
 @fog_admin_required
 def hub_admin_membership_remove_start(request: HttpRequest, pk: int) -> HttpResponse:
-    """Remove someone from Starting Soon."""
+    """Remove someone from Upcoming Members."""
     member = _member(pk)
 
     def remove() -> str:
         memberships.remove_start(member, by=_admin(request))
-        return f"{member.staff_label} will not start."
+        return f"{member.staff_label} is no longer an upcoming member."
 
     return _press(request, remove)
 

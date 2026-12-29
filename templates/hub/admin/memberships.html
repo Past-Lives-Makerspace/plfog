@@ -1,8 +1,8 @@
 {% extends "hub/base.html" %}
 {% comment %}
-Manage Memberships (#1894), the Memberships tab: hub.membership_views.hub_admin_memberships. Starting Soon lists the
-people whose membership has a later start; the table below is everyone who is or was a member. Edit, Cancel and
-Restart load into the one shared window (#membership-window), which is emptied each time it opens so the last
+Manage Memberships (#1894), the Memberships tab: hub.membership_views.hub_admin_memberships. Upcoming Members lists
+the people whose membership starts on a later day or after an orientation (#1895); the table below is everyone who is
+or was a member. Edit, Book Orientation, Cancel and Restart load into the one shared window (#membership-window), which is emptied each time it opens so the last
 person's form is never the one on screen.
 {% endcomment %}
 {% load classes_tags static %}
@@ -13,32 +13,43 @@ person's form is never the one on screen.
      @open-modal.window="if ($event.detail === 'membership-window') document.getElementById('membership-window-body').innerHTML = '<p class=&quot;hub-text-muted&quot; role=&quot;status&quot;>Loading...</p>'">
 {% include "hub/admin/_membership_tabs.html" with active="memberships" action_include="hub/admin/_memberships_add_button.html" %}
 
-{% if starting_soon %}
-<section class="hub-card pl-memberships-card" data-starting-soon>
-  <h2 class="hub-detail-label">Starting Soon</h2>
-  <p class="hub-text-muted pl-memberships-card__sub">Not members yet. Each one becomes a member on their start date.</p>
+<section class="hub-card pl-memberships-card" data-upcoming-members>
+  <div class="pl-memberships-card__head">
+    <div>
+      <h2 class="hub-detail-label">Upcoming Members</h2>
+      <p class="hub-text-muted pl-memberships-card__sub">Not members yet. Each one starts on their day, or when their orientation is marked oriented.</p>
+    </div>
+    <a data-guidance-target="memberships.add-upcoming" href="{% url 'hub_admin_membership_add' %}?starts=orientation" class="hub-btn hub-btn--primary hub-btn--sm" data-membership-add-upcoming>+ Add Upcoming Member</a>
+  </div>
+  {% if upcoming %}
   <table class="pl-members-table pl-people-table pl-memberships-table">
-    <thead><tr><th scope="col">Name</th><th scope="col">Will Start With</th><th scope="col">Starts</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+    <thead><tr><th scope="col">Name</th><th scope="col">Orientation</th><th scope="col">Will Start On</th><th scope="col">State</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>
-      {% for member in starting_soon %}
-      <tr data-starting-member="{{ member.pk }}">
+      {% for row in upcoming %}{% with member=row.member booking=row.booking %}
+      <tr data-upcoming-member="{{ member.pk }}">
         <td data-label="Name">{{ member.staff_label }}<span class="pl-memberships-sub">{{ member.primary_email }}</span></td>
-        <td data-label="Will Start With">{{ member.terms_label }}</td>
-        <td data-label="Starts">{{ member.membership_starts_on|date:"M j, Y" }}</td>
+        <td data-label="Orientation"{% if member.membership_starts_on %} class="pl-memberships-table__blank"{% endif %}>
+          {% if booking %}<a href="{% url 'hub_orientation_respond' booking.pk %}">{{ booking.orientation_type.name }}</a><span class="pl-memberships-sub">{{ booking.slot.starts_at|date:"D M j, g:i A" }}{% if booking.status == "requested" %}, not confirmed yet{% endif %}</span>
+          {% elif member.waits_for_orientation %}<button type="button" class="hub-btn hub-btn--sm" hx-get="{% url 'hub_admin_membership_book' member.pk %}" hx-target="#membership-window-body" hx-swap="innerHTML" @click="$dispatch('modal-title', {id: 'membership-window', title: 'Book Orientation'}); $dispatch('open-modal', 'membership-window')" data-membership-book>Book Orientation</button>{% endif %}
+        </td>
+        <td data-label="Will Start On">{{ member.terms_label }}</td>
+        <td data-label="State"><span class="hub-pill hub-pill--{{ row.state.1 }}">{{ row.state.0 }}</span></td>
         <td class="pl-people-table__actions">
           {% concat "Actions for " member.staff_label as actions_label %}
-          {% include "components/row_actions.html" with menu_include="hub/admin/_starting_soon_menu.html" menu_label=actions_label menu_script_off=True %}
+          {% include "components/row_actions.html" with menu_include="hub/admin/_upcoming_menu.html" menu_label=actions_label menu_script_off=True %}
           {% url 'hub_admin_membership_remove_start' member.pk as remove_url %}
           {% concat "remove-start-" member.pk as remove_id %}
-          {% concat member.staff_label " will not become a member on that day. They stay on file as they are now." as remove_message %}
-          {% include "components/confirm_modal.html" with confirm_id=remove_id confirm_title="Remove From Starting Soon?" confirm_message=remove_message confirm_action_url=remove_url confirm_button_text="Remove" confirm_cancel_text="Keep" %}
+          {% if booking %}{% concat member.staff_label " will not become a member after that orientation, which stays booked. They stay on file as they are now." as remove_message %}{% else %}{% concat member.staff_label " will not become a member. They stay on file as they are now." as remove_message %}{% endif %}
+          {% include "components/confirm_modal.html" with confirm_id=remove_id confirm_title="Remove From Upcoming Members?" confirm_message=remove_message confirm_action_url=remove_url confirm_button_text="Remove" confirm_cancel_text="Keep" %}
         </td>
       </tr>
-      {% endfor %}
+      {% endwith %}{% endfor %}
     </tbody>
   </table>
+  {% else %}
+  <p class="hub-text-muted pl-memberships-empty">Nobody is waiting to start.</p>
+  {% endif %}
 </section>
-{% endif %}
 
 <section class="hub-card pl-memberships-card" data-memberships>
   <form method="get" class="pl-memberships-filters" role="search" data-memberships-filters>

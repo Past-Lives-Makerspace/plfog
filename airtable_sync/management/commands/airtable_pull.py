@@ -253,8 +253,8 @@ class Command(BaseCommand):
         pulled = dict(django_kwargs)
         if plan is not None:
             pulled["membership_plan"] = plan
-        if member.membership_starts_on is not None and pulled.get("status") == member.Status.INVITED:
-            # Waiting for the day they start: Pending there would let a first sign in make them Active early.
+        if member.is_upcoming and pulled.get("status") == member.Status.INVITED:
+            # Waiting to start: Pending there would let a first sign in make them Active early.
             held.add("status")
         kept = {k: v for k, v in pulled.items() if k not in held}
         if member.plan is None and "membership_plan" in kept and kept["membership_plan"].is_placeholder:
@@ -293,7 +293,9 @@ class Command(BaseCommand):
                 another record with the same email; one whose record is gone may be.
         """
         read_at = read_at or timezone.now()
-        locked = model.objects.select_for_update(of=("self",)).select_related("membership_plan")
+        # Read after the lock, never joined to it: PostgreSQL finds no row at all when the plan it joined was changed
+        # while this waited, and the pull then skipped the person or made a second one.
+        locked = model.objects.select_for_update().prefetch_related("membership_plan", "orientation_start")
         existing = locked.filter(airtable_record_id=record_id).first()
         if existing:
             update_kwargs = self._portal_keeps(existing, django_kwargs, default_plan, read_at)
