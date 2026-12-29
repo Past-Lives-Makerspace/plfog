@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from django import forms
 from django.utils import timezone
@@ -11,6 +12,7 @@ from django.utils.text import get_text_list
 from django.forms import BaseInlineFormSet, inlineformset_factory
 
 from billing.models import BillingSettings, GiftCertificate, PaymentRefund, Product, ProductRevenueSplit
+from core.reports import next_month, report_months
 from membership.models import Guild, Member
 
 if TYPE_CHECKING:
@@ -474,6 +476,37 @@ class TransactionAdjustmentForm(forms.Form):
             },
         )
         return adjustment
+
+
+class TakeSnapshotForm(forms.Form):
+    """The Snapshots tab's Take Snapshot (#1897): the month to freeze and an optional title.
+
+    It offers the months that are over, newest first. Whether a month is over is
+    ``ReconciliationSnapshot.take``'s to refuse, with the day it can be taken from, so any real month is accepted here.
+    """
+
+    month = forms.CharField(label="Month", widget=forms.Select, help_text="Only months that are over can be frozen.")
+    title = forms.CharField(
+        required=False, max_length=255, label="Title (optional)", help_text="For example, December, corrected."
+    )
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        months = report_months(None, at_least=25)[1:]  # this month is not over
+        cast("forms.Select", self.fields["month"].widget).choices = [(f"{m:%Y-%m}", f"{m:%B %Y}") for m in months]
+
+    def clean_month(self) -> date:
+        """The first of the month."""
+        try:
+            return date.fromisoformat(f"{self.cleaned_data['month']}-01")
+        except ValueError as exc:
+            raise forms.ValidationError("Pick a month.") from exc
+
+    @property
+    def period(self) -> tuple[date, date]:
+        """The month's first and last day, once the form is valid."""
+        first = self.cleaned_data["month"]
+        return first, next_month(first) - timedelta(days=1)
 
 
 class ConnectPlatformSettingsForm(forms.ModelForm):

@@ -61,6 +61,7 @@ pytestmark = pytest.mark.django_db
 _DASHBOARD = "/billing/admin/dashboard/"
 _PAYMENTS = f"{_DASHBOARD}?tab=payments"
 _REPORTS = f"{_DASHBOARD}?tab=reconciliation"
+_TRANSACTIONS = f"{_DASHBOARD}?tab=transactions"
 _PAYMENTS_TABLE = "/billing/admin/payments/table/"
 _PAYMENTS_CSV = "/billing/admin/payments/export/csv/"
 _REPORTS_TABLE = "/billing/admin/reconciliation/table/"
@@ -290,14 +291,18 @@ def describe_a_guild_lead():
         assert "− $20.00 refunded" in body
         assert 'data-payments-source="cubby"' in body
 
-    def it_gets_payments_and_reports_and_no_other_tab(client: Client, world: dict[str, Any]):
+    def it_gets_payments_transactions_and_reports_and_no_other_tab(client: Client, world: dict[str, Any]):
         _login(client, world["lead"])
         response = client.get(_DASHBOARD)
         assert response.context["active_tab"] == "payments"
-        assert response.context["dashboard_tabs"] == [("payments", "Payments"), ("reconciliation", "Reports")]
+        assert response.context["dashboard_tabs"] == [
+            ("payments", "Payments"),
+            ("transactions", "Transactions"),
+            ("reconciliation", "Reports"),
+        ]
         for tab in ("overview", "open-tabs"):
             assert client.get(f"{_DASHBOARD}?tab={tab}").context["active_tab"] == "payments"
-        for tab in ("settings", "stripe"):
+        for tab in ("credits", "snapshots", "settings", "stripe"):
             assert client.get(f"{_DASHBOARD}?tab={tab}").status_code == 403
 
     def it_keeps_the_tab_ledger_tabs_away_while_my_tab_is_on(client: Client, world: dict[str, Any]):
@@ -325,6 +330,7 @@ def describe_a_guild_lead():
         _login(client, world["lead"])
         body = client.get(_REPORTS).content.decode()
         assert "data-reports-scoped" in body
+        body += client.get(_TRANSACTIONS).content.decode()
         assert "data-recon-viewer-share" in body
         for marker in (
             "recon-snapshot-modal",
@@ -481,7 +487,7 @@ def describe_a_holder_of_financials():
         assert response.context["reconciliation_scoped"] is False
         assert response.context["reconciliation"].groups[RecipientKind.PL]
         assert dict(response.context["dashboard_tabs"])["reconciliation"] == "Reconciliation"
-        assert "recon-snapshot-modal" in response.content.decode()
+        assert "recon-snapshot-modal" in client.get(f"{_DASHBOARD}?tab=snapshots").content.decode()
 
 
 def describe_a_plain_member():
@@ -677,7 +683,7 @@ def describe_review_round():
             User.objects.create_superuser(username="noteboss", password="pass", email="noteboss@example.com")
         )
         client.login(username="noteboss", password="pass")
-        assert "unset -&gt; Past Lives" in client.get(_REPORTS).content.decode()
+        assert "unset -&gt; Past Lives" in client.get(_TRANSACTIONS).content.decode()
 
     def it_builds_each_scope_once_per_request(client: Client, world: dict[str, Any], monkeypatch):
         calls: list[bool] = []
@@ -918,7 +924,7 @@ def describe_an_admin_or_billing_administrator_without_financials():
         assert (ledger.collected_cents, ledger.refunded_cents, ledger.net_cents) == (None, None, None)
         assert _figures(response) == []
         content = response.content.decode()
-        assert content.count('<div class="pl-stat__value">Hidden</div>') == 3
+        assert content.count("data-money-value>Hidden<") == 3
         assert content.count("data-payments-hidden") == len(everything.rows)
         assert "Wood Spoon Carving" in content and "Paid" in content
 

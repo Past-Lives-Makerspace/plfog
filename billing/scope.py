@@ -147,6 +147,16 @@ class PaymentsScope:
         )
 
     @property
+    def shows_credits(self) -> bool:
+        """Whether the Credits tab has anything for this Reports viewer (#1897), whatever dates it is on: a tour or
+        referral credit they may see, or for a holder of Financials a gift certificate ever issued."""
+        from billing.models import GiftCertificate, TourCredit
+
+        if self.is_scoped:
+            return self.tour_credits
+        return TourCredit.objects.exists() or GiftCertificate.objects.filter(issued_at__isnull=False).exists()
+
+    @property
     def recipient_keys(self) -> frozenset[RecipientKey]:
         """The reconciliation recipients whose share is the viewer's.
 
@@ -282,6 +292,15 @@ class PaymentsScope:
             RecipientKind.TOUR_CREDIT,
         ):
             groups[kind] = rebuilt[kind]
+        # A guild's row counts the lines shown here: one per purchase of its products, never one per tab charge, so the
+        # number is what its link opens (#1897).
+        groups[RecipientKind.GUILD] = [
+            replace(
+                alloc,
+                transaction_count=sum(line.counts_for((alloc.kind.value, alloc.recipient_id)) for line in lines),
+            )
+            for alloc in groups[RecipientKind.GUILD]
+        ]
         note_tour_credits(groups, lines, due_earlier)
         groups[RecipientKind.PL] = []
         pre_cms = [line for line in lines if line.pre_cms]
@@ -337,14 +356,16 @@ class PaymentsScope:
         entries = self.restrict(
             "tab",
             TabEntry.objects.filter(tab_charge_id__in=list(charges), voided_at__isnull=True),
-        ).prefetch_related("splits")
+        ).prefetch_related("splits__guild")
         lines: list[TransactionLine] = []
         for entry in entries:
             charge_line = charges[entry.tab_charge_id]  # type: ignore[index]  # filtered on tab_charge_id above
             shares: dict[RecipientKey, int] = {}
+            labels: dict[RecipientKey, str] = {}
             for split in entry.splits.all():
                 if split.recipient_type == TabEntrySplit.RecipientType.GUILD:
                     key: RecipientKey = ("guild", split.guild_id)
+                    labels[key] = split.guild.name  # type: ignore[union-attr]  # a GUILD split names its guild
                     shares[key] = shares.get(key, 0) + _to_cents(split.amount)
             gross = _to_cents(entry.amount)
             lines.append(
@@ -358,7 +379,7 @@ class PaymentsScope:
                     refunded_cents=0,
                     net_cents=gross,
                     shares=shares,
-                    labels={},
+                    labels=labels,
                     omitted=charge_line.omitted,
                     viewer_share_cents=_share_of(shares, keys, omitted=charge_line.omitted),
                 )

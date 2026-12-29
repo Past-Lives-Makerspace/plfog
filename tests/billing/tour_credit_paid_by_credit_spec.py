@@ -172,14 +172,14 @@ def describe_the_page():
         _admin(client)
         earner = _member("Wren Halvorsen")
         _credit(earner)
-        content = client.get(_TABLE, _QUERY).content.decode()
-        assert content.index("data-tour-credit-mark-paid>Paid by hand<") < content.index(
-            "data-tour-credit-mark-credit>Paid by credit<"
+        content = client.get("/billing/admin/credits/table/", _QUERY).content.decode()
+        assert content.index("data-tour-credit-mark-paid>Paid by Hand<") < content.index(
+            "data-tour-credit-mark-credit>Paid by Credit<"
         )
         assert f"mark-credits-credit-{earner.pk}" in content
         assert "data-tour-credit-credit-confirm" in content
         assert "paid_as: &#x27;credit&#x27;" in content or "paid_as: 'credit'" in content
-        assert '<th class="text-right">Paid by credit</th>' in content
+        assert '<th scope="col" class="pl-tx-num">Paid by credit</th>' in content
 
     def it_records_who_and_when_and_undo_puts_it_back_in_owed(client: Client):
         user = _admin(client)
@@ -192,7 +192,7 @@ def describe_the_page():
         payout = Payout.objects.get(tour_credit=credit)
         assert (payout.paid_as, payout.paid_by_hand_at, payout.paid_by_hand_by) == (CREDIT, NOW, user)
         assert payout.is_paid_by_credit
-        content = client.get(_TABLE, _QUERY).content.decode()
+        content = client.get("/billing/admin/transactions/table/", _QUERY).content.decode()
         assert "data-recon-undo-credit" in content
         assert "Paid by credit Dec 14" in content
         undo = reverse("billing_reconciliation_undo_paid", args=["tour_credit", credit.pk])

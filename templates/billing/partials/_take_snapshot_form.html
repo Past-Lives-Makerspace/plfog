@@ -1,0 +1,11 @@
+{# Take Snapshot (#1897), inside components/modal.html; needs snapshot_form. The month is its own, whatever dates another tab is on. #}
+<form method="post" action="{% url 'billing_reconciliation_snapshot_take' %}" data-snapshot-form>
+  {% csrf_token %}
+  <p class="pl-text-muted pl-tx-lead">Freeze a month's reconciliation. Its voting funds lock at their projected values, and what it says is owed no longer changes.</p>
+  {% include "components/form_field.html" with field=snapshot_form.month %}
+  {% include "components/form_field.html" with field=snapshot_form.title %}
+  <div class="pl-modal__actions">
+    <button type="submit" class="pl-btn pl-btn--primary">Take Snapshot</button>
+    <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'recon-snapshot-modal')">Cancel</button>
+  </div>
+</form>

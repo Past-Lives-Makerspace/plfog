@@ -374,11 +374,14 @@ def describe_marking_paid_by_hand() -> None:
     def it_shows_a_badge_and_a_mark_paid_per_instructor(client: Client, admin: User) -> None:
         ada, bo = _member("Ada Split"), _member("Bo Split")
         reg = _paid(_class(ada, bo))
-        content = client.get(reverse("billing_admin_reconciliation_table"), OCTOBER_POST).content.decode()
+        content = client.get(reverse("billing_admin_transactions_table"), OCTOBER_POST).content.decode()
         for member in (ada, bo):
-            assert f'data-line-payout-payee="{member.pk}">{member.full_legal_name}: ' in content
-            assert f"Mark {member.full_legal_name} paid" in content
-            assert f"'mark-paid-class-{reg.pk}-{member.pk}'" in content
+            assert (
+                f'data-line-payout-payee="{member.pk}"><span class="pl-tx-sub">{member.full_legal_name}</span>'
+                in content
+            )
+            assert f">{member.full_legal_name} Paid by Hand</button>" in content
+            assert f"'tx-paid-class-{reg.pk}-{member.pk}'" in content
             assert f"values: {{payee: &#x27;{member.pk}&#x27;}}" in content
 
     def it_marks_and_undoes_one_part_from_the_line(client: Client, admin: User) -> None:
@@ -388,8 +391,8 @@ def describe_marking_paid_by_hand() -> None:
         assert client.post(mark, {"payee": bo.pk}).status_code == 204
         assert reg.payouts.get(payee=bo).paid_by_hand_by == admin
         assert reg.payouts.get(payee=ada).paid_by_hand_at is None
-        content = client.get(reverse("billing_admin_reconciliation_table"), OCTOBER_POST).content.decode()
-        assert "Undo Bo Split paid" in content
+        content = client.get(reverse("billing_admin_transactions_table"), OCTOBER_POST).content.decode()
+        assert "Undo Bo Split Paid by Hand" in content
         undo = reverse("billing_reconciliation_undo_paid", args=["class", reg.pk])
         assert client.post(undo, {"payee": bo.pk}).status_code == 204
         assert reg.payouts.get(payee=bo).paid_by_hand_at is None

@@ -64,6 +64,7 @@ ATTACHMENT_SOURCES: dict[tuple[str, str], frozenset[str]] = {
     ("hq/exports.py", "stream_staff_time_csv"): frozenset({"hq:ledger_staff_csv"}),
     ("billing/reconciliation.py", "stream_reconciliation_csv"): frozenset({"billing_admin_reconciliation_csv"}),
     ("billing/payments_panel.py", "stream_payments_csv"): frozenset({"billing_admin_payments_csv"}),
+    ("billing/transactions_panel.py", "stream_transactions_csv"): frozenset({"billing_admin_transactions_csv"}),
 }
 ATTACHMENT_URL_NAMES: frozenset[str] = frozenset().union(*ATTACHMENT_SOURCES.values())
 

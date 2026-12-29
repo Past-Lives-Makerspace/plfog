@@ -125,12 +125,16 @@ def _triggers(response: Any) -> dict[str, Any]:
     return json.loads(response["HX-Trigger"])
 
 
+def _transactions(client: Client) -> str:
+    return client.get(reverse("billing_admin_transactions_table"), OCTOBER_POST).content.decode()
+
+
 def _table(client: Client, query: dict[str, str] = OCTOBER_POST) -> str:
     return client.get(reverse("billing_admin_reconciliation_table"), query).content.decode()
 
 
 def describe_marking_one_share() -> None:
-    """AC1: Mark paid on an Owed now line in Transaction Detail, after a confirm."""
+    """AC1: Paid by Hand on an Owed now line on the Transactions tab, after a confirm."""
 
     def it_records_a_share_owed_with_no_payout_row_yet_and_tells_nobody() -> None:
         reg = _registration(_instructor())
@@ -153,9 +157,9 @@ def describe_marking_one_share() -> None:
 
     def it_shows_mark_paid_with_a_confirm_on_an_owed_line(client: Client, admin: User) -> None:
         reg = _registration(_instructor())
-        content = _table(client)
+        content = _transactions(client)
         assert "data-recon-mark-paid" in content
-        assert f"open-confirm', 'mark-paid-class-{reg.pk}-{_share(reg)[2]}'" in content
+        assert f"open-confirm', 'tx-paid-class-{reg.pk}-{_share(reg)[2]}'" in content
         assert reverse("billing_reconciliation_mark_paid", args=["class", reg.pk]) in content
 
     def it_marks_it_from_the_view_with_a_toast_and_a_refresh(client: Client, admin: User) -> None:
@@ -355,7 +359,7 @@ def describe_undo() -> None:
     def it_shows_undo_paid_on_a_marked_line(client: Client, admin: User) -> None:
         reg = _registration(_instructor())
         mark_paid_by_hand([_share(reg)], by=None)
-        content = _table(client)
+        content = _transactions(client)
         assert "data-recon-undo-paid" in content
         assert reverse("billing_reconciliation_undo_paid", args=["class", reg.pk]) in content
         assert "data-recon-mark-paid" not in content

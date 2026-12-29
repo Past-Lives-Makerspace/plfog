@@ -155,7 +155,7 @@ def describe_the_gift_certificates_chip():
         _certificate(reversed_cents=1500)
         _admin(client)
         content = client.get(f"{_PAYMENTS}&source=certificate").content.decode()
-        assert 'data-payments-source="certificate"' in content and ">Gift certificates<" in content
+        assert 'data-payments-source="certificate">Gift certificate<' in content
         assert "Gift certificate for Odalys Fernwhistle" in content
         assert "Partially refunded" in content and "$15.00 refunded" in content
         assert 'href="https://dashboard.stripe.com/payments/pi_cert_1826"' in content

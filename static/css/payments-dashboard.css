@@ -17,7 +17,6 @@
 .pl-card__title { font-family: 'Lato', system-ui, sans-serif; font-size: 1.75rem; font-weight: 700; color: var(--hub-text); margin-bottom: 0.5rem; }
 .pl-text-muted { color: var(--hub-text-muted); font-size: 0.9375rem; }
 .pl-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; }
-.pl-stats--3 { grid-template-columns: repeat(3, 1fr); }
 .pl-stat { background-color: var(--hub-surface); border: 1px solid var(--hub-border); border-radius: 8px; padding: 1.25rem; text-align: center; }
 .pl-stat__value { font-family: 'Lato', system-ui, sans-serif; font-size: 2rem; font-weight: 900; color: var(--pl-dash-accent); line-height: 1.2; }
 .pl-stat__label { font-size: 0.8125rem; color: var(--hub-text-muted); margin-top: 0.25rem; }
@@ -82,13 +81,7 @@
 .pl-modal-overlay .pl-modal__pill-value { font-size: 1.25rem; font-weight: 900; color: var(--pl-dash-accent); }
 .pl-modal-overlay .pl-modal__pill-label { font-size: 0.7rem; color: var(--hub-text-muted); margin-top: 0.15rem; }
 
-/* Payments tab */
 .pl-table-scroll { overflow-x: auto; }
-.pl-table-scroll.htmx-request { opacity: 0.5; }
-.pl-date-form { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-.pl-date-input { padding: 0.35rem 0.625rem; font-size: 0.8125rem; border-radius: 6px; background: var(--hub-input-bg); color: var(--hub-text); border: 1px solid var(--hub-input-border, var(--hub-input-border)); }
-.pl-date-input::-webkit-calendar-picker-indicator { filter: invert(1); cursor: pointer; }
-[data-theme="light"] .pl-date-input::-webkit-calendar-picker-indicator { filter: none; }
 
 /* Settings form */
 .pl-form-row { margin-bottom: 1.25rem; }
@@ -108,7 +101,7 @@
 .pl-key-test-result { font-size: 0.875rem; margin: 0.5rem 0; min-height: 1.2em; }
 
 @media (max-width: 768px) {
-  .pl-stats, .pl-stats--3 { grid-template-columns: 1fr; }
+  .pl-stats { grid-template-columns: 1fr; }
   .pl-key-groups { grid-template-columns: 1fr; }
   .pl-dashboard { padding: 1.25rem; }
 }
@@ -116,12 +109,104 @@
 /* The snapshot detail page (reconciliation_snapshot_detail.html) shares these classes; its banner is its own. */
 .pl-banner { background: rgba(238,180,75,0.12); border: 1px solid rgba(238,180,75,0.4); color: var(--pl-dash-accent); padding: 0.75rem 1rem; border-radius: 6px; }
 
-/* #1490 part 5: Transaction Detail names a line's card and credit parts under its gross, and what its Stripe fee is on. */
-.pl-recon-parts { display: block; margin-top: 0.2rem; font-size: 0.8rem; color: var(--hub-text-muted); font-variant-numeric: tabular-nums; }
-.pl-recon-money, .pl-recon-part { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Up to nine tabs (#1897): closer together so they fit beside the open sidebar, and onto a second line before any is cut
+   off. Below 640px the section picker takes their place. */
+.pl-dashboard .pl-tabs { flex-wrap: wrap; }
+.pl-dashboard .pl-tabs .vote-tab { padding-left: 0.8rem; padding-right: 0.8rem; }
+
+/* The money tabs (#1897): Payments, Transactions, Reconciliation, Credits and Snapshots. Each is one pane, a period bar
+   over cards, and every table is the house .pl-members-table with money right aligned and its "..." last. */
+.pl-tx-pane { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+/* From, To and Show stay on one line. */
+@media (min-width: 640px) { .pl-tx-pane .pl-report-period__dates { width: 30rem; max-width: 100%; } }
+.pl-tx-pane.htmx-request { opacity: 0.5; }
+.pl-tx-card { padding: 1.5rem; min-width: 0; margin: 0; }
+.pl-tx-title { margin: 0 0 1rem; font-family: var(--font-heading); font-size: 1.15rem; color: var(--hub-text); }
+.pl-tx-head { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+.pl-tx-head .pl-tx-title { margin: 0; }
+.pl-tx-lead { margin: 0 0 1.25rem; }
+.pl-tx-tile__label { grid-column: 1 / -1; }
+.pl-tx-subtotal { margin: 0; font-family: var(--font-heading); font-size: 1.5rem; font-weight: 900; color: var(--hub-text); }
+
+.pl-tx-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 1.25rem; }
+.pl-tx-tools { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.75rem; margin-bottom: 1.25rem; }
+.pl-tx-tools--loose { margin-bottom: 0; }
+.pl-tx-tools .hub-form-group { margin: 0; min-width: 0; }
+.pl-tx-tools input, .pl-tx-tools select, .pl-tx-tools .pl-btn { min-height: 44px; }
+.pl-tx-tools__search { flex: 1 1 18rem; max-width: 28rem; }
+.pl-tx-tools__filter { flex: 0 1 12rem; }
+
+.pl-tx-filter { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: space-between; margin-bottom: 1rem; padding: 0.75rem 1rem; border-radius: 8px; background: var(--hub-surface); color: var(--hub-text); font-size: 0.9375rem; }
+.pl-tx-line { margin: 0 0 1rem; font-size: 0.875rem; color: var(--hub-text-muted); }
+.pl-tx-filter a, .pl-tx-line a, .pl-tx-empty a { color: var(--hub-link); }
+.pl-tx-notice { margin: 0; max-width: 75ch; font-size: 0.875rem; line-height: 1.5; color: var(--hub-text-muted); }
+.pl-tx-notice--warn { max-width: none; padding: 0.75rem 1rem; border-radius: 8px; background: rgba(251, 191, 36, 0.12); color: var(--hub-text); }
+.pl-tx-empty { padding: 2rem 1rem; text-align: center; color: var(--hub-text-muted); }
+.pl-tx-empty p { margin: 0; }
+
+.pl-tx-table td { vertical-align: top; color: var(--hub-text); }
+.pl-tx-table th { vertical-align: bottom; }
+.pl-tx-table .pl-tx-num { text-align: right; font-variant-numeric: tabular-nums; }
+.pl-tx-table td.pl-tx-num { white-space: nowrap; }
+.pl-tx-table .pl-tx-num .pl-tx-sub { white-space: normal; }
+.pl-tx-table .pl-tx-num .pl-tx-short { white-space: nowrap; }
+.pl-tx-table th, .pl-tx-table td { padding-left: 0.5rem; padding-right: 0.5rem; }
+.pl-tx-table th:first-child, .pl-tx-table td:first-child { padding-left: 0; }
+.pl-tx-table th:last-child, .pl-tx-table td:last-child { padding-right: 0; }
+.pl-tx-table td.pl-tx-table__name { min-width: 10.5rem; }
+.pl-tx-table td.pl-tx-table__payout { min-width: 9rem; }
+.pl-tx-table--rows td.pl-tx-table__wide:nth-child(2) { min-width: 12rem; }
+.pl-tx-table .pl-tx-actions { width: 1%; text-align: right; white-space: nowrap; }
+.pl-tx-table td.pl-tx-actions { padding-top: 0.2rem; padding-bottom: 0.2rem; }
+.pl-tx-table__name, .pl-tx-table__wide { overflow-wrap: anywhere; }
+.pl-tx-table__date { white-space: nowrap; }
+.pl-tx-item { font-weight: 500; }
+.pl-tx-sub { display: block; margin-top: 0.15rem; font-size: 0.8125rem; line-height: 1.4; color: var(--hub-text-muted); }
+.pl-tx-quiet { color: var(--hub-text-muted); }
+.pl-tx-mark { display: inline-block; margin: 0.35rem 0.25rem 0 0; }
+.pl-tx-mark .pl-status-badge, .pl-tx-state .pl-status-badge { white-space: normal; }
+.pl-tx-state { display: block; }
+.pl-tx-state + .pl-tx-state, .pl-tx-goes + .pl-tx-goes { margin-top: 0.5rem; }
+.pl-tx-state .pl-tx-sub { margin: 0 0 0.15rem; }
+.pl-tx-goes { display: block; }
+.pl-tx-omitted td:not(.pl-tx-actions) { opacity: 0.6; }
+.pl-tx-omitted .pl-tx-item { text-decoration: line-through; }
+/* A number that opens the transactions it counts, with room around it for a finger. */
+.pl-tx-count { display: inline-block; margin: -0.4rem -0.5rem; padding: 0.4rem 0.5rem; color: var(--hub-link); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.pl-tx-name { padding: 0; border: 0; background: none; color: var(--hub-link); font: inherit; text-align: left; cursor: pointer; }
+.pl-tx-name:hover { text-decoration: underline; }
+.pl-recon-part { white-space: nowrap; }
+.pl-tx-card .admin-table-footer { margin-top: 1rem; border: 0; border-radius: 0; padding: 0; background: none; flex-wrap: wrap; gap: 0.75rem; }
+.pl-tx-card .admin-table-footer nav { flex-wrap: wrap; }
+
+/* Beside the open sidebar a tablet's card is too narrow for these columns, so they stack before the house table's 768px:
+   the name or item first, the figures two across, and the "..." at the card's top right. */
+@media (max-width: 1100px) {
+  .pl-tx-table thead { display: none; }
+  .pl-tx-table tr { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 1rem; margin-bottom: 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--hub-border); border-radius: 8px; }
+  .pl-tx-table tbody tr:last-child { margin-bottom: 0; }
+  .pl-tx-table td { display: block; padding: 0.4rem 0; }
+  .pl-tx-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 0.15rem; color: var(--hub-text-muted); font-size: 0.75rem; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+  .pl-tx-table .pl-tx-num, .pl-tx-table td.pl-tx-num { text-align: left; white-space: normal; }
+  .pl-tx-table .pl-tx-num .pl-tx-short { white-space: normal; }
+  .pl-tx-table tr.pl-recon-attn { background: rgba(220, 60, 60, 0.06); }
+  .pl-tx-table tr.pl-recon-attn td { background: none; }
+  .pl-tx-table td.pl-tx-table__name, .pl-tx-table td.pl-tx-table__payout, .pl-tx-table--rows td.pl-tx-table__wide:nth-child(2) { min-width: 0; }
+  .pl-tx-table td.pl-tx-table__name { grid-column: 1 / -1; padding-right: 2.75rem; font-weight: 700; }
+  .pl-tx-table td.pl-tx-table__name .pl-tx-sub { font-weight: 400; }
+  .pl-tx-table td.pl-tx-table__date { grid-column: 1 / -1; padding-right: 2.75rem; }
+  .pl-tx-table td.pl-tx-table__wide { grid-column: 1 / -1; }
+  .pl-tx-table td.pl-tx-actions { position: absolute; top: 0.4rem; right: 0.4rem; width: auto; padding: 0; }
+}
+@media (max-width: 640px) {
+  .pl-dashboard { padding: 1rem; }
+  .pl-tx-card { padding: 1rem; }
+  .pl-tx-tools__search, .pl-tx-tools__filter, .pl-tx-tools .pl-btn { flex: 1 1 100%; max-width: none; justify-content: center; }
+  .pl-tx-head .pl-btn { width: 100%; min-height: 48px; justify-content: center; }
+}
 
 /* #1490 part 5: the Gift Credit card, report pieces (reports.css) inside the tab's card. */
-.pl-recon-gift { margin-bottom: 1.25rem; }
+.pl-recon-gift { padding: 1.5rem; }
 .pl-recon-gift .pl-report-tiles { margin-top: 1.5rem; }
 .pl-recon-gift .pl-report-tile { background: var(--hub-surface); border: 1px solid var(--hub-border); border-radius: 8px; }
 .pl-recon-gift__roll { width: 100%; max-width: 36rem; margin-top: 1.5rem; border-collapse: collapse; font-size: 0.9375rem; font-variant-numeric: tabular-nums; }

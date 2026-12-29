@@ -57,6 +57,9 @@ urlpatterns = [
     path("admin/reports/", views.admin_reports, name="billing_admin_reports"),
     path("admin/reports/export/csv/", views.admin_reports_csv, name="billing_admin_reports_csv"),
     # --- Reconciliation (admin-only) ---
+    path("admin/transactions/table/", views.transactions_table, name="billing_admin_transactions_table"),
+    path("admin/transactions/export/csv/", views.admin_transactions_csv, name="billing_admin_transactions_csv"),
+    path("admin/credits/table/", views.credits_table, name="billing_admin_credits_table"),
     path("admin/reconciliation/table/", views.reconciliation_table, name="billing_admin_reconciliation_table"),
     path(
         "admin/reconciliation/export/csv/",

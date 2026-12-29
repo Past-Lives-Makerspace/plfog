@@ -55,6 +55,7 @@ from hub.view_as import (
     has_tour_guide_access,
     tour_guide_access_required,
 )
+from membership import financials
 from membership.models import AdminCapability, Member, WikiPage
 from membership.permission_setup import SetupState
 from membership.permissions import can_edit_wiki_page
@@ -841,6 +842,8 @@ def tour_leaderboard(request: HttpRequest) -> HttpResponse:
         {
             "tab": "leaderboard",
             "is_admin": _is_admin(request),
+            # Only a holder of Financials settles credits (#1892); for anyone else the tab is their own or refused.
+            "can_pay_credits": financials.is_holder(request.user),
             "form": form,
             "selection": selection,
             "board": leaderboard(selection.rng, timezone.now()),

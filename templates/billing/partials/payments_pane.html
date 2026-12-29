@@ -1,0 +1,29 @@
+{# The Payments tab under its period bar (#1897), re-fetched on refund-done: the three figures for the rows listed, then the search, the two selects and the table. #}
+{% include "billing/partials/_money_tiles.html" with tiles=payments_tiles tiles_key="payments" %}
+<section class="hub-card pl-tx-card" data-payments data-help-key="admin.refunds">
+  <form method="get" action="{% url 'billing_admin_dashboard' %}" class="pl-tx-tools" role="search" data-payments-filters>
+    <input type="hidden" name="tab" value="payments">
+    <input type="hidden" name="start" value="{{ payments_start }}">
+    <input type="hidden" name="end" value="{{ payments_end }}">
+    <div class="hub-form-group pl-tx-tools__search">
+      <label for="payments-search">Search</label>
+      <input type="search" id="payments-search" name="search" value="{{ payments_search }}" placeholder="Payer, item, amount or number" data-guidance-target="billing.payments-search">
+    </div>
+    <div class="hub-form-group pl-tx-tools__filter"{% if not payments_scoped %} data-guidance-target="billing.payments-certificates"{% endif %}>
+      <label for="payments-source">Source</label>
+      <select id="payments-source" name="source" @change="$el.form.requestSubmit()">
+        <option value="all">All</option>
+        {% for value, label in payments_sources %}<option value="{{ value }}"{% if value == payments_source %} selected{% endif %} data-payments-source="{{ value }}">{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="hub-form-group pl-tx-tools__filter">
+      <label for="payments-status">Status</label>
+      <select id="payments-status" name="status" @change="$el.form.requestSubmit()">
+        <option value="all">Any</option>
+        {% for value, label in payments_statuses %}<option value="{{ value }}"{% if value == payments_status %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="pl-btn pl-btn--secondary">Search</button>
+  </form>
+  {% include "billing/partials/payments_table.html" %}
+</section>

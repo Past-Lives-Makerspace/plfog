@@ -44,6 +44,8 @@ NOW = datetime(2026, 12, 14, 20, 0, tzinfo=UTC)
 DECEMBER = PanelWindow(start=date(2026, 12, 1), end=date(2026, 12, 31))
 NOVEMBER = PanelWindow(start=date(2026, 11, 1), end=date(2026, 11, 30))
 _TABLE = "/billing/admin/reconciliation/table/"
+_CREDITS = "/billing/admin/credits/table/"
+_TRANSACTIONS = "/billing/admin/transactions/table/"
 _QUERY = {"start": "2026-12-01", "end": "2026-12-31"}
 
 
@@ -263,7 +265,7 @@ def describe_the_csv_and_print():
 
 
 def describe_the_page():
-    def it_shows_the_card_after_payouts_needing_attention_with_mark_paid(client: Client):
+    def it_shows_the_card_on_credits_with_mark_paid_and_the_failed_transfer_on_reconciliation(client: Client):
         _admin(client)
         earner = _member("Wren Halvorsen")
         _registration(earner)
@@ -276,21 +278,23 @@ def describe_the_page():
             status=Payout.Status.FAILED,
             failure_reason="Insufficient funds in your Stripe balance.",
         )
-        content = client.get(_TABLE, _QUERY).content.decode()
-        assert content.index("data-payouts-attention") < content.index("data-tour-credits")
-        assert content.index("data-tour-credits") < content.index("Instructors")
-        assert "Referral credit: referred Olivia V." in content  # the attention card's For
+        tab = client.get(_TABLE, _QUERY).content.decode()
+        assert tab.index("data-payouts-attention") < tab.index("Instructors")
+        assert "data-tour-credits" not in tab
+        assert "Referral credit: referred Olivia V." in tab  # the attention card's For
+        assert "data-recon-tour-credit>Includes 1 tour or referral credit<" in tab
+        content = client.get(_CREDITS, _QUERY).content.decode()
         assert f'id="tour-credit-{credit.pk}"' in content
         assert 'pl-status-badge pl-status-badge--warn">$50.00' in content
         assert "data-tour-credit-mark-paid" in content
         assert "data-tour-credit-send" not in content  # payouts are off
         assert reverse("billing_reconciliation_mark_row_paid", args=["tour_credit", earner.pk]) in content
-        assert "data-recon-tour-credit" in content
+        assert "Tour credit: toured Olivia V., joined Nov 30" in client.get(_TRANSACTIONS, _QUERY).content.decode()
 
     def it_shows_no_card_without_a_credit(client: Client):
         _admin(client)
         _registration(_member("Wren Halvorsen"))
-        assert "data-tour-credits" not in client.get(_TABLE, _QUERY).content.decode()
+        assert "data-tour-credits" not in client.get(_CREDITS, _QUERY).content.decode()
 
     def it_marks_paid_from_the_card_and_refuses_a_stale_confirm(client: Client):
         _admin(client)
@@ -317,14 +321,14 @@ def describe_scoped_reports():
         mine = _credit(viewer)
         _credit(_member("Aster Quill"))
         client.login(username="wren-teach", password="pass")
-        content = client.get(_TABLE, _QUERY).content.decode()
+        content = client.get(_CREDITS, _QUERY).content.decode()
         assert "data-tour-credits" in content
         assert viewer.finance_name in content
         assert "Aster Quill" not in content
         assert "data-tour-credit-mark-paid" not in content
         assert f'id="tour-credit-{mine.pk}"' in content
 
-    def it_leaves_a_teachers_dashboard_as_it_was(client: Client):
+    def it_adds_credits_to_a_teachers_dashboard_and_still_opens_on_payments(client: Client):
         viewer = _teacher("wren-dash")
         _registration(viewer)
         _credit(viewer)
@@ -332,7 +336,12 @@ def describe_scoped_reports():
         dashboard = client.get("/billing/admin/dashboard/")
         assert dashboard.status_code == 200
         assert dashboard.context["active_tab"] == "payments"
-        assert dashboard.context["dashboard_tabs"] == [("payments", "Payments"), ("reconciliation", "Reports")]
+        assert dashboard.context["dashboard_tabs"] == [
+            ("payments", "Payments"),
+            ("transactions", "Transactions"),
+            ("reconciliation", "Reports"),
+            ("credits", "Credits"),
+        ]
         assert client.get("/billing/admin/payments/table/").status_code == 200
 
     def it_counts_the_credit_in_the_viewers_share():
@@ -359,15 +368,20 @@ def describe_scoped_reports():
         mine = _credit(viewer)
         _credit(_member("Aster Quill"))
         client.login(username="wren-credit", password="pass")
-        # The dashboard opens on Reports alone; Payments stays closed: a credit is no payment.
+        # The dashboard opens on Reports; Payments stays closed: a credit is no payment.
         dashboard = client.get("/billing/admin/dashboard/")
         assert dashboard.status_code == 200
         assert dashboard.context["active_tab"] == "reconciliation"
-        assert dashboard.context["dashboard_tabs"] == [("reconciliation", "Reports")]
+        assert dashboard.context["dashboard_tabs"] == [
+            ("transactions", "Transactions"),
+            ("reconciliation", "Reports"),
+            ("credits", "Credits"),
+        ]
         assert client.get("/billing/admin/dashboard/", {"tab": "payments"}).status_code == 403
         assert client.get("/billing/admin/payments/table/").status_code == 403
         assert client.get("/billing/admin/payments/export/csv/").status_code == 403
-        table = client.get(_TABLE, _QUERY)
+        assert "tour and referral credits are on the" in client.get(_TABLE, _QUERY).content.decode().lower()
+        table = client.get(_CREDITS, _QUERY)
         assert table.status_code == 200
         content = table.content.decode()
         assert f'id="tour-credit-{mine.pk}"' in content

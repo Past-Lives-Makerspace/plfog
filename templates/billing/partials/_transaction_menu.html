@@ -1,0 +1,23 @@
+{# A transaction's "..." items for a holder of Financials (#1897), inside components/row_actions.html; needs row (billing.transactions_panel.TransactionRow). Each one shows only while it will work. #}
+{% with line=row.line %}{% with pk_str=line.source_pk|stringformat:"s" %}
+{% for part in row.payout_parts %}{% with ids=line.source_kind|add:"-"|add:pk_str|add:"-"|add:part.payee_param %}
+{% if part.payout.owed and line.source_kind == "tour_credit" %}
+{% include "billing/partials/_reconciliation_tour_credit_menu.html" with can_send=part.payout.can_send send_id="tx-send-"|add:ids mark_id="tx-paid-"|add:ids credit_id="tx-credit-"|add:ids %}
+{% elif part.payout.owed %}
+<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'tx-paid-{{ ids }}')" data-recon-mark-paid>{% if row.names_payees %}{{ part.label }} Paid by Hand{% else %}Paid by Hand{% endif %}</button>
+{% elif part.payout.paid_by_hand %}
+<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus()" data-recon-undo-paid
+        hx-post="{% url 'billing_reconciliation_undo_paid' line.source_kind line.source_pk %}" hx-vals='{"payee": "{{ part.payee_pk }}"}' hx-swap="none">{% if row.names_payees %}Undo {{ part.label }} Paid by Hand{% else %}Undo Paid by Hand{% endif %}</button>
+{% elif part.payout.paid_by_credit %}
+<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus()" data-recon-undo-credit
+        hx-post="{% url 'billing_reconciliation_undo_paid' line.source_kind line.source_pk %}" hx-vals='{"payee": "{{ part.payee_pk }}"}' hx-swap="none">Undo Paid by Credit</button>
+{% endif %}
+{% endwith %}{% endfor %}
+{% if row.can_adjust and line.omitted %}
+<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus()" data-recon-undo-omit
+        hx-post="{% url 'billing_reconciliation_clear' line.source_kind line.source_pk %}" hx-swap="none">Undo Omit</button>
+{% elif row.can_adjust %}
+<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); $dispatch('open-modal', 'txn-adjust')" data-recon-adjust
+        hx-get="{% url 'billing_reconciliation_adjust_form' line.source_kind line.source_pk %}" hx-target="#txn-adjust-body" hx-swap="innerHTML">{% if line.source_kind == "tab" %}Omit{% else %}Adjust Split{% endif %}</button>
+{% endif %}
+{% endwith %}{% endwith %}
