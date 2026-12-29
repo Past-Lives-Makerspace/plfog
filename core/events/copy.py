@@ -3193,6 +3193,173 @@ _CURATED: dict[str, EventCopy] = {
             ),
         },
     ),
+    # billing.fine_work_approved: the source of authority let the member work their fine off (#1676). What it takes off arrives
+    # as one built sentence.
+    "billing.fine_work_approved": EventCopy(
+        placeholders=(
+            "member_name",
+            "guild_name",
+            "fine_tier",
+            "fine_amount",
+            "fine_url",
+            "work_note",
+            "due_day",
+            "work_line",
+        ),
+        sample_context={
+            "member_name": "Robin Vale",
+            "guild_name": "Wood Shop",
+            "fine_tier": "Tier 2: Labor",
+            "fine_amount": "$100.00",
+            "fine_url": "https://pastlives.example/fines/12/",
+            "work_note": "Resurface the bench top.",
+            "due_day": "Friday, January 15",
+            "work_line": "When it's done, you owe nothing.",
+        },
+        channels={
+            Channel.IN_APP: ChannelCopy(
+                subject="Your fine is on hold",
+                body_text="Your {{ fine_amount }} fine is on hold while you do the work agreed on, by {{ due_day }}. {{ work_line }}",
+            ),
+            Channel.EMAIL: ChannelCopy(
+                subject="Your fine is on hold",
+                body_text=(
+                    "Your {{ fine_amount }} fine is on hold, so you don't have to pay it now.\n\n"
+                    "What you agreed to do, by {{ due_day }}: {{ work_note }}\n\n"
+                    "{{ work_line }}\n\n"
+                    "For: {{ fine_tier }}, {{ guild_name }}\n\n"
+                    "See the fine: {{ fine_url }}\n\nPast Lives Makerspace"
+                ),
+                body_html=(
+                    "<p>Your <strong>{{ fine_amount }}</strong> fine is on hold, so you don't have to pay it now.</p>"
+                    "<p>What you agreed to do, by <strong>{{ due_day }}</strong>: {{ work_note }}</p>"
+                    "<p>{{ work_line }}</p>"
+                    "<p>For: {{ fine_tier }}, {{ guild_name }}</p>"
+                    '<p><a href="{{ fine_url }}">See the fine</a></p>'
+                ),
+            ),
+        },
+    ),
+    # billing.fine_work_marked: the work was marked done or not good enough (#1676). The outcome arrives as one built sentence.
+    "billing.fine_work_marked": EventCopy(
+        placeholders=(
+            "member_name",
+            "guild_name",
+            "fine_tier",
+            "fine_amount",
+            "fine_url",
+            "work_line",
+        ),
+        sample_context={
+            "member_name": "Robin Vale",
+            "guild_name": "Wood Shop",
+            "fine_tier": "Tier 2: Labor",
+            "fine_amount": "$100.00",
+            "fine_url": "https://pastlives.example/fines/12/",
+            "work_line": "The work you agreed on is done. You owe nothing.",
+        },
+        channels={
+            Channel.IN_APP: ChannelCopy(
+                subject="The work on your fine was marked",
+                body_text="{{ work_line }}",
+            ),
+            Channel.EMAIL: ChannelCopy(
+                subject="The work on your fine was marked",
+                body_text=(
+                    "{{ work_line }}\n\n"
+                    "For: {{ fine_tier }}, {{ guild_name }}\n\n"
+                    "See the fine: {{ fine_url }}\n\nPast Lives Makerspace"
+                ),
+                body_html=(
+                    "<p>{{ work_line }}</p>"
+                    "<p>For: {{ fine_tier }}, {{ guild_name }}</p>"
+                    '<p><a href="{{ fine_url }}">See the fine</a></p>'
+                ),
+            ),
+        },
+    ),
+    # billing.fine_work_overdue: agreed work is past its due date and nobody has marked it (#1676).
+    "billing.fine_work_overdue": EventCopy(
+        placeholders=(
+            "member_name",
+            "guild_name",
+            "fine_tier",
+            "fine_amount",
+            "fine_url",
+            "work_note",
+            "due_day",
+        ),
+        sample_context={
+            "member_name": "Robin Vale",
+            "guild_name": "Wood Shop",
+            "fine_tier": "Tier 2: Labor",
+            "fine_amount": "$100.00",
+            "fine_url": "https://pastlives.example/fines/12/",
+            "work_note": "Resurface the bench top.",
+            "due_day": "Friday, January 15",
+        },
+        channels={
+            Channel.IN_APP: ChannelCopy(
+                subject="Is the work on {{ member_name }}'s fine done?",
+                body_text="{{ member_name }} had until {{ due_day }} to work off a fine. It stays on hold until you mark it.",
+            ),
+            Channel.EMAIL: ChannelCopy(
+                subject="Is the work on {{ member_name }}'s fine done?",
+                body_text=(
+                    "{{ member_name }} had until {{ due_day }} to do this instead of paying a {{ fine_amount }} fine: {{ work_note }}\n\n"
+                    "For: {{ fine_tier }}, {{ guild_name }}\n\n"
+                    "The fine stays on hold until you mark the work done or not good enough.\n\n"
+                    "Mark it: {{ fine_url }}\n\nPast Lives Makerspace"
+                ),
+                body_html=(
+                    "<p>{{ member_name }} had until <strong>{{ due_day }}</strong> to do this instead of paying a {{ fine_amount }} fine: {{ work_note }}</p>"
+                    "<p>For: {{ fine_tier }}, {{ guild_name }}</p>"
+                    "<p>The fine stays on hold until you mark the work done or not good enough.</p>"
+                    '<p><a href="{{ fine_url }}">Mark it</a></p>'
+                ),
+            ),
+        },
+    ),
+    # billing.fine_unpaid: a fine is still unpaid 30 days after its invoice (#1676). It flags it; nobody is suspended.
+    "billing.fine_unpaid": EventCopy(
+        placeholders=(
+            "member_name",
+            "guild_name",
+            "fine_tier",
+            "fine_amount",
+            "fine_url",
+            "invoiced_day",
+        ),
+        sample_context={
+            "member_name": "Robin Vale",
+            "guild_name": "Wood Shop",
+            "fine_tier": "Tier 2: Labor",
+            "fine_amount": "$100.00",
+            "fine_url": "https://pastlives.example/fines/12/",
+            "invoiced_day": "Friday, January 15",
+        },
+        channels={
+            Channel.IN_APP: ChannelCopy(
+                subject="{{ member_name }}'s fine is unpaid after 30 days",
+                body_text="{{ member_name }} has not paid the {{ fine_amount }} fine invoiced on {{ invoiced_day }}.",
+            ),
+            Channel.EMAIL: ChannelCopy(
+                subject="{{ member_name }}'s fine is unpaid after 30 days",
+                body_text=(
+                    "{{ member_name }} has not paid the {{ fine_amount }} fine we invoiced on {{ invoiced_day }}.\n\n"
+                    "For: {{ fine_tier }}, {{ guild_name }}\n\n"
+                    "Nothing happens on its own. What to do next is up to you.\n\n"
+                    "See the fine: {{ fine_url }}\n\nPast Lives Makerspace"
+                ),
+                body_html=(
+                    "<p>{{ member_name }} has not paid the <strong>{{ fine_amount }}</strong> fine we invoiced on {{ invoiced_day }}.</p>"
+                    "<p>For: {{ fine_tier }}, {{ guild_name }}</p>"
+                    "<p>Nothing happens on its own. What to do next is up to you.</p>"
+                    '<p><a href="{{ fine_url }}">See the fine</a></p>'
+                ),
+            ),
+        },
+    ),
     # billing.fine_needs_approval: a fine over $200, or paying its own writer for labor, waits for an admin (#1676).
     "billing.fine_needs_approval": EventCopy(
         placeholders=(

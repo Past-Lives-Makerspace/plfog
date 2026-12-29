@@ -477,7 +477,7 @@ def request_orientation(
     reservation landing at the same moment, whoever owns the type (#665).
 
     ``by_staff=True`` is the dashboard's add-a-member path seating someone by hand; it
-    licenses only the unpaid late fee guard (see :meth:`OrientationSlot.ensure_bookable_for`).
+    licenses only the unpaid late fee and unpaid fine guards (see :meth:`OrientationSlot.ensure_bookable_for`).
     ``actor`` is that staffer, whom the activity row names; by default the member asked.
     ``quote`` is the price the caller decided this booking is free at
     (:attr:`~membership.orientation_pricing.OrientationPrice.quote`), checked again on the

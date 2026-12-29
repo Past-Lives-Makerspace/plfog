@@ -12,7 +12,7 @@ from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError
 
-from billing.fines import send_due_invoices
+from billing.fines import flag_unpaid_fines, send_due_invoices, tell_overdue_work
 
 
 class Command(BaseCommand):
@@ -21,5 +21,9 @@ class Command(BaseCommand):
     def handle(self, *args: Any, **options: Any) -> None:
         run = send_due_invoices()
         self.stdout.write(f"Sent {run.sent} fine invoice(s); {run.unreachable} with no working account and email.")
-        if run.failed:
-            raise CommandError(f"{run.failed} fine invoice(s) could not be sent and will be tried again.")
+        work, unpaid = tell_overdue_work(), flag_unpaid_fines()
+        self.stdout.write(
+            f"Told {work.sent} person(s) that work on a fine is late; flagged {unpaid.sent} unpaid fine(s)."
+        )
+        if failed := run.failed + work.failed + unpaid.failed:
+            raise CommandError(f"{failed} fine invoice(s) or reminder(s) could not be sent and will be tried again.")

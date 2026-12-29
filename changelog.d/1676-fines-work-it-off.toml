@@ -1,0 +1,10 @@
+bump = "minor"
+date = "2026-12-29"
+audience = ["members", "guild-leads", "guild-staff", "admins"]
+feature = "guild.fines"
+title = "Work off a fine, and what happens when one goes unpaid"
+changes = [
+  "Whoever is the source of authority on a fine can let the member repair the damage or do other work instead of paying, for all of it or part of it. The fine waits until the work is marked done.",
+  "While a fine's invoice is unpaid, the member can't book that guild's orientations or reserve its equipment. The page says why and links to the fine.",
+  "Admins get an email when a fine has been unpaid for 30 days, and the Violation Register shows it.",
+]

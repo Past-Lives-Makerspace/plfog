@@ -180,7 +180,7 @@ $50 owed to a member when someone joins Past Lives for the first time (`billing.
 _Avoid_: bonus, reward, commission.
 
 **Fine**:
-What a member owes for breaking a rule or damaging equipment, under the Fines & Remediation Charges Policy (`billing.Fine`, #1676): a **tier**, an **incident** (same member, guild and day), a **notice** by email that starts a 48 hour window to **contest**, and a **decision** (upheld, reduced, voided) by the Guild Executor. One that stands is paid by card from an emailed **invoice**, never from the tab or credit. A fine whose notice was never sent does not stand.
+What a member owes for breaking a rule or damaging equipment, under the Fines & Remediation Charges Policy (`billing.Fine`, #1676): a **tier**, an **incident** (same member, guild and day), a **notice** by email that starts a 48 hour window to **contest**, and a **decision** (upheld, reduced, voided) by the Guild Executor. One that stands is paid by card from an emailed **invoice**, never from the tab or credit. Its source of authority may let the member do a **repair** or other work instead, all or part, which puts it **on hold** until that work is marked. A fine whose notice was never sent does not stand.
 _Avoid_: late fee (the late cancellation fee, a different charge), penalty, violation (the register lists fines).
 
 **Source of authority (SOA)**:

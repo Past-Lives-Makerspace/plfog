@@ -5,7 +5,7 @@ You owe {{ fine.amount_display }}. This is the invoice for your fine from {{ inc
 What happened:
 {{ fine.description }}
 
-{{ fine.tier_label }}: {{ fine.amount_display }}{% if basis and not fine.is_reduced %}
+{{ fine.tier_label }}: {{ fine.amount_display }}{% if basis and not fine.came_down %}
 {{ basis }}{% endif %}
 
 Pay {{ fine.amount_display }}: {{ fine_url }}

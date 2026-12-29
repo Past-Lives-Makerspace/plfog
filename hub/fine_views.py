@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, SuspiciousOperation
 from django.core.paginator import Paginator
 from django.db import IntegrityError
 from django.http import FileResponse, Http404, HttpResponse
@@ -29,9 +29,9 @@ from django.utils.cache import patch_cache_control
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from billing import fines
-from billing.models import Fine
+from billing.models import Fine, FineRecompense
 from core.htmx import wants_fragment
-from hub.fine_forms import NO_GUILD, ContestForm, DecisionForm, FineForm
+from hub.fine_forms import NO_GUILD, ContestForm, DecisionForm, FineForm, HoldForm
 from hub.view_as import has_refund_authority
 from membership.models import Guild, Member
 from membership.permissions import actionable_members, can_fine, fining_guilds, is_effective_staff
@@ -291,6 +291,7 @@ def _fine_page(
     *,
     decision_form: DecisionForm | None = None,
     refused_contest: ContestForm | None = None,
+    refused_hold: HoldForm | None = None,
     payment_pending: bool = False,
 ) -> HttpResponse:
     """The fine's page; after a refused post, with that form, its errors and everything typed in it.
@@ -304,6 +305,8 @@ def _fine_page(
     can_refund = has_refund_authority(request)
     if decision_form is None and fines.can_decide(request, fine):
         decision_form = DecisionForm(fine=fine)
+    work = fine.recompense
+    is_judge = fines.is_judge(request, fine)
     response = _private(
         render(
             request,
@@ -324,6 +327,14 @@ def _fine_page(
                 "reasons": fines.approval_reasons(fine) if fine.is_unsent else [],
                 "writer_may_edit": fine.is_unsent and fines.writer_may_edit(fine),
                 "awaits_invoice": fine.awaits_invoice(),
+                "work": work,
+                "work_due": "" if work is None else fines.day_text(work.due_on),
+                "work_line": "" if work is None else fines.work_line(fine, work),
+                "hold_form": refused_hold
+                or (HoldForm(fine=fine) if is_judge and not fines.hold_problem(fine) else None),
+                "hold_refused": refused_hold is not None,
+                "can_mark_work": is_judge and fine.is_held and fine.status != Fine.Status.CONTESTED,
+                "damage_url": _damage_url(request, fine) if is_judge and work is not None else "",
                 "is_reachable": fines.is_reachable(fine.member),
                 "payment_pending": payment_pending,
                 "refunds": fine.refunds.all(),
@@ -341,6 +352,13 @@ def _fine_page(
     if request.method == "POST":
         response["HX-Push-Url"] = reverse("hub_fine", args=[fine.pk])  # the post's own URL answers no reload
     return response
+
+
+def _damage_url(request: HttpRequest, fine: Fine) -> str:
+    """The Fine a Member form for damage the work caused, on this member and guild; "" to who may not send it."""
+    if fine.member.status != Member.Status.ACTIVE or not can_fine(request, fine.guild):
+        return ""
+    return f"{reverse('hub_fine_new')}?member={fine.member_id}&guild={fine.guild_id or NO_GUILD}"
 
 
 @login_required
@@ -469,13 +487,66 @@ def hub_fine_decide(request: HttpRequest, pk: int) -> HttpResponse:
     except fines.FineError as error:
         messages.error(request, str(error))
     else:
-        name = decided.member.display_name
-        messages.success(request, f"Decided. We {'emailed' if decided.told else 'could not email'} {name}.")
-        if decided.awaits_invoice():
-            messages.warning(request, "The invoice did not go out. We try again every hour.")
+        _say_told(request, decided, "Decided.")
+        _warn_uninvoiced(request, decided)
         if decided.refund_refused:
             messages.error(request, "Stripe refused the refund. We told the Billing Administrators.")
     return redirect("hub_fine", pk=pk)
+
+
+@login_required
+@require_POST
+def hub_fine_hold(request: HttpRequest, pk: int) -> HttpResponse:
+    """The source of authority approves a repair or other work instead of payment, which puts the fine on hold."""
+    fine = _visible_fine(request, pk)
+    if not fines.is_judge(request, fine):
+        raise PermissionDenied
+    problem = fines.hold_problem(fine)
+    if problem:
+        messages.error(request, problem)
+        return redirect("hub_fine", pk=pk)
+    form = HoldForm(request.POST, fine=fine)
+    if not form.is_valid():
+        return _fine_page(request, fine, refused_hold=form)
+    agreed = {name: form.cleaned_data[name] for name in ("kind", "covers", "due_on", "note")}
+    try:
+        held = fines.hold(fine, by=_own_member(request), **agreed)
+    except fines.FineError as error:
+        messages.error(request, str(error))
+    else:
+        _say_told(request, held, "This fine is on hold.")
+    return redirect("hub_fine", pk=pk)
+
+
+@login_required
+@require_POST
+def hub_fine_mark_work(request: HttpRequest, pk: int) -> HttpResponse:
+    """The source of authority marks the agreed work done, or not good enough."""
+    fine = _visible_fine(request, pk)
+    if not fines.is_judge(request, fine):
+        raise PermissionDenied
+    outcome = request.POST.get("outcome", "")
+    if outcome not in FineRecompense.Outcome.values:
+        raise SuspiciousOperation("Unknown outcome of the work.")
+    try:
+        marked = fines.mark_work(fine, by=_own_member(request), done=outcome == FineRecompense.Outcome.DONE)
+    except fines.FineError as error:
+        messages.error(request, str(error))
+    else:
+        _say_told(request, marked, "Marked.")
+        _warn_uninvoiced(request, marked)
+    return redirect("hub_fine", pk=pk)
+
+
+def _say_told(request: HttpRequest, moved: Fine, done: str) -> None:
+    messages.success(
+        request, f"{done} We {'emailed' if moved.told else 'could not email'} {moved.member.display_name}."
+    )
+
+
+def _warn_uninvoiced(request: HttpRequest, moved: Fine) -> None:
+    if moved.awaits_invoice():
+        messages.warning(request, "The invoice did not go out. We try again every hour.")
 
 
 @login_required

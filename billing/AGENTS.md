@@ -14,7 +14,7 @@ Stripe money: tabs, refunds, late fees, fines, orientation bills, payouts (Conne
 | `PaymentRefund` | Exactly one source: registration, orientation_booking, late_fee, reservation, sale or fine (`ck_refund_one_source`; a piece sale's is a Stripe dashboard refund, #1744). `credit_cents` is the credit part of `amount_cents`, `card_cents` the rest. `share_decision` records what happened to a sent payout share |
 | `TransactionAdjustment`, `ReconciliationSnapshot` | Reconciliation edits; frozen months |
 | `LateCancellationFee` | A late self cancel's fee on one orientation booking or reservation. Never on the tab |
-| `Fine`, `FineSplit` | A fine under the Fines Policy (#1676) and who its money goes to. The lines always sum to `amount`; `sent_at` set means the notice went out and the fine stands; `invoiced_at`, `paid_at` and `paid_cents` are its payment |
+| `Fine`, `FineSplit`, `FineRecompense` | A fine under the Fines Policy (#1676), who its money goes to, and work agreed on instead of paying it. The lines always sum to `amount`; `sent_at` set means the notice went out and the fine stands; `invoiced_at`, `paid_at` and `paid_cents` are its payment |
 | `PayoutAccount` | A payee's Stripe Express account per Stripe mode. ID and status only: no bank, SSN or tax field exists anywhere |
 | `Payout`, `ShareReversal`, `PayoutTransfer` | A payee's share of one source; its reversals; its credit parts and a second card charge's part (`payment_intent_id`, no certificate) |
 | `StripeFeeRecord`, `StripeFeeRefund` | Stripe's fee and payout per charge and per refund |
@@ -30,7 +30,7 @@ Stripe money: tabs, refunds, late fees, fines, orientation bills, payouts (Conne
 | `stripe_utils.py` | Every Stripe call. `Account` is one account plus its key: `platform_account()`, the previous account, or `guild_accounts()` |
 | `webhook_handlers.py` | Stripe event handlers, including the Checkout fan-in |
 | `late_fees.py` | Late fee charge, Checkout (`kind=late_cancel_fee`), mark paid, block until paid, `waive` |
-| `fines.py` | Fines (#1676): the policy's amounts and splits (`split_fine`, `NAMED_FINES`), every move between states, who may see, approve and decide, the invoice, Checkout (`kind=fine`) and `mark_paid` |
+| `fines.py` | Fines (#1676): work instead of payment, the booking an unpaid one closes, the policy's amounts and splits (`split_fine`, `NAMED_FINES`), every move between states, who may see, approve and decide, the invoice, Checkout (`kind=fine`) and `mark_paid` |
 | `orientation_bills.py` | Bills for completed orientation bookings (no model; fields on `membership.OrientationBooking`). `mark_paid` is the one money in hand transition, under the booking row lock. `send_due_reminders`: 7, 14, 30 days after `billed_at`, latest step only. A bill below the type's fixed price is recorded as a discount of kind `bill` (#1856) |
 | `refunds.py` | `issue_refund` |
 | `payouts.py` | `run_payouts`, `goes_through_stripe`, `line_payouts`, `mark_paid_by_hand`, `send_credits_through_stripe`, `settle_refund_share`, `record_together` |
@@ -58,7 +58,7 @@ Guild shares of tab revenue are paid by hand from Reports; only instructor, orie
 
 ## Fines (`Fine`, #1676)
 
-Built to Fines & Remediation Charges Policy v1.0.0. Paid from an emailed invoice through Stripe Checkout, never the tab or credit. Repair and lost access are part 4.
+Built to Fines & Remediation Charges Policy v1.0.0. Paid from an emailed invoice through Stripe Checkout, never the tab or credit. One payment per fine: there are no payment plans.
 
 - States: draft, then sent (or awaiting approval, approved, then sent), contested, decided (`uphold`, `reduce`, `void`). A sent fine may instead be cancelled (`cancel`) by its writer or an admin before the deadline, never once contested. Each move in `billing/fines.py` locks the row and reads the state again.
 - `split_fine` is the only place a fine is added up: the form's live amount posts to `hub_fine_preview`, which calls it. `save_draft` rewrites the `FineSplit` rows; the notice freezes them and stamps `original_amount`. A reduction cuts every line in proportion (`reduced_amounts`).
@@ -73,6 +73,9 @@ Built to Fines & Remediation Charges Policy v1.0.0. Paid from an emailed invoice
 - An admin approves an incident (same member, guild and `incident_date`, voided and cancelled left out) over $200 in total, and any fine paying its writer for labor. Never the writer, the paid worker or the fined member (`approvers`); an approval names the version it saw, and an edit takes it back.
 - `amount` stays on a voided or cancelled fine as its record, so anything that bills, sums or reports what is owed reads `Fine.objects.not_void()` or `Fine.owed_cents`.
 - `submit` reads the people again (`_check_ready`): the member's account works, the source of authority still has standing, the payees are active. It also refuses a row saved since the caller read it. An approved fine whose notice failed may be sent again by its writer or an admin who could have approved it (`can_send`).
+- Work instead of paying (`FineRecompense`, `hold`, `mark_work`): the source of authority (`judges`; the admins when that person has left, has no working account or is the one fined) approves a repair or other work, for all of the fine (`covers` blank) or an amount, from the notice until it is paid, never while contested. A hold is an unmarked row, not a status. It blanks `invoiced_at` and closes the open Checkout for certain, or refuses, so nothing can be paid. Done takes `covers` off every split line, or settles the fine (`is_worked_off`, `owed_cents` 0); not good enough leaves it whole. What is left gets a new invoice, and the 30 days start again from it.
+- An unpaid invoice (`Fine.objects.unpaid()`) closes that guild's orientations and equipment to the member (`unpaid_fine_for`), at the late fee's gates: `OrientationSlot.ensure_bookable_for` (not for `by_staff`), `Equipment.booking_blockers` and `access_state`. A fine with no guild closes nothing. Only the fined member is told, with a link.
+- `send_fine_invoices` also emails, once each, whoever marks the work when its due date has passed (`tell_overdue_work`) and the admins when a fine is unpaid 30 days after its invoice (`flag_unpaid_fines`). Neither changes the fine; the register reads Unpaid over 30 days (`is_overdue`).
 - Contested fines go to whoever holds the leadership listing title Guild Executor (`deciders`), else the admins; never the fined member.
 - `can_view`: the fined member once sent, the guild's officers (`membership.permissions.fining_officers`), the source of authority, the Guild Executor, admins; a 404 to anyone else. The media bucket is public, so a photo's key is random and only `hub_fine_photo` serves it: never render `fine.photo.url`.
 - The violation register (`fines.register`, `hub_violation_register`) lists every fine with a send time, narrowed to `six_months_ago` by its chips; a draft or one waiting for approval is not on it. `can_see_register`: an admin in effect or the Guild Executor, a 403 to anyone else.

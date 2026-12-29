@@ -184,6 +184,7 @@ def hub_orientations(request: HttpRequest) -> HttpResponse:
     :func:`hub_orientations_bookings`.
     """
     from billing import payouts
+    from billing.fines import unpaid_fines_of
     from billing.late_fees import unpaid_fee_for
 
     member = _get_member(request)
@@ -245,6 +246,8 @@ def hub_orientations(request: HttpRequest) -> HttpResponse:
             "is_filtered": bool(owner_filter or query),
             "next_url": request.get_full_path(),
             "unpaid_late_fee": unpaid_fee_for(member) if member is not None else None,
+            # The viewer's own unpaid fines (#1676), one per guild whose orientations they close.
+            "unpaid_fines": unpaid_fines_of(member) if member is not None else [],
             # Settings, Payouts nudge (#662): members with the Orientor role (#1097), until they finish Stripe signup.
             "payouts_nudge": member is not None and holds_orientor_role(request) and payouts.needs_nudge(member),
             "pane": pane,

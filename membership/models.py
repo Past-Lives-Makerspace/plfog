@@ -17261,6 +17261,11 @@ class OrientationType(models.Model):
         return cast(Guild, self.guild)
 
     @property
+    def closing_guild_id(self) -> int | None:
+        """The guild whose unpaid fine closes this orientation to a member (#1676): its own, or its equipment's."""
+        return self.equipment.guild_id if self.equipment is not None else self.guild_id
+
+    @property
     def owner_name(self) -> str:
         """The owner's display name, whichever kind it is."""
         return self.owner.name
@@ -18848,7 +18853,7 @@ class OrientationSlot(HoldsPriceTerms):
         """Raise :class:`OrientationError` unless ``member`` may take a seat on this slot.
 
         ``by_staff=True`` licenses exactly two things: it lets a lead, orientor or admin
-        seat a member who still owes a late cancellation fee (#456), and seat one inside
+        seat a member who still owes a late cancellation fee (#456) or this guild's fine (#1676), and seat one inside
         the guild's Booking notice (#766), since the dashboard's add-a-member path is a
         staffer's call, not the member booking their own way around either block. It
         relaxes nothing else; every seat, duplicate and cancellation guard below still applies.
@@ -18874,12 +18879,17 @@ class OrientationSlot(HoldsPriceTerms):
         self.ensure_seat_open(by_staff=by_staff)
         self.orientation_type.ensure_not_taken_by(member)
         # The block until paid (#456): an unpaid late cancellation fee closes every member
-        # road into a new booking. A staffer seating someone by hand is not blocked by it.
+        # road into a new booking. A staffer seating someone by hand is not blocked by it. Neither
+        # are they by a fine (#1676), which closes only the guild it is from.
         if not by_staff:
+            from billing.fines import block_line, unpaid_fine_for
             from billing.late_fees import unpaid_fee_for
 
             if unpaid_fee_for(member) is not None:
                 raise OrientationError("Pay your late cancellation fee to book again.")
+            fine = unpaid_fine_for(member, self.orientation_type.closing_guild_id)
+            if fine is not None:
+                raise OrientationError(block_line(fine))
 
     def book(self, member: Member, *, note: str = "", by_staff: bool = False, quote: str = "") -> OrientationBooking:
         """Create a requested booking for ``member`` on this slot.
@@ -21786,6 +21796,7 @@ class Equipment(HeroCropMixin, models.Model):
 
         OK = "ok", "You're all set"
         NEEDS_FEE = "needs_fee", "Pay your late cancellation fee to book again"
+        NEEDS_FINE = "needs_fine", "Pay your fine to book again"
         NEEDS_ORIENTATION = "needs_orientation", "Orientation needed"
         NEEDS_AGREEMENT = "needs_agreement", "Usage agreement needed"
         INACTIVE_MEMBER = "inactive_member", "Membership inactive"
@@ -22453,6 +22464,7 @@ class Equipment(HeroCropMixin, models.Model):
         *,
         oriented_type_ids: set[int] | None = None,
         has_unpaid_fee: bool | None = None,
+        fined_guild_ids: set[int] | None = None,
         accepted_agreements: set[tuple[int, str]] | None = None,
     ) -> str:
         """The one :class:`AccessState` between ``member`` and this equipment.
@@ -22460,10 +22472,11 @@ class Equipment(HeroCropMixin, models.Model):
         Drives both the index card badge and the detail-page requirements banner.
         The optional arguments are the bulk-caller optimization for the index page —
         pass the member's completed orientation-type pks, whether they owe a late
-        cancellation fee (#456) and their accepted usage agreement versions (#734) so a
-        page of cards costs a fixed number of queries, not a few per card. Omit them and
-        the checks query per call. An unpaid fee wins over every other gap: it blocks
-        booking whatever else is met. The usage agreement comes after the orientation.
+        cancellation fee (#456), the guilds they owe a fine (#1676) and their accepted usage
+        agreement versions (#734) so a page of cards costs a fixed number of queries, not a
+        few per card. Omit them and the checks query per call. An unpaid fee wins over every
+        other gap, then this guild's unpaid fine: each blocks booking whatever else is met.
+        The usage agreement comes after the orientation.
         """
         if member is None or member.status != Member.Status.ACTIVE:
             return self.AccessState.INACTIVE_MEMBER
@@ -22473,6 +22486,14 @@ class Equipment(HeroCropMixin, models.Model):
             has_unpaid_fee = unpaid_fee_for(member) is not None
         if has_unpaid_fee:
             return self.AccessState.NEEDS_FEE
+        if fined_guild_ids is None:
+            from billing.fines import unpaid_fine_for
+
+            owes_fine = unpaid_fine_for(member, self.guild_id) is not None
+        else:
+            owes_fine = self.guild_id in fined_guild_ids
+        if owes_fine:
+            return self.AccessState.NEEDS_FINE
         if not self.is_unlocked_for(member, oriented_type_ids=oriented_type_ids):
             return self.AccessState.NEEDS_ORIENTATION
         if not self.has_current_agreement_from(member, accepted=accepted_agreements):
@@ -22528,11 +22549,16 @@ class Equipment(HeroCropMixin, models.Model):
             # After the orientation (#734): agreeing comes once the member may use the equipment at all.
             blockers.append("Agree to the usage agreement before you reserve this equipment.")
         # The block until paid (#456): the same sentence ensure_bookable_for raises, with the amount.
+        from billing.fines import block_line, unpaid_fine_for
         from billing.late_fees import unpaid_fee_for
 
         unpaid_fee = unpaid_fee_for(member)
         if unpaid_fee is not None:
             blockers.append(f"Pay your {unpaid_fee.amount_display} late cancellation fee to book again.")
+        # An unpaid fine from the guild this belongs to (#1676) closes it too.
+        fine = unpaid_fine_for(member, self.guild_id)
+        if fine is not None:
+            blockers.append(block_line(fine))
         if self.is_closed:
             blockers.append(self.closed_message or "Closed for now.")
         return blockers
@@ -26775,6 +26801,7 @@ _WIKI_BODY_MAX_CHARS = 60_000
 _WIKI_ACCESS_LINES: dict[str, str] = {
     "ok": "You are set up for this tool.",
     "needs_fee": "Pay your late cancellation fee to book again.",
+    "needs_fine": "Pay your fine to book again.",
     "needs_orientation": "Orientation needed before you use this.",
     "needs_agreement": "Agree to the usage agreement on its equipment page before you reserve it.",
     "inactive_member": "Your membership needs to be active to use this.",

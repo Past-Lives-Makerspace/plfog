@@ -13,7 +13,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
-from django.db.models import Count, DecimalField, F, Min, OuterRef, Q, Subquery, Sum, Value
+from django.db.models import Count, DecimalField, Exists, F, Min, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce, Now
 from django.utils import timezone
 
@@ -5242,7 +5242,22 @@ class FineQuerySet(models.QuerySet["Fine"]):
     def awaiting_invoice(self, now: datetime) -> FineQuerySet:
         """Fines whose invoice is due at ``now`` and has not gone out; :meth:`Fine.awaits_invoice` for one row."""
         uncontested = Q(status=Fine.Status.SENT, contest_deadline__lte=now)
-        return self.not_void().filter(uncontested | Q(status=Fine.Status.DECIDED), invoiced_at__isnull=True)
+        # Work still under way holds it, and work done for all of it leaves nothing to bill.
+        work = FineRecompense.objects.filter(fine=OuterRef("pk")).filter(
+            Q(outcome="") | Q(outcome=FineRecompense.Outcome.DONE, covers__isnull=True)
+        )
+        return (
+            self.not_void()
+            .filter(uncontested | Q(status=Fine.Status.DECIDED), invoiced_at__isnull=True)
+            .exclude(Exists(work))
+        )
+
+    def unpaid(self) -> FineQuerySet:
+        """Fines whose invoice went out and nobody has paid; :attr:`Fine.is_payable` for one row.
+
+        One held for repair is not among them: holding it takes its invoice back.
+        """
+        return self.not_void().filter(invoiced_at__isnull=False, paid_at__isnull=True)
 
 
 class Fine(models.Model):
@@ -5257,6 +5272,9 @@ class Fine(models.Model):
     ``invoiced_at`` works the same way for the invoice. The member pays through Stripe Checkout, never the
     tab or credit; ``paid_cents`` is what Stripe took, so what a later reduction or void sends back is
     ``paid_cents`` less what is still owed (the ``RefundableSource`` surface below).
+
+    Its source of authority may let the member work it off (:class:`FineRecompense`). That holds the fine and
+    blanks ``invoiced_at``, so nothing can be paid; what is left once the work is marked gets a new invoice.
     """
 
     class Tier(models.IntegerChoices):
@@ -5286,6 +5304,8 @@ class Fine(models.Model):
         VOID = "void", "Voided"
 
     UNSENT_STATUSES: ClassVar[tuple[str, ...]] = (Status.DRAFT, Status.AWAITING_APPROVAL, Status.APPROVED)
+    #: The policy's 30 days unresolved, counted from the invoice: admins are told, and the register says so.
+    UNPAID_FLAG_AFTER: ClassVar[timedelta] = timedelta(days=30)
 
     form_key = models.UUIDField(
         default=uuid4,
@@ -5360,7 +5380,10 @@ class Fine(models.Model):
         max_digits=10,
         decimal_places=2,
         default=_ZERO,
-        help_text="What the fine comes to, in dollars, after any reduction. A voided or cancelled fine keeps it and owes nothing.",
+        help_text=(
+            "What the fine comes to, in dollars, after any reduction or part worked off. "
+            "A voided, cancelled or wholly worked off fine keeps it and owes nothing."
+        ),
     )
     original_amount = models.DecimalField(
         max_digits=10,
@@ -5416,7 +5439,14 @@ class Fine(models.Model):
     )
     cancelled_at = models.DateTimeField(null=True, blank=True, help_text="When it was cancelled.")
     invoiced_at = models.DateTimeField(
-        null=True, blank=True, help_text="When the invoice email went out. Blank means it can't be paid yet."
+        null=True,
+        blank=True,
+        help_text="When the invoice email went out. Blank means it can't be paid yet, or is held for repair.",
+    )
+    unpaid_flagged_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When admins were told, once, that it was still unpaid 30 days after its invoice.",
     )
     stripe_session_id = models.CharField(
         max_length=255, blank=True, default="", help_text="The newest Stripe Checkout Session opened to pay it, if any."
@@ -5534,6 +5564,11 @@ class Fine(models.Model):
         return self.decision == self.Decision.REDUCE
 
     @property
+    def came_down(self) -> bool:
+        """Whether it is less than its notice said: reduced, or part of it worked off."""
+        return self.original_amount is not None and self.amount < self.original_amount
+
+    @property
     def amount_display(self) -> str:
         """What is owed, e.g. "$1,250.00"."""
         return f"${self.amount:,.2f}"
@@ -5556,28 +5591,31 @@ class Fine(models.Model):
 
     @property
     def outcome_label(self) -> str:
-        """Where it stands in a word or two: the decision once there is one, else the status."""
+        """Where it stands in a word or two: the work agreed on, the decision once there is one, else the status."""
+        if self.is_held and self.status != self.Status.CONTESTED:
+            return f"On hold for {cast(FineRecompense, self.recompense).kind_words}"
+        if self.is_worked_off:
+            return f"Settled by {cast(FineRecompense, self.recompense).kind_words}"
         return self.get_decision_display() if self.decision else self.get_status_display()
 
     def contest_open(self, now: datetime | None = None) -> bool:
-        """Whether the member may contest at ``now``: sent, and strictly before the deadline.
+        """Whether the member may contest at ``now``: sent, and strictly before the deadline, held for repair or not.
 
         At exactly 48 hours the window is closed, so a contest and the billing of an uncontested fine,
-        which starts at the deadline, can never both be allowed at one moment.
+        which starts at the deadline, can never both be allowed at one moment. One worked off is over.
         """
         return (
             self.status == self.Status.SENT
             and self.contest_deadline is not None
             and (now or timezone.now()) < self.contest_deadline
+            and not self.is_worked_off
         )
 
     # --- The invoice and its payment ----------------------------------------
 
-    def awaits_invoice(self, now: datetime | None = None) -> bool:
-        """Whether its invoice is due at ``now`` and has not gone out: nobody contested it in time, or it was upheld or reduced."""
-        if self.invoiced_at is not None:
-            return False
-        if self.status == self.Status.DECIDED:
+    def stands(self, now: datetime | None = None) -> bool:
+        """Whether the member owes it at ``now``: nobody contested it in time, or it was upheld or reduced."""
+        if self.status == self.Status.DECIDED or self.invoiced_at is not None:
             return not self.is_void
         return (
             self.status == self.Status.SENT
@@ -5585,17 +5623,22 @@ class Fine(models.Model):
             and (now or timezone.now()) >= self.contest_deadline
         )
 
+    def awaits_invoice(self, now: datetime | None = None) -> bool:
+        """Whether its invoice is due at ``now`` and has not gone out: it stands, and no agreed work holds or settled it."""
+        return self.invoiced_at is None and self.stands(now) and not self.is_held and not self.is_worked_off
+
     @property
     def is_paid(self) -> bool:
         return self.paid_at is not None
 
     @property
     def can_change(self) -> bool:
-        """Whether it stands and so may still be reduced or voided: invoiced or not, paid or not.
+        """Whether it stands and so may still be reduced or voided: invoiced or not, held or not, paid or not.
 
-        That is from the moment its 48 hours end uncontested, or once it was upheld or reduced.
+        That is from the moment its 48 hours end uncontested, or once it was upheld or reduced. Work done for all of
+        it ends it.
         """
-        return self.awaits_invoice() or (self.invoiced_at is not None and not self.is_void)
+        return self.stands() and not self.is_worked_off
 
     @property
     def is_payable(self) -> bool:
@@ -5609,7 +5652,41 @@ class Fine(models.Model):
             return ""
         if self.is_paid:
             return "Refunded" if self.refund_state == "full" else "Paid"
+        if self.is_overdue:
+            return "Unpaid over 30 days"
         return "Unpaid" if self.is_payable else ""
+
+    @property
+    def shows_decision_apart(self) -> bool:
+        """Whether its label says something other than the decision, so the register adds the decision under it."""
+        return (self.payment_label or self.outcome_label) != self.get_decision_display()
+
+    @property
+    def is_overdue(self) -> bool:
+        """Whether it is unpaid 30 days after its invoice. It flags the fine and does nothing else."""
+        return self.is_payable and timezone.now() - cast(datetime, self.invoiced_at) >= self.UNPAID_FLAG_AFTER
+
+    # --- Work instead of paying ---------------------------------------------
+
+    @property
+    def recompense(self) -> FineRecompense | None:
+        """The newest work agreed on for it, still under way or marked. Iterates ``recompenses.all()``, for a prefetch."""
+        return next(iter(self.recompenses.all()), None)
+
+    @property
+    def is_held(self) -> bool:
+        """Whether agreed work holds it: no invoice goes out and it can't be paid until that work is marked."""
+        if self.is_void or self.is_cancelled or self.is_paid:
+            return False
+        return self.recompense is not None and self.recompense.is_open
+
+    @property
+    def is_worked_off(self) -> bool:
+        """Whether work done covered all that was left of it, so nothing is owed. One that is paid never was."""
+        if self.is_paid:
+            return False
+        work = self.recompense
+        return work is not None and work.outcome == work.Outcome.DONE and work.covers is None
 
     @property
     def paid_display(self) -> str:
@@ -5617,8 +5694,8 @@ class Fine(models.Model):
 
     @property
     def owed_cents(self) -> int:
-        """What the fine comes to as it stands: its amount, or nothing once voided or cancelled."""
-        return 0 if self.is_void or self.is_cancelled else dollars_to_cents(self.amount)
+        """What the fine comes to as it stands: its amount, or nothing once voided, cancelled or worked off."""
+        return 0 if self.is_void or self.is_cancelled or self.is_worked_off else dollars_to_cents(self.amount)
 
     @property
     def due_back_cents(self) -> int:
@@ -5693,7 +5770,8 @@ class Fine(models.Model):
 class FineSplit(models.Model):
     """One line of who a fine's money goes to (#1676). A fine's lines always sum to its amount.
 
-    Rewritten while the fine is unsent; frozen by the notice, and changed after that only by a reduction.
+    Rewritten while the fine is unsent; frozen by the notice, and changed after that only by a reduction or by
+    work that took part of the fine off.
     """
 
     class RecipientType(models.TextChoices):
@@ -5759,3 +5837,95 @@ class FineSplit(models.Model):
     @property
     def amount_display(self) -> str:
         return f"${self.amount:,.2f}"
+
+
+class FineRecompense(models.Model):
+    """Work a fine's source of authority agreed the member may do instead of paying it, all or part (#1676).
+
+    Written and marked by :func:`billing.fines.hold` and :func:`billing.fines.mark_work`, under the fine's row lock.
+    While the newest one is unmarked the fine is held (:attr:`Fine.is_held`). Rows are kept, so a fine shows what
+    was agreed before.
+    """
+
+    class Kind(models.TextChoices):
+        REPAIR = "repair", "Repair or undo the damage"
+        OTHER = "other", "Other work for the guild or the community"
+
+    class Outcome(models.TextChoices):
+        DONE = "done", "Done"
+        NOT_ACCEPTED = "not_accepted", "Not good enough"
+
+    fine = models.ForeignKey(
+        Fine, on_delete=models.CASCADE, related_name="recompenses", help_text="The fine it is done instead of paying."
+    )
+    kind = models.CharField(max_length=10, choices=Kind.choices, help_text="A repair, or other work.")
+    covers = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Dollars that come off the fine when it is done. Blank means all that is left of the fine.",
+    )
+    due_on = models.DateField(help_text="The day it should be done by. Passing it changes nothing by itself.")
+    note = models.TextField(help_text="What the member agreed to do, as they read it.")
+    approved_by = models.ForeignKey(
+        "membership.Member",
+        on_delete=models.PROTECT,
+        related_name="fine_recompenses_approved",
+        help_text="Who approved it: the source of authority, or an admin when they can't be reached.",
+    )
+    approved_at = models.DateTimeField(help_text="When it was approved, and the fine went on hold.")
+    outcome = models.CharField(
+        max_length=15,
+        choices=Outcome.choices,
+        blank=True,
+        default="",
+        help_text="How it was marked. Blank while it is under way.",
+    )
+    marked_by = models.ForeignKey(
+        "membership.Member",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="fine_recompenses_marked",
+        help_text="Who marked it.",
+    )
+    marked_at = models.DateTimeField(null=True, blank=True, help_text="When it was marked.")
+    overdue_told_at = models.DateTimeField(
+        null=True, blank=True, help_text="When whoever marks it was told, once, that its due date had passed."
+    )
+
+    class Meta:
+        ordering = ["-pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["fine"], condition=Q(outcome=""), name="uq_finerecompense_one_open"),
+            models.CheckConstraint(condition=Q(covers__isnull=True) | Q(covers__gt=0), name="ck_finerecompense_covers"),
+            models.CheckConstraint(
+                condition=(
+                    Q(outcome="", marked_at__isnull=True, marked_by__isnull=True)
+                    | (~Q(outcome="") & Q(marked_at__isnull=False, marked_by__isnull=False))
+                ),
+                name="ck_finerecompense_marked_signed",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.get_kind_display()}, {self.get_outcome_display() or 'under way'}: fine {self.fine_id}"
+
+    @property
+    def is_open(self) -> bool:
+        return not self.outcome
+
+    @property
+    def is_done(self) -> bool:
+        return self.outcome == self.Outcome.DONE
+
+    @property
+    def kind_words(self) -> str:
+        """The kind inside a sentence or a label: "repair" or "other work"."""
+        return "repair" if self.kind == self.Kind.REPAIR else "other work"
+
+    @property
+    def covers_display(self) -> str:
+        """What it takes off the fine: "$20.00", or "" when it covers all of it."""
+        return "" if self.covers is None else f"${self.covers:,.2f}"

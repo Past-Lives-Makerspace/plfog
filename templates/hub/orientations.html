@@ -20,6 +20,8 @@
 {# The block until paid (#456): every booking road on the cards refuses until the fee is paid. #}
 {% include "hub/partials/late_fee_notice.html" with fee=unpaid_late_fee %}
 {% endif %}
+{# Each guild the viewer owes a fine (#1676) refuses their bookings until it is paid. #}
+{% for fine in unpaid_fines %}{% include "hub/partials/fine_block_notice.html" %}{% endfor %}
 
 {% if payouts_nudge %}
 {% include "billing/partials/payouts_nudge.html" with kind="orientations" %}

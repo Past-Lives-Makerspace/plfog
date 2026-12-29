@@ -10,6 +10,7 @@ the state read again after it is held::
     draft --submit--> awaiting approval --approve--> approved --send--> sent
     sent past its deadline, or decided and not voided --invoice--> invoiced --mark_paid--> paid
     standing (its 48 hours over, or decided and not voided), invoiced or not, paid or not --decide--> decided (reduce or void)
+    sent or standing, not contested and not paid --hold--> held --mark_work--> as it was, less what the work covered
 
 A fine stands only once its notice email went out: :func:`submit` stamps ``sent_at`` in the transaction
 that sent it, and a send that fails leaves the row unsent. The 48 hours run from ``sent_at``.
@@ -19,6 +20,12 @@ stamps on the row (``invoiced_at``, ``paid_at``), not statuses, so a paid fine s
 :func:`invoice` locks the row and finds it due at a clock read after the lock, so it can never overlap
 :func:`contest` or :func:`cancel`, which end at the deadline it starts from.
 
+A held fine (:func:`hold`) is one whose source of authority let the member work it off, all or part. Holding is a
+:class:`~billing.models.FineRecompense` row still unmarked, not a status, so a held fine may still be contested,
+cancelled, reduced or voided. It takes the invoice back and closes the open Checkout, so nothing can be paid;
+:func:`mark_work` ends it and what is left is invoiced again. An unpaid invoice closes that guild's booking to the
+member (:func:`unpaid_fine_for`), and 30 days on admins are told once (:func:`flag_unpaid_fines`).
+
 Who may do what is decided here too (:func:`can_view`, :func:`can_approve`, :func:`can_decide`), beside
 :func:`membership.permissions.can_fine`, who may write one.
 """
@@ -27,7 +34,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
@@ -41,11 +48,11 @@ from django.utils import timezone
 
 from billing.credit_spend import STRIPE_MIN_CHARGE_CENTS
 from billing.exceptions import RefundError
-from billing.models import Fine, FineSplit, PaymentRefund, cents_to_dollars, dollars_to_cents
+from billing.models import Fine, FineRecompense, FineSplit, PaymentRefund, cents_to_dollars, dollars_to_cents
 from core.files import delete_files_after_commit
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from django.contrib.auth.models import User
     from django.db.models import QuerySet
@@ -77,6 +84,9 @@ CHECKOUT_KIND = "fine"
 
 _Recipient = FineSplit.RecipientType
 _Reason = FineSplit.Reason
+
+
+_SETTLED = "The agreed work settled this fine, so nothing is owed on it."
 
 
 class FineError(ValueError):
@@ -273,6 +283,21 @@ def _admins() -> QuerySet[Member]:
     return Member.objects.active().filter(user__isnull=False, fog_role=Member.FogRole.ADMIN)
 
 
+def judges(fine: Fine) -> QuerySet[Member]:
+    """Who approves work instead of paying ``fine`` and marks it: its source of authority.
+
+    The admins stand in when that person has left or has no working account, so a held fine is never stuck, and when
+    they are the member it fines.
+    """
+    from membership.models import Member
+
+    authority = fine.source_of_authority
+    active = Member.objects.active().filter(pk=authority.pk)
+    if authority.pk != fine.member_id and has_working_email(authority) and active.exists():
+        return active
+    return _admins().exclude(pk=fine.member_id)
+
+
 def approvers(fine: Fine) -> QuerySet[Member]:
     """The admins who may approve ``fine``: never who wrote it, whom it pays for labor, or whom it fines."""
     barred = [pk for pk in (fine.issued_by_id, fine.labor_payee_id, fine.member_id) if pk is not None]
@@ -391,6 +416,19 @@ def can_decide(request: HttpRequest, fine: Fine) -> bool:
     return is_effective_staff(request) or _is_one_of(request, executors())
 
 
+def is_judge(request: HttpRequest, fine: Fine) -> bool:
+    """True when this request may approve and mark work on ``fine``, whatever its state: one of :func:`judges`.
+
+    An admin standing in must be one in effect, so a preview as a member can't.
+    """
+    from membership.permissions import is_effective_staff
+
+    if not _is_one_of(request, judges(fine)):
+        return False
+    own = cast("Member", _own_member(request))
+    return own.pk == fine.source_of_authority_id or is_effective_staff(request)
+
+
 def six_months_ago(now: datetime | None = None) -> datetime:
     """Where the policy's rolling 6 months start: a fine sent at or after it counts."""
     from dateutil.relativedelta import relativedelta
@@ -401,7 +439,7 @@ def six_months_ago(now: datetime | None = None) -> datetime:
 def recent_fines(member: Member, *, now: datetime | None = None) -> QuerySet[Fine]:
     """The member's fines sent in the last 6 months, newest first, for the officer writing another."""
     sent = Fine.objects.filter(member=member, sent_at__gte=six_months_ago(now))
-    return sent.select_related("guild").order_by("-sent_at", "-pk")
+    return sent.select_related("guild").prefetch_related("recompenses").order_by("-sent_at", "-pk")
 
 
 # --- The violation register --------------------------------------------------------------
@@ -425,7 +463,7 @@ def register(*, last_six_months: bool = False) -> QuerySet[Fine]:
         sent = sent.filter(sent_at__gte=six_months_ago())
     return (
         sent.select_related("member", "guild", "issued_by", "source_of_authority")
-        .prefetch_related("refunds")
+        .prefetch_related("refunds", "recompenses")
         .order_by("-sent_at", "-pk")
     )
 
@@ -710,6 +748,9 @@ def _email_member(locked: Fine, event_key: str, *, what: str, subject: str) -> b
     from core.events.registry import Channel
     from core.events.senders import emit_with_email_shell
 
+    work = locked.recompense
+    # A fine held for repair is invoiced again once the work is marked: another email, not a repeat of the first.
+    again = f":{work.pk}" if what == "invoice" and work is not None else ""
     result = emit_with_email_shell(
         event_key,
         target=locked,
@@ -719,7 +760,7 @@ def _email_member(locked: Fine, event_key: str, *, what: str, subject: str) -> b
         html_template=f"membership/emails/fine_{what}.html",
         template_context=notice_context(locked) if what == "notice" else invoice_context(locked),
         url=reverse("hub_fine", args=[locked.pk]),
-        period=f"fine:{locked.pk}:{what}",
+        period=f"fine:{locked.pk}:{what}{again}",
     )
     return (locked.member.user_id, Channel.EMAIL) in result.delivered
 
@@ -758,6 +799,8 @@ def contest(fine: Fine, *, text: str) -> Fine:
             raise FineError("You already contested this fine.")
         if locked.status == Fine.Status.CANCELLED:
             raise FineError("This fine was cancelled. You owe nothing.")
+        if locked.is_worked_off:
+            raise FineError(_SETTLED)
         if not locked.contest_open(now):
             raise FineError("The 48 hours to contest this fine are over.")
         locked.status = Fine.Status.CONTESTED
@@ -790,6 +833,8 @@ def cancel(fine: Fine, *, by: Member) -> Fine:
             raise FineError("This fine was already cancelled.")
         if locked.status == Fine.Status.CONTESTED:
             raise FineError("The member contested this fine, so it can't be cancelled. It waits for a decision.")
+        if locked.is_worked_off:
+            raise FineError(_SETTLED)
         if not locked.contest_open(now):
             raise FineError("A fine can only be cancelled in the 48 hours after it is sent.")
         locked.status = Fine.Status.CANCELLED
@@ -899,13 +944,19 @@ def _reduce(locked: Fine, amount: Decimal) -> None:
     locked.amount = amount
 
 
+_STILL_HELD = "It stays on hold while you do the work you agreed on."
+
+
 def outcome_line(fine: Fine) -> str:
     """The decision in one sentence to the member."""
     if fine.decision == Fine.Decision.VOID:
         return "Your fine was voided. You owe nothing."
+    held = f" {_STILL_HELD}" if fine.is_held else ""
     if fine.decision == Fine.Decision.REDUCE:
-        return f"Your fine was reduced from {fine.original_amount_display} to {fine.amount_display}."
-    return "Your fine stands." if fine.is_paid else f"Your fine stands. You owe {fine.amount_display}."
+        return f"Your fine was reduced from {fine.original_amount_display} to {fine.amount_display}.{held}"
+    if fine.is_paid or fine.is_worked_off:
+        return "Your fine stands."
+    return f"Your fine stands.{held or f' You owe {fine.amount_display}.'}"
 
 
 def _money_line(fine: Fine) -> str:
@@ -916,6 +967,8 @@ def _money_line(fine: Fine) -> str:
     invoiced = fine.invoiced_at is not None
     if fine.is_void:
         return "The invoice we sent you no longer applies." if invoiced else "We won't send you an invoice."
+    if fine.is_held:
+        return "You don't have to pay anything while it is on hold."
     return f"You now owe {fine.amount_display}{'' if invoiced else ', and we will email you an invoice'}."
 
 
@@ -947,8 +1000,13 @@ class InvoiceRun:
 
 
 def invoice_context(fine: Fine) -> dict[str, Any]:
-    """What the invoice email says: the notice's facts, and why the fine stands."""
-    if fine.is_reduced:
+    """What the invoice email says: the notice's facts, and why this much is owed."""
+    work = fine.recompense
+    if work is not None and work.is_done:
+        standing = f"The work you agreed on is done, so {work.covers_display} came off it."
+    elif work is not None:
+        standing = "The work you agreed on was not good enough, so it stands."
+    elif fine.is_reduced:
         which = "The fine you contested" if fine.contested_at is not None else "Your fine"
         standing = f"{which} was reduced from {fine.original_amount_display} to {fine.amount_display}."
     elif fine.decision:
@@ -1001,6 +1059,276 @@ def send_due_invoices() -> InvoiceRun:
     )
 
 
+# --- Work instead of paying --------------------------------------------------------------
+
+
+def hold_problem(fine: Fine) -> str:
+    """Why no work can be agreed on for ``fine`` now, or "" when it can: from its notice until it is paid."""
+    if fine.is_unsent:
+        return "Its notice has not gone out yet."
+    if fine.status == Fine.Status.CONTESTED:
+        return "The member contested this fine, so it waits for a decision first."
+    if fine.is_void or fine.is_cancelled:
+        return "Nothing is owed on this fine."
+    if fine.is_paid:
+        return "This fine is already paid."
+    if fine.is_held:
+        return "This fine is already on hold for work."
+    return _SETTLED if fine.is_worked_off else ""
+
+
+def covers_problem(fine: Fine, covers: Decimal) -> str:
+    """Why work can't take ``covers`` off ``fine``, or "" when it can. All of it is not an amount."""
+    if covers <= 0:
+        return "Say how much comes off when the work is done."
+    if covers != _cents(covers):
+        return "Use whole cents."
+    if covers >= fine.amount:
+        return f"That is all of it. Pick all of the fine, or an amount under {fine.amount_display}."
+    if _is_too_little(fine.amount - covers):
+        return "A card can't be charged less than $0.50. Cover all of it, or leave more to pay."
+    return ""
+
+
+def _is_too_little(left: Decimal) -> bool:
+    return dollars_to_cents(left) < STRIPE_MIN_CHARGE_CENTS
+
+
+def hold(fine: Fine, *, by: Member, kind: str, covers: Decimal | None, due_on: date, note: str) -> Fine:
+    """The source of authority lets the member work ``fine`` off, all of it or (``covers``) part: it goes on hold.
+
+    The invoice is taken back and its open Checkout closed for certain first, so a held fine can't be paid. The
+    member is emailed. Contesting stays open for its 48 hours.
+
+    Raises:
+        FineError: ``by`` may not, it can't be held (:func:`hold_problem`), what is agreed is out of bounds, or its
+            Checkout can't be closed: a payment is on its way or just went through, or Stripe did not answer.
+    """
+    with transaction.atomic():
+        locked = _locked(fine)
+        if not judges(locked).filter(pk=by.pk).exists():
+            raise FineError("Only the source of authority can approve work on this fine.")
+        problem = hold_problem(locked) or ("" if covers is None else covers_problem(locked, covers))
+        if problem:
+            raise FineError(problem)
+        if due_on < timezone.localdate():
+            raise FineError("Pick today or a later day to finish by.")
+        if locked.is_payable:
+            _close_for_hold(locked)
+        if not locked.is_paid:
+            work = FineRecompense.objects.create(
+                fine=locked,
+                kind=kind,
+                covers=covers,
+                due_on=due_on,
+                note=note,
+                approved_by=by,
+                approved_at=timezone.now(),
+            )
+            locked.invoiced_at = None
+            locked.save(update_fields=["invoiced_at", "updated_at"])
+    if locked.is_paid:
+        _send_receipt(locked)
+        raise FineError("This fine was just paid, so there is nothing to work off.")
+    locked.told = _tell(
+        "billing.fine_work_approved",
+        locked,
+        to=None,
+        work_note=work.note,
+        due_day=day_text(work.due_on),
+        work_line=work_line(locked, work),
+        period=f"work:{work.pk}",
+    )
+    return locked
+
+
+def _close_for_hold(locked: Fine) -> None:
+    """Close the locked fine's open Checkout, or refuse the hold: unlike a decision, nothing may be paid after it.
+
+    A payment Stripe says went through is settled here instead (:func:`_last_checkout`).
+    """
+    from billing import stripe_utils
+
+    try:
+        session = _last_checkout(locked)
+        if session is None:
+            return
+        if session["status"] == "complete":
+            raise FineError("A payment for this fine is on its way, so it can't go on hold.")
+        stripe_utils.expire_checkout_session(session_id=session["id"])
+    except stripe.StripeError as error:
+        logger.warning("Fine %s: could not close its open Checkout.", locked.pk, exc_info=True)
+        raise FineError(
+            "We couldn't reach Stripe to close the payment page, so nothing changed. Try again in a minute."
+        ) from error
+
+
+def mark_work(fine: Fine, *, by: Member, done: bool) -> Fine:
+    """The source of authority marks the work on a held fine done, or not good enough. The hold ends either way.
+
+    Done takes what it covered off the fine, every split line in proportion, or settles it when that is all of it.
+    Not good enough leaves it standing in full. The member is emailed, and what is left is invoiced once it is due:
+    now, or when its 48 hours end.
+
+    Raises:
+        FineError: ``by`` may not, nothing on it waits to be marked, or it is contested and waits for its decision.
+    """
+    with transaction.atomic():
+        locked = _locked(fine)
+        if not judges(locked).filter(pk=by.pk).exists():
+            raise FineError("Only the source of authority can mark the work on this fine.")
+        work = locked.recompense
+        if work is None or not locked.is_held:
+            raise FineError("No work on this fine is waiting to be marked.")
+        if locked.status == Fine.Status.CONTESTED:
+            raise FineError("The member contested this fine, so it waits for a decision first.")
+        work.outcome = work.Outcome.DONE if done else work.Outcome.NOT_ACCEPTED
+        work.marked_by = by
+        work.marked_at = timezone.now()
+        if done and work.covers is not None:
+            left = locked.amount - work.covers
+            if _is_too_little(left):
+                work.covers = None  # a reduction since it was agreed left no more than it covers
+            else:
+                _reduce(locked, left)
+                locked.save(update_fields=["amount", "updated_at"])
+        work.save(update_fields=["covers", "outcome", "marked_by", "marked_at"])
+    locked.told = _tell(
+        "billing.fine_work_marked", locked, to=None, work_line=work_line(locked, work), period=f"work:{work.pk}:marked"
+    )
+    if locked.awaits_invoice():
+        invoice(locked)
+        locked.refresh_from_db()
+    return locked
+
+
+def day_text(day: date) -> str:
+    """A day as an email says it: "Friday, January 15"."""
+    return f"{day:%A, %B} {day.day}"
+
+
+def work_line(fine: Fine, work: FineRecompense) -> str:
+    """What ``work`` means for the member's money, to them: while it is under way, or as it was marked."""
+    if work.is_open:
+        if work.covers is None or _is_too_little(fine.amount - work.covers):
+            return "When it's done, you owe nothing."
+        return f"When it's done, {work.covers_display} comes off your fine and you owe the rest."
+    if fine.is_worked_off:
+        return "The work you agreed on is done. You owe nothing."
+    if work.is_done:
+        said = f"The work you agreed on is done, so {work.covers_display} came off your fine."
+    else:
+        said = "The work you agreed on was not good enough, so your fine stands."
+    return said if fine.is_paid else f"{said} You owe {fine.amount_display}."
+
+
+# --- Left unpaid -------------------------------------------------------------------------
+
+
+def unpaid_fine_for(member: Member, guild_id: int | None) -> Fine | None:
+    """The member's oldest unpaid fine from this guild, which closes its orientations and equipment to them.
+
+    From when its invoice went out until it is paid, held for repair or voided. A fine with no guild closes nothing.
+    """
+    if guild_id is None:
+        return None
+    return _unpaid_with_guild(member).filter(guild_id=guild_id).first()
+
+
+def unpaid_fines_of(member: Member) -> list[Fine]:
+    """The oldest unpaid fine from each guild whose booking is closed to ``member``, for a page that shows many guilds."""
+    oldest: dict[int | None, Fine] = {}
+    for fine in _unpaid_with_guild(member):
+        oldest.setdefault(fine.guild_id, fine)
+    return list(oldest.values())
+
+
+def _unpaid_with_guild(member: Member) -> QuerySet[Fine]:
+    unpaid = Fine.objects.unpaid().filter(member=member, guild__isnull=False)
+    return unpaid.select_related("guild").order_by("invoiced_at", "pk")
+
+
+def block_line(fine: Fine) -> str:
+    """Why booking with the guild is closed, to the member who owes ``fine`` and nobody else."""
+    return (
+        f"Pay your {fine.amount_display} fine from {fine.guild_label} to book its orientations or reserve "
+        "its equipment again."
+    )
+
+
+@dataclass(frozen=True)
+class ReminderRun:
+    """What one run told people about: ``sent``, and ``failed``, tried again next run."""
+
+    sent: int
+    failed: int
+
+
+def tell_overdue_work() -> ReminderRun:
+    """Tell whoever marks it, once, that agreed work is past its due date and not marked. Nothing else changes."""
+    late = FineRecompense.objects.filter(
+        outcome="", due_on__lt=timezone.localdate(), overdue_told_at__isnull=True
+    ).select_related("fine")
+    return _tell_each([work.fine for work in late.order_by("pk")], _tell_work_is_overdue)
+
+
+def flag_unpaid_fines() -> ReminderRun:
+    """Email the admins, once, about each fine still unpaid 30 days after its invoice. Nobody is suspended."""
+    overdue = Fine.objects.unpaid().filter(
+        invoiced_at__lte=timezone.now() - Fine.UNPAID_FLAG_AFTER, unpaid_flagged_at__isnull=True
+    )
+    return _tell_each(list(overdue.order_by("pk")), _flag_unpaid)
+
+
+def _tell_each(waiting: Sequence[Fine], tell: Callable[[Fine], bool | None]) -> ReminderRun:
+    """Run ``tell`` on each fine with its row locked, the stamp it writes committing with the email it sent."""
+    said: list[bool | None] = []
+    for fine in waiting:
+        try:
+            with transaction.atomic():
+                said.append(tell(_locked(fine)))
+        except Exception:
+            logger.exception("Fine %s: could not tell anyone about it; the next run tries again.", fine.pk)
+            said.append(False)
+    return ReminderRun(sent=said.count(True), failed=said.count(False))
+
+
+def _tell_work_is_overdue(locked: Fine) -> bool | None:
+    """Whether the email went out; None when there is nothing to say any more, or a contest has to be decided first."""
+    work = locked.recompense
+    if work is None or not locked.is_held or work.overdue_told_at or locked.status == Fine.Status.CONTESTED:
+        return None
+    told = _tell(
+        "billing.fine_work_overdue",
+        locked,
+        to=judges(locked),
+        work_note=work.note,
+        due_day=day_text(work.due_on),
+        period=f"work:{work.pk}:overdue",
+    )
+    if told:
+        work.overdue_told_at = timezone.now()
+        work.save(update_fields=["overdue_told_at"])
+    return told
+
+
+def _flag_unpaid(locked: Fine) -> bool | None:
+    """Whether the email went out; None when it was paid, held, voided or flagged meanwhile."""
+    if not locked.is_overdue or locked.unpaid_flagged_at:
+        return None
+    told = _tell(
+        "billing.fine_unpaid",
+        locked,
+        to=_admins().exclude(pk=locked.member_id),
+        invoiced_day=day_text(timezone.localtime(locked.invoiced_at).date()),
+        period="unpaid",
+    )
+    if told:
+        locked.unpaid_flagged_at = timezone.now()
+        locked.save(update_fields=["unpaid_flagged_at", "updated_at"])
+    return told
+
+
 # --- Paying ------------------------------------------------------------------------------
 
 
@@ -1021,6 +1349,8 @@ def start_checkout(fine: Fine) -> str:
         locked = _locked(fine)
         if locked.is_paid:
             raise FineError("This fine is already paid.")
+        if locked.is_held:
+            raise FineError("This fine is on hold, so there is nothing to pay now.")
         if not locked.is_payable:
             raise FineError("There is nothing to pay on this fine.")
         session = _last_checkout(locked)

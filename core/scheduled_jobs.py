@@ -687,7 +687,9 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         name="Fine invoices",
         description=(
             "Emails a member the invoice for a fine once their 48 hours to contest it are over. A fine that was "
-            "upheld or reduced is invoiced when it is decided; this sends any that did not go out then."
+            "upheld or reduced is invoiced when it is decided; this sends any that did not go out then. Also tells the "
+            "source of authority when agreed work is past its due date, and admins when a fine is unpaid 30 days "
+            "after its invoice, once each."
         ),
         command="send_fine_invoices",
         schedule_label="Hourly",
