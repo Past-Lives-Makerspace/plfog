@@ -36,7 +36,9 @@ def _world(login_via_code: Any) -> OrientationSlot:
     guild = GuildFactory(name="Visiting Woodshop", guild_lead=lead)
     starts = timezone.now() + timedelta(days=2)
     for name in ("Fia Filed", "Otto Onfile"):
-        MemberFactory(full_legal_name=name, _pre_signup_email=f"{name.split()[0].lower()}@example.com")
+        MemberFactory(
+            full_legal_name=name, _pre_signup_email=f"{name.split()[0].lower()}@example.com", show_in_directory=True
+        )
     return OrientationSlotFactory(
         guild=guild,
         orientation_type=OrientationTypeFactory(guild=guild, name="Bench Basics"),

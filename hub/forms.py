@@ -5814,9 +5814,16 @@ class OrientationAddMemberForm(forms.Form):
             # An account with no name yet still needs a row a person can read and pick.
             name_of=lambda member: member.staff_label or f"Member #{member.pk}",
         )
+        # Someone the directory leaves out shares no address with other members, whatever their other settings.
+        listed = set() if shows_every_email else set(Member.objects.directory_visible().values_list("pk", flat=True))
         #: (label, the address the search matches as well as the name) for each row of the list.
         self.member_options = [
-            (label, member.primary_email if shows_every_email or member.is_public("email") else "")
+            (
+                label,
+                member.primary_email
+                if shows_every_email or (member.pk in listed and member.is_public("email"))
+                else "",
+            )
             for label, member in labels.items()
         ]
         self._members_by_label = member_picker_lookup(labels)

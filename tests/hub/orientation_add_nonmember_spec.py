@@ -182,11 +182,17 @@ def describe_someone_on_file():
         lead = _login(client, "af_lead")
         _slot(GuildFactory(guild_lead=lead))
         MemberFactory(
-            full_legal_name="Pru Private", _pre_signup_email="pru@example.com", directory_visibility={"email": False}
+            full_legal_name="Pru Private",
+            _pre_signup_email="pru@example.com",
+            show_in_directory=True,
+            directory_visibility={"email": False},
         )
-        MemberFactory(full_legal_name="Olly Open", _pre_signup_email="olly@example.com")
+        MemberFactory(full_legal_name="Hal Hidden", _pre_signup_email="hal@example.com", show_in_directory=False)
+        MemberFactory(full_legal_name="Olly Open", _pre_signup_email="olly@example.com", show_in_directory=True)
         content = client.get(TAB).content.decode()
         assert 'data-member-option="Pru Private"' in content and "pru@example.com" not in content
+        # Every new member starts out of the directory, so a lead can pick them by name alone.
+        assert 'data-member-option="Hal Hidden"' in content and "hal@example.com" not in content
         assert 'data-member-search="olly@example.com"' in content
 
 
