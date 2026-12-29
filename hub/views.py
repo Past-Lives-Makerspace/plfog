@@ -170,6 +170,7 @@ from membership.services.account_deletion import delete_own_account
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from billing.models import Product
     from hub.guild_tools import GuildToolsGuilds
     from membership.models import OrientationAvailabilityBlock, OrientationBooking, OrientationSlot
     from membership.orientation_pricing import OrientationPrice
@@ -3994,29 +3995,20 @@ def guild_cart_confirm(request: HttpRequest, pk: int) -> HttpResponse:
         return JsonResponse({"error": "Cart is empty."}, status=400)
 
     active_products = {p.pk: p for p in guild.products.all()}
-    entries_created = 0
-
+    to_add: list[tuple[Product, int]] = []
     for item in items:
         product_pk = item.get("product_pk")
-        quantity = item.get("quantity", 1)
         product = active_products.get(product_pk)
         if product is None:
             return JsonResponse({"error": f"Product {product_pk} not found."}, status=400)
+        to_add.append((product, max(int(item.get("quantity", 1)), 0)))
 
-        for _ in range(int(quantity)):
-            try:
-                tab.add_entry(
-                    description=product.name,
-                    amount=product.price,
-                    added_by=request.user,  # type: ignore[arg-type]
-                    is_self_service=True,
-                    product=product,
-                )
-                entries_created += 1
-            except (TabLockedError, TabLimitExceededError) as e:
-                response = JsonResponse({"error": str(e)}, status=400)
-                trigger_toast(response, str(e), "error")
-                return response
+    try:
+        entries_created = tab.add_products(to_add, added_by=request.user)  # type: ignore[arg-type]
+    except (TabLockedError, TabLimitExceededError) as e:
+        response = JsonResponse({"error": str(e)}, status=400)
+        trigger_toast(response, str(e), "error")
+        return response
 
     success_response = HttpResponse(status=204)
     item_word = "item" if entries_created == 1 else "items"
@@ -4048,8 +4040,9 @@ def guild_eyop_form(request: HttpRequest, pk: int) -> HttpResponse:
             try:
                 if not tab.can_add_entry:
                     raise NoPaymentMethodError("Payment method required.")
-                for _ in range(quantity):
-                    form.apply_to_tab(tab, added_by=request.user, is_self_service=True)  # type: ignore[arg-type]
+                with tab.adding_together(form.cleaned_data["amount"] * quantity):
+                    for _ in range(quantity):
+                        form.apply_to_tab(tab, added_by=request.user, is_self_service=True)  # type: ignore[arg-type]
                 response = HttpResponse(status=204)
                 word = "item" if quantity == 1 else "items"
                 trigger_toast(response, f"{quantity} {word} added to your tab!", "success")
