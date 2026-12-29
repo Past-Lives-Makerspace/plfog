@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from decimal import Decimal
+from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
+from django.http import HttpResponse
 from django.test import Client
 
 from unittest.mock import patch
 
 from billing.exceptions import TabLimitExceededError, TabLockedError
-from billing.models import TabEntry
+from billing.models import Tab, TabEntry
+from membership.models import Guild
 from tests.billing.factories import BillingSettingsFactory, ProductFactory, TabFactory
 from tests.features import coming_soon, hide
 from tests.membership.factories import GuildFactory, MembershipPlanFactory
@@ -26,6 +30,26 @@ def _linked_user(client: Client, *, username: str = "cartu") -> tuple:
     tab = TabFactory(member=member, stripe_payment_method_id="pm_test", stripe_customer_id="cus_test")
     client.login(username=username, password="pass")
     return user, tab
+
+
+def _confirm(client: Client, guild: Guild, items: list[dict[str, int]]) -> HttpResponse:
+    return client.post(
+        f"/guilds/{guild.pk}/cart/confirm/", data=json.dumps({"items": items}), content_type="application/json"
+    )
+
+
+def _locks_on_the_second_entry() -> Callable[..., TabEntry]:
+    """``Tab.add_entry``, refusing every entry after the first as a tab locked meanwhile would."""
+    add_entry = Tab.add_entry
+    added: list[TabEntry] = []
+
+    def add(self: Tab, **kwargs: Any) -> TabEntry:
+        if added:
+            raise TabLockedError("locked")
+        added.append(add_entry(self, **kwargs))
+        return added[0]
+
+    return add
 
 
 @pytest.mark.django_db
@@ -161,6 +185,71 @@ def describe_guild_cart_confirm():
         )
         assert response.status_code == 400
 
+    def it_adds_nothing_when_the_whole_cart_goes_over_the_limit(client: Client):
+        BillingSettingsFactory()
+        guild = GuildFactory()
+        product = ProductFactory(guild=guild, price=Decimal("10.00"))
+        _user, tab = _linked_user(client)
+        tab.tab_limit = Decimal("25.00")
+        tab.save()
+
+        with patch("core.events.emit.emit") as emit:
+            response = _confirm(client, guild, [{"product_pk": product.pk, "quantity": 4}])
+
+        assert response.status_code == 400
+        assert "limit" in json.loads(response["HX-Trigger"])["showToast"]["message"]
+        assert not TabEntry.objects.filter(tab=tab).exists()
+        emit.assert_not_called()
+
+    def it_refuses_an_absurd_quantity_without_counting_it_out(client: Client):
+        BillingSettingsFactory()
+        guild = GuildFactory()
+        product = ProductFactory(guild=guild, price=Decimal("10.00"))
+        _user, tab = _linked_user(client)
+
+        response = _confirm(client, guild, [{"product_pk": product.pk, "quantity": 10**12}])
+
+        assert response.status_code == 400
+        assert not TabEntry.objects.filter(tab=tab).exists()
+
+    def it_adds_a_cart_that_reaches_the_limit_exactly(client: Client):
+        BillingSettingsFactory()
+        guild = GuildFactory()
+        product = ProductFactory(guild=guild, price=Decimal("10.00"))
+        _user, tab = _linked_user(client)
+        tab.tab_limit = Decimal("40.00")
+        tab.save()
+
+        response = _confirm(client, guild, [{"product_pk": product.pk, "quantity": 4}])
+
+        assert response.status_code == 204
+        assert tab.current_balance == Decimal("40.00")
+
+    def it_adds_nothing_when_a_later_product_is_unknown(client: Client):
+        BillingSettingsFactory()
+        guild = GuildFactory()
+        product = ProductFactory(guild=guild, price=Decimal("10.00"))
+        _user, tab = _linked_user(client)
+
+        response = _confirm(
+            client, guild, [{"product_pk": product.pk, "quantity": 1}, {"product_pk": 99999, "quantity": 1}]
+        )
+
+        assert response.status_code == 400
+        assert not TabEntry.objects.filter(tab=tab).exists()
+
+    def it_keeps_nothing_when_an_entry_is_refused_partway(client: Client):
+        BillingSettingsFactory()
+        guild = GuildFactory()
+        product = ProductFactory(guild=guild, price=Decimal("10.00"))
+        _user, tab = _linked_user(client)
+
+        with patch("billing.models.Tab.add_entry", autospec=True, side_effect=_locks_on_the_second_entry()):
+            response = _confirm(client, guild, [{"product_pk": product.pk, "quantity": 2}])
+
+        assert response.status_code == 400
+        assert not TabEntry.objects.filter(tab=tab).exists()
+
     def it_returns_error_when_tab_locked_mid_cart(client: Client):
         BillingSettingsFactory()
         guild = GuildFactory()
@@ -292,6 +381,21 @@ def describe_guild_eyop_form():
         assert response.status_code == 400
         trigger = json.loads(response["HX-Trigger"])
         assert trigger["showToast"]["type"] == "error"
+
+    def it_adds_nothing_when_the_quantity_goes_over_the_limit(client: Client):
+        BillingSettingsFactory()
+        guild = GuildFactory()
+        _user, tab = _linked_user(client, username="eyop_part")
+        tab.tab_limit = Decimal("25.00")
+        tab.save()
+
+        response = client.post(
+            f"/guilds/{guild.pk}/eyop-form/",
+            {"description": "Bulk", "amount": "10.00", "quantity": "4"},
+        )
+
+        assert response.status_code == 400
+        assert not TabEntry.objects.filter(tab=tab).exists()
 
     def it_re_renders_form_on_validation_error(client: Client):
         BillingSettingsFactory()
