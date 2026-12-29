@@ -1,0 +1,5 @@
+{# Records (#1897), on the page and its print sheet; needs page. #}
+<dl class="pl-tx-ids">
+  {% for fact in page.facts %}<div data-record="{{ fact.key }}"><dt>{{ fact.label }}</dt>{% for value in fact.values %}<dd>{% include "billing/partials/_transaction_value.html" %}</dd>{% endfor %}</div>
+  {% endfor %}
+</dl>

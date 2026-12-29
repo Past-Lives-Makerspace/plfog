@@ -487,59 +487,7 @@
 
 </div>{# /pl-dashboard #}
 
-{# ================================================================ #}
-{# TAB DETAIL MODAL (shared, loaded via AJAX)                        #}
-{# ================================================================ #}
-<div id="tab-detail-modal" class="pl-modal-overlay" style="display:none"
-     onclick="if(event.target===this)closeTabModal()">
-  <div class="pl-modal">
-    <div class="pl-modal__header">
-      <div>
-        <div class="pl-modal__title" id="tdm-name">—</div>
-        <div class="pl-modal__subtitle" id="tdm-subtitle"></div>
-      </div>
-      <button class="pl-modal__close" onclick="closeTabModal()" aria-label="Close">&times;</button>
-    </div>
-    <div class="pl-modal__body">
-      <div class="pl-modal__pills">
-        <div class="pl-modal__pill">
-          <div class="pl-modal__pill-value" id="tdm-balance">—</div>
-          <div class="pl-modal__pill-label">Outstanding</div>
-        </div>
-        <div class="pl-modal__pill">
-          <div class="pl-modal__pill-value" style="color:var(--hub-text)" id="tdm-limit">—</div>
-          <div class="pl-modal__pill-label">Tab Limit</div>
-        </div>
-        <div class="pl-modal__pill">
-          <div class="pl-modal__pill-value" id="tdm-pm" style="font-size:0.9rem;padding-top:0.25rem">—</div>
-          <div class="pl-modal__pill-label">Payment Method</div>
-        </div>
-      </div>
-
-      <div class="pl-section-label" style="margin-top:0.5rem">Pending Entries</div>
-      <table class="pl-table" id="tdm-entries-table">
-        <thead><tr><th>Description</th><th>Date</th><th class="text-right">Amount</th></tr></thead>
-        <tbody id="tdm-entries"></tbody>
-      </table>
-
-      <div class="pl-section-label" style="margin-top:1.25rem">Charge History</div>
-      <table class="pl-table" id="tdm-history-table">
-        <thead><tr><th>Date</th><th>Status</th><th class="text-right">Amount</th><th></th></tr></thead>
-        <tbody id="tdm-history"></tbody>
-      </table>
-    </div>
-    {# Footer only when it can hold something: the admin link (fog-admins) or the injected #}
-    {# "+ Add Charge" button (My Tab on). Both gone → no empty strip under a border. #}
-    {% if features.my_tab.site_is_on or viewer_is_fog_admin and not amounts_hidden %}
-    <div class="pl-modal__footer">
-      <div style="display:flex;gap:0.5rem" id="tdm-actions"></div>
-      {% if viewer_is_fog_admin and not amounts_hidden %}
-      <a id="tdm-admin-link" href="#" class="pl-btn pl-btn--sm pl-btn--secondary">View in Admin →</a>
-      {% endif %}
-    </div>
-    {% endif %}
-  </div>
-</div>
+{% include "billing/partials/_tab_detail_modal.html" %}
 
 {# ================================================================ #}
 {# ADD CHARGE MODAL (only with My Tab on — adding tab entries makes  #}
@@ -586,72 +534,9 @@
 {% endif %}{# /add-charge modal (My Tab feature on) #}
 
 <script>{
-  {# When My Tab is off the add-charge modal is not rendered, so the tab-detail footer must not inject its opener. #}
-  const TABS_ON = {{ features.my_tab.site_is_on|yesno:"true,false" }};
-  let _currentTabPk = null;
-
   function getCsrfToken() {
     const match = document.cookie.split('; ').find(r => r.startsWith('csrftoken='));
     return match ? match.split('=')[1] : '';
-  }
-
-  {# Every value from the server is text: a member types their own item's description, and this is an admin's page. #}
-  function plText(value) {
-    const holder = document.createElement('div');
-    holder.textContent = value ?? '';
-    return holder.innerHTML.replaceAll('"', '&quot;');
-  }
-
-  function openTabModal(tabPk) {
-    _currentTabPk = tabPk;
-    fetch('/billing/admin/tab/' + tabPk + '/detail/')
-      .then(r => r.json())
-      .then(data => {
-        const dollars = amount => data.amounts_hidden ? amount : '$' + amount;
-        document.getElementById('tdm-name').textContent = data.member_name;
-        document.getElementById('tdm-subtitle').textContent = data.is_locked ? ('Locked: ' + data.locked_reason) : '';
-        document.getElementById('tdm-balance').textContent = dollars(data.balance);
-        document.getElementById('tdm-limit').textContent = dollars(data.limit);
-        document.getElementById('tdm-pm').textContent = data.payment_method || '— none —';
-
-        const entriesEl = document.getElementById('tdm-entries');
-        entriesEl.innerHTML = data.pending_entries.length
-          ? data.pending_entries.map(e =>
-              '<tr><td>' + plText(e.description) + '</td><td style="color:var(--hub-text-muted)">' + plText(e.date) + '</td><td class="text-right">' + plText(dollars(e.amount)) + '</td></tr>'
-            ).join('')
-          : '<tr><td colspan="3" style="color:var(--hub-text-muted);text-align:center;padding:0.75rem">No pending entries.</td></tr>';
-
-        const historyEl = document.getElementById('tdm-history');
-        historyEl.innerHTML = data.charge_history.length
-          ? data.charge_history.map(c => {
-              const badge = c.status === 'succeeded'
-                ? '<span class="pl-badge pl-badge--ok">Succeeded</span>'
-                : '<span class="pl-badge pl-badge--fail">Failed</span>';
-              const action = (c.status === 'succeeded' && (c.receipt_url || '').startsWith('https://'))
-                ? '<a href="' + plText(c.receipt_url) + '" target="_blank" class="pl-btn pl-btn--sm pl-btn--secondary">Receipt</a>'
-                : '';
-              return '<tr><td style="color:var(--hub-text-muted)">' + plText(c.date) + '</td><td>' + badge + '</td><td class="text-right">' + plText(dollars(c.amount)) + '</td><td>' + action + '</td></tr>';
-            }).join('')
-          : '<tr><td colspan="4" style="color:var(--hub-text-muted);text-align:center;padding:0.75rem">No charge history.</td></tr>';
-
-        const adminLink = document.getElementById('tdm-admin-link');
-        if (adminLink) {
-          adminLink.href = '/admin/billing/tab/' + tabPk + '/change/';
-        }
-
-        const actionsEl = document.getElementById('tdm-actions');
-        if (actionsEl && TABS_ON) {
-          actionsEl.innerHTML =
-            '<button class="pl-btn pl-btn--sm pl-btn--secondary" onclick="document.getElementById(\'add-charge-modal\').style.display=\'flex\'">+ Add Charge</button>';
-        }
-
-        document.getElementById('tab-detail-modal').style.display = 'flex';
-      });
-  }
-
-  function closeTabModal() {
-    document.getElementById('tab-detail-modal').style.display = 'none';
-    _currentTabPk = null;
   }
 
   function retryCharge(chargePk, btn) {

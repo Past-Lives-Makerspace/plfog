@@ -1,0 +1,52 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{ page.number }} · Past Lives</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{% static 'css/payments-dashboard.css' %}">
+<link rel="stylesheet" href="{% static 'css/reports.css' %}">
+<link rel="stylesheet" href="{% static 'css/transaction-print.css' %}">
+</head>
+<body class="pl-report-print-body">
+{% comment %}
+A transaction's Print / Save as PDF (#1897, report standard): the page's own sections on one forced light Letter sheet, no
+buttons, links or site navigation. It opens the print dialog on load.
+{% endcomment %}
+<main class="pl-report-sheet pl-report pl-tx-sheet" data-transaction-print-page>
+  <header class="pl-report-sheet__top">
+    <div><div class="pl-report-sheet__org">Past Lives Makerspace</div><h1 class="pl-report-sheet__title">{{ page.title }}</h1></div>
+    <div class="pl-report-sheet__period"><strong>{{ page.number }}</strong>{{ page.date|date:"F j, Y" }}{% for badge in page.badges %}<br>{{ badge.label }}{% endfor %}</div>
+  </header>
+  <section class="pl-report-sheet__section">
+    <h2 class="pl-report-sheet__h pl-report-sheet__h--plain">Where the Money Goes</h2>
+    {% include "billing/partials/_transaction_money.html" with in_print=True %}
+  </section>
+  {% if page.purchases %}
+  <section class="pl-report-sheet__section">
+    <h2 class="pl-report-sheet__h pl-report-sheet__h--plain">What Was Bought</h2>
+    {% include "billing/partials/_transaction_purchases.html" with table_class="pl-tx-sheet__table" %}
+  </section>
+  {% endif %}
+  {% if page.people %}
+  <section class="pl-report-sheet__section">
+    <h2 class="pl-report-sheet__h pl-report-sheet__h--plain">{{ page.payouts_title }}</h2>
+    {% include "billing/partials/_transaction_payouts.html" with table_class="pl-tx-sheet__table" in_print=True %}
+  </section>
+  {% endif %}
+  <div class="pl-report-sheet__cols">
+    <section class="pl-report-sheet__section">
+      <h2 class="pl-report-sheet__h pl-report-sheet__h--plain">What Happened</h2>
+      {% include "billing/partials/_transaction_log.html" %}
+    </section>
+    <section class="pl-report-sheet__section">
+      <h2 class="pl-report-sheet__h pl-report-sheet__h--plain">Records</h2>
+      {% include "billing/partials/_transaction_records.html" with in_print=True %}
+    </section>
+  </div>
+  <footer class="pl-report-sheet__foot"><span>Shares and fees are as they stood when printed.</span><span>Printed {{ printed_on|date:"F j, Y" }}</span></footer>
+</main>
+<script>window.addEventListener("load", function () { window.print(); });</script>
+</body>
+</html>

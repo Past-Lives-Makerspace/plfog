@@ -1,0 +1,3 @@
+{# Actions on a transaction's own page (#1897): the items of its Transactions row, then of its Payments row, by those rows' own menus and rules. #}
+{% if page.transaction_row %}{% include "billing/partials/_transaction_menu.html" with row=page.transaction_row on_page=True %}{% endif %}
+{% if page.payment_row %}{% include "billing/partials/_payment_menu.html" with row=page.payment_row on_page=True %}{% endif %}

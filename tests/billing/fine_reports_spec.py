@@ -190,7 +190,11 @@ def describe_payments():
         page = client.get(f"{PAYMENTS}&source=fine")
         assert (page.context["ledger"].collected_cents, page.context["ledger"].net_cents) == (2000, 500)
         body = page.content.decode()
-        assert 'data-payments-source="fine"' in body and reverse("hub_fine", args=[fine.pk]) in body
+        assert 'data-payments-source="fine"' in body
+        # The row opens the payment's own page (#1897), which links the fine itself.
+        opens = reverse("billing_transaction", args=["fine", fine.pk])
+        assert f'href="{opens}"' in body
+        assert reverse("hub_fine", args=[fine.pk]) in client.get(opens).content.decode()
         assert "$15.00 refunded" in body
         assert '<option value="fine" selected data-payments-source="fine">Fine</option>' in body
         assert _fine_rows(client, f"{PAYMENTS}&source=late_fee") == []
@@ -215,20 +219,20 @@ def describe_payments():
         fine = _paid(guild=wood)
         client = _holder()
         table = f"/billing/admin/payments/table/?{IN_NOVEMBER}"
-        assert "Actions for" not in _payment(client, fine, table)  # nothing to do, so no "..." either
+        assert _payment(client, fine, table).count('role="menuitem"') == 1  # View Details, and nothing to do
         fake.refusing = True
         _change(fine, executor)
         failed = PaymentRefund.objects.get()
         retry = reverse("billing_payment_refund_retry", args=[failed.pk])
         body = client.get(f"{table}&status=failed").content.decode()
         assert body.count("data-payments-fine-retry") == 1 and f'hx-post="{retry}"' in body
-        # In the row's own menu, and the only thing in it.
+        # In the row's own menu, and the only thing in it beside View Details.
         row = _payment(client, fine, table)
         assert "Actions for Fine, Tier 1: Nuisance, Wood" in row
-        assert row.count('role="menuitem"') == 1 and "data-payments-refund" not in row and "refund/form" not in row
+        assert row.count('role="menuitem"') == 2 and "data-payments-refund" not in row and "refund/form" not in row
         fake.refusing = False
         assert client.post(retry).status_code == 204
-        assert "Actions for" not in _payment(client, fine, table)
+        assert _payment(client, fine, table).count('role="menuitem"') == 1
         assert _fine_rows(client)[0].status == "refunded"
 
     def it_offers_no_retry_once_the_money_went_back_another_way(fake, wood, executor):
@@ -298,9 +302,10 @@ def describe_transactions():
         fine = _damage(wood)
         row = _holder().get(TRANSACTIONS).content.decode().split(f'data-transaction="fine:{fine.pk}"')[1]
         row = row.split("</tr>")[0]
-        assert row.count("data-recon-mark-paid") == 2
-        assert "Pip Parts Paid by Hand" in row and "Wendy Worker Paid by Hand" in row
-        assert "data-recon-adjust" not in row and "data-recon-undo-omit" not in row
+        assert row.count("data-recon-mark-paid") == 2 and row.count('role="menuitem"') == 3
+        assert "Pip Parts Paid by Hand" in row and "Wendy Worker Paid by Hand" in row and "data-view-details" in row
+        for control in ("data-recon-adjust", "data-recon-undo-omit"):
+            assert control not in row, control
 
     def it_is_found_by_its_payees_shares_and_payout(wood):
         fine = _damage(wood)

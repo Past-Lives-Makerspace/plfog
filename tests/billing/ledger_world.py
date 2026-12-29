@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from billing import fines
 from billing.models import (
+    PAYOUT_LOOKUP_UNREACHABLE,
     BillingSettings,
     Credit,
     Fine,
@@ -23,6 +24,8 @@ from billing.models import (
     PaymentRefund,
     Payout,
     PayoutAccount,
+    ShareReversal,
+    StripeAccount,
     StripeFeeRecord,
     TabCharge,
     TabEntrySplit,
@@ -98,6 +101,7 @@ class _Builder:
     def __init__(self, now: datetime, again: str) -> None:
         self.now = now
         self.again = again
+        self.titled = again  # what tells a second world's titles apart
         self.number = 0
 
     def ago(self, days: float) -> datetime:
@@ -132,7 +136,7 @@ class _Builder:
     ) -> Registration:
         """A class signup paid ``paid`` days ago for a class that meets ``held`` days ago (negative is ahead)."""
         offering = ClassOfferingFactory(
-            category=CategoryFactory(guild=guild), instructor=instructors[0], title=f"{title}{self.again}"
+            category=CategoryFactory(guild=guild), instructor=instructors[0], title=f"{title}{self.titled}"
         )
         if len(instructors) > 1:
             offering.set_instructors(instructors)
@@ -143,7 +147,10 @@ class _Builder:
         registration = RegistrationFactory(
             class_offering=offering, amount_paid_cents=cents, first_name=first, last_name=last, **fields
         )
-        Registration.objects.filter(pk=registration.pk).update(confirmed_at=self.ago(paid))
+        Registration.objects.filter(pk=registration.pk).update(
+            confirmed_at=self.ago(paid), status=Registration.Status.CONFIRMED
+        )
+        type(offering).objects.filter(pk=offering.pk).update(status=offering.Status.PUBLISHED)
         registration.refresh_from_db()
         return registration
 
@@ -217,7 +224,7 @@ class _Builder:
             sent_at=sent,
             contest_deadline=sent + timedelta(hours=48),
             original_amount=fine.amount,
-            invoiced_at=at,
+            invoiced_at=at - timedelta(hours=1),
             paid_at=at,
             paid_cents=14800,
             stripe_payment_id=self.intent(cents=14800, fee=459),
@@ -383,3 +390,165 @@ def build_world(now: datetime | None = None, *, again: str = "") -> World:
         worker=worker,
         rows=rows,
     )
+
+
+def _payout(payee: Member, cents: int, due_at: datetime, **fields: Any) -> Payout:
+    """A share's row, made the day it fell due as the send job makes it."""
+    payout = Payout.objects.create(payee=payee, amount_cents=cents, due_at=due_at, **fields)
+    Payout.objects.filter(pk=payout.pk).update(created_at=due_at)
+    return payout
+
+
+def add_settled_states(world: World, treasurer: Any) -> dict[str, Any]:
+    """The states only time makes, for a transaction's own page (#1897): shares sent, taken back, given up, chosen for
+    Stripe and paid by ``treasurer``, two card charges, one charge for two seats, a tab charge that failed, rent on a
+    guild's own Stripe account. Built beside :func:`build_world`, whose rows and counts stay as they are."""
+    b = _Builder(world.now, "x")
+    b.titled = ""
+    metal, automatic, by_hand = world.metal, world.automatic, world.by_hand
+    rows: dict[str, Any] = {}
+
+    rows["taken_back"] = b.signup(
+        "Coal Forge Weekend", metal, [by_hand, automatic], paid=9, held=6, cents=24000, fee=726, payer="Rosa Bright"
+    )
+    _payout(
+        by_hand,
+        6300,  # paid after the refund, so what Owed now asked by then
+        b.ago(4),
+        registration=rows["taken_back"],
+        status=Payout.Status.OWED_MANUALLY,
+        owed_reason=Payout.OwedReason.NOT_CONNECTED,
+        paid_by_hand_at=b.ago(2),
+        paid_by_hand_by=treasurer,
+    )
+    sent = _payout(
+        automatic,
+        8400,
+        b.ago(4),
+        registration=rows["taken_back"],
+        status=Payout.Status.SENT,
+        stripe_transfer_id="tr_ledger_sent",
+        sent_at=b.ago(3.9),
+        reversed_cents=2100,
+    )
+    refund = PaymentRefundFactory(
+        registration=rows["taken_back"],
+        amount_cents=6000,
+        status=PaymentRefund.Status.SUCCEEDED,
+        settled_at=b.ago(3),
+        stripe_refund_id="re_ledger_half",
+        reason="Could not make the second day",
+        initiated_by=treasurer,
+        share_decision=PaymentRefund.ShareDecision.TAKE_BACK,
+        stripe_transfer_reversal_id="trr_ledger",
+        share_reversed_cents=2100,
+    )
+    reversal = ShareReversal.objects.create(
+        refund=refund, payout=sent, stripe_transfer_reversal_id="trr_ledger", amount_cents=2100
+    )
+    ShareReversal.objects.filter(pk=reversal.pk).update(created_at=b.ago(3))
+    StripeFeeRecord.objects.filter(stripe_payment_intent_id=rows["taken_back"].stripe_payment_id).update(
+        refunded_cents=6000, available_on=b.ago(7), stripe_payout_id="po_ledger"
+    )
+
+    rows["kept"] = b.signup("Copper Bowls", metal, [automatic], paid=9, held=6, payer="Sol Avery")
+    _payout(
+        automatic,
+        7000,
+        b.ago(4),
+        registration=rows["kept"],
+        status=Payout.Status.SENT,
+        stripe_transfer_id="tr_ledger_kept",
+        sent_at=b.ago(4),
+    )
+    PaymentRefundFactory(
+        registration=rows["kept"],
+        amount_cents=5000,
+        status=PaymentRefund.Status.SUCCEEDED,
+        settled_at=b.ago(2),
+        source=PaymentRefund.Source.STRIPE_DASHBOARD,
+        share_decision=PaymentRefund.ShareDecision.NOT_ASKED,
+    )
+    rows["given_up"] = b.signup("Arc Welding", metal, [automatic], paid=9, held=7, payer="Tess Moor")
+    _payout(
+        automatic,
+        7000,
+        b.ago(5),
+        registration=rows["given_up"],
+        status=Payout.Status.OWED_MANUALLY,
+        owed_reason=Payout.OwedReason.TRANSFER_FAILED,
+        owed_since=b.ago(2),
+        failure_reason="No such destination.",
+    )
+    for key, reason in (("sending", ""), ("unconfirmed", PAYOUT_LOOKUP_UNREACHABLE)):
+        rows[key] = b.signup(f"Pipe Bending {key}", metal, [automatic], paid=9, held=6, payer="Uma Reed")
+        _payout(automatic, 7000, b.ago(4), registration=rows[key], status=Payout.Status.PENDING, failure_reason=reason)
+    rows["stripe_ahead"] = b.signup("Brazing", metal, [automatic], paid=4, held=-3, payer="Vic Hale")
+    rows["no_date"] = b.signup("Someday Smithing", metal, [by_hand], paid=4, held=None, payer="Wyn Cole")
+
+    rows["balance"] = b.signup(
+        "Anvil Making",
+        metal,
+        [by_hand],
+        paid=8,
+        held=5,
+        cents=12000,
+        fee=175,
+        payer="Xena Pratt",
+        balance_payment_id=b.intent(cents=7000, fee=233),
+        balance_paid_cents=7000,
+    )
+    shared = b.intent(cents=20000, fee=610)
+    for key, payer in (("seat_one", "Yan Frost"), ("seat_two", "Zoe Frost")):
+        rows[key] = b.signup(
+            f"Rivets {key}", metal, [by_hand], paid=7, held=5, payer=payer, stripe_payment_id=shared, fee=None
+        )
+
+    rows["chosen"] = b.tour_credit(automatic, "Abel Stone", recorded=6)
+    _payout(
+        automatic,
+        5000,
+        b.ago(4),
+        tour_credit=rows["chosen"],
+        status=Payout.Status.PENDING,
+        stripe_chosen_at=b.ago(0.01),
+        stripe_chosen_by=treasurer,
+    )
+    rows["credited"] = b.tour_credit(world.guide, "Bea Winter", recorded=6)
+    mark_paid_by_hand(
+        [("tour_credit", rows["credited"].pk, world.guide.pk)],
+        by=treasurer,
+        now=b.ago(1),
+        paid_as=Payout.PaidAs.CREDIT,
+    )
+
+    tab = TabFactory(member=person("Cora Finch"))
+    rows["failed_tab"] = TabChargeFactory(
+        tab=tab,
+        status=TabCharge.Status.FAILED,
+        amount=Decimal("35.00"),
+        failure_reason="Your card was declined.",
+        retry_count=1,
+        next_retry_at=world.now + timedelta(days=1),
+    )
+    TabCharge.objects.filter(pk=rows["failed_tab"].pk).update(created_at=b.ago(2))
+    rows["failed_purchase"] = TabEntryFactory(
+        tab=tab, tab_charge=rows["failed_tab"], amount=Decimal("35.00"), description="Copper Sheet"
+    )
+    TabEntrySplitFactory(
+        entry=rows["failed_purchase"],
+        recipient_type=TabEntrySplit.RecipientType.GUILD,
+        guild=metal,
+        percent=Decimal("100"),
+        amount=Decimal("35.00"),
+    )
+
+    account = StripeAccount.all_objects.create(guild=metal, stripe_account_id="acct_metal", display_name="Metal")
+    own = CubbyRentalFactory(
+        cubby=CubbyFactory(unit=ShelfUnitFactory(guild=metal)), member=person("Dana Holt"), stripe_account=account
+    )
+    rows["own_account"] = CubbyPaymentFactory(rental=own, payee=None, amount_cents=1500)
+    rental = CubbyRentalFactory(cubby=CubbyFactory(unit=ShelfUnitFactory(guild=metal)), member=person("Eli Marsh"))
+    rows["rent_back"] = CubbyPaymentFactory(rental=rental, payee=None, amount_cents=1500, stripe_refund_id="re_rent")
+    CubbyPayment.objects.filter(pk__in=[rows["own_account"].pk, rows["rent_back"].pk]).update(paid_at=b.ago(6))
+    return rows

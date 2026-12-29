@@ -1,4 +1,5 @@
-{# A payment's "..." items (#1897), inside components/row_actions.html; needs row (billing.payments_panel.PaymentRow) and viewer_has_refund_authority. #}
+{# A payment's "..." items (#1897), inside components/row_actions.html; needs row (billing.payments_panel.PaymentRow) and viewer_has_refund_authority. on_page leaves out View Details: the transaction's own page draws the same items. #}
+{% if not on_page %}<a href="{{ row.detail_url }}" class="pl-row-menu__item" role="menuitem" data-view-details>View Details</a>{% endif %}
 {% if row.tab_pk %}<button type="button" class="pl-row-menu__item" role="menuitem" @click="closeAndRefocus(); openTabModal({{ row.tab_pk }})" data-payments-open-tab>Open Tab</button>{% endif %}
 {% if viewer_has_refund_authority and row.refund_form_url %}
 <button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" data-payments-refund

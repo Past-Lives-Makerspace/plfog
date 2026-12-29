@@ -212,6 +212,46 @@
   .pl-tx-head .pl-btn { width: 100%; min-height: 48px; justify-content: center; }
 }
 
+/* A transaction's own page (#1897): the heading with its state and Actions, two columns of cards, the amounts, the log
+   and the records. Its print sheet draws the same pieces, at the sizes in transaction-print.css. */
+.pl-tx-open { color: var(--hub-link); text-decoration: none; }
+.pl-tx-open:hover { text-decoration: underline; }
+.pl-tx-top { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start; justify-content: space-between; }
+.pl-tx-top__what { flex: 1 1 20rem; min-width: 0; }
+.pl-tx-top__title { margin: 0; font-family: var(--font-heading); font-size: 1.75rem; line-height: 1.25; color: var(--hub-text); overflow-wrap: anywhere; }
+.pl-tx-top__sub { margin: 0.35rem 0 0; color: var(--hub-text-muted); }
+.pl-tx-top__badges { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0 0; }
+.pl-tx-top__badges .pl-status-badge { white-space: normal; }
+.pl-tx-top__actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.pl-tx-top__actions .pl-btn { min-height: 44px; }
+.pl-tx-two, .pl-tx-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-content: start; }
+@media (min-width: 1000px) { .pl-tx-two { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } }
+.pl-tx-split, .pl-report.pl-tx-split { gap: 0; margin-bottom: 1.25rem; }
+.pl-tx-table.pl-tx-table--people td.pl-tx-table__name { min-width: 6rem; }
+.pl-tx-table.pl-tx-table--people :is(th, td):first-child { text-align: left; }
+.pl-tx-table.pl-tx-table--people td.pl-tx-table__when { white-space: nowrap; }
+.pl-tx-split .pl-report-split__bar { margin-top: 0; }
+.pl-tx-split .pl-report-split__legend { gap: 0.5rem 1.5rem; }
+.pl-tx-sum { width: 100%; border-collapse: collapse; font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+.pl-tx-sum th { padding: 0.65rem 1rem 0.65rem 0; border-bottom: 1px solid var(--hub-border); text-align: left; font-weight: 400; color: var(--hub-text); overflow-wrap: anywhere; }
+.pl-tx-sum td { padding: 0.65rem 0; border-bottom: 1px solid var(--hub-border); text-align: right; vertical-align: top; white-space: nowrap; color: var(--hub-text); }
+.pl-tx-sum tr:last-child th, .pl-tx-sum tr:last-child td { border-bottom: 0; }
+.pl-tx-sum__total th, .pl-tx-sum__total td { border-top: 1px solid var(--hub-border-strong); font-weight: 700; }
+.pl-tx-sum__total .pl-tx-sub { font-weight: 400; }
+.pl-tx-notice--spaced { margin-top: 1rem; }
+.pl-tx-log { display: grid; gap: 1rem; margin: 0; padding: 0; list-style: none; }
+.pl-tx-log li { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: 0.75rem; font-size: 0.9375rem; line-height: 1.45; color: var(--hub-text); overflow-wrap: anywhere; }
+.pl-tx-log time, .pl-tx-log__day, .pl-tx-log .pl-tx-log__ahead { color: var(--hub-text-muted); }
+.pl-tx-ids { display: grid; gap: 0.9rem; margin: 0; }
+.pl-tx-ids dt { font-size: 0.8125rem; color: var(--hub-text-muted); }
+.pl-tx-ids dd { margin: 0.15rem 0 0; font-size: 0.9375rem; line-height: 1.45; color: var(--hub-text); overflow-wrap: anywhere; }
+.pl-tx-ids a, .pl-tx-table .pl-tx-sub a { color: var(--hub-link); }
+@media (max-width: 640px) {
+  .pl-tx-top__title { font-size: 1.4rem; }
+  .pl-tx-top__actions, .pl-tx-top__actions .pl-row-menu { width: 100%; }
+  .pl-tx-top__actions .pl-btn { width: 100%; min-height: 48px; justify-content: center; }
+}
+
 /* #1490 part 5: the Gift Credit card, report pieces (reports.css) inside the tab's card. */
 .pl-recon-gift { padding: 1.5rem; }
 .pl-recon-gift .pl-report-tiles { margin-top: 1.5rem; }
