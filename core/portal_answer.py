@@ -4,16 +4,9 @@
 ``redirect`` (when there is one) and ``page`` (when the view drew one, :mod:`core.page_data`).
 JSON, files and streams pass through untouched. ``status`` is the HTTP status of the answer itself.
 
-A person reads the page to know whether a write went through; an agent reads ``ok``. So a write is
-never called done without a sign of it (:func:`_was_done`):
-
-- true: a success message, or a redirect or an empty answer with nothing said against it;
-- false, a 400: an error message, by Django's messages or by the ``showToast`` event of ``hub.toast``;
-  or, with no success message, a warning, a form it refused (:mod:`core.form_refusals`) or an error
-  element on the page;
-- null, a 200: neither, such as a form drawn again or an info message. ``page`` has the words to judge by.
-
-A read is ok unless it left an error message.
+A person reads the page to know whether a write went through; an agent reads ``ok``: true, false or
+null. ``core/AGENTS.md`` (API tokens on portal pages) defines the three, and :func:`_was_done` decides.
+A false is a 400, a null a 200. A read is ok unless it left an error message.
 
 A redirect to sign in, the lockout or the agreement page is a 403 that names the cause. A redirect
 made before any view ran (a missing last slash, another host's page) is a 404 with the right address,
@@ -88,7 +81,7 @@ def json_answer(
     ok: bool | None = response.status_code < 400
     if ok:
         is_read = request.method in SAFE_METHODS
-        ok = "error" not in said if is_read else _was_done(said, errors, bool(redirect) or _is_empty(response))
+        ok = "error" not in said if is_read else _was_done(said, errors, is_empty=not redirect and _is_empty(response))
     status = response.status_code if response.status_code >= 400 else 400 if ok is False else 200
     if ok is False and not errors:
         errors = {NON_FIELD_ERRORS: _reasons(response, messages, page)}
@@ -98,21 +91,20 @@ def json_answer(
     return answer
 
 
-def _was_done(said: set[str], errors: dict[str, list[str]], moved_on: bool) -> bool | None:
-    """Whether a write went through, as far as the portal said; None when it said neither.
+def _was_done(said: set[str], errors: dict[str, list[str]], *, is_empty: bool) -> bool | None:
+    """Whether a write went through, as far as the portal said; None when it did not say.
 
     Args:
         said: The levels of the messages it left.
         errors: What its forms or its page refused.
-        moved_on: Whether it answered with a redirect or with nothing, as a finished action does.
+        is_empty: Whether it answered with nothing at all, as a finished htmx action does. A redirect is
+            not that: a view also sends someone away without a word when it did nothing.
     """
-    if "error" in said:
+    if "error" in said or (errors and "success" not in said):
         return False
-    if "success" in said:
-        return True
-    if errors or "warning" in said:
-        return False
-    return True if moved_on and not said else None
+    if "warning" in said:  # Said of a change that was made as often as of one that was not.
+        return None
+    return True if "success" in said or (is_empty and not said) else None
 
 
 def _turned_away(request: HttpRequest, redirect: str, *, view_ran: bool) -> JsonResponse | None:
@@ -206,10 +198,9 @@ def _page_of(request: HttpRequest, response: HttpResponseBase) -> Page | None:
 
 
 def _reasons(response: HttpResponseBase, messages: list[dict[str, str]], page: Page | None) -> list[str]:
-    """Why it was refused: the error messages, else the warnings, else the page's title or words, else the status."""
-    for level in ("error", "warning"):
-        told = [message["text"] for message in messages if message["level"] == level]
-        if told:
-            return told
+    """Why it was refused: the error messages, else the page's title or words, else the status."""
+    told = [message["text"] for message in messages if message["level"] == "error"]
+    if told:
+        return told
     words = (page.title or page.text) if page is not None else ""
     return [words or getattr(response, "reason_phrase", "")]

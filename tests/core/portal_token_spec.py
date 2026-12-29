@@ -514,13 +514,32 @@ def describe_what_a_real_view_said():
         assert response.json()["ok"] is None
         assert response.json()["messages"][0]["level"] == "info"
 
-    def it_is_refused_after_a_warning(agent: Client):
+    def it_does_not_know_after_a_warning_that_nothing_was_done(agent: Client):
         response = agent.post(reverse("hub_admin_voting_snapshot_take"), {"title": "January"})
 
-        assert response.status_code == 400
-        assert response.json()["ok"] is False
+        assert response.status_code == 200
+        assert response.json()["ok"] is None
         assert response.json()["messages"][0]["level"] == "warning"
-        assert "No votes yet" in response.json()["errors"]["__all__"][0]
+
+    def it_does_not_know_after_a_warning_on_a_change_that_was_made(agent: Client):
+        user = _account(role=Member.FogRole.MEMBER)
+        EmailAddress.objects.filter(user=user).delete()
+        email = EmailAddress.objects.create(user=user, email="only@example.com", verified=True, primary=True)
+
+        response = agent.post(reverse("hub_admin_member_email_toggle_verified", args=[user.member.pk, email.pk]))
+
+        assert response.json()["ok"] is None
+        assert "now un-verified" in response.json()["messages"][0]["text"]
+        assert not EmailAddress.objects.get(pk=email.pk).verified
+
+    def it_does_not_know_after_a_redirect_without_a_word(agent: Client):
+        no_account = MemberFactory()
+
+        response = agent.post(reverse("hub_admin_member_email_add", args=[no_account.pk]), {"email": "x@example.com"})
+
+        assert response.status_code == 200
+        assert response.json()["ok"] is None
+        assert response.json()["redirect"] == reverse("hub_admin_member_edit", args=[no_account.pk])
 
 
 def describe_the_agreement():

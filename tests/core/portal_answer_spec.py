@@ -79,9 +79,9 @@ def describe_what_passes_through():
 
 
 def describe_redirects():
-    def it_is_ok_with_the_address():
+    def it_gives_the_address():
         assert _body(_answer(HttpResponseRedirect("/next/"))) == {
-            "ok": True,
+            "ok": None,
             "status": 200,
             "messages": [],
             "errors": {},
@@ -192,20 +192,19 @@ def describe_pages():
 
 def describe_ok():
     @pytest.mark.parametrize(
-        ("levels", "moved_on", "drawn"),
+        ("levels", "ok"),
         [
-            ([], True, None),
-            (["success"], True, True),
-            (["success", "warning"], True, True),
-            (["success", "info"], True, True),
-            (["info"], None, None),
-            (["warning"], False, False),
-            (["warning", "info"], False, False),
-            (["error"], False, False),
-            (["success", "error"], False, False),
+            (["success"], True),
+            (["success", "info"], True),
+            (["success", "warning"], None),
+            (["warning"], None),
+            (["info"], None),
+            (["warning", "error"], False),
+            (["success", "error"], False),
+            (["error"], False),
         ],
     )
-    def it_is_true_only_when_the_portal_said_so(levels: list[str], moved_on: bool | None, drawn: bool | None):
+    def it_follows_what_the_portal_said_however_it_answered(levels: list[str], ok: bool | None):
         answers = {}
         for name, response in {
             "redirect": HttpResponseRedirect("/next/"),
@@ -215,9 +214,17 @@ def describe_ok():
             request = _request()
             for level in levels:
                 getattr(messages, level)(request, f"A {level}.")
-            answers[name] = _body(_answer(response, request))["ok"]
+            body = _body(_answer(response, request))
+            assert [message["level"] for message in body["messages"]] == levels
+            answers[name] = body["ok"]
 
-        assert answers == {"redirect": moved_on, "empty": moved_on, "drawn": drawn}
+        assert answers == {"redirect": ok, "empty": ok, "drawn": ok}
+
+    def it_takes_only_an_empty_answer_for_done_when_nothing_was_said():
+        assert _body(_answer(HttpResponse(status=204)))["ok"] is True
+        assert _body(_answer(HttpResponseRedirect("/next/")))["ok"] is None
+        assert _body(_answer(HttpResponse(status=204, headers={"HX-Redirect": "/next/"})))["ok"] is None
+        assert _body(_answer(HttpResponse("<p>Your booking</p>")))["ok"] is None
 
     def it_gives_the_words_of_a_page_that_confirms_nothing():
         body = _body(_answer(HttpResponse("<p>Stripe is not set up.</p>")))
@@ -225,11 +232,13 @@ def describe_ok():
         assert (body["ok"], body["status"]) == (None, 200)
         assert body["page"]["text"] == "Stripe is not set up."
 
-    def it_says_a_warning_is_why():
+    def it_is_false_for_a_refused_form_beside_a_warning():
         request = _request()
-        messages.warning(request, "No votes yet.")
+        messages.warning(request, "Photo skipped.")
+        with watching() as checked:
+            _Form({}).is_valid()
 
-        assert _body(_answer(HttpResponseRedirect("/next/"), request))["errors"] == {"__all__": ["No votes yet."]}
+        assert _body(_answer(HttpResponseRedirect("/next/"), request, checked=checked))["ok"] is False
 
     def it_lists_the_errors_of_a_form_that_did_not_matter():
         request = _request()
