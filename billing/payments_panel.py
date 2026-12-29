@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator, cast
 
+from django.db.models import Q
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 
@@ -21,6 +22,8 @@ from billing.ledger_search import LedgerSearch
 from core.csv_cells import neutralise_formula
 
 if TYPE_CHECKING:
+    from django.db.models import QuerySet
+
     from billing.models import PaymentRefund
     from billing.scope import PaymentsScope
 
@@ -50,6 +53,18 @@ STATUS_LABELS = {
     "charge_failed": "Charge failed",
     "refund_pending": "Refund pending",
 }
+
+#: A tab purchase as its page's address names it (#1897): to a scoped viewer a tab payment is their guild's purchase
+#: (a ``TabEntry``), never the charge that carried it, and the two are numbered apart.
+PURCHASE = "purchase"
+
+
+def detail_url(kind: str, pk: int) -> str:
+    """The page of one transaction (``billing.transaction_page``, #1897), by its kind and its row's pk."""
+    from django.urls import reverse
+
+    return reverse("billing_transaction", args=[kind, pk])
+
 
 # Where each source's refund is made. A tab charge, a gift certificate and a piece sale are refunded in Stripe, and a
 # cubby on its guild's Cubbies manager.
@@ -118,6 +133,13 @@ class PaymentRow:
     pre_cms: bool = False
     # The part of ``amount_cents`` paid with dollar credit (#1826): a certificate's dollars, counted when it was bought.
     credit_cents: int | None = 0
+    # A scoped viewer's tab row (#1294): one purchase, whose number is a TabEntry's, not the charge's.
+    is_purchase: bool = False
+
+    @property
+    def detail_url(self) -> str:
+        """The payment's own page (#1897)."""
+        return detail_url(PURCHASE if self.is_purchase else self.source_kind, self.source_pk)
 
     @property
     def amount_hidden(self) -> bool:
@@ -160,6 +182,10 @@ class PaymentRow:
         if self.source_kind not in _REFUND_FORMS or not (self.can_refund or self.status == "refund_failed"):
             return ""
         return reverse(_REFUND_FORMS[self.source_kind], args=[self.source_pk])
+
+    def has_menu(self, *, may_refund: bool) -> bool:
+        """True when the row has an action that will work, beside opening its page (#1897)."""
+        return bool(self.tab_pk or self.stripe_url or (may_refund and self.refund_form_url))
 
     @property
     def status_label(self) -> str:
@@ -231,6 +257,22 @@ class PanelWindow:
         object.__setattr__(self, "end_dt", datetime.combine(self.end + timedelta(days=1), time.min, tzinfo=tz))
 
 
+def between(field: str) -> Callable[[datetime, datetime], Q]:
+    """The filter for ``field`` in ``[start, end)``, for :func:`rows_picked`."""
+    return lambda start, end: Q(**{f"{field}__gte": start, f"{field}__lt": end})
+
+
+def rows_picked(rows: Any, which: PanelWindow | Q, dated: Callable[[datetime, datetime], Q]) -> QuerySet[Any]:
+    """``rows`` whose money landed in a window, or exactly the ones a ``Q`` names whatever their date (#1897).
+
+    Payments and Reconciliation both read a month, and one transaction for its own page, through the same builders:
+    only this choice differs, so a page can never say something its row does not.
+    """
+    if isinstance(which, Q):
+        return rows.filter(which)
+    return rows.filter(dated(which.start_dt, which.end_dt))
+
+
 def parse_window(start_raw: str, end_raw: str) -> PanelWindow:
     """Resolve the GET date filters — defaults to the current month (like the reports page).
 
@@ -286,16 +328,20 @@ def _refund_status(state: str, refunds: tuple[PaymentRefund, ...]) -> tuple[str,
     return "paid", ""
 
 
-def _tab_rows(window: PanelWindow) -> list[PaymentRow]:
+def _tab_rows(which: PanelWindow | Q) -> list[PaymentRow]:
     """Tab charge rows. Refund action deferred by locked decision — ``can_refund`` is always False."""
     from django.db.models.functions import Coalesce
 
     from billing.models import TabCharge
 
     charges = (
-        TabCharge.objects.exclude(status__in=[TabCharge.Status.PENDING, TabCharge.Status.PENDING_CHECKOUT])
-        .annotate(effective_charged_at=Coalesce("charged_at", "created_at"))
-        .filter(effective_charged_at__gte=window.start_dt, effective_charged_at__lt=window.end_dt)
+        rows_picked(
+            TabCharge.objects.exclude(
+                status__in=[TabCharge.Status.PENDING, TabCharge.Status.PENDING_CHECKOUT]
+            ).annotate(effective_charged_at=Coalesce("charged_at", "created_at")),
+            which,
+            between("effective_charged_at"),
+        )
         .select_related("tab__member")
         .order_by("-created_at")
     )
@@ -324,7 +370,7 @@ def _tab_rows(window: PanelWindow) -> list[PaymentRow]:
     return rows
 
 
-def _tab_entry_rows(window: PanelWindow, scope: PaymentsScope) -> list[PaymentRow]:
+def _tab_entry_rows(which: PanelWindow | Q, scope: PaymentsScope) -> list[PaymentRow]:
     """My Tab purchases of a scoped viewer's guilds' products (#1294), one row per purchase.
 
     A tab charge bundles everything a member bought, so a guild lead or staffer sees the
@@ -338,10 +384,13 @@ def _tab_entry_rows(window: PanelWindow, scope: PaymentsScope) -> list[PaymentRo
     from billing.models import TabCharge, TabEntry
 
     entries = (
-        scope.restrict("tab", TabEntry.objects.filter(voided_at__isnull=True))
-        .filter(tab_charge__status__in=[TabCharge.Status.SUCCEEDED, TabCharge.Status.FAILED])
-        .annotate(effective_charged_at=Coalesce("tab_charge__charged_at", "tab_charge__created_at"))
-        .filter(effective_charged_at__gte=window.start_dt, effective_charged_at__lt=window.end_dt)
+        rows_picked(
+            scope.restrict("tab", TabEntry.objects.filter(voided_at__isnull=True))
+            .filter(tab_charge__status__in=[TabCharge.Status.SUCCEEDED, TabCharge.Status.FAILED])
+            .annotate(effective_charged_at=Coalesce("tab_charge__charged_at", "tab_charge__created_at")),
+            which,
+            between("effective_charged_at"),
+        )
         .select_related("tab__member", "tab_charge")
         .prefetch_related("tab_charge__entries")
     )
@@ -361,12 +410,13 @@ def _tab_entry_rows(window: PanelWindow, scope: PaymentsScope) -> list[PaymentRo
                 status="paid" if charge.status == TabCharge.Status.SUCCEEDED else "charge_failed",
                 date=entry.effective_charged_at,
                 credit_cents=credit_shares[charge.pk].get(entry.pk, 0),
+                is_purchase=True,
             )
         )
     return rows
 
 
-def _class_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: PaymentsScope) -> list[PaymentRow]:
+def _class_rows(which: PanelWindow | Q, *, viewer_is_admin: bool, scope: PaymentsScope) -> list[PaymentRow]:
     """Paid class registration rows, with refund state derived from the ledger.
 
     Includes rows with NO ``stripe_payment_id`` — a staff Mark as Paid (cash,
@@ -378,9 +428,13 @@ def _class_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: PaymentsSc
     from classes.models import Registration
 
     registrations = (
-        scope.restrict("class", Registration.objects.without_demo_money().with_pre_cms())
-        .filter(amount_paid_cents__gt=0)
-        .filter(confirmed_at__gte=window.start_dt, confirmed_at__lt=window.end_dt)
+        rows_picked(
+            scope.restrict("class", Registration.objects.without_demo_money().with_pre_cms()).filter(
+                amount_paid_cents__gt=0, confirmed_at__isnull=False
+            ),
+            which,
+            between("confirmed_at"),
+        )
         .select_related("class_offering", "member")
         .prefetch_related("refunds")
     )
@@ -414,7 +468,7 @@ def _class_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: PaymentsSc
     return rows
 
 
-def _orientation_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: PaymentsScope) -> list[PaymentRow]:
+def _orientation_rows(which: PanelWindow | Q, *, viewer_is_admin: bool, scope: PaymentsScope) -> list[PaymentRow]:
     """Paid orientation-booking rows, with refund state derived from the ledger.
 
     ``PENDING_PAYMENT`` holds are excluded — no money has moved yet. Dated by
@@ -426,10 +480,13 @@ def _orientation_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: Paym
     from membership.models import OrientationBooking
 
     bookings = (
-        scope.restrict("orientation", OrientationBooking.objects.all())
-        .filter(amount_paid_cents__gt=0)
-        .exclude(status=OrientationBooking.Status.PENDING_PAYMENT)
-        .filter(OrientationBooking.money_between_q(window.start_dt, window.end_dt))
+        rows_picked(
+            scope.restrict("orientation", OrientationBooking.objects.all())
+            .filter(amount_paid_cents__gt=0)
+            .exclude(status=OrientationBooking.Status.PENDING_PAYMENT),
+            which,
+            OrientationBooking.money_between_q,
+        )
         .select_related("guild", "member", "orientation_type__guild", "orientation_type__equipment")
         .prefetch_related("refunds")
     )
@@ -458,7 +515,7 @@ def _orientation_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: Paym
     return rows
 
 
-def _reservation_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: PaymentsScope) -> list[PaymentRow]:
+def _reservation_rows(which: PanelWindow | Q, *, viewer_is_admin: bool, scope: PaymentsScope) -> list[PaymentRow]:
     """Paid equipment reservation rows (#749), with refund state derived from the ledger.
 
     ``PENDING_PAYMENT`` holds are excluded: no money has moved yet. A declined or cancelled
@@ -470,10 +527,13 @@ def _reservation_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: Paym
     from membership.models import EquipmentReservation
 
     reservations = (
-        scope.restrict("reservation", EquipmentReservation.objects.all())
-        .filter(amount_paid_cents__gt=0)
-        .exclude(status=EquipmentReservation.Status.PENDING_PAYMENT)
-        .filter(created_at__gte=window.start_dt, created_at__lt=window.end_dt)
+        rows_picked(
+            scope.restrict("reservation", EquipmentReservation.objects.all())
+            .filter(amount_paid_cents__gt=0)
+            .exclude(status=EquipmentReservation.Status.PENDING_PAYMENT),
+            which,
+            between("created_at"),
+        )
         .select_related("equipment", "member")
         .prefetch_related("refunds")
     )
@@ -503,7 +563,7 @@ def _reservation_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: Paym
     return rows
 
 
-def _late_fee_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: PaymentsScope) -> list[PaymentRow]:
+def _late_fee_rows(which: PanelWindow | Q, *, viewer_is_admin: bool, scope: PaymentsScope) -> list[PaymentRow]:
     """Paid late cancellation fee rows (#456), with refund state derived from the ledger.
 
     PAID and REFUNDED fees only: money moved on both (a REFUNDED fee was paid first), and a
@@ -515,9 +575,13 @@ def _late_fee_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: Payment
     from billing.models import LateCancellationFee
 
     fees = (
-        scope.restrict("late_fee", LateCancellationFee.objects.all())
-        .filter(status__in=[LateCancellationFee.Status.PAID, LateCancellationFee.Status.REFUNDED])
-        .filter(paid_at__gte=window.start_dt, paid_at__lt=window.end_dt)
+        rows_picked(
+            scope.restrict("late_fee", LateCancellationFee.objects.all()).filter(
+                status__in=[LateCancellationFee.Status.PAID, LateCancellationFee.Status.REFUNDED], paid_at__isnull=False
+            ),
+            which,
+            between("paid_at"),
+        )
         .select_related(
             "member",
             "reservation__equipment",
@@ -552,7 +616,7 @@ def _late_fee_rows(window: PanelWindow, *, viewer_is_admin: bool, scope: Payment
     return rows
 
 
-def _cubby_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[PaymentRow]:
+def _cubby_rows(which: PanelWindow | Q, *, scope: PaymentsScope) -> list[PaymentRow]:
     """Paid cubby invoices (#979) in the window, dated by when Stripe took them (#1294).
 
     A cubby refund is the whole payment, recorded as ``stripe_refund_id`` on the payment itself, so
@@ -563,11 +627,9 @@ def _cubby_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[PaymentRow
 
     from membership.models import CubbyPayment
 
-    payments = (
-        scope.restrict("cubby", CubbyPayment.objects.all())
-        .filter(paid_at__gte=window.start_dt, paid_at__lt=window.end_dt)
-        .select_related("rental__member", "rental__cubby__unit__guild")
-    )
+    payments = rows_picked(
+        scope.restrict("cubby", CubbyPayment.objects.all()), which, between("paid_at")
+    ).select_related("rental__member", "rental__cubby__unit__guild")
     rows: list[PaymentRow] = []
     for payment in payments:
         cubby = payment.rental.cubby
@@ -589,7 +651,7 @@ def _cubby_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[PaymentRow
     return rows
 
 
-def _piece_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[PaymentRow]:
+def _piece_rows(which: PanelWindow | Q, *, scope: PaymentsScope) -> list[PaymentRow]:
     """Piece sales (#1484) in the window, dated by when the card was charged; admins and Billing Administrators only.
 
     Refunds are made in the Stripe dashboard and recorded against the sale (#1744), so the badge and the
@@ -600,8 +662,7 @@ def _piece_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[PaymentRow
     from sell.models import Sale
 
     sales = (
-        scope.restrict("piece", Sale.objects.all())
-        .filter(sold_at__gte=window.start_dt, sold_at__lt=window.end_dt)
+        rows_picked(scope.restrict("piece", Sale.objects.all()), which, between("sold_at"))
         .select_related("piece")
         .prefetch_related("refunds")
     )
@@ -628,7 +689,7 @@ def _piece_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[PaymentRow
     return rows
 
 
-def _certificate_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[PaymentRow]:
+def _certificate_rows(which: PanelWindow | Q, *, scope: PaymentsScope) -> list[PaymentRow]:
     """Issued gift certificates (#1826) in the window, dated when issued; admins and Billing Administrators only.
 
     A pending certificate's checkout took nothing and is no row. Certificates are refunded only in the
@@ -637,11 +698,11 @@ def _certificate_rows(window: PanelWindow, *, scope: PaymentsScope) -> list[Paym
     """
     from billing.models import GiftCertificate
 
-    certificates = (
-        scope.restrict("certificate", GiftCertificate.objects.all())
-        .filter(issued_at__gte=window.start_dt, issued_at__lt=window.end_dt)
-        .select_related("buyer")
-    )
+    certificates = rows_picked(
+        scope.restrict("certificate", GiftCertificate.objects.filter(issued_at__isnull=False)),
+        which,
+        between("issued_at"),
+    ).select_related("buyer")
     rows: list[PaymentRow] = []
     for certificate in certificates:
         if certificate.frozen_at is not None:
@@ -676,6 +737,31 @@ def _hide_amounts(rows: Iterable[PaymentRow], scope: PaymentsScope) -> tuple[Pay
     return tuple(row if row.source_pk in own[row.source_kind] else row.with_amounts_hidden() for row in rows)
 
 
+def _row_builders(
+    scope: PaymentsScope, *, viewer_is_admin: bool
+) -> dict[str, Callable[[PanelWindow | Q], list[PaymentRow]]]:
+    """Each source's rows as ``scope`` may see them, by kind. A scoped viewer's tab rows are purchases, not charges."""
+    return {
+        "tab": lambda which: _tab_entry_rows(which, scope) if scope.is_scoped else _tab_rows(which),
+        "class": lambda which: _class_rows(which, viewer_is_admin=viewer_is_admin, scope=scope),
+        "orientation": lambda which: _orientation_rows(which, viewer_is_admin=viewer_is_admin, scope=scope),
+        "reservation": lambda which: _reservation_rows(which, viewer_is_admin=viewer_is_admin, scope=scope),
+        "late_fee": lambda which: _late_fee_rows(which, viewer_is_admin=viewer_is_admin, scope=scope),
+        "cubby": lambda which: _cubby_rows(which, scope=scope),
+        "piece": lambda which: _piece_rows(which, scope=scope),
+        "certificate": lambda which: _certificate_rows(which, scope=scope),
+    }
+
+
+def payment_row(kind: str, pk: int, *, scope: PaymentsScope, viewer_is_admin: bool = False) -> PaymentRow | None:
+    """The Payments row of one payment, whatever its date, as ``scope`` may see it (#1897): None when it is not a row
+    of theirs, and without its money when theirs is hidden (#1892). ``kind`` is a key of :data:`SOURCE_LABELS`."""
+    rows = _row_builders(scope, viewer_is_admin=viewer_is_admin)[kind](Q(pk=pk))
+    if scope.hides_amounts:
+        rows = list(_hide_amounts(rows, scope))
+    return rows[0] if rows else None
+
+
 def build_payments_ledger(
     *,
     window: PanelWindow,
@@ -698,18 +784,9 @@ def build_payments_ledger(
     from billing.scope import PaymentsScope
 
     scope = PaymentsScope(everything=True) if scope is None else scope
-    builders: dict[str, Callable[[], list[PaymentRow]]] = {
-        "tab": lambda: _tab_entry_rows(window, scope) if scope.is_scoped else _tab_rows(window),
-        "class": lambda: _class_rows(window, viewer_is_admin=viewer_is_admin, scope=scope),
-        "orientation": lambda: _orientation_rows(window, viewer_is_admin=viewer_is_admin, scope=scope),
-        "reservation": lambda: _reservation_rows(window, viewer_is_admin=viewer_is_admin, scope=scope),
-        "late_fee": lambda: _late_fee_rows(window, viewer_is_admin=viewer_is_admin, scope=scope),
-        "cubby": lambda: _cubby_rows(window, scope=scope),
-        "piece": lambda: _piece_rows(window, scope=scope),
-        "certificate": lambda: _certificate_rows(window, scope=scope),
-    }
+    builders = _row_builders(scope, viewer_is_admin=viewer_is_admin)
     kinds = [source] if source in builders else list(builders)
-    rows = [row for kind in kinds for row in builders[kind]()]
+    rows = [row for kind in kinds for row in builders[kind](window)]
 
     wanted = _STATUS_FILTERS.get(status)
     if wanted is not None:

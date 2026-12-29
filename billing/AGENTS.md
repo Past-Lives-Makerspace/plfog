@@ -40,6 +40,7 @@ Stripe money: tabs, refunds, late fees, orientation bills, payouts (Connect Expr
 | `dashboard.py` | What the Payments Dashboard's money tabs share (#1897): `DashboardPeriod` (month, or start and end; this month ends today), `period_bar`, the tiles (`MoneyTile`) |
 | `payments_panel.py` | The Payments tab: `build_payments_ledger`, its CSV |
 | `transactions_panel.py` | The Transactions tab (#1897): `Filters`, `build_transactions`, its CSV. Lists the engine's lines and works out nothing |
+| `transaction_page.py` | A transaction's own page (#1897): `build_transaction_page`, one page object for the page, its refresh and its print sheet |
 | `ledger_search.py` | `LedgerSearch`: the one search rule of Payments and Transactions |
 | `tour_credits.py` | Tour and referral credits (#1311): `record_tour_credits` (the task `Member.save` queues the first time a row is Active, read off `Member.became_member_at`), `due_credits`, `find_tour` (email or account, else full name or phone), `find_referrer` (exactly one active member), `credit_member` |
 | `exceptions.py` | `TabLockedError`, `NoPaymentMethodError`, `TabLimitExceededError` |
@@ -102,6 +103,16 @@ Guild shares of tab revenue are paid by hand from Reports; only instructor, orie
 - Take Snapshot takes a month that is over or any From and To (`TakeSnapshotForm`); `ReconciliationSnapshot.take` refuses dates not over yet, and the refusal comes back in the modal.
 - Every text cell of the three CSVs goes through `core.csv_cells.neutralise_formula`; figures do not.
 - Search asks only what a row shows its viewer (`LedgerSearch`): a hidden amount (#1892) is taken off before it.
+
+## A page per transaction (#1897)
+
+`billing_transaction` is `/billing/admin/transactions/<kind>/<pk>/`, with `pane/` (the refresh) and `print/`. A kind is a Payments source, `tour_credit`, or `purchase` (a `TabEntry`: what a tab payment is to a scoped viewer; a holder is redirected to its charge). `PaymentRow.detail_url` and `TransactionRow.detail_url` name it.
+
+- Both readings of money come from the month's own builders asked for one row: `payment_row` (Payments) and `transaction_line` (Reconciliation). `rows_picked` is the only fork: a window, or a `Q`. Never work a share, a fee or a state out in the page; add what it needs to the line (`percents`, `PieceFee`).
+- `transaction_line` builds a class signup beside the other seats of its card charge, since they split one Stripe fee.
+- `Sight` settles who sees what before anything is put in words: everything (Financials), theirs (`PaymentsScope.own_line` takes other people's shares and Stripe's figures off the line), or no amounts (#1892). Missing and out of scope are the same 404.
+- What Happened holds only dates the database has. What it knows happened with no date (a second card charge, a cubby refund, a Stripe payout reaching the bank) reads No date.
+- The Actions menu is the row menus themselves (`_transaction_menu.html`, `_payment_menu.html` with `on_page`), so an item is added there, once.
 
 ## Who sees Payments and Reports
 

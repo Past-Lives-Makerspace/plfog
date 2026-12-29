@@ -30,7 +30,6 @@ from django.db.models import Model, Q, QuerySet
 if TYPE_CHECKING:
     from django.http import HttpRequest
 
-    from billing.payments_panel import PanelWindow
     from billing.reconciliation import (
         RecipientAllocation,
         RecipientKey,
@@ -263,7 +262,7 @@ class PaymentsScope:
         keys = self.recipient_keys
         lines = self._scoped_lines(result.lines, keys)
         if self.guild_ids:
-            lines.extend(self._tab_entry_lines(result.window, result.lines, keys))
+            lines.extend(self._tab_entry_lines(result.lines, keys))
             lines.sort(key=lambda line: line.date, reverse=True)
         # A line paid earlier is in these dates only for a share that fell due in them, so it is listed for that share's
         # own payee: seeing it come and go would tell anyone else how the payee is paid (#1897).
@@ -338,23 +337,35 @@ class PaymentsScope:
             if pks:
                 kept = self.restrict(kind, model.objects.filter(pk__in=pks))
                 wanted[kind] = set(kept.values_list("pk", flat=True))
-        return [
-            # An old class site signup (#1003) counts nothing, like an omitted line.
-            replace(
-                line,
-                viewer_share_cents=_share_of(line.shares, _line_keys(line, keys), omitted=line.omitted or line.pre_cms),
-                payouts={key: state for key, state in line.payouts.items() if key in _line_keys(line, keys)},
-                payee_kept_share=False,
-                note="",
-            )
-            for line in listed
-            if line.source_pk in wanted.get(line.source_kind, set())
-        ]
+        return [_as_theirs(line, keys) for line in listed if line.source_pk in wanted.get(line.source_kind, set())]
+
+    def own_line(self, line: TransactionLine) -> TransactionLine:
+        """``line`` for its own page (#1897), of a transaction already known to be in this scope: as Reports lists it,
+        and with other people's shares and what Stripe kept taken off it too, so the page has none of them to show."""
+        if self.everything:
+            return line
+        keys = _line_keys(line, self.recipient_keys)
+        theirs = _as_theirs(line, self.recipient_keys)
+        return replace(
+            theirs,
+            shares={key: cents for key, cents in line.shares.items() if key in keys},
+            labels={key: label for key, label in line.labels.items() if key in keys},
+            stripe_payment_intent_id="",
+            stripe_balance_payment_intent_id="",
+            stripe_fee_cents=None,
+            stripe_net_cents=None,
+        )
+
+    def purchase_line(self, entry_pk: int, charge_line: TransactionLine) -> TransactionLine | None:
+        """The line of one My Tab purchase on ``charge_line``'s tab charge, as Reports lists it (#1897); None when it is
+        not one of the viewer's guilds'."""
+        purchases = self._tab_entry_lines([charge_line], self.recipient_keys)
+        return next((self.own_line(line) for line in purchases if line.source_pk == entry_pk), None)
 
     def _tab_entry_lines(
-        self, window: PanelWindow, charge_lines: Iterable[TransactionLine], keys: frozenset[RecipientKey]
+        self, charge_lines: Iterable[TransactionLine], keys: frozenset[RecipientKey]
     ) -> list[TransactionLine]:
-        """One line per My Tab purchase of the viewer's guilds' products on the window's succeeded charges.
+        """One line per My Tab purchase of the viewer's guilds' products on ``charge_lines``' succeeded charges.
 
         The same charges the reconciliation's tab lines cover (an omitted charge's purchases are
         omitted too), read as purchases so a member's other products never show. Gross is what
@@ -486,6 +497,19 @@ def _line_keys(line: TransactionLine, keys: frozenset[RecipientKey]) -> frozense
     if line.source_kind != "cubby":
         return keys
     return keys | {key for key in line.shares if key[0] == "cubby_payee"}
+
+
+def _as_theirs(line: TransactionLine, keys: frozenset[RecipientKey]) -> TransactionLine:
+    """``line`` with the viewer's share on it, and how anyone else is paid taken off it."""
+    theirs = _line_keys(line, keys)
+    return replace(
+        line,
+        # An old class site signup (#1003) counts nothing, like an omitted line.
+        viewer_share_cents=_share_of(line.shares, theirs, omitted=line.omitted or line.pre_cms),
+        payouts={key: state for key, state in line.payouts.items() if key in theirs},
+        payee_kept_share=False,
+        note="",
+    )
 
 
 def _share_of(shares: dict[RecipientKey, int], keys: frozenset[RecipientKey], *, omitted: bool) -> int:

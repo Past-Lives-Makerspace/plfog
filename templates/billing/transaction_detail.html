@@ -1,0 +1,24 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/payments-dashboard.css' %}"><link rel="stylesheet" href="{% static 'css/reports.css' %}">{% endblock %}
+
+{% block title %}{{ page.number }} · Past Lives{% endblock %}
+{% block back_url %}{{ page.parent_url }}{% endblock %}
+
+{% block content %}
+{% comment %}
+One transaction (#1897): billing.transaction_page.TransactionPage, already narrowed to this viewer. The pane, heading
+included, is fetched again after any action in its menu.
+{% endcomment %}
+<div class="pl-dashboard" data-transaction-page="{{ page.kind }}:{{ page.pk }}" x-data
+     @refund-done.window="$dispatch('close-modal', 'refund-modal')" @reconciliation-changed.window="$dispatch('close-modal', 'txn-adjust')">
+  <div class="pl-tx-pane" data-pane-refresh
+       hx-get="{% url 'billing_transaction_pane' page.kind page.pk %}"
+       hx-trigger="refund-done from:body, reconciliation-changed from:body" hx-swap="innerHTML" hx-disinherit="hx-select hx-swap">
+    {% include "billing/partials/transaction_pane.html" %}
+  </div>
+  {% if page.may_refund %}{% include "components/modal.html" with modal_id="refund-modal" modal_title="Refund Payment" modal_size="sm" %}{% endif %}
+  {% if page.transaction_row %}{% include "components/modal.html" with modal_id="txn-adjust" modal_title="Adjust Transaction" modal_size="sm" %}{% endif %}
+</div>
+{% if page.payment_row.tab_pk %}{% include "billing/partials/_tab_detail_modal.html" %}{% endif %}
+{% endblock %}

@@ -36,6 +36,7 @@ MARK = "data-pl-new-window"
 STANDALONE_URL_NAMES: frozenset[str] = frozenset(
     {
         "billing_admin_reconciliation_print",
+        "billing_transaction_print",
         "classes:class_flyer",
         "hub_equipment_flyer",
         "hub_event_flyer",
@@ -61,6 +62,7 @@ KNOWN_STANDALONE_TEMPLATES: frozenset[str] = frozenset(
         "components/loading_bar.html",  # a comment mentions <html>; an include, not linked
         "signage/base.html",  # signage_player (on SIGNAGE_BASE_URL, another host)
         "billing/reconciliation_print.html",  # billing_admin_reconciliation_print
+        "billing/transaction_print.html",  # billing_transaction_print
         "classes/class_flyer.html",  # classes:class_flyer
         "hub/equipment_flyer.html",  # hub_equipment_flyer
         "hub/event_flyer.html",  # hub_event_flyer

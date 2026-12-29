@@ -358,9 +358,11 @@ def describe_the_row_menus():
         assert "data-recon-undo-paid" in marked and "data-recon-mark-paid" not in marked
         omitted = _menu(client, world, "omitted")
         assert "data-recon-undo-omit" in omitted and ">Adjust Split</button>" not in omitted
-        assert "Actions for" not in _menu(client, world, "old_site")
+        # Its own page is all there is to open (#1897 part 2): no money action.
+        assert re.findall(r'role="menuitem"[^>]*>([^<]+)</', _menu(client, world, "old_site")) == ["View Details"]
         assert ">Omit</button>" in _menu(client, world, "tab", "tab")
-        assert "Actions for" not in _menu(client, world, "piece_refunded", "piece")
+        refunded = _menu(client, world, "piece_refunded", "piece")
+        assert re.findall(r'role="menuitem"[^>]*>([^<]+)</', refunded) == ["View Details"]
         credit = _menu(client, world, "own_credit", "tour_credit")
         assert ">Paid by Credit</button>" in credit and ">Adjust Split</button>" not in credit
         assert "data-tour-credit-send" not in credit  # Stripe cannot pay this earner
@@ -394,7 +396,8 @@ def describe_the_row_menus():
         assert ">Refund</button>" not in row("cubby", "cubby")
         assert "data-payments-open-tab" in row("tab", "tab") and ">Open in Stripe</a>" in row("tab", "tab")
         assert ">Refund in Stripe</a>" in row("certificate", "certificate")
-        assert "All sales are final" in row("piece", "piece") and "Actions for" not in row("piece", "piece")
+        assert "All sales are final" in row("piece", "piece")
+        assert re.findall(r'role="menuitem"[^>]*>([^<]+)</', row("piece", "piece")) == ["View Details"]
 
     def it_gives_a_scoped_viewer_no_money_action_on_any_tab(client: Client, world: World):
         lead = _lead_of(world)

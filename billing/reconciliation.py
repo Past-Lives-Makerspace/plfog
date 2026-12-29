@@ -28,6 +28,7 @@ from django.http import StreamingHttpResponse
 from django.utils import timezone
 
 from billing.ledger_search import fold
+from billing.payments_panel import between, rows_picked
 from core.csv_cells import neutralise_formula
 
 if TYPE_CHECKING:
@@ -220,6 +221,9 @@ class TransactionLine:
     credit_cents: int = 0
     # The part staff marked paid by hand (cash, a cheque): money Stripe never saw, so no fee on it.
     hand_cents: int = 0
+    # The percents it was split by, producer first (a tab charge's purchases each have their own, so none; a tour credit
+    # is no split). A percent with nobody to go to stays with Past Lives. The transaction's page names them (#1897).
+    percents: dict[str, Decimal] = field(default_factory=dict)
 
     @property
     def source_label(self) -> str:
@@ -776,21 +780,25 @@ def _member_share_line(
         unassigned=unassigned,
         note="; ".join(notes),
         stripe_payment_intent_id=stripe_payment_intent_id,
+        percents=effective,
     )
 
 
 def _class_lines(
-    window: PanelWindow,
+    which: PanelWindow | Q,
     percents: dict[str, Decimal],
     adjustments: dict[AdjustmentKey, TransactionAdjustment],
 ) -> list[TransactionLine]:
     from classes.models import Registration
 
     registrations = (
-        Registration.objects.without_demo_money()
-        .with_pre_cms()
-        .filter(amount_paid_cents__gt=0)
-        .filter(confirmed_at__gte=window.start_dt, confirmed_at__lt=window.end_dt)
+        rows_picked(
+            Registration.objects.without_demo_money()
+            .with_pre_cms()
+            .filter(amount_paid_cents__gt=0, confirmed_at__isnull=False),
+            which,
+            between("confirmed_at"),
+        )
         .select_related("class_offering__category__guild", "member")
         .prefetch_related("refunds", *class_line_prefetches())
     )
@@ -872,16 +880,20 @@ def _class_line(
 
 
 def _orientation_lines(
-    window: PanelWindow,
+    which: PanelWindow | Q,
     percents: dict[str, Decimal],
     adjustments: dict[AdjustmentKey, TransactionAdjustment],
 ) -> list[TransactionLine]:
     from membership.models import OrientationBooking
 
     bookings = (
-        OrientationBooking.objects.filter(amount_paid_cents__gt=0)
-        .exclude(status=OrientationBooking.Status.PENDING_PAYMENT)
-        .filter(OrientationBooking.money_between_q(window.start_dt, window.end_dt))
+        rows_picked(
+            OrientationBooking.objects.filter(amount_paid_cents__gt=0).exclude(
+                status=OrientationBooking.Status.PENDING_PAYMENT
+            ),
+            which,
+            OrientationBooking.money_between_q,
+        )
         .select_related("guild", "member", "oriented_by", "orientation_type__guild", "orientation_type__equipment")
         .prefetch_related("refunds")
     )
@@ -915,7 +927,7 @@ def _orientation_line(
 
 
 def _reservation_lines(
-    window: PanelWindow,
+    which: PanelWindow | Q,
     percents: dict[str, Decimal],
     adjustments: dict[AdjustmentKey, TransactionAdjustment],
 ) -> list[TransactionLine]:
@@ -927,9 +939,13 @@ def _reservation_lines(
     from membership.models import EquipmentReservation
 
     reservations = (
-        EquipmentReservation.objects.filter(amount_paid_cents__gt=0)
-        .exclude(status=EquipmentReservation.Status.PENDING_PAYMENT)
-        .filter(created_at__gte=window.start_dt, created_at__lt=window.end_dt)
+        rows_picked(
+            EquipmentReservation.objects.filter(amount_paid_cents__gt=0).exclude(
+                status=EquipmentReservation.Status.PENDING_PAYMENT
+            ),
+            which,
+            between("created_at"),
+        )
         .select_related("equipment__payee", "equipment__guild", "member", "payout__payee")
         .prefetch_related("refunds", "credits")
     )
@@ -972,7 +988,7 @@ def _reservation_line(
 
 
 def _cubby_lines(
-    window: PanelWindow,
+    which: PanelWindow | Q,
     percents: dict[str, Decimal],
     adjustments: dict[AdjustmentKey, TransactionAdjustment],
 ) -> list[TransactionLine]:
@@ -982,10 +998,8 @@ def _cubby_lines(
     """
     from membership.models import CubbyPayment
 
-    payments = (
-        CubbyPayment.objects.on_past_lives_account()
-        .filter(paid_at__gte=window.start_dt, paid_at__lt=window.end_dt)
-        .select_related("rental__cubby__unit__guild", "rental__member", "payee")
+    payments = rows_picked(CubbyPayment.objects.on_past_lives_account(), which, between("paid_at")).select_related(
+        "rental__cubby__unit__guild", "rental__member", "payee"
     )
     return [_cubby_line(payment, percents, adjustments) for payment in payments]
 
@@ -1038,6 +1052,7 @@ def _cubby_line(
         unassigned=unassigned,
         note="; ".join(notes),
         stripe_payment_intent_id=payment.stripe_payment_intent_id,
+        percents=effective,
     )
 
 
@@ -1057,9 +1072,42 @@ def piece_sales() -> Any:
     )
 
 
-def _piece_lines(window: PanelWindow) -> list[TransactionLine]:
+def _piece_lines(which: PanelWindow | Q) -> list[TransactionLine]:
     """Piece sales (#1484) in the window, one line per sale, filed under when the card was charged."""
-    return [_piece_line(sale) for sale in piece_sales().filter(sold_at__gte=window.start_dt, sold_at__lt=window.end_dt)]
+    return [_piece_line(sale) for sale in rows_picked(piece_sales(), which, between("sold_at"))]
+
+
+@dataclass(frozen=True)
+class PieceFee:
+    """A piece sale's card fee: what the split takes off first, and what Stripe took (#1484).
+
+    The artists split what is left after the fixed fee, so any difference is Past Lives' to cover or keep.
+    """
+
+    fixed_cents: int
+    taken_cents: int
+    credit_cents: int  # the gift code's part of the price, which pays no card fee (#1490 part 8)
+
+    @classmethod
+    def of(cls, sale: Any, fixed_cents: int) -> PieceFee:
+        return cls(fixed_cents, _piece_fee_cents(sale, fixed_cents), sale.credit_cents)
+
+    @property
+    def difference(self) -> str:
+        """Who covers or keeps the difference, in words; "" when Stripe took exactly the fixed fee."""
+        if self.credit_cents and self.taken_cents < self.fixed_cents:
+            # A gift code's part pays no card fee (#1490 part 8); the artists' split still takes the fixed one.
+            return (
+                f"a gift code paid {_dollars(self.credit_cents)} with no card fee, so Past Lives keeps "
+                f"{_dollars(self.fixed_cents - self.taken_cents)}"
+            )
+        if self.taken_cents == self.fixed_cents:
+            return ""
+        covered = "covers" if self.taken_cents > self.fixed_cents else "keeps"
+        return (
+            f"Stripe charged {_dollars(self.taken_cents)}, so Past Lives {covered} "
+            f"{_dollars(abs(self.taken_cents - self.fixed_cents))}"
+        )
 
 
 def _piece_line(sale: Any) -> TransactionLine:
@@ -1074,8 +1122,8 @@ def _piece_line(sale: Any) -> TransactionLine:
     """
     refunded = sale.refunded_cents
     split = sale.split(refunded)
-    fee = _piece_fee_cents(sale, split.fee_cents)
-    net = split.price_cents - refunded - fee
+    fee = PieceFee.of(sale, split.fee_cents)
+    net = split.price_cents - refunded - fee.taken_cents
     past_lives = net - sum(cents for _row, cents in split.artists)
     pl_key: RecipientKey = ("pl", None)
     shares: dict[RecipientKey, int] = {pl_key: past_lives}
@@ -1087,13 +1135,8 @@ def _piece_line(sale: Any) -> TransactionLine:
         labels[key] = row.member.finance_name
         parts.append(f"{row.member.finance_name} {_dollars(cents)}")
     note = f"Card fee {_dollars(split.fee_cents)} (2.9% + 30c), Past Lives {sale.past_lives_percent}% of the rest"
-    if sale.credit_cents and fee < split.fee_cents:
-        # A gift code's part pays no card fee (#1490 part 8); the artists' split still takes the fixed one.
-        note += f"; a gift code paid {_dollars(sale.credit_cents)} with no card fee, so Past Lives keeps "
-        note += _dollars(split.fee_cents - fee)
-    elif fee != split.fee_cents:
-        covered = "covers" if fee > split.fee_cents else "keeps"
-        note += f"; Stripe charged {_dollars(fee)}, so Past Lives {covered} {_dollars(abs(fee - split.fee_cents))}"
+    if fee.difference:
+        note += f"; {fee.difference}"
     return TransactionLine(
         source_kind="piece",
         source_pk=sale.pk,
@@ -1108,6 +1151,7 @@ def _piece_line(sale: Any) -> TransactionLine:
         note=f"{note}: {', '.join(parts)}",
         stripe_payment_intent_id=sale.stripe_payment_intent_id,
         credit_cents=sale.credit_cents,
+        percents={"artist": _HUNDRED - sale.past_lives_percent, "pl": Decimal(sale.past_lives_percent)},
     )
 
 
@@ -1138,10 +1182,9 @@ def tour_credits() -> Any:
     return TourCredit.objects.select_related("earner", "new_member")
 
 
-def _tour_credit_lines(window: PanelWindow) -> list[TransactionLine]:
+def _tour_credit_lines(which: PanelWindow | Q) -> list[TransactionLine]:
     """Tour and referral credits (#1311) recorded in the window, one line each."""
-    credits = tour_credits().filter(created_at__gte=window.start_dt, created_at__lt=window.end_dt)
-    return [_tour_credit_line(credit) for credit in credits]
+    return [_tour_credit_line(credit) for credit in rows_picked(tour_credits(), which, between("created_at"))]
 
 
 def _tour_credit_line(credit: Any) -> TransactionLine:
@@ -1298,7 +1341,7 @@ class ShareSource:
 
 
 def _tab_lines(
-    window: PanelWindow,
+    which: PanelWindow | Q,
     adjustments: dict[AdjustmentKey, TransactionAdjustment],
 ) -> list[TransactionLine]:
     """One line per succeeded tab charge, re-using the frozen TabEntrySplit shares.
@@ -1311,12 +1354,14 @@ def _tab_lines(
     from billing.models import TabCharge, TabEntrySplit
 
     splits = (
-        TabEntrySplit.objects.filter(
-            entry__tab_charge__status=TabCharge.Status.SUCCEEDED,
-            entry__voided_at__isnull=True,
+        rows_picked(
+            TabEntrySplit.objects.filter(
+                entry__tab_charge__status=TabCharge.Status.SUCCEEDED,
+                entry__voided_at__isnull=True,
+            ).annotate(eff=Coalesce("entry__tab_charge__charged_at", "entry__tab_charge__created_at")),
+            which,
+            between("eff"),
         )
-        .annotate(eff=Coalesce("entry__tab_charge__charged_at", "entry__tab_charge__created_at"))
-        .filter(eff__gte=window.start_dt, eff__lt=window.end_dt)
         .select_related("entry__tab_charge__tab__member", "guild")
         .order_by("-eff", "entry__tab_charge_id")
     )
@@ -1628,22 +1673,7 @@ def build_reconciliation(
     lines.extend(_piece_lines(window))
     lines.extend(_tour_credit_lines(window))
     lines.sort(key=lambda line: line.date, reverse=True)
-    lines = attach_stripe_fees(lines)
-
-    from billing.payouts import kept_share_notes
-
-    kept = kept_share_notes(lines)
-    if kept:
-        lines = [
-            replace(
-                line,
-                payee_kept_share=True,
-                note="; ".join(filter(None, [line.note, kept[(line.source_kind, line.source_pk)]])),
-            )
-            if (line.source_kind, line.source_pk) in kept
-            else line
-            for line in lines
-        ]
+    lines = _with_kept_shares(attach_stripe_fees(lines))
     earlier = _due_earlier_lines(
         window, now, class_percents, orientation_percents, reservation_percents, cubby_percents, adjustments
     )
@@ -1683,6 +1713,59 @@ def build_reconciliation(
         gift_credit=gift_credit_summary(window),
         voting_detail=voting_detail,
     )
+
+
+def _with_kept_shares(lines: list[TransactionLine]) -> list[TransactionLine]:
+    """``lines``, the refunded ones whose payee kept a share already sent marked and noted (#662)."""
+    from billing.payouts import kept_share_notes
+
+    kept = kept_share_notes(lines)
+    return [
+        replace(
+            line,
+            payee_kept_share=True,
+            note="; ".join(filter(None, [line.note, kept[(line.source_kind, line.source_pk)]])),
+        )
+        if (line.source_kind, line.source_pk) in kept
+        else line
+        for line in lines
+    ]
+
+
+def transaction_line(source_kind: str, source_pk: int, *, now: datetime | None = None) -> TransactionLine | None:
+    """One transaction's line, whatever its date, omitted or not, for its own page (#1897).
+
+    The window builders make it, and the same steps attach its Stripe fee, its kept share note and its payouts, so it
+    is the line Reconciliation shows. Its payouts are read as they stand at ``now``, in no window: an owed share is Owed
+    now whichever month counts it. None for a source with no line: an unpaid or demo one, a failed tab charge, rent paid
+    on a guild's own Stripe account.
+
+    A class signup's line is built beside the other seats its card charge paid for, since they share its Stripe fee.
+
+    Raises:
+        KeyError: ``source_kind`` is not one Reconciliation has lines for.
+    """
+    from billing.models import BillingSettings, TransactionAdjustment
+    from classes.models import Registration
+
+    settings_obj = BillingSettings.load()
+    adjustments = TransactionAdjustment.objects.filter(source_kind=source_kind, source_pk=source_pk).as_map()
+    only = Q(pk=source_pk)
+    charge = Registration.objects.filter(only).exclude(stripe_payment_id="").values("stripe_payment_id")
+    lines = {
+        "tab": lambda: _tab_lines(Q(entry__tab_charge_id=source_pk), adjustments),
+        "class": lambda: _class_lines(
+            only | Q(stripe_payment_id__in=charge), _class_percents(settings_obj), adjustments
+        ),
+        "orientation": lambda: _orientation_lines(only, _orientation_percents(settings_obj), adjustments),
+        "reservation": lambda: _reservation_lines(only, _reservation_percents(settings_obj), adjustments),
+        "cubby": lambda: _cubby_lines(only, _cubby_percents(settings_obj), adjustments),
+        "piece": lambda: _piece_lines(only),
+        "tour_credit": lambda: _tour_credit_lines(only),
+    }[source_kind]()
+    mine = [line for line in attach_stripe_fees(lines) if line.source_pk == source_pk]
+    attached, _accounts = _attach_payouts(_with_kept_shares(mine), timezone.now() if now is None else now)
+    return attached[0] if attached else None
 
 
 def _due_earlier_lines(

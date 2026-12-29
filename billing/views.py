@@ -900,6 +900,56 @@ def admin_transactions_csv(request: HttpRequest) -> StreamingHttpResponse:
     return stream_transactions_csv(build_transactions(result, Filters.from_params(request.GET), scope=scope))
 
 
+def _transaction_context(request: HttpRequest, kind: str, pk: int) -> dict[str, object]:
+    """One transaction's page as this viewer may see it (#1897). A missing one and one out of their scope are the same
+    404, so an address tells nobody that a payment exists."""
+    from billing.scope import PaymentsScope
+    from billing.transaction_page import KINDS, build_transaction_page
+
+    page = build_transaction_page(request, kind, pk) if kind in KINDS else None
+    if page is None:
+        raise Http404("No transaction here.")
+    return {
+        "page": page,
+        "viewer_has_refund_authority": page.may_refund,
+        # What the tab detail window reads (_tab_detail_modal.html), as on the dashboard.
+        "viewer_is_fog_admin": request.view_as.has_actual("admin"),  # type: ignore[attr-defined]
+        "amounts_hidden": PaymentsScope.for_request(request).hides_amounts,
+    }
+
+
+@login_required
+def transaction_detail(request: HttpRequest, kind: str, pk: int) -> HttpResponse:
+    """A page for one transaction (#1897): where the money goes, who pays Stripe, each payout, what happened, records.
+
+    ``kind`` is a Payments source, a tour credit, or a purchase on a tab, which is what a tab payment is to a guild lead
+    or staffer. A holder of Financials who opens a purchase's address goes to the charge that carried it.
+    """
+    from billing.payments_panel import PURCHASE, detail_url
+    from billing.scope import PaymentsScope
+    from billing.transaction_page import charge_of
+
+    if kind == PURCHASE and PaymentsScope.for_request(request, reports=True).everything:
+        charge_pk = charge_of(pk)
+        if charge_pk is None:
+            raise Http404("No transaction here.")
+        return redirect(detail_url("tab", charge_pk))
+    return render(request, "billing/transaction_detail.html", _transaction_context(request, kind, pk))
+
+
+@login_required
+def transaction_pane(request: HttpRequest, kind: str, pk: int) -> HttpResponse:
+    """The page without its frame, fetched again after an action on it."""
+    return render(request, "billing/partials/transaction_pane.html", _transaction_context(request, kind, pk))
+
+
+@login_required
+def transaction_print(request: HttpRequest, kind: str, pk: int) -> HttpResponse:
+    """The same page as one Letter sheet, which opens the print dialog."""
+    context = {**_transaction_context(request, kind, pk), "printed_on": timezone.localdate()}
+    return render(request, "billing/transaction_print.html", context)
+
+
 @reports_access_required
 def credits_table(request: HttpRequest) -> HttpResponse:
     """The Credits tab's cards alone, re-fetched after an action (#1897); refused as the tab is."""
