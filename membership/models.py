@@ -315,15 +315,82 @@ class SkipCardDate:
 # ---------------------------------------------------------------------------
 
 
-class MembershipPlan(models.Model):
-    # Queryset annotation (set by MembershipPlanAdmin.get_queryset)
-    member_count: int
+class MembershipPlanQuerySet(models.QuerySet["MembershipPlan"]):
+    def real(self) -> MembershipPlanQuerySet:
+        """The plans Past Lives sells: those in Airtable's PLANS table, and those added on Manage Memberships (#1894)."""
+        return self.filter(is_placeholder=False)
 
-    name = models.CharField(max_length=100, unique=True)
-    monthly_price = models.DecimalField(max_digits=8, decimal_places=2)
+    def offered(self) -> MembershipPlanQuerySet:
+        """What a form that needs a plan offers: the real plans, or the placeholders until one exists (#1894)."""
+        return self.real() if self.real().exists() else self.all()
+
+    def starting(self) -> MembershipPlan | None:
+        """The plan of a person nobody chose one for: a placeholder first, so they never land on a real plan by accident."""
+        return self.order_by("-is_placeholder", "pk").first()
+
+    def no_plan(self) -> MembershipPlan:
+        """The placeholder a member with no plan sits on, which :attr:`Member.plan` reads as None (#1894)."""
+        placeholder = self.filter(is_placeholder=True).order_by("pk").first()
+        return placeholder or self.create(name="No Plan", is_placeholder=True)
+
+    def with_people(self) -> MembershipPlanQuerySet:
+        """Annotate ``people`` (everyone on the plan, former members included), ``active_people`` and
+        ``plan_price_people`` (the active ones with no price of their own), for the Plans tab."""
+        active = Q(member__status=Member.Status.ACTIVE)
+        return self.annotate(
+            people=Count("member"),
+            active_people=Count("member", filter=active),
+            plan_price_people=Count("member", filter=active & Q(member__own_monthly_price__isnull=True)),
+        )
+
+
+class MembershipPlan(models.Model):
+    # Queryset annotations (member_count from MembershipPlanAdmin.get_queryset, the rest from with_people)
+    member_count: int
+    people: int
+    active_people: int
+    plan_price_people: int
+
+    # Not unique (#1894): Airtable names the plans, and two there may share a name or swap names.
+    name = models.CharField(max_length=100, help_text="What the plan is called, in Airtable too.")
+    monthly_price = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="The price a month in dollars; blank when nobody has set one.",
+    )
     deposit_required = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
     notes = models.TextField(blank=True)
+    airtable_record_id = models.CharField(
+        max_length=20,
+        null=True,
+        blank=True,
+        unique=True,
+        help_text="The plan's record in Airtable's PLANS table; blank until it is written there.",
+    )
+    is_placeholder = models.BooleanField(
+        default=False,
+        # True for every row that exists when this column arrives, and for any the release before it still
+        # inserts during the deploy: those were made only because a member needs some plan.
+        db_default=True,
+        help_text="Not a plan anyone chose: the portal made it because every member row needs one. Shown as No Plan.",
+    )
+    airtable_pending = models.JSONField(
+        default=dict,
+        db_default={},
+        blank=True,
+        help_text=(
+            "The fields changed in the portal and not yet confirmed written to Airtable, each with the stamp of its "
+            "last change. The pull leaves them alone; airtable_sync.membership_push clears them."
+        ),
+    )
+    airtable_pushed_at = models.DateTimeField(
+        null=True, blank=True, help_text="When this row was last confirmed written to Airtable."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
+
+    objects = MembershipPlanQuerySet.as_manager()
 
     class Meta:
         ordering = ["name"]
@@ -332,6 +399,56 @@ class MembershipPlan(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+    @property
+    def price_label(self) -> str:
+        """The price a month: "$130", or "No price" when none is set."""
+        return "No price" if self.monthly_price is None else plain_dollars(self.monthly_price)
+
+    @property
+    def choice_label(self) -> str:
+        """How a plan picker lists it: "Standard, $130 a month"."""
+        return f"{self.name}, no price" if self.monthly_price is None else f"{self.name}, {self.price_label} a month"
+
+    def delete_everywhere(self) -> None:
+        """Delete the plan here and in Airtable, when nobody is on it in either.
+
+        Airtable goes first and is waited for: a plan gone here but not there would be back after the next pull.
+
+        Raises:
+            PlanDeleteError: Someone is on it, or Airtable did not answer; nothing was deleted.
+        """
+        from airtable_sync.membership_push import PlanInUseError, delete_plan_from_airtable
+
+        with transaction.atomic():
+            # The lock keeps anyone from being put on the plan while Airtable is asked.
+            plan = MembershipPlan.objects.select_for_update().get(pk=self.pk)
+            people = plan.member_set.count()
+            if people:
+                raise PlanDeleteError(plan.blocked_by(people))
+            if plan.airtable_record_id:
+                try:
+                    delete_plan_from_airtable(plan.airtable_record_id)
+                except PlanInUseError as exc:
+                    raise PlanDeleteError(plan.blocked_by(exc.count, " in Airtable")) from exc
+                except Exception as exc:
+                    logger.exception("Could not delete plan pk=%s from Airtable", plan.pk)
+                    raise PlanDeleteError(f"Airtable did not answer, so {plan.name} was not deleted.") from exc
+            plan.delete()
+
+    def blocked_by(self, count: int, where: str = "") -> str:
+        """Why the plan cannot be deleted while ``count`` people are on it."""
+        people = "1 person is" if count == 1 else f"{count} people are"
+        return f"{people} on {self.name}{where}, former members included. Move them to another plan first."
+
+
+class PlanDeleteError(Exception):
+    """The plan was not deleted; the message is for the admin."""
+
+
+def plain_dollars(amount: Decimal) -> str:
+    """``amount`` as a person writes it: "$130", with cents only when there are any."""
+    return f"${amount:,.0f}" if amount == amount.to_integral_value() else f"${amount:,.2f}"
 
 
 # ---------------------------------------------------------------------------
@@ -354,6 +471,32 @@ class MemberQuerySet(models.QuerySet):
             Q(_pre_signup_email__iexact=email) | Q(emails__email__iexact=email),
             user__isnull=True,
         ).distinct()
+
+    def memberships(self) -> MemberQuerySet:
+        """Everyone who is or was a member, for Manage Memberships (#1894), with what each of its rows reads.
+
+        Someone waiting for a later start is in :meth:`starting_soon` instead, a returning former member too.
+        """
+        return self.filter(
+            status__in=Member.MEMBER_STATUSES, membership_starts_on=None, deleted_at=None
+        ).for_membership_rows()
+
+    def starting_soon(self) -> MemberQuerySet:
+        """The people whose membership starts on a later day, soonest first (#1894)."""
+        waiting = self.filter(membership_starts_on__isnull=False, deleted_at=None).for_membership_rows()
+        return waiting.order_by("membership_starts_on", "full_legal_name")
+
+    def for_membership_rows(self) -> MemberQuerySet:
+        """Each member's plan and primary email in a fixed number of queries."""
+        from allauth.account.models import EmailAddress
+
+        return self.select_related("membership_plan", "user").prefetch_related(
+            Prefetch(
+                "user__emailaddress_set",
+                queryset=EmailAddress.objects.filter(primary=True),
+                to_attr="_primary_emailaddresses",
+            )
+        )
 
     def accepted_agreement(self) -> MemberQuerySet:
         """Members who have accepted the member agreement, at any version.
@@ -810,7 +953,25 @@ class Member(HeroCropMixin):
     emergency_contact_phone = models.CharField(max_length=20, blank=True)
     emergency_contact_relationship = models.CharField(max_length=100, blank=True)
 
+    # Never null (#1894): somebody with no plan sits on a placeholder. Read ``plan``, which knows the difference.
     membership_plan = models.ForeignKey(MembershipPlan, on_delete=models.PROTECT)
+    own_monthly_price = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="This person's own price a month in dollars; 0 is comped, blank is the plan's price.",
+    )
+    airtable_type = models.CharField(
+        max_length=60,
+        blank=True,
+        default="",
+        db_default="",
+        help_text=(
+            "Airtable's Type (Paying Member, Work Trade, Friend of PL), shown on Manage Memberships only. "
+            "member_type, which guild voting counts by, is separate and never read from it."
+        ),
+    )
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
@@ -856,6 +1017,36 @@ class Member(HeroCropMixin):
         ),
     )
     cancellation_date = models.DateField(null=True, blank=True)
+    leaving_reason = models.TextField(
+        blank=True, default="", db_default="", help_text="Why they left, Airtable's Reason for leaving."
+    )
+    membership_ends_on = models.DateField(
+        null=True,
+        blank=True,
+        help_text=(
+            "The last day of access, set on Manage Memberships and nowhere else. Never read from Airtable's "
+            "Cancellation Date, which old records of active members still carry (#1894)."
+        ),
+    )
+    membership_starts_on = models.DateField(
+        null=True,
+        blank=True,
+        help_text="The later day a membership set on Manage Memberships starts; blank once it has started.",
+    )
+    airtable_pending = models.JSONField(
+        default=dict,
+        db_default={},
+        blank=True,
+        help_text=(
+            "The membership fields changed on Manage Memberships and not yet confirmed written to Airtable, each "
+            "with the stamp of its last change. The nightly pull leaves them alone; airtable_sync.membership_push clears them."
+        ),
+    )
+    airtable_pushed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When Manage Memberships' changes were last confirmed written; a pull that read Airtable before it skips them.",
+    )
     committed_until = models.DateField(null=True, blank=True)
     show_in_directory = models.BooleanField(
         default=False,
@@ -1131,8 +1322,11 @@ class Member(HeroCropMixin):
 
     def _activity_line(self, activity: SiteActivity, name_of: Callable[[Member], str]) -> ActivityLine:
         """The line for a row about this member, naming each member it mentions with ``name_of``."""
+        from membership.memberships import ACTIVITY_HEADLINES
         from membership.permission_grants import change_headline, replaced_member
 
+        if (wording := ACTIVITY_HEADLINES.get(activity.kind)) is not None:
+            return ActivityLine(headline=wording.format(name=name_of(self)))
         if activity.kind not in (SiteActivity.Kind.PERMISSION_GRANTED, SiteActivity.Kind.PERMISSION_REMOVED):
             return ActivityLine(headline=activity.get_kind_display())
         replaced = replaced_member(activity)
@@ -2913,6 +3107,7 @@ class Member(HeroCropMixin):
         )
         granted_teaching = self._granting_teaching(kwargs.get("update_fields"))
         first_active = self._stamp_became_member(kwargs) if writes_status else False
+        self._settle_membership_dates(kwargs, moved=moved_status)
         if granted_teaching:
             # Every new instructor gets a personal discount code (#1065), in one transaction with
             # the grant: a grant that saved with no code, or a code for a grant that rolled back,
@@ -3025,6 +3220,38 @@ class Member(HeroCropMixin):
     NONMEMBER_STATUSES: ClassVar[frozenset[str]] = frozenset({Status.GUEST, Status.FORMER})
 
     @property
+    def has_membership(self) -> bool:
+        """Whether they hold a membership now: Active, or suspended from it (#1894)."""
+        return self.status in (self.Status.ACTIVE, self.Status.SUSPENDED)
+
+    @property
+    def plan(self) -> MembershipPlan | None:
+        """The plan they are on, or None when they have none (the row then holds a placeholder, #1894)."""
+        return None if self.membership_plan.is_placeholder else self.membership_plan
+
+    @property
+    def is_comped(self) -> bool:
+        """Whether they pay nothing: their own price is $0."""
+        return self.own_monthly_price == 0
+
+    @property
+    def price_label(self) -> str:
+        """What they pay a month: "Comped", "$130", or "No price" with neither their own price nor a plan's."""
+        if self.is_comped:
+            return "Comped"
+        price = self.own_monthly_price
+        if price is None and self.plan is not None:
+            price = self.plan.monthly_price
+        return "No price" if price is None else plain_dollars(price)
+
+    @property
+    def terms_label(self) -> str:
+        """Their plan and price in one line: "Standard, $130 a month"."""
+        plan = self.plan.name if self.plan is not None else "No plan"
+        price = self.price_label
+        return f"{plan}, {price} a month" if price.startswith("$") else f"{plan}, {price.lower()}"
+
+    @property
     def is_locked_out(self) -> bool:
         """Whether this person cannot use the members portal, so an email must not link them into it."""
         return self.status in self.LOCKED_OUT_STATUSES
@@ -3048,6 +3275,23 @@ class Member(HeroCropMixin):
         if update_fields is not None:
             save_kwargs["update_fields"] = {*update_fields, "became_member_at"}
         return self.status == self.Status.ACTIVE
+
+    def _settle_membership_dates(self, save_kwargs: dict[str, Any], *, moved: bool) -> None:
+        """Drop a last day or a later start that a status change made anywhere else has overtaken (#1894).
+
+        Someone Former has nothing left to end, so a last day kept would cut them off again after a
+        return; someone already Active has nothing left to start.
+        """
+        overtaken: dict[str, str] = {
+            self.Status.FORMER: "membership_ends_on",
+            self.Status.ACTIVE: "membership_starts_on",
+        }
+        field = overtaken.get(self.status) if moved else None
+        if field is None or getattr(self, field) is None:
+            return
+        setattr(self, field, None)
+        if save_kwargs.get("update_fields") is not None:
+            save_kwargs["update_fields"] = {*save_kwargs["update_fields"], field}
 
     def _turning_former(self, update_fields: Iterable[str] | None) -> bool:
         """Whether this save moves an existing member from another status to Former.

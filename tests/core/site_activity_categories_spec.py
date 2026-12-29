@@ -24,6 +24,7 @@ def describe_site_activity_categories():
     def it_offers_the_groups_the_ticket_names_in_order():
         assert [label for label, _kinds in SITE_ACTIVITY_CATEGORIES.values()] == [
             "Accounts and sign in",
+            "Memberships",
             "Voting",
             "Classes and teaching",
             "Permissions",

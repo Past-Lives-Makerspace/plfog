@@ -1916,7 +1916,7 @@ class Invite(models.Model):
         if cls.objects.filter(email__iexact=email, accepted_at__isnull=True).exists():
             raise ValueError(f"A pending invite for {email} already exists.")
 
-        plan = MembershipPlan.objects.order_by("pk").first()
+        plan = MembershipPlan.objects.starting()
         if plan is None:
             raise ValueError("Cannot invite: no membership plan exists yet.")
 
@@ -2308,6 +2308,15 @@ class SiteActivity(models.Model):
         API_TOKEN_CREATED = "api_token_created", "API token created"
         API_TOKEN_REVOKED = "api_token_revoked", "API token revoked"
         API_TOKEN_REPLACED = "api_token_replaced", "API token replaced"
+        # Manage Memberships (#1894), written by membership.memberships; the last two are its hourly job's.
+        MEMBERSHIP_ADDED = "membership_added", "Membership added"
+        MEMBERSHIP_EDITED = "membership_edited", "Membership edited"
+        MEMBERSHIP_CANCELLED = "membership_cancelled", "Membership cancelled"
+        MEMBERSHIP_CANCEL_UNDONE = "membership_cancel_undone", "Membership cancellation undone"
+        MEMBERSHIP_RESTARTED = "membership_restarted", "Membership restarted"
+        MEMBERSHIP_START_REMOVED = "membership_start_removed", "Membership start removed"
+        MEMBERSHIP_STARTED = "membership_started", "Membership started"
+        MEMBERSHIP_ENDED = "membership_ended", "Membership ended"
 
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -2507,6 +2516,19 @@ SITE_ACTIVITY_CATEGORIES: dict[str, tuple[str, tuple[SiteActivity.Kind, ...]]] =
             _Kind.API_TOKEN_CREATED,
             _Kind.API_TOKEN_REVOKED,
             _Kind.API_TOKEN_REPLACED,
+        ),
+    ),
+    "memberships": (
+        "Memberships",
+        (
+            _Kind.MEMBERSHIP_ADDED,
+            _Kind.MEMBERSHIP_EDITED,
+            _Kind.MEMBERSHIP_CANCELLED,
+            _Kind.MEMBERSHIP_CANCEL_UNDONE,
+            _Kind.MEMBERSHIP_RESTARTED,
+            _Kind.MEMBERSHIP_START_REMOVED,
+            _Kind.MEMBERSHIP_STARTED,
+            _Kind.MEMBERSHIP_ENDED,
         ),
     ),
     "voting": (

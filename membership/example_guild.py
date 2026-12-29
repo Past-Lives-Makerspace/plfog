@@ -225,7 +225,7 @@ def _example_member(name: str) -> "Member":
     """
     from membership.models import Member, MembershipPlan
 
-    plan = MembershipPlan.objects.order_by("pk").first()
+    plan = MembershipPlan.objects.starting()
     if plan is None:
         plan = MembershipPlan.objects.create(name="Standard", monthly_price="50.00")
     member, _ = Member.objects.update_or_create(

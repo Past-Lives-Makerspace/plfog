@@ -1,0 +1,10 @@
+{# One plan's add or edit form (#1894), the body of its window on membership_plans.html. Save checks the fields, then opens the confirm, which posts the form. #}
+<form method="post" action="{{ window.action }}" id="{{ window.key }}-form" x-data class="pl-memberships-form" data-plan-form="{{ window.key }}">
+  {% csrf_token %}
+  {% include "components/form_field.html" with field=window.form.name %}
+  <div class="pl-memberships-form__block">{% include "components/form_field.html" with field=window.form.monthly_price %}</div>
+  <div class="pl-modal__actions pl-memberships-form__actions">
+    <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', '{{ window.key }}')">Close</button>
+    <button type="button" class="pl-btn pl-btn--primary" @click="if ($root.reportValidity()) $dispatch('open-confirm', '{{ window.key }}-confirm')" data-plan-save>Save</button>
+  </div>
+</form>

@@ -1,0 +1,2 @@
+{# A membership form's own errors (#1894), above its fields. #}
+{% if form.non_field_errors %}<div class="pl-field-errors pl-memberships-form__errors" role="alert">{% for error in form.non_field_errors %}<p class="pl-field-error">{{ error }}</p>{% endfor %}</div>{% endif %}

@@ -1,0 +1,43 @@
+{% extends "hub/base.html" %}
+{% comment %}
+Add New Member (#1894): hub.membership_views.hub_admin_membership_add. An email on file never makes a second person:
+the page says whose it is, and for a guest or a former member offers to start their membership, which posts the same
+form with "existing" set to them.
+{% endcomment %}
+{% load static %}
+{% block title %}Add New Member{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/memberships.css' %}">{% endblock %}
+{% block content %}
+<h1 class="hub-page-title">Manage Memberships</h1>
+<div class="hub-card pl-memberships-card">
+  <h2 class="hub-detail-label">Add New Member</h2>
+  <form method="post" x-data="{ paid: '{{ form.paid.value|escapejs }}' }" class="pl-memberships-form pl-memberships-form--page" data-pl-busy-submit data-membership-form="add">
+    {% csrf_token %}
+    {% if form.on_file %}
+    <div class="pl-memberships-on-file" role="alert" data-membership-on-file>
+      {% if form.can_start %}
+      <p><strong>{{ form.on_file.staff_label }}</strong> is already on file with this email, as {% if form.on_file.status == "former" %}a former member{% elif form.on_file.status == "invited" %}someone invited who has not joined yet{% else %}a guest{% endif %}. Start their membership with the terms below instead? They keep the name on file.</p>
+      <input type="hidden" name="existing" value="{{ form.on_file.pk }}">
+      {% elif form.on_file.membership_starts_on %}
+      <p><strong>{{ form.on_file.staff_label }}</strong> already starts on {{ form.on_file.membership_starts_on|date:"M j, Y" }}. Change that under Starting Soon on <a href="{% url 'hub_admin_memberships' %}">Manage Memberships</a>.</p>
+      {% else %}
+      <p>This email already belongs to a member, <a href="{% url 'hub_admin_member_edit' form.on_file.pk %}">{{ form.on_file.staff_label }}</a>.</p>
+      {% endif %}
+    </div>
+    {% else %}
+    {% include "hub/admin/_membership_form_errors.html" %}
+    {% endif %}
+    <div class="pl-memberships-form__grid">
+      {% include "components/form_field.html" with field=form.full_legal_name %}
+      {% include "components/form_field.html" with field=form.email %}
+      {% include "hub/admin/_membership_terms.html" %}
+    </div>
+    <div class="pl-memberships-form__starts">{% include "components/form_field.html" with field=form.starts_on field_hint="Today makes them a member at once. A later day lists them under Starting Soon until it comes." %}</div>
+    <div class="pl-modal__actions">
+      <button type="submit" class="hub-btn hub-btn--primary" data-pl-busy>{% if form.on_file and form.can_start %}Start Their Membership{% else %}Add New Member{% endif %}</button>
+      <a href="{% url 'hub_admin_memberships' %}" class="hub-btn hub-btn--ghost">Cancel</a>
+    </div>
+  </form>
+</div>
+{% include "components/busy_submit.html" %}
+{% endblock %}

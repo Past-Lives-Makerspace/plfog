@@ -224,6 +224,7 @@ def describe_healthchecks_reporting():
             call_command("airtable_pull")
         assert _last_ping(hc) == (
             ping_url,
+            "plans: created=0, updated=0, deleted=0, skipped=0\n"
             "members: created=0, updated=0, skipped=0\nspaces: created=0, updated=0, skipped=0",
         )
         assert str(hc.calls[0].request.url) == f"{ping_url}/start"
