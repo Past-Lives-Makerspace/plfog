@@ -28,6 +28,7 @@ from billing.reconciliation import (
     result_from_snapshot,
     snapshot_audit_result,
 )
+from billing.spec.financials import give_financials
 from classes.factories import CategoryFactory, ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from classes.models import Registration
 from membership.models import Member
@@ -95,7 +96,9 @@ def _vote(*guilds: Any) -> None:
 
 
 def _login_admin(client: Client) -> None:
-    User.objects.create_superuser(username="auditadmin", password="pass", email="auditadmin@example.com")
+    give_financials(
+        User.objects.create_superuser(username="auditadmin", password="pass", email="auditadmin@example.com")
+    )
     client.login(username="auditadmin", password="pass")
 
 

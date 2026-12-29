@@ -9,21 +9,34 @@ from __future__ import annotations
 
 import csv
 import io
+import re
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
 from django.test import Client
+from django.urls import reverse
 from django.utils import timezone
 
-from billing.models import BillingSettings, LateCancellationFee, TabCharge, TabEntrySplit
+from billing.models import (
+    BillingSettings,
+    LateCancellationFee,
+    PaymentRefund,
+    ReconciliationSnapshot,
+    TabCharge,
+    TabEntrySplit,
+)
 from billing.payments_panel import build_payments_ledger, parse_window
 from billing.reconciliation import RecipientKind, build_reconciliation
 from billing.scope import PaymentsScope
+from billing.spec.financials import give_financials
+from membership import financials
 from membership.models import AdminCapability, Member, OrientationBooking
 from tests.billing.factories import (
     LateCancellationFeeFactory,
+    PaymentRefundFactory,
     TabChargeFactory,
     TabEntryFactory,
     TabEntrySplitFactory,
@@ -456,9 +469,9 @@ def describe_a_billing_administrator():
         assert _report_keys(client) == _wood_report_keys(world)
 
 
-def describe_an_admin():
+def describe_a_holder_of_financials():
     def it_sees_every_payment_and_the_full_reconciliation(client: Client, world: dict[str, Any]):
-        User.objects.create_superuser(username="boss", password="pass", email="boss@example.com")
+        give_financials(User.objects.create_superuser(username="boss", password="pass", email="boss@example.com"))
         client.login(username="boss", password="pass")
         everything = build_payments_ledger(window=parse_window("", ""), viewer_is_admin=True)
         assert _ledger_keys(client) == {(row.source_kind, row.source_pk) for row in everything.rows}
@@ -511,6 +524,7 @@ def describe_money_changing_controls():
             f"/billing/admin/reconciliation/clear/class/{reg}/",
             f"/billing/admin/reconciliation/paid-by-hand/class/{reg}/",
             f"/billing/admin/reconciliation/paid-by-hand/class/{reg}/undo/",
+            reverse("billing_reconciliation_send_credits", args=[1]),
             "/billing/admin/reconciliation/snapshots/take/",
             "/billing/admin/connect-platform/save/",
         ]
@@ -523,6 +537,13 @@ def describe_money_changing_controls():
 
 
 def describe_payments_scope():
+    def it_owns_a_tab_charge_only_when_every_purchase_on_it_is_theirs(world: dict[str, Any]):
+        charge, wood, metal = world["charge"], world["wood"].pk, world["metal"].pk
+        assert PaymentsScope(everything=True, guild_ids=frozenset({wood})).own_pks("tab", [charge.pk]) == set()
+        assert PaymentsScope(everything=True, guild_ids=frozenset({wood, metal})).own_pks("tab", [charge.pk]) == {
+            charge.pk
+        }
+
     def it_refuses_an_unknown_source(world: dict[str, Any]):
         with pytest.raises(ValueError, match="Unknown payment source"):
             PaymentsScope(everything=True).restrict("gift_card", LateCancellationFee.objects.all())
@@ -626,7 +647,7 @@ def describe_review_round():
         assert "Paid Earlier, Fell Due in These Dates" in body
 
     def it_keeps_the_admin_reconciliation_csv_to_its_recipient_rows(client: Client, world: dict[str, Any]):
-        User.objects.create_superuser(username="csvboss", password="pass", email="csvboss@example.com")
+        give_financials(User.objects.create_superuser(username="csvboss", password="pass", email="csvboss@example.com"))
         client.login(username="csvboss", password="pass")
         rows = _csv(client, _REPORTS_CSV)
         assert ["Transactions"] not in rows
@@ -652,7 +673,9 @@ def describe_review_round():
         assert "Payee kept share" not in body
 
     def it_still_shows_them_to_an_admin(client: Client, world: dict[str, Any]):
-        User.objects.create_superuser(username="noteboss", password="pass", email="noteboss@example.com")
+        give_financials(
+            User.objects.create_superuser(username="noteboss", password="pass", email="noteboss@example.com")
+        )
         client.login(username="noteboss", password="pass")
         assert "unset -&gt; Past Lives" in client.get(_REPORTS).content.decode()
 
@@ -843,3 +866,261 @@ def describe_scoped_producer_rows_rebuilt():
             0,
             2800,
         )
+
+
+def _boss(client: Client, username: str = "plainboss") -> Member:
+    """An admin without Financials, signed in."""
+    return _login(client, User.objects.create_superuser(username=username, password="pass", email=f"{username}@x.com"))
+
+
+def _biller(client: Client) -> Member:
+    member = _login(client, _user("hiddenbiller"))
+    member.admin_capabilities.create(capability=AdminCapability.Capability.BILLING_APPROVER)
+    return member
+
+
+def _viewer(client: Client, kind: str) -> Member:
+    return _boss(client) if kind == "admin" else _biller(client)
+
+
+#: Money as any surface writes it: $12.00 on a page, 12.00 in a CSV or JSON.
+_FIGURE = re.compile(r"\$\s?\d|\b\d[\d,]*\.\d\d\b")
+
+
+def _figures(response: Any) -> list[str]:
+    body = b"".join(response.streaming_content) if response.streaming else response.content
+    text = body.decode()
+    if 'class="pl-dashboard"' in text:
+        # The dashboard itself: not the site's chrome and icons, the page's scripts, nor the empty Add Charge form.
+        text = text.split('class="pl-dashboard"', 1)[1].split("<script", 1)[0].split('id="add-charge-modal"', 1)[0]
+    return _FIGURE.findall(text)
+
+
+def _shown(client: Client) -> dict[tuple[str, int], int]:
+    """The amounts Payments still shows, by row."""
+    rows = client.get(_PAYMENTS).context["ledger"].rows
+    return {(row.source_kind, row.source_pk): row.amount_cents for row in rows if not row.amount_hidden}
+
+
+_both = pytest.mark.parametrize("kind", ["admin", "biller"])
+
+
+def describe_an_admin_or_billing_administrator_without_financials():
+    """#1892: every payment on Payments, none of the money but for what they run or teach."""
+
+    @_both
+    def it_sees_every_payment_with_no_figure_on_the_page(client: Client, world: dict[str, Any], kind: str):
+        everything = build_payments_ledger(window=parse_window("", ""))
+        _viewer(client, kind)
+        assert _ledger_keys(client) == {(row.source_kind, row.source_pk) for row in everything.rows}
+        response = client.get(_PAYMENTS)
+        ledger = response.context["ledger"]
+        assert (ledger.collected_cents, ledger.refunded_cents, ledger.net_cents) == (None, None, None)
+        assert _figures(response) == []
+        content = response.content.decode()
+        assert content.count('<div class="pl-stat__value">Hidden</div>') == 3
+        assert content.count("data-payments-hidden") == len(everything.rows)
+        assert "Wood Spoon Carving" in content and "Paid" in content
+
+    @_both
+    @pytest.mark.parametrize(
+        "query", ["", "?source=class", "?status=paid", "?sort=amount&order=desc&q=100.00&amount=100"]
+    )
+    def it_gets_no_figure_from_a_filter_refresh_or_the_csv(
+        client: Client, world: dict[str, Any], kind: str, query: str
+    ):
+        _viewer(client, kind)
+        assert _figures(client.get(f"{_PAYMENTS_TABLE}{query}")) == []
+        assert _figures(client.get(f"{_PAYMENTS_CSV}{query}")) == []
+
+    def it_learns_nothing_from_asking_for_an_order_or_an_amount(client: Client, world: dict[str, Any]):
+        _boss(client)
+        plain = _ledger_keys(client)
+        assert _ledger_keys(client, f"{_PAYMENTS}&sort=amount&q=100.00&min=1&max=2") == plain
+
+    def it_hides_refunds_and_credit_but_keeps_their_status(client: Client, world: dict[str, Any]):
+        refunded = _registration(guild=world["wood"], title="Refunded Class", instructors=[MemberFactory()], cents=8877)
+        PaymentRefundFactory(registration=refunded, amount_cents=8877, status=PaymentRefund.Status.SUCCEEDED)
+        cubby = world["wood_cubby"]
+        cubby.stripe_refund_id = "re_hidden"
+        cubby.save(update_fields=["stripe_refund_id"])
+        _boss(client)
+        response = client.get(_PAYMENTS)
+        assert _figures(response) == []
+        rows = {(row.source_kind, row.source_pk): row for row in response.context["ledger"].rows}
+        assert (rows["class", refunded.pk].status, rows["cubby", cubby.pk].status) == ("refunded", "refunded")
+        assert rows["class", refunded.pk].refunded_cents == 0
+        assert rows["cubby", cubby.pk].collected_cents == 0
+        lines = _csv(client, _PAYMENTS_CSV)
+        [class_line] = [line for line in lines if line[3] == "Refunded Class"]
+        assert class_line[4:9] == ["Hidden", "Hidden", "Refunded", "Succeeded", "Hidden"]
+        assert class_line[12] == "Hidden"
+        [cubby_line] = [line for line in lines if line[1] == "Cubby" and line[7]]
+        assert cubby_line[7:9] == ["Succeeded", "Hidden"]
+
+    def it_gets_no_stripe_receipt_because_that_page_prints_the_amount(client: Client, world: dict[str, Any]):
+        TabCharge.objects.filter(pk=world["charge"].pk).update(stripe_receipt_url="https://pay.stripe.com/receipts/x")
+        _boss(client)
+        assert "pay.stripe.com" not in client.get(_PAYMENTS).content.decode()
+
+    def it_keeps_the_stripe_dashboard_link(client: Client, world: dict[str, Any]):
+        TabCharge.objects.filter(pk=world["charge"].pk).update(stripe_receipt_url="", stripe_payment_intent_id="pi_tab")
+        _boss(client)
+        assert "https://dashboard.stripe.com/payments/pi_tab" in client.get(_PAYMENTS).content.decode()
+
+    @_both
+    def it_still_shows_the_amounts_of_a_guild_they_run_and_a_class_they_teach(
+        client: Client, world: dict[str, Any], kind: str
+    ):
+        member = _viewer(client, kind)
+        world["wood"].guild_lead = member
+        world["wood"].save(update_fields=["guild_lead"])
+        taught = _registration(guild=world["metal"], title="Taught Here", instructors=[member], cents=4321)
+        # The one tab charge also carries another guild's purchase, so its total stays hidden.
+        assert set(_shown(client)) == (_wood_payment_keys(world) - {("tab", world["wood_entry"].pk)}) | {
+            ("class", taught.pk)
+        }
+        response = client.get(_PAYMENTS)
+        assert "$43.21" in response.content.decode()
+        assert response.context["ledger"].collected_cents is None
+
+    def it_is_not_changed_by_view_as(client: Client, world: dict[str, Any]):
+        _boss(client)
+        session = client.session
+        session["view_as_role"] = "member"
+        session.save()
+        assert _shown(client) == {}
+        assert client.get(_PAYMENTS).status_code == 200
+
+    def it_hides_everything_from_a_superuser_with_no_member_record(client: Client, world: dict[str, Any]):
+        _boss(client)
+        Member.objects.filter(user__username="plainboss").delete()
+        assert _shown(client) == {}
+        assert _report_keys(client) == set()
+
+    @_both
+    def it_hides_the_tab_ledger_figures(client: Client, world: dict[str, Any], kind: str):
+        tab = world["charge"].tab
+        TabEntryFactory(tab=tab, amount=Decimal("12.34"), description="Pending Clamp")
+        TabChargeFactory(tab=tab, status=TabCharge.Status.FAILED, amount=Decimal("56.78"))
+        _viewer(client, kind)
+        for name in ("overview", "open-tabs"):
+            response = client.get(f"{_DASHBOARD}?tab={name}")
+            assert response.context["active_tab"] == name
+            assert _figures(response) == [], name
+            assert "Hidden" in response.content.decode()
+        assert client.get(_DASHBOARD).context["total_outstanding"] is None
+
+    @_both
+    def it_hides_every_figure_in_a_tab_s_detail(client: Client, world: dict[str, Any], kind: str):
+        tab = world["charge"].tab
+        TabEntryFactory(tab=tab, amount=Decimal("12.34"), description="Pending Clamp")
+        TabCharge.objects.filter(tab=tab).update(stripe_receipt_url="https://pay.stripe.com/receipts/x")
+        _viewer(client, kind)
+        response = client.get(f"/billing/admin/tab/{tab.pk}/detail/")
+        data = response.json()
+        assert _figures(response) == []
+        assert (data["amounts_hidden"], data["balance"], data["limit"]) == (True, "Hidden", "Hidden")
+        assert data["pending_entries"][0]["amount"] == "Hidden"
+        assert (data["charge_history"][0]["amount"], data["charge_history"][0]["receipt_url"]) == ("Hidden", "")
+
+    def it_says_a_tab_is_over_its_limit_without_the_figures(client: Client, world: dict[str, Any]):
+        tab = world["charge"].tab
+        tab.tab_limit = Decimal("33.33")
+        tab.save(update_fields=["tab_limit"])
+        TabEntryFactory(tab=tab, amount=Decimal("22.22"), description="Pending Clamp")
+        post = {
+            "member": tab.member.pk,
+            "description": "Big Clamp",
+            "amount": "99.00",
+            "splits-TOTAL_FORMS": "1",
+            "splits-INITIAL_FORMS": "0",
+            "splits-0-recipient_type": "admin",
+            "splits-0-percent": "100",
+        }
+        _boss(client)
+        content = client.post("/billing/admin/add-entry/", post).content.decode()
+        assert "This entry would take the tab over its limit." in content
+        assert "33.33" not in content and "22.22" not in content
+        give_financials(User.objects.get(username="plainboss"))
+        assert "33.33" in client.post("/billing/admin/add-entry/", post).content.decode()
+
+    def it_gets_only_its_own_share_on_reports(client: Client, world: dict[str, Any]):
+        member = _boss(client)
+        world["wood"].guild_lead = member
+        world["wood"].save(update_fields=["guild_lead"])
+        assert _report_keys(client) == _wood_report_keys(world)
+        response = client.get(_REPORTS)
+        assert response.context["reconciliation_scoped"] is True
+        assert dict(response.context["dashboard_tabs"])["reconciliation"] == "Reports"
+        assert "recon-snapshot-modal" not in response.content.decode()
+
+    def it_opens_an_empty_reports_when_they_run_nothing(client: Client, world: dict[str, Any]):
+        _boss(client)
+        for url in (_REPORTS, _REPORTS_TABLE, _REPORTS_PRINT, _REPORTS_CSV):
+            response = client.get(url)
+            assert response.status_code == 200
+            # $0.00 is the empty report's own total, and nobody's money.
+            assert set(_figures(response)) <= {"$0", "0.00", "$0.00"}, url
+        assert _report_keys(client) == set()
+
+    def it_is_refused_the_reconciliation_actions_and_snapshots(client: Client, world: dict[str, Any]):
+        reg = world["wood_class"].pk
+        snapshot = ReconciliationSnapshot.take(period_start=date(2026, 8, 1), period_end=date(2026, 8, 31))
+        base = "/billing/admin/reconciliation"
+        _boss(client)
+        for url in (
+            f"{base}/settings/save/",
+            f"{base}/adjust/class/{reg}/",
+            f"{base}/clear/class/{reg}/",
+            f"{base}/paid-by-hand/class/{reg}/",
+            f"{base}/paid-by-hand/class/{reg}/undo/",
+            f"{base}/paid-by-hand/row/instructor/1/",
+            reverse("billing_reconciliation_send_credits", args=[1]),
+            f"{base}/snapshots/take/",
+            f"{base}/snapshots/{snapshot.pk}/delete/",
+        ):
+            assert client.post(url).status_code == 403, url
+        for url in (
+            f"{base}/adjust/class/{reg}/form/",
+            f"{base}/snapshots/{snapshot.pk}/",
+            f"{_REPORTS_PRINT}?snapshot={snapshot.pk}",
+        ):
+            assert client.get(url).status_code == 403, url
+        assert ReconciliationSnapshot.objects.filter(pk=snapshot.pk).exists()
+
+    def it_reads_the_splits_and_cannot_change_them(client: Client, world: dict[str, Any]):
+        _boss(client)
+        response = client.get(f"{_DASHBOARD}?tab=settings")
+        assert "data-splits-locked" in response.content.decode()
+        fields = response.context["reconciliation_settings_form"].fields.values()
+        assert all(field.disabled for field in fields)
+        give_financials(User.objects.get(username="plainboss"))
+        response = client.get(f"{_DASHBOARD}?tab=settings")
+        assert "data-splits-locked" not in response.content.decode()
+
+    def it_can_still_open_the_refund_of_one_payment(client: Client, world: dict[str, Any]):
+        _boss(client)
+        reservation = world["wood_reservation"]
+        form = f"/billing/admin/reservations/{reservation.pk}/refund/form/"
+        assert form in client.get(_PAYMENTS).content.decode()
+        assert "30.00" in client.get(form).content.decode()
+
+
+def describe_a_holder_who_is_not_an_admin():
+    def it_sees_every_amount_reconciliation_and_its_tools(client: Client, world: dict[str, Any]):
+        member = _login(client, give_financials(_user("bookkeeper")))
+        assert member.fog_role == Member.FogRole.MEMBER
+        ledger = client.get(_PAYMENTS).context["ledger"]
+        everything = build_payments_ledger(window=parse_window("", ""))
+        assert (ledger.collected_cents, ledger.net_cents) == (everything.collected_cents, everything.net_cents)
+        assert client.get(_REPORTS).context["reconciliation_scoped"] is False
+        assert client.get(f"/billing/admin/tab/{world['charge'].tab_id}/detail/").json()["amounts_hidden"] is False
+        assert client.get(f"{_DASHBOARD}?tab=stripe").status_code == 403
+        tools = client.get(reverse("hub_admin_tools"))
+        assert (tools.context["tool_payments"], tools.context["tool_reports"]) == (True, True)
+
+    def it_loses_the_amounts_with_its_membership(world: dict[str, Any]):
+        user = give_financials(_user("lapsed"))
+        Member.objects.filter(user=user).update(status=Member.Status.FORMER)
+        assert not financials.is_holder(user)

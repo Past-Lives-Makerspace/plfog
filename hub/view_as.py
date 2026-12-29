@@ -255,18 +255,51 @@ def _capability_or_admin_required(capability: str, forbidden_message: str) -> Ca
     return decorator
 
 
+def _request_test_required(
+    test: "Callable[[HttpRequest], bool]", forbidden_message: str
+) -> Callable[[_ViewFunc], _ViewFunc]:
+    """Decorator factory: pass whoever ``test`` says yes to; a login redirect or a 403 for anyone else."""
+    from functools import wraps
+    from typing import Any
+
+    from django.contrib.auth.decorators import login_required
+    from django.http import HttpResponseForbidden
+
+    def decorator(view_func: _ViewFunc) -> _ViewFunc:
+        @wraps(view_func)
+        def wrapper(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+            if not test(request):
+                return HttpResponseForbidden(forbidden_message)
+            return view_func(request, *args, **kwargs)
+
+        return login_required(wrapper)  # type: ignore[return-value]
+
+    return decorator
+
+
+def financials_required(view_func: _ViewFunc) -> _ViewFunc:
+    """Decorator gating the actions that change or freeze Past Lives' money on Reconciliation (#1892).
+
+    Passes holders of Financials alone. The Admin role does not pass by itself, and a View As preview
+    neither grants nor removes it.
+    """
+    from membership import financials
+
+    return _request_test_required(
+        lambda request: financials.is_holder(request.user), "This needs the Financials permission."
+    )(view_func)
+
+
 def billing_admin_access_required(view_func: _ViewFunc) -> _ViewFunc:
-    """Decorator gating the admin Payments dashboard: fog-admins or Billing Administrators.
+    """Decorator gating the admin Payments dashboard: whoever :func:`has_billing_admin_access` passes.
 
     The ``BILLING_APPROVER`` capability now gates the billing admin views (it was
     alert-only before). Views that touch Stripe credentials or billing config stay
     ``fog_admin_required`` — a Billing Administrator sees Overview / Open Tabs /
     Payments; the Settings and Stripe tabs stay admin-only.
     """
-    from membership.models import AdminCapability
-
-    return _capability_or_admin_required(
-        AdminCapability.Capability.BILLING_APPROVER,
+    return _request_test_required(
+        has_billing_admin_access,
         "Billing dashboard access requires admin privileges or the Billing Administrator permission.",
     )(view_func)
 
@@ -274,7 +307,7 @@ def billing_admin_access_required(view_func: _ViewFunc) -> _ViewFunc:
 def payments_access_required(view_func: _ViewFunc) -> _ViewFunc:
     """Decorator gating the read only Payments and Reports views (#1294).
 
-    Passes admins and Billing Administrators, who see everything, and anyone whose
+    Passes admins and Billing Administrators, who see every payment, and anyone whose
     :class:`billing.scope.PaymentsScope` is not empty: a guild lead or staffer, or someone
     who teaches a class. What each of them sees is the view's business, read from the same
     scope. Every money changing view keeps its own stricter decorator.
@@ -323,10 +356,10 @@ def billing_dashboard_access_required(view_func: _ViewFunc) -> _ViewFunc:
 def reports_access_required(view_func: _ViewFunc) -> _ViewFunc:
     """Decorator gating the read only Reports views, the Reconciliation tab's table, CSV and print (#1294).
 
-    Passes admins, who see every recipient, and anyone whose Reports
-    :class:`billing.scope.PaymentsScope` is not empty: a guild lead or staffer, or someone who
+    Passes holders of Financials, who see every recipient, and anyone whose Reports
+    :class:`billing.scope.PaymentsScope` is not empty: an admin, a guild lead or staffer, or someone who
     teaches. A Billing Administrator who does neither is refused, as the Reconciliation tab always
-    refused them. Adjusting, marking paid and snapshots stay ``fog_admin_required``.
+    refused them. Adjusting, marking paid and snapshots are :func:`financials_required` (#1892).
     """
     from functools import wraps
     from typing import Any
@@ -536,11 +569,11 @@ def refund_retry_authority_required(view_func: _ViewFunc) -> _ViewFunc:
 
 
 def has_billing_admin_access(request: "HttpRequest") -> bool:
-    """True when the user may reach the billing admin pages — fog-admin (actual) or ``BILLING_APPROVER`` holder.
+    """True when the user may reach the billing admin pages: fog-admin (actual), ``BILLING_APPROVER`` or ``FINANCIALS`` holder.
 
-    The template-side twin of :func:`billing_admin_access_required`: it computes
-    the visibility of the Admin Tools Payments and Reports cards without granting
-    anything — the views stay decorator-gated regardless.
+    The test behind :func:`billing_admin_access_required`, also read for the visibility of the Admin
+    Tools Payments card. Reaching the pages is not seeing the amounts: those are ``FINANCIALS``' alone
+    (:class:`billing.scope.PaymentsScope`).
     """
     from membership.models import AdminCapability
 
@@ -548,7 +581,8 @@ def has_billing_admin_access(request: "HttpRequest") -> bool:
     if view_as is not None and view_as.has_actual(ROLE_ADMIN):
         return True
     member = getattr(request.user, "member", None)
-    return member is not None and member.has_admin_capability(AdminCapability.Capability.BILLING_APPROVER)
+    opens = (AdminCapability.Capability.BILLING_APPROVER, AdminCapability.Capability.FINANCIALS)
+    return member is not None and member.admin_capabilities.filter(capability__in=opens).exists()
 
 
 def has_events_admin_access(request: "HttpRequest") -> bool:

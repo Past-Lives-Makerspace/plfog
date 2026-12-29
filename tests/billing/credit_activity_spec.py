@@ -121,7 +121,7 @@ def _hourly(name: str) -> Equipment:
 
 def describe_a_gift_certificate_bought():
     @respx.mock
-    def it_posts_who_bought_it_how_much_and_for_whom(django_capture_on_commit_callbacks):
+    def it_posts_who_bought_it_and_for_whom_never_the_amount(django_capture_on_commit_callbacks):
         route = respx.post(_WEBHOOK).mock(return_value=httpx.Response(204))
         buyer = _member("tamsin", "Tamsin")
         certificate = _pending(buyer=buyer)
@@ -130,9 +130,9 @@ def describe_a_gift_certificate_bought():
 
         row = SiteActivity.objects.get(kind=SiteActivity.Kind.GIFT_CERTIFICATE_BOUGHT)
         assert (row.actor, row.target, row.who) == (buyer.user, certificate, "Tamsin Fernmallow")
-        assert row.line.headline == "Gift certificate bought: $50 for Sam Okafor"
+        assert row.line.headline == "Gift certificate bought for Sam Okafor"
         assert _lines(route) == [
-            "Gift certificate bought: $50 for Sam · Tamsin · [Link](<https://members.pastlives.space/billing/admin/dashboard/>)"
+            "Gift certificate bought for Sam · Tamsin · [Link](<https://members.pastlives.space/billing/admin/dashboard/>)"
         ]
         certificate.refresh_from_db()
         assert certificate.code not in _lines(route)[0]
@@ -193,7 +193,7 @@ def describe_credit_given():
 
 def describe_a_code_redeemed():
     @respx.mock
-    def it_posts_who_redeemed_it_and_what_was_added_never_the_code(django_capture_on_commit_callbacks):
+    def it_posts_who_redeemed_it_never_the_code_or_the_amount(django_capture_on_commit_callbacks):
         route = respx.post(_WEBHOOK).mock(return_value=httpx.Response(204))
         _issued_code()
         member = _member("robin", "Robin")
@@ -202,9 +202,9 @@ def describe_a_code_redeemed():
 
         row = SiteActivity.objects.get(kind=SiteActivity.Kind.GIFT_CERTIFICATE_REDEEMED)
         assert (row.actor, row.target, row.who) == (member.user, line, "Robin Fernmallow")
-        assert row.line.headline == "Gift certificate redeemed: $50.00 added to Robin Fernmallow's credit"
+        assert row.line.headline == "Gift certificate redeemed: added to Robin Fernmallow's credit"
         assert _lines(route) == [
-            f"Gift certificate redeemed: $50.00 added to Robin's credit · Robin · "
+            f"Gift certificate redeemed: added to Robin's credit · Robin · "
             f"[Link](<https://members.pastlives.space/manage/members/{member.pk}/edit/>)"
         ]
         assert _CODE not in _lines(route)[0]

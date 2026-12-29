@@ -24,6 +24,7 @@ from billing.models import (
 )
 from billing.payments_panel import PanelWindow
 from billing.reconciliation import RecipientKind, build_reconciliation, result_from_snapshot
+from billing.spec.financials import give_financials
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory, UserFactory
 from classes.models import ClassOffering, Registration
 from core.models import EventDelivery
@@ -624,6 +625,7 @@ def describe_reconciliation_tab_attention():
         admin = Member.objects.get(user=user)
         admin.fog_role = Member.FogRole.ADMIN
         admin.save()
+        give_financials(user)
         client.force_login(user)
         instructor = _payee()
         Payout.objects.create(
@@ -861,6 +863,7 @@ def describe_snapshot_binds_the_split():
         admin = Member.objects.get(user=user)
         admin.fog_role = Member.FogRole.ADMIN
         admin.save()
+        give_financials(user)
         client.force_login(user)
         html = client.get(reverse("billing_admin_dashboard") + "?tab=reconciliation").content.decode()
         assert "data-counted-as-stripe" in html
@@ -1078,6 +1081,7 @@ def describe_lookup_errors_and_stripe_modes():
         admin = Member.objects.get(user=user)
         admin.fog_role = Member.FogRole.ADMIN
         admin.save()
+        give_financials(user)
         client.force_login(user)
         html = client.get(reverse("billing_admin_dashboard") + "?tab=reconciliation").content.decode()
         assert "data-payout-unconfirmed" in html

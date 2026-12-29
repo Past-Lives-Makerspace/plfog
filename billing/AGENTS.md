@@ -91,10 +91,13 @@ Guild shares of tab revenue are paid by hand from Reports; only instructor, orie
 
 `PaymentsScope.restrict(kind, queryset)` is the one filter, server side, never by hiding columns:
 
-- **Admins**: everything. **Billing Administrators**: every payment on Payments; Reports is scoped like anyone else (`PaymentsScope.for_request(request, reports=True)`).
+- **Holders of Financials** (`membership.financials.is_holder`, #1892): every payment and amount on Payments and Reports, the Reconciliation actions (`hub.view_as.financials_required`) and the monthly money report (`report_recipients`). The Admin role does not include it.
+- With no holder the month stays unclaimed and `send_money_report` fails, alerting the Webmasters; `take_reconciliation_snapshot` (every 15 minutes) enqueues it again for the just ended month, so it goes out once someone holds Financials.
+- **Admins and Billing Administrators without it**: every row on Payments, Overview and Open Tabs, amounts and totals Hidden. `PaymentsScope.hides_amounts` says so and `build_payments_ledger` takes the money off the rows (`PaymentRow.with_amounts_hidden`), so the page, the refresh and the CSV never hold it. Rows of a guild they run or a class they teach keep theirs (`own_pks`; a tab charge only when every purchase on it is their guilds'). Reports is their own share (`PaymentsScope.for_request(request, reports=True)`), and opens for an admin even when empty.
+- **Django admin**: every model of this app but `BillingSettings` and `Product`, plus `CubbyPayment`, `Sale` and `SaleArtist`, opens for holders only; `plfog.auto_admin.needs_financials` is the one rule, so a new billing model is covered by default.
 - **Guild leads and staff** (`manageable_guilds`): their guilds' registrations, orientations, reservations, late fees, cubby invoices and My Tab purchases (one row per purchase, never the tab charge).
 - **Instructors**: every registration of classes they teach, with their own part of the share.
-- **Piece sales**: admins and Billing Administrators only (`restrict("piece")`).
+- **Piece sales and gift certificates**: nobody's guild or class, so amounts are for holders only.
 
 A scoped viewer gets no refund, snapshot, adjust or mark paid control. `hub.view_as.payments_access_required` and `reports_access_required` gate reads; every money changing endpoint keeps its own stricter decorator, so a scoped viewer's POST answers 403. There is no guild filter, so a crafted `?guild=` changes nothing.
 

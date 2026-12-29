@@ -62,7 +62,9 @@ def _mirror_to_site_activity(
         return
 
     target = registration or class_offering
-    SiteActivity.log(site_kind, actor=actor, target=target, payload=payload or {})
+    # The site feed's rows carry no money (#1892); the class's own row keeps what it was given.
+    kept = {key: value for key, value in (payload or {}).items() if not key.endswith("_cents")}
+    SiteActivity.log(site_kind, actor=actor, target=target, payload=kept)
 
 
 def log(

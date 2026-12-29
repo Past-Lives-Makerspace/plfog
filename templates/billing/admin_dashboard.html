@@ -9,7 +9,7 @@
 <div class="pl-dashboard">
 
   <div>
-    <div style="display:flex;align-items:center;gap:0.625rem;"><h1 class="pl-card__title">Payments Dashboard</h1>{% if active_tab == "reconciliation" and not reconciliation_scoped %}{% whats_new_button "admin.reconciliation" %}{% else %}{% whats_new_button "billing.payments" %}{% endif %}</div>
+    <div style="display:flex;align-items:center;gap:0.625rem;"><h1 class="pl-card__title">Payments Dashboard</h1>{% if active_tab == "reconciliation" and viewer_is_fog_admin or active_tab == "reconciliation" and not reconciliation_scoped %}{% whats_new_button "admin.reconciliation" %}{% else %}{% whats_new_button "billing.payments" %}{% endif %}</div>
     {% if payments_scoped %}
     <p class="pl-text-muted" data-payments-scoped>Payments for the guilds you run and the classes you teach, and your share of them under Reports.</p>
     {% elif features.my_tab.site_is_on %}
@@ -41,11 +41,11 @@
 
   <div class="pl-stats">
     <div class="pl-stat">
-      <div class="pl-stat__value">${{ total_outstanding }}</div>
+      <div class="pl-stat__value">{% if amounts_hidden %}Hidden{% else %}${{ total_outstanding }}{% endif %}</div>
       <div class="pl-stat__label">Total Outstanding</div>
     </div>
     <div class="pl-stat">
-      <div class="pl-stat__value">${{ collected_this_month }}</div>
+      <div class="pl-stat__value">{% if amounts_hidden %}Hidden{% else %}${{ collected_this_month }}{% endif %}</div>
       <div class="pl-stat__label">Collected This Month</div>
     </div>
     <div class="pl-stat">
@@ -80,7 +80,7 @@
         {% for tab in outstanding_tabs %}
         <tr onclick="openTabModal({{ tab.pk }})">
           <td>{{ tab.member.staff_label }}</td>
-          <td class="text-right">${{ tab.current_balance }}</td>
+          <td class="text-right">{% if amounts_hidden %}Hidden{% else %}${{ tab.current_balance }}{% endif %}</td>
           <td>{% if tab.has_payment_method %}{{ tab.payment_method_brand }} ···· {{ tab.payment_method_last4 }}{% else %}<span class="pl-badge pl-badge--warn">None</span>{% endif %}</td>
           <td>{% if tab.is_locked %}<span class="pl-badge pl-badge--fail">Locked</span>{% else %}<span class="pl-badge pl-badge--ok">Active</span>{% endif %}</td>
         </tr>
@@ -108,7 +108,7 @@
         {% for charge in failed_charges %}
         <tr>
           <td onclick="openTabModal({{ charge.tab.pk }})" style="cursor:pointer">{{ charge.tab.member.staff_label }}</td>
-          <td class="text-right">${{ charge.amount }}</td>
+          <td class="text-right">{% if amounts_hidden %}Hidden{% else %}${{ charge.amount }}{% endif %}</td>
           <td style="color:var(--hub-text-muted)">{{ charge.failure_reason|truncatewords:8 }}</td>
           <td>{{ charge.retry_count }}</td>
           <td style="color:var(--hub-text-muted)">{{ charge.created_at|date:"M j, Y" }}</td>
@@ -155,8 +155,8 @@
         {% for tab in open_tabs %}
         <tr onclick="openTabModal({{ tab.pk }})">
           <td>{{ tab.member.staff_label }}</td>
-          <td class="text-right">${{ tab.current_balance }}</td>
-          <td class="text-right" style="color:var(--hub-text-muted)">${{ tab.effective_tab_limit }}</td>
+          <td class="text-right">{% if amounts_hidden %}Hidden{% else %}${{ tab.current_balance }}{% endif %}</td>
+          <td class="text-right" style="color:var(--hub-text-muted)">{% if amounts_hidden %}Hidden{% else %}${{ tab.effective_tab_limit }}{% endif %}</td>
           <td>{% if tab.has_payment_method %}{{ tab.payment_method_brand }} ···· {{ tab.payment_method_last4 }}{% else %}<span class="pl-badge pl-badge--warn">None</span>{% endif %}</td>
           <td>{% if tab.is_locked %}<span class="pl-badge pl-badge--fail">Locked</span>{% elif not tab.has_payment_method %}<span class="pl-badge pl-badge--warn">No card</span>{% else %}<span class="pl-badge pl-badge--ok">Active</span>{% endif %}</td>
         </tr>
@@ -176,15 +176,15 @@
 
   <div class="pl-stats pl-stats--3">
     <div class="pl-stat">
-      <div class="pl-stat__value">{{ ledger.collected_cents|cents_as_dollars }}</div>
+      <div class="pl-stat__value">{% if ledger.totals_hidden %}Hidden{% else %}{{ ledger.collected_cents|cents_as_dollars }}{% endif %}</div>
       <div class="pl-stat__label">Collected</div>
     </div>
     <div class="pl-stat">
-      <div class="pl-stat__value">{{ ledger.refunded_cents|cents_as_dollars }}</div>
+      <div class="pl-stat__value">{% if ledger.totals_hidden %}Hidden{% else %}{{ ledger.refunded_cents|cents_as_dollars }}{% endif %}</div>
       <div class="pl-stat__label">Refunded</div>
     </div>
     <div class="pl-stat">
-      <div class="pl-stat__value">{{ ledger.net_cents|cents_as_dollars }}</div>
+      <div class="pl-stat__value">{% if ledger.totals_hidden %}Hidden{% else %}{{ ledger.net_cents|cents_as_dollars }}{% endif %}</div>
       <div class="pl-stat__label">Net</div>
     </div>
   </div>
@@ -239,7 +239,7 @@
   {% endif %}{# /payments #}
 
   {# ================================================================ #}
-  {# RECONCILIATION TAB — admin-only allocation of collected money      #}
+  {# RECONCILIATION TAB — allocation of collected money (#1892)         #}
   {# ================================================================ #}
   {% if active_tab == "reconciliation" %}
 
@@ -644,10 +644,10 @@
     </div>
     {# Footer only when it can hold something: the admin link (fog-admins) or the injected #}
     {# "+ Add Charge" button (My Tab on). Both gone → no empty strip under a border. #}
-    {% if features.my_tab.site_is_on or viewer_is_fog_admin %}
+    {% if features.my_tab.site_is_on or viewer_is_fog_admin and not amounts_hidden %}
     <div class="pl-modal__footer">
       <div style="display:flex;gap:0.5rem" id="tdm-actions"></div>
-      {% if viewer_is_fog_admin %}
+      {% if viewer_is_fog_admin and not amounts_hidden %}
       <a id="tdm-admin-link" href="#" class="pl-btn pl-btn--sm pl-btn--secondary">View in Admin →</a>
       {% endif %}
     </div>
@@ -714,16 +714,17 @@
     fetch('/billing/admin/tab/' + tabPk + '/detail/')
       .then(r => r.json())
       .then(data => {
+        const dollars = amount => data.amounts_hidden ? amount : '$' + amount;
         document.getElementById('tdm-name').textContent = data.member_name;
         document.getElementById('tdm-subtitle').textContent = data.is_locked ? ('Locked: ' + data.locked_reason) : '';
-        document.getElementById('tdm-balance').textContent = '$' + data.balance;
-        document.getElementById('tdm-limit').textContent = '$' + data.limit;
+        document.getElementById('tdm-balance').textContent = dollars(data.balance);
+        document.getElementById('tdm-limit').textContent = dollars(data.limit);
         document.getElementById('tdm-pm').textContent = data.payment_method || '— none —';
 
         const entriesEl = document.getElementById('tdm-entries');
         entriesEl.innerHTML = data.pending_entries.length
           ? data.pending_entries.map(e =>
-              '<tr><td>' + e.description + '</td><td style="color:var(--hub-text-muted)">' + e.date + '</td><td class="text-right">$' + e.amount + '</td></tr>'
+              '<tr><td>' + e.description + '</td><td style="color:var(--hub-text-muted)">' + e.date + '</td><td class="text-right">' + dollars(e.amount) + '</td></tr>'
             ).join('')
           : '<tr><td colspan="3" style="color:var(--hub-text-muted);text-align:center;padding:0.75rem">No pending entries.</td></tr>';
 
@@ -736,7 +737,7 @@
               const action = (c.status === 'succeeded' && c.receipt_url)
                 ? '<a href="' + c.receipt_url + '" target="_blank" class="pl-btn pl-btn--sm pl-btn--secondary">Receipt</a>'
                 : '';
-              return '<tr><td style="color:var(--hub-text-muted)">' + c.date + '</td><td>' + badge + '</td><td class="text-right">$' + c.amount + '</td><td>' + action + '</td></tr>';
+              return '<tr><td style="color:var(--hub-text-muted)">' + c.date + '</td><td>' + badge + '</td><td class="text-right">' + dollars(c.amount) + '</td><td>' + action + '</td></tr>';
             }).join('')
           : '<tr><td colspan="4" style="color:var(--hub-text-muted);text-align:center;padding:0.75rem">No charge history.</td></tr>';
 

@@ -671,12 +671,12 @@ class Sale(models.Model):
         from core.models import ActivityLine
 
         return ActivityLine(
-            headline=f"{buyer} bought {self.piece.title} from {self.artist_names} for {self.price_display}",
+            headline=f"{buyer} bought {self.piece.title} from {self.artist_names}",
             actor_unnamed=True,
         )
 
     def describe_activity(self, activity: SiteActivity) -> ActivityLine:
-        """The Activity Feed's line (#1584): "Sam Rivera bought Moss Wall from Wren and Ada for $28.00"."""
+        """The Activity Feed's line (#1584): "Sam Rivera bought Moss Wall from Wren and Ada". Never the price (#1892)."""
         return self._sold_line(self.buyer_label)
 
     def describe_activity_log(self, activity: SiteActivity) -> ActivityLine:
