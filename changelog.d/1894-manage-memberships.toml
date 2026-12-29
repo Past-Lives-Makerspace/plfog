@@ -1,0 +1,21 @@
+bump = "minor"
+date = "2026-12-28"
+audience = ["admins"]
+feature = "admin.memberships"
+guidance = "shots"
+title = "Manage Memberships: add, cancel, restart and price memberships on one page"
+changes = [
+  "Admin Tools has a new Memberships card. It lists every membership with its plan, price, start date and last day.",
+  "Add a new member, starting today or on a later day. Cancel with a last day, undo it, or restart someone who left.",
+  "Plans and prices are the real ones from Airtable, and what you change here is saved back to Airtable.",
+  "Payment is still handled outside the portal. Nothing on this page charges anyone.",
+]
+
+[[shots]]
+caption = "Open Memberships from Admin Tools, then press + Add New Member."
+
+[[shots]]
+caption = "Press the three dots beside a member to edit or cancel their membership."
+
+[[shots]]
+caption = "On the Plans tab, add a plan or change its name and price."
