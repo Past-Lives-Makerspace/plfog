@@ -240,7 +240,7 @@ class OpenedField(forms.CharField):
         """The opening values; anything else refuses the save."""
         try:
             opened = json.loads(value or "")
-        except ValueError:
+        except (ValueError, RecursionError):
             opened = None
         if not isinstance(opened, dict):
             raise ValidationError(self.default_error_messages["required"])
@@ -252,6 +252,23 @@ class OpenedField(forms.CharField):
 
 #: Shown above the form when its opening values never arrived, whose own field nobody can see.
 _REOPEN = "Close this window and open it again."
+
+
+def _opened_price(text: str) -> Decimal | None:
+    price = Decimal(text) if text else None
+    if price is not None and not price.is_finite():
+        raise ValueError(text)
+    return price
+
+
+def _opened_text(text: Any) -> str:
+    if not isinstance(text, str):
+        raise TypeError("not text")
+    return text
+
+
+#: What reading opening values that are not the page's own can raise.
+_NOT_OURS = (KeyError, TypeError, ValueError, ArithmeticError)
 
 
 def _clash_message(shown: str) -> str:
@@ -320,12 +337,15 @@ class EditMembershipForm(TermsForm):
         opened = cleaned.get("opened")
         if opened is None:
             raise ValidationError(_REOPEN)
-        self.opened_with = EditValues(
-            plan=MembershipPlan.objects.filter(pk=opened["plan"]).first(),
-            own_price=Decimal(opened["own_price"]) if opened["own_price"] else None,
-            starts_on=date.fromisoformat(opened["starts_on"]) if opened["starts_on"] else None,
-            note=opened["note"],
-        )
+        try:
+            self.opened_with = EditValues(
+                plan=MembershipPlan.objects.filter(pk=opened["plan"]).first(),
+                own_price=_opened_price(opened["own_price"]),
+                starts_on=date.fromisoformat(opened["starts_on"]) if opened["starts_on"] else None,
+                note=_opened_text(opened["note"]),
+            )
+        except _NOT_OURS as exc:
+            raise ValidationError(_REOPEN) from exc
         if cleaned.get("note") == self.opened_with.note.replace("\r\n", "\n").strip():
             cleaned["note"] = self.opened_with.note  # Only spacing the browser dropped, which is no edit.
         return cleaned
@@ -447,12 +467,12 @@ class MembershipPlanForm(forms.ModelForm):
         opened = cleaned.get("opened")
         if opened is None:
             raise ValidationError(_REOPEN)
+        try:
+            had = {"name": _opened_text(opened["name"]), "monthly_price": _opened_price(opened["monthly_price"])}
+        except _NOT_OURS as exc:
+            raise ValidationError(_REOPEN) from exc
         if self.errors:
             return cleaned
-        had = {
-            "name": opened["name"],
-            "monthly_price": Decimal(opened["monthly_price"]) if opened["monthly_price"] else None,
-        }
         typed = {name: cleaned[name] for name in self.current}
         touched = {name for name in typed if typed[name] != had[name]}
         clashes = [name for name in typed if name in touched and self.current[name] not in (had[name], typed[name])]

@@ -314,6 +314,18 @@ def describe_remove_start():
         back = memberships.remove_start(waiting, by=admin)
         assert (back.plan, back.own_monthly_price, back.membership_undo) == (old, Decimal("75.50"), {})
 
+    @pytest.mark.parametrize("days", [0, 5])
+    def it_goes_with_a_cancellation_of_someone_suspended_while_waiting(admin, plan, days):
+        waiting = _add(admin, plan, starts_on=_later(), own=Decimal(5))
+        waiting.status = Member.Status.SUSPENDED
+        waiting.save()
+        ended = memberships.cancel(waiting, last_day=_later(days), reason="Moving", by=admin)
+        assert (ended.membership_starts_on, ended.plan, ended.own_monthly_price) == (None, None, None)
+        with pytest.raises(MembershipError, match="not waiting to start"):
+            memberships.remove_start(ended, by=admin)
+        if days:
+            assert memberships.undo_cancel(ended, by=admin).leaving_reason == ""
+
     def it_leaves_no_plan_when_the_old_one_is_gone(admin, plan):
         old = MembershipPlanFactory(name="Old")
         former = MemberFactory(status=Member.Status.FORMER, membership_plan=old)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import json
 import re
 from datetime import timedelta
 from decimal import Decimal
@@ -361,9 +362,38 @@ def describe_an_edit_window_left_open():
         body = admin.post(url, _data(None, opened, own_price="50"), **HTMX).content.decode()
         assert "Someone changed this to the plan price while" in body
 
-    @pytest.mark.parametrize("opened", ["", "not json", "[]"])
-    def it_asks_to_open_again_when_the_opening_values_are_missing(admin, plan, url, opened):
-        assert "Close this window and open it again." in admin.post(url, _data(plan, opened), **HTMX).content.decode()
+    GOOD = {"plan": None, "own_price": "", "starts_on": "2024-01-01", "note": ""}
+
+    @pytest.mark.parametrize(
+        "opened",
+        [
+            "",
+            "not json",
+            "[" * 200_000,
+            "[]",
+            "{}",
+            *(
+                json.dumps({**GOOD, **bad})
+                for bad in (
+                    {"plan": "abc"},
+                    {"plan": [1]},
+                    {"plan": float("inf")},
+                    {"own_price": "abc"},
+                    {"own_price": "sNaN"},
+                    {"own_price": {"a": 1}},
+                    {"starts_on": "soon"},
+                    {"starts_on": 5},
+                    {"note": None},
+                )
+            ),
+        ],
+    )
+    def it_asks_to_open_again_when_the_opening_values_are_not_ours(admin, plan, member, url, opened):
+        response = admin.post(url, _data(plan, opened, note="Mine"), **HTMX)
+        assert response.status_code == 200
+        assert "Close this window and open it again." in response.content.decode()
+        member.refresh_from_db()
+        assert member.notes == " kept\nas is "
 
 
 def describe_the_windows():
@@ -534,9 +564,15 @@ def describe_the_plans_tab():
         plan.refresh_from_db()
         assert (plan.name, plan.monthly_price) == ("Classic", Decimal(150))
 
-    def it_asks_to_open_a_plan_again_when_its_opening_values_are_missing(admin, plan):
-        body = _post(admin, "edit", plan, name="Standard", monthly_price="1", opened="").content.decode()
+    @pytest.mark.parametrize(
+        "opened",
+        ["", "{}", '{"name": 5, "monthly_price": ""}', '{"name": "Standard", "monthly_price": "abc"}'],
+    )
+    def it_asks_to_open_a_plan_again_when_its_opening_values_are_not_ours(admin, plan, opened):
+        body = _post(admin, "edit", plan, name="Standard", monthly_price="1", opened=opened).content.decode()
         assert "Close this window and open it again." in body
+        plan.refresh_from_db()
+        assert plan.monthly_price == Decimal(130)
 
     def it_sends_nothing_for_a_plan_left_as_it_was(admin, plan):
         with patch("hub.membership_forms.enqueue_on_commit") as queued:

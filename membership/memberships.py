@@ -206,6 +206,7 @@ def start(member: Member, *, starts_on: date, by: User | None, terms: Terms | No
         if not person.airtable_record_id:
             # Airtable may hold them under this email with other terms, so these go even when nothing changed here.
             mark(person, START_TERMS)
+    person.membership_ends_on = None
     if starts_on > timezone.localdate():
         person.membership_starts_on = starts_on
         if not waiting_already:
@@ -216,7 +217,6 @@ def start(member: Member, *, starts_on: date, by: User | None, terms: Terms | No
         note = f"Starts {_day(starts_on)}."
     else:
         person.membership_starts_on = None
-        person.membership_ends_on = None
         person.membership_undo = {}
         _set(person, status=person.Status.ACTIVE, join_date=starts_on, cancellation_date=None)
         if not person.airtable_record_id:
@@ -336,6 +336,8 @@ def cancel(member: Member, *, last_day: date, reason: str, by: User) -> Member:
     person = _locked(member)
     if not person.has_membership:
         raise MembershipError(f"{person.staff_label} has no membership to cancel.")
+    if person.membership_starts_on is not None:
+        _put_back_terms(person)  # Suspended while waiting: the start goes with the membership.
     before = _reason_before(person)
     _set(person, cancellation_date=last_day, leaving_reason=reason or before)
     if last_day > timezone.localdate():
@@ -379,6 +381,20 @@ def undo_cancel(member: Member, *, by: User) -> Member:
     return person
 
 
+def _put_back_terms(person: Member) -> None:
+    """Take a waiting start off ``person``, with the plan and price from before it and only what was owed then."""
+    from membership.models import MembershipPlan
+
+    undo, price = person.membership_undo, person.membership_undo["own_monthly_price"]
+    plan = MembershipPlan.objects.filter(pk=undo["membership_plan"]).first()
+    person.membership_plan = plan or MembershipPlan.objects.no_plan()  # Deleted in Airtable meanwhile: no plan.
+    person.own_monthly_price = None if price is None else Decimal(price)
+    others = {name: stamp for name, stamp in person.airtable_pending.items() if name not in START_TERMS}
+    person.airtable_pending = {**others, **undo["pending"]}
+    person.membership_starts_on = None
+    person.membership_undo = {}
+
+
 @transaction.atomic
 def remove_start(member: Member, *, by: User) -> Member:
     """Take someone off the members starting soon; they stay the guest or former member they were.
@@ -389,19 +405,10 @@ def remove_start(member: Member, *, by: User) -> Member:
     Raises:
         MembershipError: They are not waiting to start.
     """
-    from membership.models import MembershipPlan
-
     person = _locked(member)
     if person.membership_starts_on is None:
         raise MembershipError(f"{person.staff_label} is not waiting to start.")
-    undo, price = person.membership_undo, person.membership_undo["own_monthly_price"]
-    plan = MembershipPlan.objects.filter(pk=undo["membership_plan"]).first()
-    person.membership_plan = plan or MembershipPlan.objects.no_plan()  # Deleted in Airtable meanwhile: no plan.
-    person.own_monthly_price = None if price is None else Decimal(price)
-    others = {name: stamp for name, stamp in person.airtable_pending.items() if name not in START_TERMS}
-    person.airtable_pending = {**others, **undo["pending"]}
-    person.membership_starts_on = None
-    person.membership_undo = {}
+    _put_back_terms(person)
     _save(person)
     _log(_Kind.MEMBERSHIP_START_REMOVED, person, by)
     return person

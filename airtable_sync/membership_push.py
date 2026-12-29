@@ -159,9 +159,13 @@ def push_membership_to_airtable(member_id: int) -> bool:
     sent = owed(member)
     if not settings.AIRTABLE_SYNC_ENABLED or not sent:
         return False
-    if "membership_plan" in sent and member.plan is not None and not member.plan.airtable_record_id:
+    # A new record carries the plan whether or not it changed, so it needs the plan's own record too.
+    needs_plan = "membership_plan" in sent or not member.airtable_record_id
+    if needs_plan and member.plan is not None and not member.plan.airtable_record_id:
         push_plan_to_airtable(member.plan.pk)
         member.membership_plan.refresh_from_db()
+        if not member.membership_plan.airtable_record_id:
+            sent.pop("membership_plan", None)  # Still owed: the next run tries the plan again.
     table = _push_table(MEMBERS_TABLE_ID)
     if not member.airtable_record_id:
         with transaction.atomic():
