@@ -391,7 +391,6 @@ class PaymentsScope:
             shares={key: cents for key, cents in line.shares.items() if key in keys},
             labels={key: label for key, label in line.labels.items() if key in keys},
             paid_out={key: cents for key, cents in line.paid_out.items() if key in keys},
-            covered={key: cents for key, cents in line.covered.items() if key in keys},
         )
 
     def purchase_line(self, entry_pk: int, charge_line: TransactionLine) -> TransactionLine | None:
@@ -560,6 +559,7 @@ def _as_theirs(line: TransactionLine, keys: frozenset[RecipientKey]) -> Transact
         # An old class site signup (#1003) counts nothing, like an omitted line.
         viewer_share_cents=_share_of(line.shares, theirs, omitted=line.omitted or line.pre_cms),
         payouts={key: state for key, state in line.payouts.items() if key in theirs},
+        covered={key: cents for key, cents in line.covered.items() if key in theirs},
         payee_kept_share=False,
         kept_note="",
         note="",

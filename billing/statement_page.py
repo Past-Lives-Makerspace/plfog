@@ -21,7 +21,6 @@ from django.utils import timezone
 
 from billing.dashboard import fee_gaps, kept_words
 from billing.payouts import (
-    _SOURCE_FIELDS,
     EARNINGS_LOOKBACK,
     LineState,
     PayoutBadge,
@@ -201,12 +200,17 @@ def _source(kind: str, part: str, extra: str, rows: list[TransactionRow], key: R
     if refunded := sum(row.line.refunded_cents for row in rows):
         paid += f", {dollars(refunded)} refunded"
     adjusted = ", ".join(row.line.item for row in rows if row.line.overridden)
-    held = sum(row.line.held_cents for row in rows) if key[0] == RecipientKind.PL.value else 0
+    ours = key[0] == RecipientKind.PL.value
+    held = sum(row.line.held_cents for row in rows) if ours else 0
+    # What Past Lives covered of a fine is in its payee's share and out of its own (``TransactionLine.covered``).
+    covered = sum(cents for row in rows for payee, cents in row.line.covered.items() if ours or payee == key)
+    kept = f"Less {dollars(covered)} it covered" if ours else f"Past Lives covered {dollars(covered)} of it"
     notes = [
         paid,
         "The card fee came off first" if kind == "piece" else "",
         extra,
         f"{dollars(held)} of it is held until a refund goes through" if held else "",
+        f"{kept}, {'already paid out' if ours else 'already paid and kept'}" if covered else "",
         f"Adjusted by hand: {adjusted}" if adjusted else "",
     ]
     return Amount(
@@ -251,14 +255,6 @@ def _adds_up(
 # ---------------------------------------------------------------------------
 
 
-def _state_label(state: str, rows: list[TransactionRow]) -> str:
-    """What a state is called: its Payout filter's name. A fine's shares are counted in Not yet due though no day of
-    theirs will come, so they read as the engine words them (``LineState.FINE``; once #1676 pays them out that state is
-    gone, and so is this function)."""
-    only_fines = {part.payout.state for row in rows for part in row.payout_parts} == {LineState.FINE}
-    return str(LineState.FINE.label) if only_fines else PAYOUTS[state][0]
-
-
 def _where(
     alloc: RecipientAllocation, states: dict[str, list[TransactionRow]], ledger: TransactionsLedger, *, scoped: bool
 ) -> Card:
@@ -272,7 +268,7 @@ def _where(
             continue
         # Why a transfer has not gone through is Past Lives' to sort out, on its row too (``_row``).
         waits = scoped and state == "retrying"
-        key, label = ("on_its_way", _ON_ITS_WAY.label) if waits else (state, _state_label(state, rows))
+        key, label = ("on_its_way", _ON_ITS_WAY.label) if waits else (state, PAYOUTS[state][0])
         # A scoped viewer's Transactions tab has no Payout filter for a link to use (#1294).
         url = "" if scoped else f"{reverse('billing_admin_dashboard')}?{ledger.url_query(payout=state, show='')}"
         note = _transactions(rows) + _state_note(alloc, state, rows, scoped=scoped)
@@ -313,8 +309,14 @@ def _keeps(result: ReconciliationResult, audit: AuditReport) -> Card:
         f"{dollars(taken)} more came off piece sales before the split" if taken else "",
         fee_gaps(audit),
     ]
+    covered = sum(sum(line.covered.values()) for line in result.lines)
     amounts = [
-        Amount("part", "Past Lives' part", dollars(result.pl_total_cents)),
+        Amount(
+            "part",
+            "Past Lives' part",
+            dollars(result.pl_total_cents),
+            f"Less {dollars(covered)} it covered on fines, already paid out" if covered else "",
+        ),
         Amount(
             "fee",
             "Stripe's card fees",
@@ -362,7 +364,7 @@ def _fee_words(name: str, key: RecipientKey, counted: list[TransactionRow], audi
     if gaps := fee_gaps(audit):
         fees += f" That leaves out {gaps}."
     words.append(fees)
-    if RecipientKind(key[0]).is_producer and kinds & _SOURCE_FIELDS.keys():
+    if RecipientKind(key[0]).is_producer:
         words.append(_PAYOUTS_BILL)
     return words
 
@@ -406,7 +408,7 @@ _NOT_ON_REPORTS = {
     RecipientKind.MANAGER: "It leaves out reservations of equipment of a guild you do not lead or staff, or of equipment with no guild.",
     RecipientKind.CUBBY_PAYEE: "It leaves out cubby rent of a guild you do not lead or staff.",
     RecipientKind.ARTIST: "It leaves out every piece sale.",
-    RecipientKind.FINE_PAYEE: "It leaves out labor and parts on fines.",
+    RecipientKind.FINE_PAYEE: "It leaves out labor and parts on a fine you may not open.",
     RecipientKind.TOUR_CREDIT: "It is about tour and referral credits alone.",
 }
 
@@ -423,7 +425,7 @@ def not_on_reports(kind: RecipientKind, *, sell_url: str, payouts_url: str) -> C
     if kind is RecipientKind.ARTIST and sell_url:
         words.append("Sell Your Work lists each sale with your share.")
         links.append(Link("Open Sell Your Work", sell_url))
-    if payouts_url and kind is not RecipientKind.FINE_PAYEE:  # that tab holds no fine's share yet (#1676)
+    if payouts_url:
         words.append(
             f"The Payouts tab in Settings lists your payouts from the last {EARNINGS_LOOKBACK.days} days, in every role."
         )
