@@ -5,7 +5,7 @@ shelf price and their exact share (#1586: $28.00 is $29.15 on the shelf and $22.
 Lives' 20%), the same numbers ``sell.sales`` and ``Sale.split`` give, and follows the price and the
 shares as they change. Sell Your Work lists a sold piece's sales with the exact share and payout
 status, whether or not Stripe's fee is read. An admin sees the sale on Payments with no refund action,
-and on Reconciliation as a Piece line under an Artists group.
+and on Reconciliation in an Artists group, whose lines are on Transactions.
 
 ``GUIDANCE_1484_DIR=<dir>`` takes the fragment's three guidance shots to the standard frame
 (``tests/e2e/guidance.py``); ``CAPTURE_1484_DIR=<dir>`` saves the PR pictures, dark and light, desktop
@@ -252,17 +252,16 @@ def describe_sell_your_work():
 
         page.goto(f"{live_server.url}{reverse('billing_admin_dashboard')}?tab=reconciliation")
         page.get_by_text("Artists", exact=True).first.wait_for()
-        detail = page.locator(".pl-card", has=page.get_by_text("Transaction Detail", exact=True))
-        detail.get_by_role("button", name="Show").click()
+        artists = page.locator('[data-recon-group="artist"]')
+        artists.locator("[data-recon-count]").click()
+        detail = page.locator("[data-transactions]")
         lines = page.locator("tr", has_text="Ember Glaze Teapot")
         lines.first.wait_for()
         text = " ".join(lines.all_inner_texts())
         assert text.count("Card fee $1.11 (2.9% + 30c)") == 2
         assert teapot.sales.count() == 2
         if CAPTURE_DIR:
-            artists = page.locator(".pl-card", has=page.locator(".pl-section-label", has_text="Artists"))
             for theme in ("dark", "light"):
                 _theme(page, theme)
                 page.wait_for_timeout(400)
-                artists.screenshot(path=str(Path(CAPTURE_DIR) / f"1484-p7-recon-artists-{theme}.png"))
                 detail.screenshot(path=str(Path(CAPTURE_DIR) / f"1484-p7-recon-detail-{theme}.png"))

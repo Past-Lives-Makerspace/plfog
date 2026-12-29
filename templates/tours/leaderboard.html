@@ -9,7 +9,7 @@
 {% block content %}
 {# The Leaderboard tab (#1711, tours.views.tour_leaderboard): tours given, joins, referrals and $ earned per guide for a date range. #}
 {# The date bar is the Growth dashboard's (growth.css); the table is .pl-members-table, whose data-label cells stack into cards on a phone. #}
-{# Context: tab, is_admin, form, selection, board (tours.leaderboard.Leaderboard), presets, and _setup's keys. #}
+{# Context: tab, is_admin, can_pay_credits, form, selection, board (tours.leaderboard.Leaderboard), presets, and _setup's keys. #}
 {% include "tours/partials/_page_top.html" %}
 
 <div class="hub-card pl-growth__card pl-tours-leaderboard" data-tours-leaderboard>
@@ -61,7 +61,7 @@
 
   <p class="hub-text-muted pl-tours-leaderboard__links" data-leaderboard-links>
     Your credits: <a href="{% url 'hub_user_settings' %}?tab=payouts" data-leaderboard-payouts>Settings, Payouts</a>
-    {% if is_admin %}<span class="pl-tours-leaderboard__sep" aria-hidden="true">·</span> Pay credits: <a href="{% url 'billing_admin_dashboard' %}?tab=reconciliation" data-leaderboard-reconciliation>Reconciliation</a>{% endif %}
+    {% if can_pay_credits %}<span class="pl-tours-leaderboard__sep" aria-hidden="true">·</span> Pay credits: <a href="{% url 'billing_admin_dashboard' %}?tab=credits" data-leaderboard-credits>Payments Dashboard, Credits</a>{% endif %}
   </p>
 </div>
 {% endblock %}

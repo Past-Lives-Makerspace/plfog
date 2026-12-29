@@ -1,0 +1,18 @@
+{% load classes_tags %}{# #662: payout transfers Stripe rejected. FAILED rows retry daily; once their month is snapshotted they are owed by hand. Needs payouts_needing_attention. #}
+<section class="hub-card pl-tx-card" data-payouts-attention>
+  <h2 class="pl-tx-title">Payouts Needing Attention</h2>
+  <table class="pl-members-table pl-tx-table">
+    <thead><tr><th scope="col">Payee</th><th scope="col">For</th><th scope="col">Status</th><th scope="col">Stripe's reason</th><th scope="col" class="pl-tx-num">Share</th></tr></thead>
+    <tbody>
+      {% for payout in payouts_needing_attention %}
+      <tr class="pl-recon-attn">
+        <td class="pl-tx-table__name">{{ payout.payee.finance_name }}</td>
+        <td class="pl-tx-table__wide" data-label="For">{% if payout.registration %}{{ payout.registration.class_offering.title }}{% elif payout.reservation %}{{ payout.reservation.equipment.name }} reservation{% elif payout.cubby_payment %}Cubby {{ payout.cubby_payment.rental.cubby.label }} rent{% elif payout.sale %}{{ payout.sale.piece.title }} sale{% elif payout.tour_credit %}{{ payout.tour_credit.line_text }}{% else %}{{ payout.orientation_booking.orientation_type.owner_name }} orientation{% endif %}</td>
+        <td class="pl-tx-table__wide" data-label="Status">{% if payout.status == "failed" %}<span class="pl-status-badge pl-status-badge--fail">Transfer failed, retrying daily</span>{% elif payout.status == "pending" %}<span class="pl-status-badge pl-status-badge--fail" data-payout-unconfirmed>Not sent, Stripe unreachable</span>{% else %}<span class="pl-status-badge pl-status-badge--warn">Owed manually</span>{% if payout.counted_as_stripe_in %}<span class="pl-tx-sub" data-counted-as-stripe>Counted as Sent through Stripe in the {{ payout.counted_as_stripe_in.period_start|date:"F Y" }} snapshot, so it was not paid. Pay it by hand.</span>{% endif %}{% endif %}</td>
+        <td class="pl-tx-table__wide" data-label="Stripe's reason">{{ payout.failure_reason }}</td>
+        <td class="pl-tx-num" data-label="Share">{{ payout.amount_cents|cents_as_dollars }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>

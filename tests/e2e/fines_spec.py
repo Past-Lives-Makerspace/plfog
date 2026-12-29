@@ -249,13 +249,11 @@ def _small_fine(guild, officer: Member, fined: Member) -> Fine:
     return Fine.objects.get(pk=fine.pk)
 
 
-def _open_fine_member(page):
-    """Finn's Actions menu, opened unless it already is: its Fine Member option.
+def _open_menu(page, trigger, item):
+    """The row's Actions menu, opened unless it already is: its option ``item``.
 
     Any scroll closes an open menu and these pages scroll smoothly, so one that closed is opened again.
     """
-    item = page.get_by_role("menuitem", name="Fine Member")
-    trigger = page.get_by_role("button", name="Actions for Finn Fined")
     trigger.scroll_into_view_if_needed()
     for _ in range(4):
         page.wait_for_timeout(400)  # a scroll still under way closes the menu now, not after the check
@@ -269,6 +267,22 @@ def _open_fine_member(page):
             continue
     item.wait_for(timeout=5000)
     return item
+
+
+def _open_fine_member(page):
+    """Finn's Actions menu, opened unless it already is: its Fine Member option."""
+    trigger = page.get_by_role("button", name="Actions for Finn Fined")
+    return _open_menu(page, trigger, page.get_by_role("menuitem", name="Fine Member"))
+
+
+def _shoot_menu(page, trigger, name: str) -> None:
+    """With ``FINES_SHOTS`` set, a picture of the open Retry Refund menu in each theme."""
+    folder = os.environ.get("FINES_SHOTS")
+    for theme in ("light", "dark") if folder else ():
+        page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
+        page.wait_for_timeout(400)
+        _open_menu(page, trigger, page.get_by_role("menuitem", name="Retry Refund"))
+        page.screenshot(path=str(Path(folder or "", f"{name}-{theme}.png")))
 
 
 def describe_fine_member_in_the_menus():
@@ -408,26 +422,44 @@ def describe_fines_on_the_books():
             login_via_code(holder.user.email)
             dashboard = f"{live_server.url}{reverse('billing_admin_dashboard')}"
 
-            def _each_width(name: str, query: str, *, detail: bool = False) -> None:
+            def _each_width(name: str, query: str) -> None:
                 for width, size in (("phone", PHONE), ("desktop", DESKTOP)):
                     page.set_viewport_size(size)
-                    page.goto(f"{dashboard}?{query}")
-                    if detail:
-                        page.locator(".pl-card", has_text="Transaction Detail").get_by_role(
-                            "button", name="Show", exact=True
-                        ).click()
-                        page.locator("[data-line-payout-payee]").first.wait_for()
+                    page.goto(f"{dashboard}?{query}")  # a fresh load, so a phone starts with its sidebar closed
+                    page.wait_for_function(NO_SIDEWAYS_SCROLL)
                     _shoot(page, f"{name}-{width}")
 
             _each_width("payments-refund-failed", "tab=payments")
-            page.locator("[data-payments-source='fine']").click()
+            row = page.locator(f'[data-payment="fine:{fine.pk}"]')
+            trigger = row.get_by_role("button", name="Actions for Fine, Tier 3: Negligent damage, Wood Shop")
+            for width, size in (("phone", PHONE), ("desktop", DESKTOP)):
+                page.set_viewport_size(size)
+                page.goto(f"{dashboard}?tab=payments")
+                page.wait_for_function(NO_SIDEWAYS_SCROLL)
+                _open_menu(page, trigger, page.get_by_role("menuitem", name="Retry Refund"))
+                assert page.get_by_role("menuitem").count() == 1  # no Refund, only the refused one again
+                _shoot_menu(page, trigger, f"payments-refund-failed-menu-{width}")
+
+            page.get_by_label("Source", exact=True).select_option("fine")
             page.wait_for_url("**source=fine**")
-            page.locator("[data-payments-fine-retry]").click()
+            retry = page.get_by_role("menuitem", name="Retry Refund")
+            _open_menu(page, trigger, retry)
+            retry.click()
             page.get_by_text("$74.00 refunded").wait_for()
-            assert page.locator("[data-payments-fine-retry]").count() == 0
+            assert page.locator("[data-payments-fine-retry]").count() == 0 and trigger.count() == 0
             assert stripe.refunds == [("pi_books", 7400)]
             _each_width("payments", "tab=payments")
-            _each_width("reconciliation", "tab=reconciliation", detail=True)
-            assert page.locator("[data-recon-mark-paid], [data-recon-mark-all]").count() == 0
-            for name, amount in (("Wendy Worker", "$35.00"), ("Pip Parts", "$20.00")):
-                page.get_by_role("row", name=name).filter(has_text=amount).first.wait_for()
+
+            _each_width("reconciliation", "tab=reconciliation")
+            assert page.locator("[data-recon-mark-all]").count() == 0
+            for payee, amount in ((worker, "$35.00"), (buyer, "$20.00")):
+                owed = page.locator(f'[data-recon-row="fine_payee:{payee.pk}"]')
+                assert owed.locator("[data-recon-not-due]").inner_text() == amount
+                assert owed.locator("[data-recon-owed-now]").inner_text() == "$0.00"
+            _each_width("transactions", "tab=transactions")
+            page.goto(f"{dashboard}?tab=reconciliation")
+            page.locator(f'[data-recon-row="fine_payee:{worker.pk}"] [data-recon-count]').click()
+            line = page.locator(f'[data-transaction="fine:{fine.pk}"]')
+            line.get_by_text("Owed, not paid out yet").wait_for()
+            assert line.locator("[data-recon-viewer-share]").inner_text() == "$35.00"
+            assert line.get_by_role("button").count() == 0

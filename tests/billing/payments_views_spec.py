@@ -124,7 +124,7 @@ def describe_payments_tab():
     def it_shows_the_empty_state(client: Client):
         _login_admin(client, "fogadmin-empty")
         content = client.get("/billing/admin/dashboard/?tab=payments").content.decode()
-        assert "No payments in this window." in content
+        assert "No payments in these dates." in content
 
     def it_shows_the_cap_banner_when_capped(client: Client, monkeypatch):
         _login_admin(client, "fogadmin-cap")
@@ -145,7 +145,7 @@ def describe_payments_table_partial():
         _paid_registration()
         response = client.get(reverse("billing_admin_payments_table"))
         assert response.status_code == 200
-        assert b"pl-table" in response.content
+        assert b"pl-members-table" in response.content
 
 
 def describe_payments_csv():
@@ -178,7 +178,7 @@ def describe_late_fee_rows_on_the_dashboard():
         _login_admin(client, "fogadmin-fee")
         fee = _paid_fee()
         content = client.get("/billing/admin/dashboard/?tab=payments").content.decode()
-        assert "source=late_fee" in content
+        assert 'data-payments-source="late_fee"' in content
         assert f"Late fee: {fee.item_label}" in content
         assert reverse("billing_late_fee_refund_form", args=[fee.pk]) in content
         assert f'href="{fee.owner_page_path()}"' in content

@@ -1,0 +1,33 @@
+{% load classes_tags %}{# The Snapshots tab (#1897), for holders of Financials only: the frozen months and dates, and Take Snapshot. Needs snapshots. #}
+{% include "components/row_actions_script.html" %}
+<section class="hub-card pl-tx-card" data-snapshots>
+  <div class="pl-tx-head">
+    <h2 class="pl-tx-title">Snapshot History</h2>
+    <button type="button" class="pl-btn pl-btn--primary" hx-get="{% url 'billing_reconciliation_snapshot_form' %}" hx-target="#recon-snapshot-modal-body" hx-swap="innerHTML"
+            @click="document.getElementById('recon-snapshot-modal-body').innerHTML = 'Loading…'; $dispatch('open-modal', 'recon-snapshot-modal')" data-take-snapshot data-guidance-target="reconciliation.take-snapshot">Take Snapshot</button>
+  </div>
+  {% if snapshots %}
+  <table class="pl-members-table pl-tx-table">
+    <thead><tr><th scope="col">Period</th><th scope="col" class="pl-tx-num">Collected</th><th scope="col">Taken</th><th scope="col">How</th><th scope="col" class="pl-tx-actions">Actions</th></tr></thead>
+    <tbody>
+      {% for snap in snapshots %}
+      {% with pk_str=snap.pk|stringformat:"s" %}{% with delete_id="recon-snap-delete-"|add:pk_str first=snap.period_start|date:"M j" last=snap.period_end|date:"M j, Y" %}
+      <tr data-snapshot-row="{{ snap.pk }}">
+        <td class="pl-tx-table__name">{{ snap.period_start|date:"M j" }} to {{ snap.period_end|date:"M j, Y" }}{% if snap.title %}<span class="pl-tx-sub">{{ snap.title }}</span>{% endif %}</td>
+        <td class="pl-tx-num" data-label="Collected">{{ snap.grand_total_cents|signed_dollars }}</td>
+        <td data-label="Taken">{{ snap.taken_at|date:"M j, Y" }}</td>
+        <td data-label="How">{% if snap.is_auto %}Auto{% else %}Manual{% endif %}</td>
+        <td class="pl-tx-actions">
+          {% include "components/row_actions.html" with menu_include="billing/partials/_snapshot_menu.html" menu_label="Actions for "|add:first|add:" to "|add:last menu_script_off=True %}
+          {% include "components/confirm_modal.html" with confirm_id=delete_id confirm_title="Delete this snapshot?" confirm_message="This only removes the frozen record; it does not change any payments." confirm_action_url=snap.delete_url confirm_button_text="Delete" %}
+        </td>
+      </tr>
+      {% endwith %}{% endwith %}
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="pl-tx-empty"><p>No snapshots yet. Take one at month end to freeze that month's payouts.</p></div>
+  {% endif %}
+</section>
+{% include "components/modal.html" with modal_id="recon-snapshot-modal" modal_title="Take Snapshot" modal_size="sm" %}

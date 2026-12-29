@@ -1,0 +1,20 @@
+{# The confirms a transaction's "..." opens (#1897), one set per share owed; needs row. JS mode: a teleported hx-post form is not wired by htmx after the table refresh swaps it in. #}
+{% with line=row.line %}{% with pk_str=line.source_pk|stringformat:"s" %}
+{% for part in row.payout_parts %}{% if part.payout.owed %}{% with ids=line.source_kind|add:"-"|add:pk_str|add:"-"|add:part.payee_param %}
+{% url 'billing_reconciliation_mark_paid' line.source_kind line.source_pk as mark_url %}
+{% with mark_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: {payee: '"|add:part.payee_param|add:"'}})" %}
+{% include "components/confirm_modal.html" with confirm_id="tx-paid-"|add:ids confirm_title="Mark this share paid by hand?" confirm_message="It leaves Owed now and counts in Paid by hand. Nobody is told, and nothing is sent." confirm_js=mark_js confirm_button_text="Paid by Hand" confirm_button_style="primary" %}
+{% endwith %}
+{% if line.source_kind == "tour_credit" %}
+{% with credit_js="htmx.ajax('POST', '"|add:mark_url|add:"', {swap: 'none', values: {payee: '"|add:part.payee_param|add:"', paid_as: 'credit'}})" %}
+{% include "components/confirm_modal.html" with confirm_id="tx-credit-"|add:ids confirm_title="Mark this credit paid by credit?" confirm_message="It leaves Owed now and counts in Paid by credit, not in Paid by hand, since no money leaves Past Lives. Nobody is told, and nothing is sent." confirm_js=credit_js confirm_button_text="Paid by Credit" confirm_button_style="primary" %}
+{% endwith %}
+{% if part.payout.can_send %}
+{% url 'billing_reconciliation_send_credits' part.payee_pk as send_url %}
+{% with send_js="htmx.ajax('POST', '"|add:send_url|add:"', {swap: 'none', values: {lines: 'tour_credit:"|add:pk_str|add:"'}})" %}
+{% include "components/confirm_modal.html" with confirm_id="tx-send-"|add:ids confirm_title="Send this credit through Stripe?" confirm_body_include="billing/partials/_reconciliation_credit_line_send_confirm.html" confirm_js=send_js confirm_button_text="Send through Stripe" confirm_button_style="primary" %}
+{% endwith %}
+{% endif %}
+{% endif %}
+{% endwith %}{% endif %}{% endfor %}
+{% endwith %}{% endwith %}

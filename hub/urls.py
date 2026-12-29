@@ -31,6 +31,7 @@ from . import (
     location_views,
     manage_bookings,
     member_actions,
+    membership_views,
     notification_views,
     orientations_views,
     own_password,
@@ -1075,6 +1076,50 @@ urlpatterns = [
     ),
     path("manage/voting/settings/", views.voting_settings, name="hub_admin_voting_settings"),
     path("manage/guilds/", views.admin_guilds, name="hub_admin_guilds"),
+    # Manage Memberships (#1894): admins only, each view gated by fog_admin_required.
+    path("manage/memberships/", membership_views.hub_admin_memberships, name="hub_admin_memberships"),
+    path("manage/memberships/add/", membership_views.hub_admin_membership_add, name="hub_admin_membership_add"),
+    path(
+        "manage/memberships/<int:pk>/edit/",
+        membership_views.hub_admin_membership_edit,
+        name="hub_admin_membership_edit",
+    ),
+    path(
+        "manage/memberships/<int:pk>/cancel/",
+        membership_views.hub_admin_membership_cancel,
+        name="hub_admin_membership_cancel",
+    ),
+    path(
+        "manage/memberships/<int:pk>/cancel/undo/",
+        membership_views.hub_admin_membership_undo_cancel,
+        name="hub_admin_membership_undo_cancel",
+    ),
+    path(
+        "manage/memberships/<int:pk>/restart/",
+        membership_views.hub_admin_membership_restart,
+        name="hub_admin_membership_restart",
+    ),
+    path(
+        "manage/memberships/<int:pk>/start/remove/",
+        membership_views.hub_admin_membership_remove_start,
+        name="hub_admin_membership_remove_start",
+    ),
+    path("manage/memberships/plans/", membership_views.hub_admin_membership_plans, name="hub_admin_membership_plans"),
+    path(
+        "manage/memberships/plans/add/",
+        membership_views.hub_admin_membership_plan_add,
+        name="hub_admin_membership_plan_add",
+    ),
+    path(
+        "manage/memberships/plans/<int:pk>/edit/",
+        membership_views.hub_admin_membership_plan_edit,
+        name="hub_admin_membership_plan_edit",
+    ),
+    path(
+        "manage/memberships/plans/<int:pk>/delete/",
+        membership_views.hub_admin_membership_plan_delete,
+        name="hub_admin_membership_plan_delete",
+    ),
     path("manage/members/", views.admin_members, name="hub_admin_members"),
     path("manage/members/invite/", views.admin_member_invite, name="hub_admin_member_invite"),
     path("manage/members/create/", views.admin_member_create, name="hub_admin_member_create"),

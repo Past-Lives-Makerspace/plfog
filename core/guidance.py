@@ -116,6 +116,7 @@ PAGE_NAMES = {
     "hub_admin_guilds": "Admin Tools › Guilds",
     "hub_admin_member_agreement": "Admin Tools › Member Agreement",
     "hub_admin_members": "Admin Tools › Members",
+    "hub_admin_memberships": "Admin Tools › Memberships",
     "hub_admin_site_settings": "Admin Tools › Site Settings",
     "hub_admin_slideshow": "Admin Tools › Slideshow",
     "hub_admin_spotlight": "Admin Tools › Spotlight",
@@ -1303,10 +1304,11 @@ _GUIDANCE_LIST = (
         url_name="billing_admin_reports",
         help_key="admin.reconciliation",
         steps=(
-            "Open Reconciliation from Admin Tools.",
+            "Open Reconciliation from Admin Tools. Press a Transactions number to see the payments it counts.",
             "Owed now is what to pay instructors, Orientors and equipment managers by hand. Not yet due lists shares whose class has not happened yet.",
             "A transfer Stripe is retrying shows in its own column. Do not pay it by hand.",
-            "A tour or referral credit waits for you. Open its ... menu and pick Send through Stripe, Paid by hand or Paid by credit.",
+            "A tour or referral credit waits for you. On the Credits tab, open its ... menu and pick Send through Stripe, Paid by Hand or Paid by Credit.",
+            "Snapshots keeps each month as it was. Press Take Snapshot there and pick a month, or any dates, that are over.",
         ),
     ),
     Guidance(
@@ -1327,9 +1329,10 @@ _GUIDANCE_LIST = (
         query={"tab": "payments"},
         steps=(
             "Guild leads and staff open Payments or Reports from their guild's group on Guild Tools, instructors from Classes.",
-            "Payments lists what members paid the guilds you run and the classes you teach, cubby rent included, with CSV export.",
+            "Payments lists what members paid the guilds you run and the classes you teach, cubby rent included. Search it by payer, item, amount or number, and download it as a CSV.",
             "Reports shows what those payments collected and your share of it, for a month or any dates, with CSV and PDF export.",
-            "Refunds stay with the treasurer and admins.",
+            "Transactions lists the payments behind Reports. Press a Transactions number on Reports to open the ones it counts.",
+            "Refunds stay with the treasurer and admins, in a payment's ... menu.",
         ),
     ),
     Guidance(
@@ -1373,6 +1376,27 @@ _GUIDANCE_LIST = (
             "Open Members from Admin Tools, press ... beside a member and press Edit Member.",
             "The Permissions tab lists every guild they lead or help run, with a Class Reviewer switch for each, and the Can create events switch.",
             "Add them to a guild's staff, change a title or make them a guild lead from the same tab.",
+        ),
+    ),
+    Guidance(
+        key="admin.memberships",
+        audiences=("admins",),
+        title="Manage Memberships",
+        keywords=(
+            "membership",
+            "join",
+            "cancel membership",
+            "restart",
+            "plans",
+            "price",
+            "comped",
+        ),
+        summary="Add, cancel, restart and price memberships.",
+        url_name="hub_admin_memberships",
+        steps=(
+            "Open Memberships from Admin Tools. Press + Add New Member, or ... beside a member to edit, cancel or restart their membership.",
+            "A later start date lists the person under Starting Soon until that day. A later last day keeps their access through it.",
+            "The Plans tab adds a plan and changes its name or price. Airtable gets every change; nothing here charges anyone.",
         ),
     ),
     Guidance(

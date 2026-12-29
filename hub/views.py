@@ -6542,6 +6542,20 @@ ADMIN_TOOL_SECTIONS: tuple[tuple[str, tuple[ToolCard, ...]], ...] = (
                 ),
             ),
             ToolCard(
+                "memberships",
+                "Memberships",
+                "tool_memberships",
+                "Add, cancel, restart and price memberships, and set the plans.",
+                (
+                    "membership",
+                    "join",
+                    "cancel",
+                    "price",
+                    "plans",
+                    "comped",
+                ),
+            ),
+            ToolCard(
                 "orientations",
                 "Orientations",
                 "tool_orientations",
@@ -7084,6 +7098,7 @@ def tools_page(request: HttpRequest) -> ToolsPage | None:
         # Admins reach the HQ here as well as from the sidebar, which shows it to them once an HQ exists.
         "tool_holiday_bizarre": is_admin,
         "tool_manage_members": is_admin,
+        "tool_memberships": is_admin,
         # Guild Tools shows the same page as Orientation Bookings in the guild section instead.
         "tool_orientations": is_admin,
         "tool_payments": tool_payments,

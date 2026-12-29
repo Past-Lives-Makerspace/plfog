@@ -1,4 +1,4 @@
-"""BDD specs for fines on Payments, Reconciliation and the monthly money report, and the real Stripe webhook (#1676, part 2)."""
+"""BDD specs for fines on Payments, Transactions, Reconciliation and the monthly money report, and the real Stripe webhook (#1676, part 2)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,14 @@ from django.test import Client
 from django.urls import reverse
 
 from billing import fines, refunds
-from billing.models import Fine, PaymentRefund, Payout, ReconciliationSnapshot, StripeFeeRecord
+from billing.models import (
+    Fine,
+    PaymentRefund,
+    Payout,
+    ReconciliationSnapshot,
+    StripeFeeRecord,
+    TransactionAdjustment,
+)
 from billing.money_report import MoneyReport
 from billing.payments_panel import PanelWindow, build_payments_ledger
 from billing.reconciliation import (
@@ -43,6 +50,8 @@ IN_NOVEMBER = "start=2026-11-01&end=2026-11-30"
 DASHBOARD = "/billing/admin/dashboard/"
 PAYMENTS = f"{DASHBOARD}?tab=payments&{IN_NOVEMBER}"
 PAYMENTS_CSV = f"/billing/admin/payments/export/csv/?{IN_NOVEMBER}"
+TRANSACTIONS = f"{DASHBOARD}?tab=transactions&{IN_NOVEMBER}"
+TRANSACTIONS_CSV = f"/billing/admin/transactions/export/csv/?{IN_NOVEMBER}"
 REPORTS = f"{DASHBOARD}?tab=reconciliation&{IN_NOVEMBER}"
 REPORTS_CSV = f"/billing/admin/reconciliation/export/csv/?{IN_NOVEMBER}"
 REPORTS_PRINT = f"/billing/admin/reconciliation/print/?{IN_NOVEMBER}"
@@ -127,6 +136,16 @@ def _staff(guild: Guild, role: str, **fields: Any) -> Member:
     return member
 
 
+def _fine_lines(client: Client, url: str = TRANSACTIONS) -> list[Any]:
+    """The Transactions tab's fine rows."""
+    return [row for row in client.get(url).context["transactions"].rows if row.line.source_kind == "fine"]
+
+
+def _payment(client: Client, fine: Fine, url: str = PAYMENTS) -> str:
+    """The fine's own row on Payments, its "..." menu included."""
+    return client.get(url).content.decode().split(f'data-payment="fine:{fine.pk}"')[1].split("</tr>")[0]
+
+
 def _csv(client: Client, url: str) -> str:
     return b"".join(client.get(url).streaming_content).decode()  # type: ignore[attr-defined]
 
@@ -173,7 +192,18 @@ def describe_payments():
         body = page.content.decode()
         assert 'data-payments-source="fine"' in body and reverse("hub_fine", args=[fine.pk]) in body
         assert "$15.00 refunded" in body
+        assert '<option value="fine" selected data-payments-source="fine">Fine</option>' in body
         assert _fine_rows(client, f"{PAYMENTS}&source=late_fee") == []
+
+    def it_is_found_by_its_payer_item_number_and_amounts(wood, executor):
+        fine = _paid(guild=wood)
+        _change(fine, executor, 5)
+        client = _holder()
+        for search in ("member", "nuisance", f"fine {fine.pk}", f"%23{fine.pk}", "$20.00", "15.00"):
+            assert [row.source_pk for row in _fine_rows(client, f"{PAYMENTS}&search={search}")] == [fine.pk], search
+        assert _fine_rows(client, f"{PAYMENTS}&search=dumpster") == []
+        found = _csv(client, f"{PAYMENTS_CSV}&source=fine&search=nuisance").splitlines()
+        assert len(found) == 2 and ",Fine," in found[1]
 
     def it_exports_the_fine_and_its_refund(wood, executor):
         _change(_paid(guild=wood), executor, 5)
@@ -185,16 +215,20 @@ def describe_payments():
         fine = _paid(guild=wood)
         client = _holder()
         table = f"/billing/admin/payments/table/?{IN_NOVEMBER}"
-        assert "Refund</button>" not in re.sub(r"\s+", "", client.get(table).content.decode())
+        assert "Actions for" not in _payment(client, fine, table)  # nothing to do, so no "..." either
         fake.refusing = True
         _change(fine, executor)
         failed = PaymentRefund.objects.get()
         retry = reverse("billing_payment_refund_retry", args=[failed.pk])
         body = client.get(f"{table}&status=failed").content.decode()
         assert body.count("data-payments-fine-retry") == 1 and f'hx-post="{retry}"' in body
+        # In the row's own menu, and the only thing in it.
+        row = _payment(client, fine, table)
+        assert "Actions for Fine, Tier 1: Nuisance, Wood" in row
+        assert row.count('role="menuitem"') == 1 and "data-payments-refund" not in row and "refund/form" not in row
         fake.refusing = False
         assert client.post(retry).status_code == 204
-        assert "data-payments-fine-retry" not in client.get(table).content.decode()
+        assert "Actions for" not in _payment(client, fine, table)
         assert _fine_rows(client)[0].status == "refunded"
 
     def it_offers_no_retry_once_the_money_went_back_another_way(fake, wood, executor):
@@ -236,6 +270,69 @@ def describe_payments():
         Guild.objects.filter(pk=wood.pk).update(guild_lead=admin)
         assert _fine_rows(client)[0].amount_cents == 2000
 
+    def it_lets_no_search_find_a_hidden_amount(wood, executor):
+        fine = _paid(guild=wood)
+        _change(fine, executor, 5)
+        client = _as(_person("Plain Admin", admin=True))
+        assert [row.source_pk for row in _fine_rows(client, f"{PAYMENTS}&search=nuisance")] == [fine.pk]
+        for amount in ("$20.00", "$15.00"):
+            assert _fine_rows(client, f"{PAYMENTS}&search={amount}") == []
+            assert ",Fine," not in _csv(client, f"{PAYMENTS_CSV}&search={amount}")
+
+
+def describe_transactions():
+    def it_lists_a_fine_with_its_split_and_what_each_payee_is_owed(wood):
+        fine = _damage(wood)
+        client = _holder()
+        page = client.get(f"{TRANSACTIONS}&source=fine")
+        [row] = page.context["transactions"].rows
+        assert (row.line.source_label, row.line.source_pk) == ("Fine", fine.pk)
+        assert row.goes_to == [("Pip Parts", 10000), ("Wendy Worker", 3500)]
+        body = page.content.decode()
+        assert 'data-transactions-source="fine">Fines</a>' in body
+        assert body.count('data-line-payout-state="fine"') == 2 and body.count(">Owed, not paid out yet<") == 2
+        assert "Parts at cost: Pip Parts $100.00; Labor: Wendy Worker $35.00" in body
+
+    def it_offers_no_action_on_it(wood):
+        fine = _damage(wood)
+        row = _holder().get(TRANSACTIONS).content.decode().split(f'data-transaction="fine:{fine.pk}"')[1]
+        row = row.split("</tr>")[0]
+        for control in ("Actions for", "open-confirm", "hx-post", "hx-get", "data-recon-adjust"):
+            assert control not in row, control
+
+    def it_is_found_by_its_payees_shares_and_payout(wood):
+        fine = _damage(wood)
+        client = _holder()
+        for query in (
+            "search=wendy",
+            "search=damage",
+            f"search=fine {fine.pk}",
+            "search=$170.00",
+            "search=35.00",
+            "payout=due",
+            f"recipient=fine_payee:{fine.labor_payee_id}&payout=due",
+        ):
+            assert [row.line.source_pk for row in _fine_lines(client, f"{TRANSACTIONS}&{query}")] == [fine.pk], query
+        for query in ("payout=owed", "payout=hand", "payout=sent", "source=class"):
+            assert _fine_lines(client, f"{TRANSACTIONS}&{query}") == [], query
+
+    def it_opens_from_a_payees_count_with_their_share(wood):
+        fine = _damage(wood)
+        client = _holder()
+        row = client.get(REPORTS).content.decode().split(f'data-recon-row="fine_payee:{fine.labor_payee_id}"')[1]
+        found = re.search(r'<a href="([^"]+)" class="pl-tx-count"[^>]*>1</a>', row.split("</tr>")[0])
+        assert found is not None
+        page = client.get(html.unescape(found.group(1)))
+        ledger = page.context["transactions"]
+        assert ([row.line.source_pk for row in ledger.rows], ledger.total) == ([fine.pk], "$35.00")
+        assert "1 transaction for Wendy Worker" in page.content.decode()
+
+    def it_exports_what_the_tab_lists(wood):
+        fine = _damage(wood)
+        [heading, row] = _csv(_holder(), f"{TRANSACTIONS_CSV}&source=fine").splitlines()
+        assert row.startswith(f'2026-11-12,Fine,{fine.pk},Member,"Fine, Tier 3: Negligent damage, Wood",170.00,0.00')
+        assert "Pip Parts: Owed, not paid out yet; Wendy Worker: Owed, not paid out yet" in row
+
 
 def describe_who_sees_a_fine():
     @pytest.fixture
@@ -255,6 +352,22 @@ def describe_who_sees_a_fine():
         assert _shares(result) == {("guild", "Wood"): 1600}
         assert "Fine, Tier 1: Nuisance, Wood" in _csv(client, REPORTS_CSV)
         assert 'data-payments-source="fine"' in client.get(PAYMENTS).content.decode()
+        page = client.get(TRANSACTIONS)
+        [listed] = page.context["transactions"].rows
+        assert (listed.line.source_pk, listed.share_cents) == (world["wood"].pk, 1600)
+        assert 'data-transactions-source="fine"' in page.content.decode()
+        assert ",Fine," in _csv(client, TRANSACTIONS_CSV)
+
+    def it_does_not_name_a_payee_to_an_officer(wood):
+        """What the officer sees is their guild's share; who else is paid, and how, is the treasurer's (#1294)."""
+        _damage(wood)
+        client = _as(_staff(wood, "treasurer"))
+        page = client.get(TRANSACTIONS).content.decode()
+        assert "Fine, Tier 3: Negligent damage, Wood" in page and "$23.50" in page
+        for text in (page, _csv(client, TRANSACTIONS_CSV), client.get(REPORTS).content.decode()):
+            assert "Wendy" not in text and "Pip" not in text and "not paid out yet" not in text
+        assert _fine_lines(client, f"{TRANSACTIONS}&search=wendy") == []
+        assert _fine_lines(client, f"{TRANSACTIONS}&search=35.00") == []
 
     @pytest.mark.parametrize(("role", "title"), [("orienter", ""), ("", "Dust Wizard")])
     def it_is_nowhere_for_an_orientor_or_a_custom_title(world, wood, role, title):
@@ -264,6 +377,10 @@ def describe_who_sees_a_fine():
         assert _fine_rows(client) == [] and _fine_rows(client, f"{PAYMENTS}&source=fine") == []
         assert 'data-payments-source="fine"' not in client.get(PAYMENTS).content.decode()
         assert ",Fine," not in _csv(client, PAYMENTS_CSV)
+        page = client.get(f"{TRANSACTIONS}&source=fine")
+        assert page.context["transactions"].rows == [] and page.context["transactions"].in_dates == 0
+        assert 'data-transactions-source="fine"' not in page.content.decode()
+        assert ",Fine," not in _csv(client, TRANSACTIONS_CSV)
         result = client.get(REPORTS).context["reconciliation"]
         # Nor is its money left in the guild's own row, where it could be read off.
         assert (result.lines, _shares(result), result.grand_total_cents) == ([], {}, 0)
@@ -280,6 +397,22 @@ def describe_who_sees_a_fine():
         assert (alloc.total_cents, alloc.transaction_count) == (1000, 1)
         assert result.viewer_share_total_cents == 1000
 
+    def it_leaves_no_trace_in_the_order_of_two_guilds(wood):
+        """Largest first: a hidden fine's cents must not lift the smaller guild above the larger."""
+        from tests.billing.scoped_payments_spec import _registration
+
+        metal = GuildFactory(name="Metal")
+        for guild, cents in ((wood, 5000), (metal, 10000)):
+            registration = _registration(
+                guild=guild, title=f"In {guild}", instructors=[_person("Tea Cher")], cents=cents
+            )
+            type(registration).objects.filter(pk=registration.pk).update(confirmed_at=PAID)
+        _paid(guild=wood)
+        member = _staff(wood, "orienter")
+        GuildStaffMembershipFactory(guild=metal, member=member, role="orienter")
+        rows = _as(member).get(REPORTS).context["reconciliation"].groups[RecipientKind.GUILD]
+        assert [(row.label, row.total_cents) for row in rows] == [("Metal", 1000), ("Wood", 500)]
+
     def it_is_not_a_payees(wood):
         fine = _damage(wood)
         payee = fine.labor_payee
@@ -290,6 +423,7 @@ def describe_who_sees_a_fine():
         assert _fine_rows(client) == []
         result = client.get(REPORTS).context["reconciliation"]
         assert result.lines == [] and result.groups[RecipientKind.FINE_PAYEE] == []
+        assert _fine_lines(client) == [] and "Labor and Parts on Fines" not in _csv(client, REPORTS_CSV)
 
     def it_leaves_one_with_no_guild_to_admins(world):
         client = _as(_person("Plain Admin", admin=True))
@@ -357,6 +491,12 @@ def describe_reconciliation():
         assert shares["pl", "Past Lives"] == (575 + 8500 if amount else 17000)
         assert f"Past Lives holds ${'85.00' if amount else '170.00'} until its refund goes back" in line.note
         assert _ties(result)
+        # The month frozen now ties too, on the same figures.
+        ReconciliationSnapshot.take(period_start=NOVEMBER.start, period_end=NOVEMBER.end)
+        frozen = snapshot_audit_result(ReconciliationSnapshot.objects.get())
+        assert _shares(frozen) == {key: cents for key, cents in shares.items() if cents}
+        assert (frozen.not_due_total_cents, frozen.owed_now_total_cents) == (6750 if amount else 0, 0)
+        assert _ties(frozen)
 
     def it_shares_out_a_refund_made_in_the_stripe_dashboard(wood):
         fine = _damage(wood)
@@ -385,16 +525,23 @@ def describe_reconciliation():
         fine = _damage(wood)
         client = _holder()
         page = client.get(REPORTS).content.decode()
-        assert "Labor and Parts on Fines" in page and "Fine, Tier 3: Negligent damage, Wood" in page
-        assert page.count('data-line-payout-state="fine"') == 2 and "Owed, not paid out yet" in page
+        table = page.split('data-recon-group="fine_payee"')[1].split("</section>")[0]
+        assert "Labor and Parts on Fines</h2>" in table
+        for name, cents in (("Pip Parts", "100.00"), ("Wendy Worker", "35.00")):
+            row = table.split(name, 1)[1].split("</tr>")[0]
+            assert re.search(r"data-recon-owed-now>\$0\.00<", row)
+            assert re.search(rf"data-recon-not-due>\${re.escape(cents)}<", row)
+        [lead] = re.findall(r"<p[^>]*data-recon-pay-lead>([^<]+)</p>", page)
+        assert "Labor and parts on a fine are owed to that member, but the portal doesn't pay them out yet." in lead
         for control in ("data-recon-mark-paid", "data-recon-mark-all", f"/fine/{fine.pk}/"):
-            assert control not in page
+            assert control not in page and control not in client.get(TRANSACTIONS).content.decode()
+        assert client.get(reverse("billing_reconciliation_adjust_form", args=["fine", fine.pk])).status_code == 404
         for name in ("mark_paid", "adjust", "undo_paid"):
             url = reverse(f"billing_reconciliation_{name}", args=["fine", fine.pk])
             assert client.post(url, {"payee": fine.labor_payee_id}).status_code == 404
         row = reverse("billing_reconciliation_mark_row_paid", args=["fine_payee", fine.labor_payee_id])
         client.post(row, {"start": "2026-11-01", "end": "2026-11-30", "lines": f"fine:{fine.pk}"})
-        assert not Payout.objects.exists()
+        assert not Payout.objects.exists() and not TransactionAdjustment.objects.exists()
         assert "Labor and Parts on Fines,Wendy Worker,1,35.00" in _csv(client, REPORTS_CSV)
         printed = client.get(REPORTS_PRINT).content.decode()
         assert 'data-audit-ties="yes"' in printed and 'data-audit-part="fine_payee"' in printed

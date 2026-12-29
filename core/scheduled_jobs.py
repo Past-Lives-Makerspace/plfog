@@ -324,6 +324,21 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         excluded_cadences=_excluding(_HOURLY_AND_BELOW, _NEXT_15_MINUTES),
     ),
     ScheduledJob(
+        key="run_membership_dates",
+        name="Membership dates",
+        description=(
+            "Starts each membership on the day set on Manage Memberships, ends each one after its last day, "
+            "and sends Airtable any membership change it has not received."
+        ),
+        command="run_membership_dates",
+        schedule_label="Hourly",
+        cadence=Cadence.HOURLY,
+        excluded_cadences=_excluding(
+            (Cadence.WEEKLY, Cadence.MONTHLY),
+            "A last day or a start date set for this week would be acted on days late.",
+        ),
+    ),
+    ScheduledJob(
         key="send_council_reminders",
         name="Council Meeting reminders",
         description=(

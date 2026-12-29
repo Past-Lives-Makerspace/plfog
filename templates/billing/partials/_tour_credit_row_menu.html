@@ -1,0 +1,3 @@
+{# A Tour and Referral Credits row's "..." (#1897): its transactions, then how to settle what is owed. Needs row, transactions_url and what _reconciliation_tour_credit_menu.html reads. #}
+<a href="{{ transactions_url }}" class="pl-row-menu__item" role="menuitem" data-credits-view-transactions>View Transactions</a>
+{% if row.owed_cents and not reconciliation_scoped %}{% include "billing/partials/_reconciliation_tour_credit_menu.html" %}{% endif %}

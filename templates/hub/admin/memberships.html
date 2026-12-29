@@ -1,0 +1,85 @@
+{% extends "hub/base.html" %}
+{% comment %}
+Manage Memberships (#1894), the Memberships tab: hub.membership_views.hub_admin_memberships. Starting Soon lists the
+people whose membership has a later start; the table below is everyone who is or was a member. Edit, Cancel and
+Restart load into the one shared window (#membership-window), which is emptied each time it opens so the last
+person's form is never the one on screen.
+{% endcomment %}
+{% load classes_tags static %}
+{% block title %}Manage Memberships{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'css/memberships.css' %}">{% endblock %}
+{% block content %}
+<div class="pl-memberships" x-data
+     @open-modal.window="if ($event.detail === 'membership-window') document.getElementById('membership-window-body').innerHTML = '<p class=&quot;hub-text-muted&quot; role=&quot;status&quot;>Loading...</p>'">
+{% include "hub/admin/_membership_tabs.html" with active="memberships" action_include="hub/admin/_memberships_add_button.html" %}
+
+{% if starting_soon %}
+<section class="hub-card pl-memberships-card" data-starting-soon>
+  <h2 class="hub-detail-label">Starting Soon</h2>
+  <p class="hub-text-muted pl-memberships-card__sub">Not members yet. Each one becomes a member on their start date.</p>
+  <table class="pl-members-table pl-people-table pl-memberships-table">
+    <thead><tr><th scope="col">Name</th><th scope="col">Will Start With</th><th scope="col">Starts</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+      {% for member in starting_soon %}
+      <tr data-starting-member="{{ member.pk }}">
+        <td data-label="Name">{{ member.staff_label }}<span class="pl-memberships-sub">{{ member.primary_email }}</span></td>
+        <td data-label="Will Start With">{{ member.terms_label }}</td>
+        <td data-label="Starts">{{ member.membership_starts_on|date:"M j, Y" }}</td>
+        <td class="pl-people-table__actions">
+          {% concat "Actions for " member.staff_label as actions_label %}
+          {% include "components/row_actions.html" with menu_include="hub/admin/_starting_soon_menu.html" menu_label=actions_label menu_script_off=True %}
+          {% url 'hub_admin_membership_remove_start' member.pk as remove_url %}
+          {% concat "remove-start-" member.pk as remove_id %}
+          {% concat member.staff_label " will not become a member on that day. They stay on file as they are now." as remove_message %}
+          {% include "components/confirm_modal.html" with confirm_id=remove_id confirm_title="Remove From Starting Soon?" confirm_message=remove_message confirm_action_url=remove_url confirm_button_text="Remove" confirm_cancel_text="Keep" %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<section class="hub-card pl-memberships-card" data-memberships>
+  <form method="get" class="pl-memberships-filters" role="search" data-memberships-filters>
+    {% for field in filters %}
+    <div class="pl-memberships-filters__field pl-memberships-filters__field--{{ field.name }}">{% include "components/form_field.html" with field=field field_hint_off=True %}</div>
+    {% endfor %}
+    {% if is_filtered %}<a href="{% url 'hub_admin_memberships' %}" class="hub-btn hub-btn--sm hub-btn--ghost pl-memberships-filters__clear">Clear</a>{% endif %}
+  </form>
+  {% if rows %}
+  <table class="pl-members-table pl-people-table pl-memberships-table">
+    <thead><tr><th scope="col">Name</th><th scope="col">Plan</th><th scope="col">Price a Month</th><th scope="col">Paid</th><th scope="col">Status</th><th scope="col">Started</th><th scope="col">Last Day</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>
+      {% for row in rows %}{% with member=row.member %}
+      <tr data-membership="{{ member.pk }}">
+        <td data-label="Name">{{ member.staff_label }}<span class="pl-memberships-sub">{{ member.primary_email }}</span></td>
+        <td data-label="Plan">{% if member.plan %}{{ member.plan.name }}{% else %}No plan{% endif %}</td>
+        <td data-label="Price a Month">{{ member.price_label }}{% if member.own_monthly_price %}<span class="pl-memberships-sub">Own price</span>{% endif %}</td>
+        <td data-label="Paid">{% if member.is_comped %}Comped{% else %}Outside the portal{% endif %}{% if row.kind %}<span class="pl-memberships-sub">{{ row.kind }}</span>{% endif %}</td>
+        <td data-label="Status"><span class="hub-pill hub-pill--{{ row.state.1 }}">{{ row.state.0 }}</span></td>
+        <td data-label="Started" class="pl-memberships-table__date{% if not member.join_date %} pl-memberships-table__blank{% endif %}">{{ member.join_date|date:"M j, Y" }}</td>
+        <td data-label="Last Day" class="pl-memberships-table__date{% if not row.last_day %} pl-memberships-table__blank{% endif %}">{{ row.last_day|date:"M j, Y" }}</td>
+        <td class="pl-people-table__actions">
+          {% concat "Actions for " member.staff_label as actions_label %}
+          {% include "components/row_actions.html" with menu_include="hub/admin/_membership_menu.html" menu_label=actions_label menu_script_off=True %}
+          {% if member.membership_ends_on %}
+          {% url 'hub_admin_membership_undo_cancel' member.pk as undo_url %}
+          {% concat "undo-cancel-" member.pk as undo_id %}
+          {% concat member.staff_label " stays a member with no last day." as undo_message %}
+          {% include "components/confirm_modal.html" with confirm_id=undo_id confirm_title="Undo This Cancellation?" confirm_message=undo_message confirm_action_url=undo_url confirm_button_text="Undo Cancellation" confirm_button_style="primary" confirm_cancel_text="Go Back" %}
+          {% endif %}
+        </td>
+      </tr>
+      {% endwith %}{% endfor %}
+    </tbody>
+  </table>
+  {% include "components/table_pagination.html" %}
+  {% else %}
+  <p class="hub-text-muted pl-memberships-empty" data-memberships-empty>{% if is_filtered %}No memberships match. <a href="{% url 'hub_admin_memberships' %}">Clear the filters</a>.{% else %}No active memberships yet. Press + Add New Member to add the first.{% endif %}</p>
+  {% endif %}
+</section>
+{% include "components/row_actions_script.html" %}
+{% include "components/modal.html" with modal_id="membership-window" modal_title="Membership" modal_dynamic_title=True %}
+</div>
+{% endblock %}
