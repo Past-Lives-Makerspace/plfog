@@ -100,10 +100,12 @@ def _was_done(said: set[str], errors: dict[str, list[str]], *, is_empty: bool) -
         is_empty: Whether it answered with nothing at all, as a finished htmx action does. A redirect is
             not that: a view also sends someone away without a word when it did nothing.
     """
-    if "error" in said or (errors and "success" not in said):
+    if "error" in said:
         return False
-    if "warning" in said:  # Said of a change that was made as often as of one that was not.
+    if "warning" in said:  # Said of a change that was made as often as not, even beside a refused form.
         return None
+    if errors and "success" not in said:
+        return False
     return True if "success" in said or (is_empty and not said) else None
 
 

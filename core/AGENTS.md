@@ -61,7 +61,7 @@ A login lasts `settings.LOGIN_SESSION_AGE` (90 days) from the last visit (#1845)
 - Answers (`core/portal_answer.py`): `ok`, `status`, `messages`, `errors` by field, `redirect`, `page`. JSON, files and streams pass through.
 - `ok` for a write, defined here and decided in `_was_done`:
   - `true`: the portal confirmed it. A success message with no warning beside it, or an empty 2xx answer with no message.
-  - `false`, a 400: the portal refused it. An error message or toast; or a refused form or an error element on the page, with no success message.
+  - `false`, a 400: the portal refused it. An error message or toast; or a refused form or an error element on the page, with no success or warning message.
   - `null`, a 200: the portal did not say. A warning, an info message, a redirect without a message, or a page drawn again. Read `messages`, `redirect` and `page.text`, and check before sending it again.
   A 4xx or 5xx is always `false`. JSON a view sends itself passes through, so its status is the answer. A view that wants a token to know it worked leaves a success message.
 - `core/form_refusals.py` wraps `full_clean` of forms and formsets, once, to know which were refused; it records only during a token request, and rows marked for deletion are skipped.

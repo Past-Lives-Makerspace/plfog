@@ -232,13 +232,13 @@ def describe_ok():
         assert (body["ok"], body["status"]) == (None, 200)
         assert body["page"]["text"] == "Stripe is not set up."
 
-    def it_is_false_for_a_refused_form_beside_a_warning():
+    def it_does_not_call_a_saved_change_refused_when_a_warning_says_what_was_left_out():
         request = _request()
-        messages.warning(request, "Photo skipped.")
+        messages.warning(request, "Saved, but the photo was not.")
         with watching() as checked:
             _Form({}).is_valid()
 
-        assert _body(_answer(HttpResponseRedirect("/next/"), request, checked=checked))["ok"] is False
+        assert _body(_answer(HttpResponseRedirect("/next/"), request, checked=checked))["ok"] is None
 
     def it_lists_the_errors_of_a_form_that_did_not_matter():
         request = _request()
