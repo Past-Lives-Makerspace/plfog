@@ -1,0 +1,24 @@
+bump = "minor"
+date = "2026-12-29"
+audience = ["admins", "treasurers", "guild-staff", "instructors"]
+feature = "admin.reconciliation"
+target = "reconciliation.statement"
+guidance = "shots"
+title = "A statement for every guild and person"
+changes = [
+  "Click a name on Reconciliation or Reports to open its statement: how the total adds up, where the money is now, and every transaction behind it.",
+  "Print a statement or save it as a PDF.",
+  "Your own statement says what it does not cover and where to see the rest.",
+  "With Financials: a statement shows who pays Stripe's fees and how much they came to, and its menu has everything you can do for that person.",
+  "With Financials: before you mark anything paid by hand, the portal names the person and the amount, and stops if the amount changed since you opened the page.",
+  "With Financials: Past Lives keeps now takes off money someone kept after a refund, and money held until a fine's refund goes through.",
+]
+
+[[shots]]
+caption = "On Reconciliation or Reports, click a name."
+
+[[shots]]
+caption = "The statement shows how the total adds up and where the money is now, with every transaction below."
+
+[[shots]]
+caption = "Print it, or save it as a PDF."
