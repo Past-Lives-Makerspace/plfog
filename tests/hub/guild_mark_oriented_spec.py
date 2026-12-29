@@ -175,10 +175,12 @@ def describe_the_modal():
         guild = GuildFactory(guild_lead=lead)
         OrientationTypeFactory(guild=guild)
         olive = _follower(guild, "Olive")
+        pane = _pane(client, guild)
         assert (
             f"$dispatch('pl-mark-oriented', {{members: [{{pk: '{olive.pk}', name: 'Olive'}}]}}); "
-            "$dispatch('open-modal', 'guild-mark-oriented')\">Mark Oriented</button>"
-        ) in _pane(client, guild)
+            "$dispatch('open-modal', 'guild-mark-oriented')\">"
+        ) in pane
+        assert "Mark Oriented</button>" in pane.split('data-testid="member-action-mark-oriented"', 1)[1][:900]
 
 
 def describe_role_pills():
@@ -222,7 +224,7 @@ def describe_the_row_menu():
         assert f"{reverse('hub_guild_cubbies_rentals', args=[guild.pk])}?member={olive.pk}" in menu
         assert f"{reverse('hub_guild_edit', args=[guild.pk])}?tab=staff&amp;member={olive.pk}" in menu
         assert f"{reverse('hub_guild_edit', args=[guild.pk])}?tab=teachers&amp;member={olive.pk}" in menu
-        assert ">Approve to Teach</a>" in menu
+        assert "Approve to Teach</a>" in menu
         assert "Edit Member" not in menu and 'data-testid="member-action-edit"' not in menu
 
     def it_offers_remove_from_teachers_behind_a_confirm_once_approved(client: Client):
@@ -231,9 +233,8 @@ def describe_the_row_menu():
         teacher = _follower(guild, "Teacher")
         guild.approved_teachers.add(teacher)
         pane = _pane(client, guild)
-        assert (
-            f"$dispatch('open-confirm', 'gm-unteach-{guild.pk}-{teacher.pk}')\">Remove from Teachers</button>" in pane
-        )
+        assert f"$dispatch('open-confirm', 'gm-unteach-{guild.pk}-{teacher.pk}')\">" in pane
+        assert "Remove from Teachers</button>" in pane
         assert f'action="{reverse("hub_guild_approved_teacher_remove", args=[guild.pk, teacher.pk])}"' in pane
         assert 'data-testid="member-action-teach"' not in pane
 
@@ -245,7 +246,7 @@ def describe_the_row_menu():
         edit = f'href="{reverse("hub_admin_member_edit", args=[olive.pk])}"'
         assert edit in menu
         assert menu.index('data-testid="member-action-staff"') < menu.index(edit)
-        assert ">Edit Member</a>" in menu
+        assert "Edit Member</a>" in menu
 
 
 def describe_marking():
@@ -347,8 +348,9 @@ def describe_remove_orientation():
         _completed_booking(_follower(guild, "Booked"), bed)
         pane = _pane(client, guild)
         assert pane.count('data-testid="member-action-remove-orientation"') == 3
-        assert f"$dispatch('open-confirm', 'gm-remove-record-{record.pk}')\">Remove Orientation</button>" in pane
-        assert ">Remove Orientation: Compost Care</button>" in pane
+        assert f"$dispatch('open-confirm', 'gm-remove-record-{record.pk}')\">" in pane
+        assert "Remove Orientation</button>" in pane
+        assert "Remove Orientation: Compost Care</button>" in pane
         assert f'action="{reverse("hub_guild_orientation_record_remove", args=[guild.pk, record.pk])}"' in pane
         assert "Remove Recorded&#x27;s Bed Basics orientation? A booking they completed still counts." in pane
 

@@ -239,6 +239,7 @@ A photo that opens full screen opens the one shared viewer, never a new tab and 
 
 Wherever a page lists members to a guild's lead, its staff or an admin, each one gets the standard Actions "..." (#1889), never an Edit button or a menu of its own: the Member Directory, Manage Members and the guild page's Members tab. `hub/member_actions.py` builds it as a `MemberMenu`, and its docstring says how to add an option.
 
+- An option with an icon in front of its label adds `pl-row-menu__item--icon` and draws a `.pl-row-menu__icon` (18px, the sidebar's line style). The member Actions menu does this for every option through `hub/partials/_member_action_icon.html`.
 - A page with many members passes `menu_src` (`hub_member_actions`) to `components/row_actions.html`, so a menu is fetched when it opens, with `menu_script_off=True` and one `components/row_actions_script.html` for the page.
 - Such a page also includes `hub/partials/_member_guild_modal.html` once: an option that belongs to a guild asks which one when the viewer runs several.
 - Show it only when `runs_member_actions(request)` is true; `actionable_members(request)` is who a viewer may open it for.

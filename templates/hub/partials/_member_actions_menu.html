@@ -4,20 +4,21 @@ tab, the Member Directory and Manage Members, so the options and their order are
 menu is a hub.member_actions.MemberMenu. A guild option (_member_action.html) links straight to the
 guild's screen, or opens Pick a Guild (_member_guild_modal.html, once per page) when there are several.
 A user with no member record has only Email and Edit. Each removal's confirm sits beside the menu.
+Every option has an icon in front of its label (_member_action_icon.html).
 {% endcomment %}
-{% if menu.email %}<a href="mailto:{{ menu.email }}" class="pl-row-menu__item" role="menuitem" data-testid="member-action-email" @click="closeAndRefocus()">Email</a>{% else %}<span class="pl-row-menu__item hub-text-muted" role="menuitem" aria-disabled="true" tabindex="-1">No email on file</span>{% endif %}
-{% if menu.mark_oriented and menu.marks_in_place %}<button type="button" class="pl-row-menu__item" role="menuitem" data-testid="member-action-mark-oriented" @click="closeAndRefocus(); $dispatch('pl-mark-oriented', {members: [{pk: '{{ menu.pk }}', name: '{{ menu.name|escapejs }}'}]}); $dispatch('open-modal', 'guild-mark-oriented')">Mark Oriented</button>{% else %}{% include "hub/partials/_member_action.html" with option=menu.mark_oriented %}{% endif %}
+{% if menu.email %}<a href="mailto:{{ menu.email }}" class="pl-row-menu__item pl-row-menu__item--icon" role="menuitem" data-testid="member-action-email" @click="closeAndRefocus()">{% include "hub/partials/_member_action_icon.html" with icon="email" logo_prefix="" %}Email</a>{% else %}<span class="pl-row-menu__item pl-row-menu__item--icon hub-text-muted" role="menuitem" aria-disabled="true" tabindex="-1">{% include "hub/partials/_member_action_icon.html" with icon="email" logo_prefix="" %}No email on file</span>{% endif %}
+{% if menu.mark_oriented and menu.marks_in_place %}<button type="button" class="pl-row-menu__item pl-row-menu__item--icon" role="menuitem" data-testid="member-action-mark-oriented" @click="closeAndRefocus(); $dispatch('pl-mark-oriented', {members: [{pk: '{{ menu.pk }}', name: '{{ menu.name|escapejs }}'}]}); $dispatch('open-modal', 'guild-mark-oriented')">{% include "hub/partials/_member_action_icon.html" with icon="mark-oriented" logo_prefix="" %}Mark Oriented</button>{% else %}{% include "hub/partials/_member_action.html" with option=menu.mark_oriented %}{% endif %}
 {% include "hub/partials/_member_action.html" with option=menu.book %}
-{% for removal in menu.records %}<button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" data-testid="member-action-remove-orientation" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ removal.confirm_id }}')">{{ removal.label }}</button>{% endfor %}
+{% for removal in menu.records %}<button type="button" class="pl-row-menu__item pl-row-menu__item--icon pl-row-menu__item--danger" role="menuitem" data-testid="member-action-remove-orientation" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ removal.confirm_id }}')">{% include "hub/partials/_member_action_icon.html" with icon="remove-orientation" logo_prefix="" %}{{ removal.label }}</button>{% endfor %}
 {% if menu.cubby %}<div class="pl-row-menu__divider" role="separator"></div>{% endif %}
 {% include "hub/partials/_member_action.html" with option=menu.cubby %}
 {% include "hub/partials/_member_action.html" with option=menu.staff %}
 {% include "hub/partials/_member_action.html" with option=menu.teach %}
-{% for removal in menu.teacher_removals %}<button type="button" class="pl-row-menu__item" role="menuitem" data-testid="member-action-unteach" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ removal.confirm_id }}')">{{ removal.label }}</button>{% endfor %}
-{% if menu.fine_url %}<a href="{{ menu.fine_url }}" class="pl-row-menu__item" role="menuitem" data-testid="member-action-fine">Fine Member</a>{% endif %}
+{% for removal in menu.teacher_removals %}<button type="button" class="pl-row-menu__item pl-row-menu__item--icon" role="menuitem" data-testid="member-action-unteach" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ removal.confirm_id }}')">{% include "hub/partials/_member_action_icon.html" with icon="unteach" logo_prefix="" %}{{ removal.label }}</button>{% endfor %}
+{% if menu.fine_url %}<a href="{{ menu.fine_url }}" class="pl-row-menu__item pl-row-menu__item--icon" role="menuitem" data-testid="member-action-fine">{% include "hub/partials/_member_action_icon.html" with icon="fine" logo_prefix="" %}Fine Member</a>{% endif %}
 {% if menu.edit_url %}
 {% if menu.cubby %}<div class="pl-row-menu__divider" role="separator"></div>{% endif %}
-<a href="{{ menu.edit_url }}" class="pl-row-menu__item" role="menuitem" data-testid="member-action-edit" hx-boost="false">{{ menu.edit_label }}</a>
+<a href="{{ menu.edit_url }}" class="pl-row-menu__item pl-row-menu__item--icon" role="menuitem" data-testid="member-action-edit" hx-boost="false">{% include "hub/partials/_member_action_icon.html" with icon="edit" logo_prefix="" %}{{ menu.edit_label }}</a>
 {% endif %}
 {% for removal in menu.records %}{% include "components/confirm_modal.html" with confirm_id=removal.confirm_id confirm_title="Remove Orientation" confirm_message=removal.message confirm_action_url=removal.url confirm_button_text="Remove Orientation" %}{% endfor %}
 {% for removal in menu.teacher_removals %}{% include "components/confirm_modal.html" with confirm_id=removal.confirm_id confirm_title="Remove from Teachers?" confirm_message=removal.message confirm_action_url=removal.url confirm_button_text="Remove Teacher" %}{% endfor %}
