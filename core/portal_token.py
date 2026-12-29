@@ -34,7 +34,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -182,40 +182,63 @@ def _user_of(api_token_key: str) -> User | None:
 
 def _refusal_for(user: User, request: HttpRequest) -> HttpResponseBase | None:
     """Why this account may not make this call; None when it may."""
+    if not user.is_active:
+        return refusal(401, BAD_TOKEN)
+    # The path the resolver matches, already decoded.
+    reason = refused_account(user) or refused_area(request.path_info)
+    return refusal(403, reason) if reason else None
+
+
+def refused_account(user: User) -> str:
+    """Why this account's token does not work on portal pages; ``""`` when it does.
+
+    The one rule on who, for the pages and for the list of them (``api.permissions.IsPortalTokenAccount``).
+    """
     from rest_framework.exceptions import PermissionDenied
 
     from api.permissions import IsFogAdmin
 
-    if not user.is_active:
-        return refusal(401, BAD_TOKEN)
     if user.pk not in settings.PORTAL_TOKEN_USER_IDS:
-        return refusal(403, NOT_LISTED)
+        return NOT_LISTED
     try:
         is_admin = IsFogAdmin().has_permission(cast("Request", SimpleNamespace(user=user)), cast("APIView", None))
     except PermissionDenied as locked_out:
-        return refusal(403, str(locked_out.detail))
-    if not is_admin:
-        return refusal(403, NOT_ADMIN)
-    # The path the resolver matches, already decoded; the added slash covers "/admin".
-    for area, reason in REFUSED_AREAS.items():
-        if f"{request.path_info}/".startswith(area):
-            return refusal(403, reason)
+        return str(locked_out.detail)
+    return "" if is_admin else NOT_ADMIN
+
+
+def refused_area(path: str) -> str:
+    """Why every token is refused at ``path``; ``""`` when it is open. The added slash covers "/admin"."""
+    return next((reason for area, reason in REFUSED_AREAS.items() if f"{path}/".startswith(area)), "")
+
+
+class RefusedWrite(NamedTuple):
+    """Why a view's writes are refused, and when. ``applies`` is None when every one is."""
+
+    reason: str
+    applies: Callable[[HttpRequest, dict[str, Any]], bool] | None = None
+
+
+def refused_write_rule(view_name: str) -> RefusedWrite | None:
+    """The rule on writes to ``view_name``, which the list of actions shows too; None when all are open."""
+    if view_name in REFUSED_WRITES:
+        return RefusedWrite(REFUSED_WRITES[view_name])
+    if view_name in ADMIN_EMAIL_WRITES:
+        return RefusedWrite(ADMIN_EMAILS_REFUSED, _names_an_admin)
+    if view_name == "hub_user_settings":
+        return RefusedWrite(TOKEN_FORMS_REFUSED, _is_token_form)
     return None
 
 
 def _refused_write(request: HttpRequest, view_kwargs: dict[str, Any]) -> str:
     """Why no token may make this write, by the view it reached; ``""`` when it may."""
-    view_name = request.resolver_match.view_name  # type: ignore[union-attr]  # Set before process_view.
-    if view_name in REFUSED_WRITES:
-        return REFUSED_WRITES[view_name]
-    if view_name in ADMIN_EMAIL_WRITES and _names_an_admin(view_kwargs):
-        return ADMIN_EMAILS_REFUSED
-    if view_name == "hub_user_settings" and _is_token_form(request):
-        return TOKEN_FORMS_REFUSED
-    return ""
+    rule = refused_write_rule(request.resolver_match.view_name)  # type: ignore[union-attr]  # Set before process_view.
+    if rule is None or (rule.applies is not None and not rule.applies(request, view_kwargs)):
+        return ""
+    return rule.reason
 
 
-def _names_an_admin(view_kwargs: dict[str, Any]) -> bool:
+def _names_an_admin(request: HttpRequest, view_kwargs: dict[str, Any]) -> bool:
     """Whether the address names an admin: a superuser, or a member of any status with the admin role."""
     from membership.models import Member
 
@@ -228,7 +251,7 @@ def _names_an_admin(view_kwargs: dict[str, Any]) -> bool:
     return get_user_model().objects.filter(pk=user_pk, is_superuser=True).exists()
 
 
-def _is_token_form(request: HttpRequest) -> bool:
+def _is_token_form(request: HttpRequest, view_kwargs: dict[str, Any]) -> bool:
     """Whether this submits Settings > API: any ``form_id`` it sends counts, not only the last."""
     from hub.api_token import FORM_IDS
 

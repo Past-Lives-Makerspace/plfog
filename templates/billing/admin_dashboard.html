@@ -595,6 +595,13 @@
     return match ? match.split('=')[1] : '';
   }
 
+  {# Every value from the server is text: a member types their own item's description, and this is an admin's page. #}
+  function plText(value) {
+    const holder = document.createElement('div');
+    holder.textContent = value ?? '';
+    return holder.innerHTML.replaceAll('"', '&quot;');
+  }
+
   function openTabModal(tabPk) {
     _currentTabPk = tabPk;
     fetch('/billing/admin/tab/' + tabPk + '/detail/')
@@ -610,7 +617,7 @@
         const entriesEl = document.getElementById('tdm-entries');
         entriesEl.innerHTML = data.pending_entries.length
           ? data.pending_entries.map(e =>
-              '<tr><td>' + e.description + '</td><td style="color:var(--hub-text-muted)">' + e.date + '</td><td class="text-right">' + dollars(e.amount) + '</td></tr>'
+              '<tr><td>' + plText(e.description) + '</td><td style="color:var(--hub-text-muted)">' + plText(e.date) + '</td><td class="text-right">' + plText(dollars(e.amount)) + '</td></tr>'
             ).join('')
           : '<tr><td colspan="3" style="color:var(--hub-text-muted);text-align:center;padding:0.75rem">No pending entries.</td></tr>';
 
@@ -620,10 +627,10 @@
               const badge = c.status === 'succeeded'
                 ? '<span class="pl-badge pl-badge--ok">Succeeded</span>'
                 : '<span class="pl-badge pl-badge--fail">Failed</span>';
-              const action = (c.status === 'succeeded' && c.receipt_url)
-                ? '<a href="' + c.receipt_url + '" target="_blank" class="pl-btn pl-btn--sm pl-btn--secondary">Receipt</a>'
+              const action = (c.status === 'succeeded' && (c.receipt_url || '').startsWith('https://'))
+                ? '<a href="' + plText(c.receipt_url) + '" target="_blank" class="pl-btn pl-btn--sm pl-btn--secondary">Receipt</a>'
                 : '';
-              return '<tr><td style="color:var(--hub-text-muted)">' + c.date + '</td><td>' + badge + '</td><td class="text-right">' + dollars(c.amount) + '</td><td>' + action + '</td></tr>';
+              return '<tr><td style="color:var(--hub-text-muted)">' + plText(c.date) + '</td><td>' + badge + '</td><td class="text-right">' + plText(dollars(c.amount)) + '</td><td>' + action + '</td></tr>';
             }).join('')
           : '<tr><td colspan="4" style="color:var(--hub-text-muted);text-align:center;padding:0.75rem">No charge history.</td></tr>';
 

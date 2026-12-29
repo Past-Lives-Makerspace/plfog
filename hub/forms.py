@@ -23,6 +23,7 @@ from django.core.validators import MaxLengthValidator
 from django.db.models import Case, Q, QuerySet, TextChoices, Value, When
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.html import escape
 from django.utils.text import slugify
 
@@ -158,6 +159,7 @@ from membership.models import (
     SkillCategory,
     Space,
     SpaceRequest,
+    SuspendedPersonError,
     SlideshowSlide,
     SlideshowZone,
     MAX_RSVP_PARTY_SIZE,
@@ -5724,8 +5726,9 @@ class OrientationAmountForm(forms.Form):
 
 
 class OrientationSlotChoiceField(forms.ModelChoiceField):
-    """Slot dropdown whose labels surface seats held by checkouts in progress.
+    """Slot dropdown: "Bench Basics, Sat Jan 3, 1:00 PM, Wood Shop", with seats held by checkouts in progress.
 
+    The time is the makerspace's own and comes before the owner, so a phone's narrow box still shows it.
     Without this a lead sees a slot mysteriously full: holds consume seats but
     never appear in ``active()`` queries. Prefers the ``hold_count`` annotation
     (``with_pending_hold_count``); falls back to the per-row property.
@@ -5735,25 +5738,143 @@ class OrientationSlotChoiceField(forms.ModelChoiceField):
         holds = getattr(obj, "hold_count", None)
         if holds is None:
             holds = obj.pending_hold_count
+        when = date_format(timezone.localtime(obj.starts_at), "D M j, g:i A")
+        label = f"{obj.orientation_type.name}, {when}, {obj.orientation_type.owner_name}"
         if not holds:
-            return str(obj)
+            return label
         noun = "seat" if holds == 1 else "seats"
-        return f"{obj} — {holds} {noun} held by a checkout in progress"
+        return f"{label}, {holds} {noun} held by a checkout in progress"
 
 
 class OrientationAddMemberForm(forms.Form):
-    """Admin/lead adds a member to an orientation slot from the dashboard."""
+    """Staff add someone to an orientation slot from the Bookings tab's Add a Member window.
 
-    member = forms.ModelChoiceField(
-        queryset=Member.objects.filter(status=Member.Status.ACTIVE).without_hidden().order_by("full_legal_name"),
-        label="Member",
+    ``who`` is the window's switch: Someone on File picks an active member from the house member
+    picker (``inquiryMemberPicker``), Someone New takes a visitor's name and email (#1893). Only the
+    chosen side is required or checked; what was typed on the other is kept and ignored.
+    """
+
+    ON_FILE = "file"
+    NEW = "new"
+    MEMBER_LIST_ID = "orientation-add-people"
+    PICK_SOMEONE = "Pick a person from the list."
+
+    name = forms.CharField(
+        label="Name",
+        max_length=150,
+        widget=forms.TextInput(attrs={"autocomplete": "off"}),
+        error_messages={"required": "Enter their name."},
     )
-    slot = OrientationSlotChoiceField(queryset=OrientationSlot.objects.none(), label="Slot")
+    email = forms.EmailField(
+        label="Email",
+        # The new account's username, which holds 150 characters.
+        max_length=150,
+        widget=forms.EmailInput(attrs={"autocomplete": "off"}),
+        error_messages={"required": "Enter their email.", "invalid": "Enter a valid email address."},
+    )
+    slot = OrientationSlotChoiceField(
+        queryset=OrientationSlot.objects.none(),
+        label="Slot",
+        empty_label="Pick a time",
+        error_messages={"required": "Pick a time.", "invalid_choice": "That time isn't open to you. Pick another."},
+    )
 
-    def __init__(self, *args: Any, slot_queryset: Any = None, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *args: Any,
+        slot_queryset: Any = None,
+        member_pk: int | None = None,
+        shows_every_email: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        """``member_pk`` starts that member picked (#1889). ``shows_every_email`` lets the search match an
+        address its member keeps private, for the admins who may see it."""
+        from hub.cubby_forms import member_picker_field
+        from hub.views import _primary_email_prefetch
+
         super().__init__(*args, **kwargs)
+        person = member_picker_field(self.MEMBER_LIST_ID)
+        person.label = "Person"
+        person.widget.attrs["placeholder"] = "Search a name or email"
+        person.error_messages["required"] = self.PICK_SOMEONE
+        self.fields["member"] = person
+        self.order_fields(["member"])
+        self.who = self.NEW if self.is_bound and self.data.get("who") == self.NEW else self.ON_FILE
+        self._unused = ("member",) if self.who == self.NEW else ("name", "email")
+        for unused in self._unused:
+            self.fields[unused].required = False
         if slot_queryset is not None:
             cast(forms.ModelChoiceField, self.fields["slot"]).queryset = slot_queryset
+        labels = member_picker_labels(
+            Member.objects.filter(status=Member.Status.ACTIVE)
+            .without_hidden()
+            .select_related("user")
+            .prefetch_related(_primary_email_prefetch("user__emailaddress_set"))
+            .order_by("full_legal_name", "pk"),
+            # An account with no name yet still needs a row a person can read and pick.
+            name_of=lambda member: member.staff_label or f"Member #{member.pk}",
+        )
+        # Someone the directory leaves out shares no address with other members, whatever their other settings.
+        listed = set() if shows_every_email else set(Member.objects.directory_visible().values_list("pk", flat=True))
+        #: (label, the address the search matches as well as the name) for each row of the list.
+        self.member_options = [
+            (
+                label,
+                member.primary_email
+                if shows_every_email or (member.pk in listed and member.is_public("email"))
+                else "",
+            )
+            for label, member in labels.items()
+        ]
+        self._members_by_label = member_picker_lookup(labels)
+        if member_pk is not None:
+            self.initial["member"] = next((label for label, member in labels.items() if member.pk == member_pk), "")
+
+    def clean(self) -> dict[str, Any]:
+        cleaned: dict[str, Any] = super().clean() or {}
+        for unused in self._unused:
+            self.errors.pop(unused, None)
+        if cleaned.get("member") and self.who == self.ON_FILE:
+            picked = self._members_by_label.get(member_picker_key(cleaned["member"]))
+            if picked is None:
+                self.add_error("member", self.PICK_SOMEONE)
+            cleaned["member"] = picked
+        return cleaned
+
+    def book(self, *, actor: User) -> str:
+        """Book the slot for the person picked or typed (read after ``is_valid``) and email them.
+
+        Returns:
+            The sentence naming who was booked, or "" when they could not be: the refusal is then
+            on the field it is about.
+        """
+        from membership import orientations
+
+        slot = self.cleaned_data["slot"]
+        try:
+            if self.who == self.ON_FILE:
+                member = self.cleaned_data["member"]
+                # by_staff: a staffer seating a member by hand is not the member booking their
+                # own way around an unpaid late fee (#456), so that one guard stands aside.
+                orientations.request_orientation(slot, member, by_staff=True, actor=actor)
+                return f"Added {member.staff_label}. We emailed them."
+            added = orientations.request_orientation_by_email(
+                slot, name=self.cleaned_data["name"], email=self.cleaned_data["email"], actor=actor
+            )
+        except SuspendedPersonError as exc:
+            self.add_error("email", str(exc))
+            return ""
+        except OrientationError as exc:
+            self.add_error("slot", str(exc))
+            return ""
+        label = added.booking.member.staff_label
+        if added.is_new_person:
+            return f"Added {label}. We emailed them."
+        return f"That email already belongs to {label}, so we booked them. We emailed them."
+
+    def error_summary(self) -> str:
+        """Every error as one sentence run, for a post made without the window."""
+        return " ".join(str(message) for messages in self.errors.values() for message in messages)
 
 
 class OrientationRecordForm(forms.Form):

@@ -74,6 +74,7 @@ def stream_orientations_csv(bookings: QuerySet[OrientationBooking]) -> Streaming
         for booking in bookings.iterator(chunk_size=500):
             yield writer.writerow(
                 [
+                    # Typed by anyone who books a class, or by staff for a visitor (#1893).
                     neutralise_formula(booking.member.staff_label),
                     neutralise_formula(booking.orientation_type.owner_name),
                     neutralise_formula(booking.orientation_type.name),

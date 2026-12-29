@@ -17,9 +17,10 @@ from django.urls import reverse
 from django.utils import timezone
 from playwright.sync_api import Page, expect
 
-from billing.models import Payout, ReconciliationSnapshot, TransactionAdjustment
+from billing.models import Payout, ReconciliationSnapshot, Tab, TransactionAdjustment
 from billing.spec.financials import give_financials
 from membership.models import Member
+from tests.billing.factories import TabEntryFactory
 from tests.billing.ledger_world import build_world
 from tests.e2e.scoped_payments_spec import _sign_in
 
@@ -172,3 +173,15 @@ def describe_the_payments_dashboard_tabs():
             expect(page.locator(f'nav [data-dashboard-tab="{tab}"]')).to_have_attribute("aria-current", "page")
         assert errors == []
         assert page.evaluate("typeof openTabModal") == "function"
+
+    def it_shows_a_tab_items_description_as_text_never_as_code(live_server, page: Page, login_via_code):
+        """A member types their own item's description, and the tab window is an admin's page."""
+        holder = _holder(login_via_code, "tab-window@example.com")
+        tab = Tab.objects.get_or_create(member=holder)[0]
+        typed = """<img src="x" onerror="window.plTyped = 1">"""
+        TabEntryFactory(tab=tab, description=typed)
+        page.goto(f"{live_server.url}{reverse('billing_admin_dashboard')}?tab=payments")
+        page.evaluate("(pk) => openTabModal(pk)", tab.pk)
+        expect(page.locator("#tdm-entries")).to_contain_text(typed)
+        assert page.locator("#tdm-entries img").count() == 0
+        assert page.evaluate("window.plTyped") is None

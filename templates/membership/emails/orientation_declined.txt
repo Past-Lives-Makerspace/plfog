@@ -10,7 +10,8 @@ reach your card in 5 to 10 business days.{% endif %}
 
 {% elif booking.hold_state %}{% load classes_tags %}{% if booking.hold_state == "released" %}We released the {{ booking.authorized_cents|cents_as_price }} hold on your card.{% else %}We're releasing the {{ booking.authorized_cents|cents_as_price }} hold on your card.{% endif %} You were not charged.
 
-{% endif %}We'd love to get you oriented ASAP. Pick another time on the {{ owner_page_label }}:
+{% endif %}{% if locked_out %}We'd still love to get you oriented. Ask whoever set this up for another time.
+{% else %}We'd love to get you oriented ASAP. Pick another time on the {{ owner_page_label }}:
 {{ owner_url }}
-
+{% endif %}
 {% include "membership/emails/_footer.txt" %}

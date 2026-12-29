@@ -364,6 +364,27 @@ def describe_a_guest_account_and_the_holiday_bizarre_hq():
         assert client.get(reverse("hq:page", args=["bizarre"]))["Location"] == _locked_url("former")
 
 
+def describe_an_orientation_emails_signed_link():
+    """Staff can book a guest or a former member by email (#1893), so its no login page opens for them signed in too."""
+
+    @pytest.mark.parametrize("status", [Member.Status.GUEST, Member.Status.FORMER])
+    def it_opens_for_a_guest_and_a_former_member(client, status):
+        client.force_login(_user_with_status("orient_link", status))
+        response = client.get(reverse("hub_orientation_action", args=["not-a-token"]))
+        assert response.status_code == 400
+        assert "This Link Is No Longer Valid" in response.content.decode()
+
+    def it_stays_closed_to_a_suspended_member(client):
+        client.force_login(_user_with_status("orient_susp", Member.Status.SUSPENDED))
+        response = client.get(reverse("hub_orientation_action", args=["not-a-token"]))
+        assert response["Location"] == _locked_url("suspended")
+
+    def it_opens_nothing_else(client):
+        client.force_login(_user_with_status("orient_other", Member.Status.GUEST))
+        for path in (reverse("hub_orientations"), "/orientation/nowhere/at/all/"):
+            assert client.get(path)["Location"] == _locked_url("guest"), path
+
+
 def describe_a_guest_account_and_the_public_event_pages():
     """An event's public page, its flyer, its calendar file and the guest RSVP post, which a signed-out visitor already
     opens, are served to a guest too (core.middleware.GUEST_EVENT_URL_NAMES), and nothing else under /events/: the

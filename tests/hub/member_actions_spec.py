@@ -341,6 +341,7 @@ def describe_screens_for_a_member_who_does_not_follow():
         OrientationSlotFactory(guild=guild, orientation_type=bed)
         olive = _olive()
         picked = f'<option value="{olive.pk}" selected'
+        typed_in = f'name="member" value="{olive.staff_label}"'
 
         page = client.get(reverse("hub_guild_detail", args=[guild.slug]), {"tab": "members", "member": olive.pk})
         assert page.context["mark_oriented_member"] == olive
@@ -348,7 +349,7 @@ def describe_screens_for_a_member_who_does_not_follow():
         assert 'data-testid="mark-oriented-form"' in page.content.decode()  # nobody follows this guild
 
         page = client.get(reverse("hub_orientations"), {"view": "bookings", "guild": guild.pk, "member": olive.pk})
-        assert "data-add-member-preselected" in page.content.decode() and picked in page.content.decode()
+        assert "data-add-member-preselected" in page.content.decode() and typed_in in page.content.decode()
 
         page = client.get(reverse("hub_guild_cubbies_rentals", args=[guild.pk]), {"member": olive.pk})
         assert page.context["open_assign_modal"] is True

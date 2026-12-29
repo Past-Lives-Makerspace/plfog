@@ -44,7 +44,7 @@ One conversation model for feedback requests, orientation bookings and equipment
 
 - `AdminRedirectAccountAdapter.pre_login` refuses sign in on the members surface only (book still works). A guest may sign in while `kiln_tickets_open` is on.
 - `biometric_unlock` always refuses and revokes the credentials.
-- `MemberLockoutMiddleware` never logs out (the cookie is shared with book). Members surface: everything redirects to `account_locked` except it, logout, `/static/` and `/health/`; a guest also gets `/kiln/` while `kiln_tickets_open`, `/hq/`, and `GUEST_EVENT_URL_NAMES`. Book: only `settings.LOCKED_OUT_BOOK_PATH_PREFIXES`, because `MEMBER_ONLY_PATH_PREFIXES` is a blocklist.
+- `MemberLockoutMiddleware` never logs out (the cookie is shared with book). Members surface: everything redirects to `account_locked` except it, logout, `/static/` and `/health/`; a guest also gets `/kiln/` while `kiln_tickets_open`, `/hq/`, and `GUEST_EVENT_URL_NAMES`. A guest or former member also gets `hub_orientation_action`, the signed link in an orientation email (#1893). Book: only `settings.LOCKED_OUT_BOOK_PATH_PREFIXES`, because `MEMBER_ONLY_PATH_PREFIXES` is a blocklist.
 
 ## Login length (`core/login_sessions.py`)
 
@@ -66,6 +66,8 @@ A login lasts `settings.LOGIN_SESSION_AGE` (90 days) from the last visit (#1845)
   A 4xx or 5xx is always `false`. JSON a view sends itself passes through, so its status is the answer. A view that wants a token to know it worked leaves a success message.
 - `core/form_refusals.py` wraps `full_clean` of forms and formsets, once, to know which were refused; it records only during a token request, and rows marked for deletion are skipped.
 - `core/page_data.py` reads a page's title, text, links and controls with `html.parser`. An address set by Alpine (`:action`) is null.
+- `GET /api/v1/actions/?q=` (`core/portal_actions.py`) lists every route a token can use, from the running URLconf, once per process. `IsPortalTokenAccount` and `refused` read the middleware's own rules (`refused_account`, `refused_area`, `refused_write_rule`); a new refusal goes there, never in the list. The guide for agents is `docs/api/README.md` (Portal actions).
+- `core/action_fields.py` finds a view's field names by reading its source and its forms, never by running them. `fields_complete` is false wherever it cannot follow the request (a formset, a name built from a row's id). `require_POST` and a docstring make a view's row better; nothing else is needed.
 - `PortalTokenCall` is the log, read only in Django admin: the row is written before the view runs and its status after. No values, token or query string; without the row nothing runs.
 
 ## Background work

@@ -12,10 +12,10 @@ Your orientation is confirmed, so we charged the {{ booking.amount_paid_cents|ce
 {% elif booking.amount_paid_cents %}
 Your payment stays with this booking. Nothing was refunded or charged.
 {% endif %}
-We've attached an updated calendar invite. See you there! To change or cancel, use the links in this email. Answering the calendar invite changes nothing.
+We've attached an updated calendar invite. See you there! {% if locked_out %}To cancel, use the link in this email.{% else %}To change or cancel, use the links in this email.{% endif %} Answering the calendar invite changes nothing.
 
-The {{ owner_page_label }}: {{ owner_url }}
-Can't make the new time? Cancel here: {{ cancel_url }}
+{% if not locked_out %}The {{ owner_page_label }}: {{ owner_url }}
+{% endif %}Can't make the new time? Cancel here: {{ cancel_url }}
 Because the time was moved for you, cancelling never costs a late fee.
 
 {% include "membership/emails/_footer.txt" %}

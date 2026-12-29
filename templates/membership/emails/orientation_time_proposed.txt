@@ -11,6 +11,7 @@ Accept the new time: {{ accept_url }}
 Keep my current time: {{ keep_url }}
 
 Your booking stays at your current time until you answer.{% if booking.hold_state == "held" %}{% load classes_tags %} Accepting confirms it and charges the {{ booking.authorized_cents|cents_as_price }} held on your card.{% elif booking.amount_paid_cents %} Your payment stays with it either way.{% endif %}
-You can also answer from the {{ owner_page_label }}: {{ owner_url }}
-
+{% if locked_out %}Can't make either time? Cancel here: {{ cancel_url }}
+{% else %}You can also answer from the {{ owner_page_label }}: {{ owner_url }}
+{% endif %}
 {% include "membership/emails/_footer.txt" %}
