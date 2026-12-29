@@ -8,9 +8,9 @@ title = "Every payment has its own page"
 changes = [
   "Click any payment or transaction on the Payments Dashboard to open its page: who paid, how much, your share of it, and what happened when.",
   "Print any page or save it as a PDF.",
-  "For admins: the page shows who gets what and why, who pays Stripe's fee and how much it was, where each payout is now, and what to do next.",
-  "For admins: everything you can do with a payment is in the page's Actions menu.",
-  "For admins: marking a share paid by hand now records the amount, so a later refund or a new split never changes what the page says was paid.",
+  "With Financials: the page shows who gets what and why, who pays Stripe's fee and how much it was, where each payout is now, and what to do next.",
+  "With Financials: everything you can do with a payment is in the page's Actions menu.",
+  "With Financials: marking a share paid by hand now records the amount, so a later refund or a new split never changes what the page says was paid.",
 ]
 
 [[shots]]
