@@ -935,19 +935,18 @@ def start_custom_orientation_checkout(
 def locked_booking_queryset() -> QuerySet[OrientationBooking]:
     """The row-locked booking queryset every finalize path reads through.
 
-    Extracted so its shape is assertable: the ``of=("self",)`` is load bearing and a spec
-    has to be able to reach it. Without it this statement is invalid SQL on Postgres --
-    ``guild`` is nullable, so ``select_related`` reaches it through a LEFT OUTER JOIN, and
-    Postgres refuses FOR UPDATE on the nullable side of an outer join. That took every
-    paid-checkout path down for five days without CI noticing, because SQLite ignores FOR
-    UPDATE entirely and never compiles the clause at all.
+    Extracted so its shape is assertable: it joins nothing, and a spec has to be able to
+    reach it. The related rows are read after the lock (``prefetch_related``), for two reasons
+    SQLite never shows, since it ignores FOR UPDATE:
 
-    Locking only the booking row is also correct on the merits: the atomic block writes
-    booking columns and nothing else, and the joined rows are read, not written.
+    - ``guild`` is nullable, and Postgres refuses FOR UPDATE on the nullable side of an outer
+      join. That took every paid-checkout path down for five days without CI noticing.
+    - A booking that moves while this waits for its lock changes the slot it joins, and
+      Postgres then finds no row at all (#1895).
     """
     from membership.models import OrientationBooking
 
-    return OrientationBooking.objects.select_for_update(of=("self",)).select_related("slot", "guild", "member").all()
+    return OrientationBooking.objects.select_for_update().prefetch_related("slot", "guild", "member")
 
 
 @dataclass(frozen=True)
@@ -3005,12 +3004,11 @@ def mark_oriented(booking: OrientationBooking, *, by: User) -> Marking:
         OrientationError: The booking is not confirmed, or still holds an uncharged card.
     """
     from membership import memberships
-    from membership.models import OrientationBooking, OrientationError, OrientationStart
+    from membership.models import OrientationError, OrientationStart
 
     refusal = ""
     with transaction.atomic():
-        # Locked with no join: PostgreSQL finds no row at all when a move changed its slot while this waited.
-        locked = OrientationBooking.objects.select_for_update().get(pk=booking.pk)
+        locked = _locked_booking(booking)
         if locked.is_completed:
             return Marking(is_new=False)
         if locked.status != locked.Status.CONFIRMED:

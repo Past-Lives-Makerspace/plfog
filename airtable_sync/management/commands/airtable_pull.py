@@ -293,7 +293,9 @@ class Command(BaseCommand):
                 another record with the same email; one whose record is gone may be.
         """
         read_at = read_at or timezone.now()
-        locked = model.objects.select_for_update(of=("self",)).select_related("membership_plan", "orientation_start")
+        # Read after the lock, never joined to it: PostgreSQL finds no row at all when the plan it joined was changed
+        # while this waited, and the pull then skipped the person or made a second one.
+        locked = model.objects.select_for_update().prefetch_related("membership_plan", "orientation_start")
         existing = locked.filter(airtable_record_id=record_id).first()
         if existing:
             update_kwargs = self._portal_keeps(existing, django_kwargs, default_plan, read_at)
