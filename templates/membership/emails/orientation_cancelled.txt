@@ -16,7 +16,8 @@ reach your card in 5 to 10 business days.{% endif %}
 {{ late_fee_pay_url }}
 You'll get a receipt once it's paid.
 
-{% endif %}We'd love to get you oriented ASAP, so pick a new time on the {{ owner_page_label }}:
+{% endif %}{% if locked_out %}We'd still love to get you oriented. Ask whoever set this up for another time.
+{% else %}We'd love to get you oriented ASAP, so pick a new time on the {{ owner_page_label }}:
 {{ owner_url }}
-
+{% endif %}
 {% include "membership/emails/_footer.txt" %}

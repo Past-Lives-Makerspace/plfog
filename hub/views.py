@@ -2921,9 +2921,11 @@ def _respond_page(request: HttpRequest, booking: Any, *, message_form: Any = Non
             "message_form": message_form or ThreadMessageForm(),
             # Who a message tells, beside Send; nothing for a member with no account, who hears nothing.
             "member_hears_line": (
-                f"{booking.member.staff_label} gets it in the app and by email, per their settings."
-                if booking.member.user_id is not None
-                else ""
+                ""
+                if booking.member.user_id is None
+                else f"{booking.member.staff_label} gets it by email."
+                if booking.member.is_locked_out
+                else f"{booking.member.staff_label} gets it in the app and by email, per their settings."
             ),
             # Move to Another Time (#853): the modal's form, seeded with the current time.
             "move_form": OrientationMoveForm(booking=booking, auto_id="id_move_%s") if booking.is_movable else None,
@@ -3703,28 +3705,33 @@ def orientations_export(request: HttpRequest) -> HttpResponse | StreamingHttpRes
 @login_required
 @require_POST
 def orientation_add_member(request: HttpRequest) -> HttpResponse:
-    """POST-only — admin/lead adds a member to an orientation slot (emails them like a self-booking)."""
-    from hub.forms import OrientationAddMemberForm
-    from membership import orientations
-    from membership.models import OrientationError
+    """POST-only — staff add a member, or someone new by name and email (#1893), to an orientation slot.
+
+    They are emailed like a self-booking. The window posts over htmx: a refusal draws its form again
+    with each problem beside its field, and a booking answers ``HX-Redirect`` to ``next`` (a local
+    path, else the Bookings tab). A plain post gets the same outcome as a message and a redirect.
+    """
+    from hub.orientation_bookings import add_member_form, add_member_form_context
     from membership.permissions import manages_orientations
 
     if not manages_orientations(request):
         return HttpResponse("Forbidden", status=403)
-    form = OrientationAddMemberForm(request.POST, slot_queryset=_manageable_slots(request))
-    if form.is_valid():
-        try:
-            # by_staff: a staffer seating a member by hand is not the member booking their
-            # own way around an unpaid late fee (#456), so that one guard stands aside.
-            orientations.request_orientation(
-                form.cleaned_data["slot"], form.cleaned_data["member"], by_staff=True, actor=cast(User, request.user)
-            )
-            messages.success(request, f"Added {form.cleaned_data['member'].staff_label}. We emailed them.")
-        except OrientationError as exc:
-            messages.error(request, str(exc))
+    landing = _safe_next(request, _orientation_bookings_tab())
+    form = add_member_form(request, request.POST)
+    added = form.book(actor=cast(User, request.user)) if form.is_valid() else ""
+    in_window = request.headers.get("HX-Request") == "true" and request.headers.get("HX-Boosted") != "true"
+    if added:
+        messages.success(request, added)
+    elif in_window:
+        context = {**add_member_form_context(request, form), "bookings_next": landing}
+        return render(request, "hub/partials/orientation_add_member_form.html", context)
     else:
-        messages.error(request, "Couldn't add the member. Pick an active member and an upcoming slot.")
-    return redirect(_safe_next(request, _orientation_bookings_tab()))
+        messages.error(request, f"Couldn't add them. {form.error_summary()}")
+    if in_window:
+        response = HttpResponse()
+        response["HX-Redirect"] = landing
+        return response
+    return redirect(landing)
 
 
 @login_required

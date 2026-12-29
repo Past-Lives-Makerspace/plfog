@@ -43,7 +43,7 @@ One conversation model for feedback requests, orientation bookings and equipment
 
 - `AdminRedirectAccountAdapter.pre_login` refuses sign in on the members surface only (book still works). A guest may sign in while `kiln_tickets_open` is on.
 - `biometric_unlock` always refuses and revokes the credentials.
-- `MemberLockoutMiddleware` never logs out (the cookie is shared with book). Members surface: everything redirects to `account_locked` except it, logout, `/static/` and `/health/`; a guest also gets `/kiln/` while `kiln_tickets_open`, `/hq/`, and `GUEST_EVENT_URL_NAMES`. Book: only `settings.LOCKED_OUT_BOOK_PATH_PREFIXES`, because `MEMBER_ONLY_PATH_PREFIXES` is a blocklist.
+- `MemberLockoutMiddleware` never logs out (the cookie is shared with book). Members surface: everything redirects to `account_locked` except it, logout, `/static/` and `/health/`; a guest also gets `/kiln/` while `kiln_tickets_open`, `/hq/`, and `GUEST_EVENT_URL_NAMES`. A guest or former member also gets `hub_orientation_action`, the signed link in an orientation email (#1893). Book: only `settings.LOCKED_OUT_BOOK_PATH_PREFIXES`, because `MEMBER_ONLY_PATH_PREFIXES` is a blocklist.
 
 ## Login length (`core/login_sessions.py`)
 

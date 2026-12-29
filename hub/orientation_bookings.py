@@ -45,10 +45,15 @@ from membership.permissions import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from django.db.models import QuerySet
+    from django.http import QueryDict
 
     from billing.models import LateCancellationFee
     from core.models import SiteConfiguration
+    from hub.forms import OrientationAddMemberForm
+    from membership.models import OrientationSlot
 
 #: The chips above the table (``?show=``). Upcoming is the default and never written to the URL.
 SHOW_CHOICES = ("upcoming", "reply", "past", "all")
@@ -261,7 +266,7 @@ def build_row(
     from billing.forms import LateFeeWaiveForm
     from billing.models import LateCancellationFee
     from hub.forms import OrientationMoveForm
-    from membership.late_cancel import booking_cancel_warning, policy_for_type
+    from membership.late_cancel import booking_cancel_warning, policy_for
 
     is_own = viewer is not None and booking.member_id == viewer.pk
     row = BookingRow(booking=booking, is_own=is_own, can_manage=can_manage, late_fee=late_fee_of(booking))
@@ -280,7 +285,7 @@ def build_row(
         row.can_mark_no_show = booking.can_mark_no_show
         row.can_undo_no_show = status == OrientationBooking.Status.NO_SHOW
         if row.can_mark_no_show:
-            policy = policy_for_type(booking.orientation_type, site=site)
+            policy = policy_for(booking, site=site)
             owner = "The equipment's" if booking.orientation_type.is_equipment_owned else "Your guild's"
             row.no_show_fee = f"{owner} {policy.fee_display}" if policy.applies else ""
         if refund_authority and booking.amount_paid_cents:
@@ -310,7 +315,7 @@ def build_row(
     )
     row.can_pay_fee = is_own and fee is not None and fee.is_unpaid
     if row.can_cancel_mine:
-        row.late_cancel_warning = booking_cancel_warning(booking, policy_for_type(booking.orientation_type, site=site))
+        row.late_cancel_warning = booking_cancel_warning(booking, policy_for(booking, site=site))
     return row
 
 
@@ -403,13 +408,43 @@ def _add_member_preselect(request: HttpRequest) -> int | None:
     return preselected_member(actionable_members(request), request.GET.get("member"))
 
 
+def add_member_form(
+    request: HttpRequest, data: QueryDict | None = None, *, member_pk: int | None = None
+) -> OrientationAddMemberForm:
+    """The Add a Member window's form for this viewer: the times they may fill, bound to ``data`` when posted."""
+    from hub.forms import OrientationAddMemberForm
+    from hub.views import _manageable_slots
+
+    return OrientationAddMemberForm(
+        data,
+        slot_queryset=_manageable_slots(request),
+        member_pk=member_pk,
+        shows_every_email=is_effective_staff(request),
+    )
+
+
+def add_member_form_context(
+    request: HttpRequest, form: OrientationAddMemberForm, *, slots: Iterable[OrientationSlot] | None = None
+) -> dict[str, Any]:
+    """What ``hub/partials/orientation_add_member_form.html`` reads besides ``bookings_next``.
+
+    The paid note's prices are slot pk to what members pay at that time ("$50", "50% off, $25").
+    ``slots`` are the form's own times when the caller has already read them.
+    """
+    from hub.views import _manageable_slots
+
+    offered = _manageable_slots(request) if slots is None else slots
+    prices = {str(slot.pk): slot.price.label for slot in offered if slot.orientation_type.is_paid}
+    return {"add_member_form": form, "paid_slot_prices_json": json.dumps(prices)}
+
+
 def _staff_extras(request: HttpRequest, member: Member | None) -> dict[str, Any]:
     """What sits above the staff table: the hours nudge, Add Member and Record Orientation.
 
     Record Orientation (#630) offers the types the viewer runs as the tab lists them (a preview
     honoured); its view re-reads the action scope. A viewer who runs no type gets no button.
     """
-    from hub.forms import OrientationAddMemberForm, OrientationRecordForm
+    from hub.forms import OrientationRecordForm
     from hub.views import _manageable_slots
     from membership.models import OrientationAvailability
 
@@ -430,8 +465,6 @@ def _staff_extras(request: HttpRequest, member: Member | None) -> dict[str, Any]
         else []
     )
     slots = list(_manageable_slots(request))
-    # The add form's paid note: slot pk to what members pay at that time ("$50", "50% off, $25").
-    paid_slot_prices = {str(slot.pk): slot.price.label for slot in slots if slot.orientation_type.is_paid}
     preselect = _add_member_preselect(request)
     record_form = OrientationRecordForm(
         None,
@@ -446,16 +479,13 @@ def _staff_extras(request: HttpRequest, member: Member | None) -> dict[str, Any]
         # Lands on the Oriented list, where the new record shows.
         "record_next": f"{reverse('hub_orientations')}?view=bookings&oriented=yes",
         "hours_nudge_guilds": hours_nudge_guilds,
-        "add_member_form": (
-            OrientationAddMemberForm(
-                slot_queryset=_manageable_slots(request),
-                initial={"member": preselect} if preselect is not None else None,
-            )
+        "add_member_form": None,
+        **(
+            add_member_form_context(request, add_member_form(request, member_pk=preselect), slots=slots)
             if slots
-            else None
+            else {}
         ),
         "open_add_member_modal": bool(slots) and preselect is not None,
-        "paid_slot_prices_json": json.dumps(paid_slot_prices),
     }
 
 

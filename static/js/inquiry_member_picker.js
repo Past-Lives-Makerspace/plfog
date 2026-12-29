@@ -9,7 +9,8 @@
  * clicking a row, or Enter on the row the arrow keys moved to, puts its label in the box,
  * which is the value that posts, and marks the row selected. Enter in the box never
  * submits the form. On load the list narrows to whatever the box already holds, so a
- * failed save comes back with the picked member still shown.
+ * failed save comes back with the picked member still shown. A row may carry more words to
+ * match in data-member-search (an email the list does not show).
  *
  * Loaded once, deferred, from hub/base.html's <head> with the other Alpine components
  * (FRONTEND.md, Scripts under hx-boost).
@@ -44,7 +45,8 @@
                 const query = normalise(this.input().value);
                 this.options().forEach((option) => {
                     const label = normalise(option.dataset.memberOption);
-                    option.hidden = query !== "" && !label.includes(query);
+                    const also = normalise(option.dataset.memberSearch || "");
+                    option.hidden = query !== "" && !label.includes(query) && !also.includes(query);
                     option.setAttribute("aria-selected", query !== "" && label === query ? "true" : "false");
                 });
                 const anyShown = this.shown().length > 0;

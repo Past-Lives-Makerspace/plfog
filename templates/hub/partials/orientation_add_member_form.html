@@ -1,20 +1,42 @@
 {% comment %}
-The Bookings tab's Add Member modal body (#626): the old dashboard's "Add a member to a slot"
-form, unchanged but for its home. Context: add_member_form, paid_slot_prices_json (slot pk to
+The Bookings tab's Add a Member window body (#626, #1893): Someone on File (the house member picker,
+inquiryMemberPicker, over the active members, found by name or email) or Someone New (a visitor's name
+and email), then the slot. It posts over htmx, so a refusal draws this form again inside the open
+window with each problem beside its field. Context: add_member_form, paid_slot_prices_json (slot pk to
 price at that time, for the paid note) and bookings_next (where the view lands after).
 {% endcomment %}
-<form method="post" action="{% url 'hub_orientation_add_member' %}" class="hub-form pl-bookings-add"
-      x-data='{ prices: {{ paid_slot_prices_json }}, sel: "" }'
+{% with form=add_member_form %}
+<form method="post" action="{% url 'hub_orientation_add_member' %}" class="hub-form pl-bookings-add" novalidate data-add-member-form
+      hx-post="{% url 'hub_orientation_add_member' %}" hx-target="#orientation-add-member-body" hx-swap="innerHTML" hx-disabled-elt="find button[type='submit']"
+      x-data='{ who: "{{ form.who }}", prices: {{ paid_slot_prices_json }}, sel: "{{ form.slot.value|default_if_none:""|escapejs }}" }'
       @change="if ($event.target.name === 'slot') sel = $event.target.value">
   {% csrf_token %}
   <input type="hidden" name="next" value="{{ bookings_next }}">
-  {% include "components/form_field.html" with field=add_member_form.member %}
-  {% include "components/form_field.html" with field=add_member_form.slot %}
+  <input type="hidden" name="who" value="{{ form.who }}" :value="who">
+  <div class="pl-seg pl-bookings-add__who" role="group" aria-label="Who to add">
+    <button type="button" class="pl-seg__btn{% if form.who == form.ON_FILE %} pl-seg__btn--active{% endif %}" :class="{ 'pl-seg__btn--active': who === 'file' }" :aria-pressed="(who === 'file').toString()" @click="who = 'file'" data-add-member-on-file>Someone on File</button>
+    <button type="button" class="pl-seg__btn{% if form.who == form.NEW %} pl-seg__btn--active{% endif %}" :class="{ 'pl-seg__btn--active': who === 'new' }" :aria-pressed="(who === 'new').toString()" @click="who = 'new'" data-add-member-new>Someone New</button>
+  </div>
+  <div class="pl-bookings-add__side" x-show="who === 'file'"{% if form.who != form.ON_FILE %} x-cloak{% endif %}>
+    <div class="pl-member-picker" x-data="inquiryMemberPicker" @input="filter()" @keydown="onKey($event)" data-member-picker>
+      {% include "components/form_field.html" with field=form.member %}
+      <ul id="{{ form.MEMBER_LIST_ID }}" class="pl-member-picker__list" role="listbox" aria-label="People" @click="pick($event)" data-member-picker-list>
+        {% for label, email in form.member_options %}<li id="{{ form.MEMBER_LIST_ID }}-{{ forloop.counter }}" class="pl-member-picker__option" role="option" aria-selected="false" data-member-option="{{ label }}"{% if email %} data-member-search="{{ email }}"{% endif %}>{{ label }}</li>{% endfor %}
+      </ul>
+      <p class="pl-member-picker__none" data-member-picker-none hidden>Nobody matches.</p>
+    </div>
+  </div>
+  <div class="pl-bookings-add__side" x-show="who === 'new'"{% if form.who != form.NEW %} x-cloak{% endif %}>
+    {% include "components/form_field.html" with field=form.name %}
+    {% include "components/form_field.html" with field=form.email %}
+  </div>
+  {% include "components/form_field.html" with field=form.slot %}
   <p class="hub-text-muted pl-bookings-add__note" x-show="prices[sel]" x-cloak>
-    The price for this time: <span x-text="prices[sel]"></span>. Members you add here are not charged.
+    The price for this time: <span x-text="prices[sel]"></span>. Nobody you add here is charged.
   </p>
-  <div class="pl-modal__actions">
+  <div class="pl-modal__actions pl-bookings-add__actions">
     <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'orientation-add-member')">Cancel</button>
-    <button type="submit" class="pl-btn pl-btn--primary">Add Member</button>
+    <button type="submit" class="pl-btn pl-btn--primary" data-add-member-submit>Add to Orientation</button>
   </div>
 </form>
+{% endwith %}

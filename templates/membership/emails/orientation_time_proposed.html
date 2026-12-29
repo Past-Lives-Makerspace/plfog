@@ -2,7 +2,7 @@
 {% block content %}
 <p style="margin: 0 0 8px; font-size: 14px; color: #55697a;">Hi {{ greeting_name }},</p>
 <p style="margin: 0 0 16px; font-size: 18px; font-weight: 700; color: #33424f;">Can your orientation move?</p>
-<p style="margin: 0 0 8px; font-size: 14px; color: #33424f; line-height: 1.6;"><strong><a href="{{ owner_url }}" style="color: #0d4876; text-decoration: none;">{{ owner_name }}</a></strong> asked to move your orientation to a new time.</p>
+<p style="margin: 0 0 8px; font-size: 14px; color: #33424f; line-height: 1.6;"><strong>{% if locked_out %}{{ owner_name }}{% else %}<a href="{{ owner_url }}" style="color: #0d4876; text-decoration: none;">{{ owner_name }}</a>{% endif %}</strong> asked to move your orientation to a new time.</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 8px 0 16px;">
 <tr>
 <td style="padding: 12px 0; border-top: 1px solid rgba(13, 72, 118, 0.12);">
@@ -20,5 +20,6 @@
     <a href="{{ accept_url }}" style="display: inline-block; padding: 12px 32px; background-color: #0d4876; color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 6px;">Accept new time</a>
 </div>
 <p style="margin: 16px 0 0; text-align: center; font-size: 13px; color: #55697a;"><a href="{{ keep_url }}" style="color: #0d4876;">Keep my current time</a></p>
-<p style="margin: 16px 0 0; text-align: center; font-size: 12px; color: #55697a; line-height: 1.6;">Your booking stays at your current time until you answer.{% if booking.hold_state == "held" %}{% load classes_tags %} Accepting confirms it and charges the {{ booking.authorized_cents|cents_as_price }} held on your card.{% elif booking.amount_paid_cents %} Your payment stays with it either way.{% endif %} You can also answer from the <a href="{{ owner_url }}" style="color: #0d4876;">{{ owner_page_label }}</a>.</p>
+<p style="margin: 16px 0 0; text-align: center; font-size: 12px; color: #55697a; line-height: 1.6;">Your booking stays at your current time until you answer.{% if booking.hold_state == "held" %}{% load classes_tags %} Accepting confirms it and charges the {{ booking.authorized_cents|cents_as_price }} held on your card.{% elif booking.amount_paid_cents %} Your payment stays with it either way.{% endif %}{% if not locked_out %} You can also answer from the <a href="{{ owner_url }}" style="color: #0d4876;">{{ owner_page_label }}</a>.{% endif %}</p>
+{% if locked_out %}<p style="margin: 8px 0 0; text-align: center; font-size: 12px; color: #55697a;">Can't make either time? <a href="{{ cancel_url }}" style="color: #0d4876;">Cancel your orientation</a></p>{% endif %}
 {% endblock %}

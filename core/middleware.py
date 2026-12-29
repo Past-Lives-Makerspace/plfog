@@ -304,6 +304,17 @@ def _is_public_event_page(request: HttpRequest) -> bool:
     return match.url_name in GUEST_EVENT_URL_NAMES and not match.namespace
 
 
+def _is_orientation_link(request: HttpRequest) -> bool:
+    """Whether the request is for an orientation email's own signed link (``hub_orientation_action``), which needs no login."""
+    from django.urls import Resolver404, resolve
+
+    try:
+        match = resolve(request.path_info, getattr(request, "urlconf", None))
+    except Resolver404:
+        return False
+    return match.url_name == "hub_orientation_action" and not match.namespace
+
+
 def _kiln_is_open() -> bool:
     """The kiln launch switch, read only for a locked-out guest (#691)."""
     from kiln.access import guest_may_use_kiln
@@ -325,6 +336,9 @@ class MemberLockoutMiddleware:
       ``settings.LOCKED_OUT_BOOK_BLOCKED_PREFIXES`` (registration management); anything else
       goes to the lockout page on book (``/accounts/`` is on that list, so it cannot loop).
     - The signage surface is a guest surface with its own allowlist: untouched.
+    - The signed links in orientation emails (``hub_orientation_action``: cancel, accept or keep a
+      time) are served to a guest and a former member (#1893), whom staff can book by email. The token
+      authorizes the action, and a signed-out reader already opens them. A suspended member is not.
     - Two exceptions for a guest account on the members surface. The public event pages
       (``GUEST_EVENT_URL_NAMES``: one event's page, its flyer, its calendar file and the guest RSVP
       post) are served to a guest always, since a signed-out visitor already opens them. And (#691)
@@ -361,6 +375,8 @@ class MemberLockoutMiddleware:
         from core.htmx import wants_fragment
         from membership.models import Member
 
+        if reason in Member.NONMEMBER_STATUSES and _is_orientation_link(request):
+            return self.get_response(request)
         locked_url = f"{reverse('account_locked')}?reason={reason}"
         if reason == Member.Status.GUEST and getattr(request, "surface", None) == "members":
             # The public event pages (one event, its flyer), which anyone signed out may open too.
