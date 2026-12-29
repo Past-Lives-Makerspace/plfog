@@ -259,8 +259,8 @@
 .pl-tx-says .pl-tx-notice { font-size: 0.9375rem; color: var(--hub-text); }
 .pl-tx-title + .pl-tx-notice--spaced, .pl-report.pl-tx-says > .pl-tx-notice--spaced:first-child { margin-top: 0; }
 .pl-tx-sum a { color: var(--hub-link); }
+.pl-tx-notice .pl-tx-open { margin-right: 0.75rem; white-space: nowrap; }
 .pl-tx-filter__links { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; }
-.pl-tx-table .pl-tx-table__fee { max-width: 9rem; }
 
 /* #1490 part 5: the Gift Credit card, report pieces (reports.css) inside the tab's card. */
 .pl-recon-gift { padding: 1.5rem; }

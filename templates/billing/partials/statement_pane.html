@@ -24,6 +24,8 @@ what this viewer may see.
 
 {% include "billing/partials/_dashboard_period_bar.html" with bar=statement_bar %}
 
+{% if statement_covers %}<p class="pl-tx-notice" data-statement-covers>{{ statement_covers.words }}{% for link in statement_covers.links %} <a href="{{ link.url }}" class="pl-tx-open">{{ link.text }}</a>{% endfor %}</p>{% endif %}
+
 {% if statement.is_empty %}
 <div class="hub-card pl-tx-card pl-tx-empty" data-statement-empty><p>{% if reconciliation_scoped %}Reports holds nothing{% else %}There is nothing{% endif %} for {{ statement.name }} in these dates. Pick a different month.</p></div>
 {% else %}
@@ -44,7 +46,7 @@ what this viewer may see.
 {% if statement.rows %}
 <section class="hub-card pl-tx-card" data-statement-transactions>
   <h2 class="pl-tx-title">Every Transaction</h2>
-  {% if statement.left_out %}<p class="pl-tx-line" data-statement-left-out>{{ statement.left_out }} more {{ statement.left_out|pluralize:"is,are" }} not counted: omitted, refunded in full or paid on the old class site. <a href="{{ statement.left_out_url }}">Show {{ statement.left_out|pluralize:"It,Them" }} on Transactions</a></p>{% endif %}
+  {% if statement.left_out %}<p class="pl-tx-line" data-statement-left-out>{{ statement.left_out }} more {{ statement.left_out|pluralize:"is,are" }} not counted: omitted, refunded in full, paid on the old class site or with no share for them. <a href="{{ statement.left_out_url }}">Show {{ statement.left_out|pluralize:"It,Them" }} on Transactions</a></p>{% endif %}
   {% include "billing/partials/_statement_rows.html" with rows=statement_rows.object_list table_class="pl-members-table pl-tx-table pl-tx-table--rows" %}
   {% include "components/table_pagination.html" with page=statement_rows base_params=reconciliation_query %}
 </section>

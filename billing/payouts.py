@@ -1858,6 +1858,9 @@ class ShareNotOwedError(ValueError):
 class ShareChangedError(ShareNotOwedError):
     """A share is owed, but not the amount the confirm named (#1897)."""
 
+    def __init__(self) -> None:
+        super().__init__("The amount changed since the page loaded, so nothing was marked. Check the new one.")
+
 
 def mark_paid_by_hand(
     keys: Iterable[ShareKey],
@@ -1916,9 +1919,7 @@ def mark_paid_by_hand(
         if {(earning.kind, earning.source.pk, earning.payee.pk) for earning in owed} != wanted:
             raise ShareNotOwedError("Only a share in Owed now can be marked paid by hand.")
         if confirmed_cents is not None and sum(earning.share_cents for earning in owed) != confirmed_cents:
-            raise ShareChangedError(
-                "The amount changed since the page loaded, so nothing was marked. Check the new one."
-            )
+            raise ShareChangedError
         recorded = {earning.payout.pk: earning for earning in owed if earning.payout is not None}
         locked = list(Payout.objects.select_for_update(of=("self",)).filter(pk__in=recorded))
         for payout in locked:

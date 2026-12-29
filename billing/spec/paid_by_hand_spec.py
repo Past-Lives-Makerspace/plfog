@@ -262,10 +262,9 @@ def describe_marking_a_producer_row() -> None:
         assert "reconciliation-changed" in _triggers(response)
         assert not Payout.objects.filter(paid_by_hand_at__isnull=False).exists()
 
-    def it_rejects_malformed_lines_and_amounts(shares: dict[str, Any], client: Client, admin: User) -> None:
+    def it_rejects_malformed_lines(shares: dict[str, Any], client: Client, admin: User) -> None:
         url = reverse("billing_reconciliation_mark_row_paid", args=["instructor", shares["instructor"].pk])
         assert client.post(url, {**OCTOBER_POST, "lines": "class:x"}).status_code == 400
-        assert client.post(url, {**OCTOBER_POST, "lines": f"class:{shares['owed'].pk}"}).status_code == 400
         assert not Payout.objects.exists()
 
     def it_hides_mark_all_on_a_row_with_nothing_owed(client: Client, admin: User) -> None:

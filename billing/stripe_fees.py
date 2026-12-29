@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from enum import Enum
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -39,6 +40,8 @@ from billing.exceptions import StripeAccountUnavailableError, StripeSettlementNo
 from billing.models import BillingSettings, StripeFeeRecord, StripeFeeRecordQuerySet, StripeFeeRefund
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from django.db.models import QuerySet
 
 logger = logging.getLogger(__name__)
@@ -59,6 +62,26 @@ Older payments went through the old site and the old Stripe account; some are no
 any more, and they kept the job failing every day (#1093). A payment before this moment is
 never read from Stripe and never counts as stuck.
 """
+
+
+class UnreadFee(Enum):
+    """Why a card charge has no fee to show, as every page says it (#1897)."""
+
+    WAITING = "Not read yet"
+    NOT_FOUND = "Not known"
+    TOO_OLD = "Not recorded"
+
+    @property
+    def never(self) -> bool:
+        """True when it will never be read, so nobody is told to wait for it."""
+        return self is not UnreadFee.WAITING
+
+
+def unread_fee(paid_at: datetime, records: Iterable[StripeFeeRecord]) -> UnreadFee:
+    """Why the fee of a payment made at ``paid_at`` is not known, from the ``records`` its card charges have."""
+    if any(record.status == StripeFeeRecord.Status.NOT_FOUND for record in records):
+        return UnreadFee.NOT_FOUND
+    return UnreadFee.TOO_OLD if paid_at < FEE_READING_STARTS else UnreadFee.WAITING
 
 
 @dataclass

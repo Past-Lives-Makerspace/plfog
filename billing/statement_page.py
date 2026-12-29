@@ -19,8 +19,8 @@ from urllib.parse import urlencode
 from django.urls import reverse
 from django.utils import timezone
 
-from billing.dashboard import kept_words
-from billing.payouts import LineState, PayoutBadge, payouts_on, producer_accounts
+from billing.dashboard import fee_gaps, kept_words
+from billing.payouts import EARNINGS_LOOKBACK, LineState, PayoutBadge, payouts_on, producer_accounts
 from billing.reconciliation import (
     AuditReport,
     RecipientAllocation,
@@ -35,10 +35,10 @@ from billing.transaction_page import (
     Amount,
     Link,
     Segment,
+    WithSplit,
     _percent,
     _sentence,
     past_lives_percent,
-    split_words,
 )
 from billing.transactions_panel import PAYOUTS, SOURCES, Filters, build_transactions, listed
 from classes.templatetags.classes_tags import signed_dollars as dollars
@@ -65,17 +65,13 @@ _SLOTS = {"due": 1, "sent": 2, "hand": 3, "credit": 4, "owed": 5, "retrying": 6,
 
 
 @dataclass(frozen=True)
-class Card:
+class Card(WithSplit):
     """Amounts under a split bar, over a few words: what ``_transaction_money.html`` draws."""
 
     title: str
     amounts: list[Amount]
     split: list[Segment]
     notices: list[str]
-
-    @property
-    def split_words(self) -> str:
-        return split_words(self.split)
 
 
 @dataclass(frozen=True)
@@ -86,6 +82,15 @@ class StatementRow:
     item: str
     badge: PayoutBadge | None
     fee: str
+    fee_paid_by: str
+
+
+@dataclass(frozen=True)
+class Covers:
+    """What someone who sees only their own is told their statement can leave out, and where the rest is."""
+
+    words: str
+    links: list[Link]
 
 
 @dataclass(frozen=True)
@@ -195,10 +200,17 @@ def _source(kind: str, part: str, extra: str, rows: list[TransactionRow]) -> Amo
     )
 
 
+def _borne(counted: list[TransactionRow], key: RecipientKey) -> int:
+    """What the fixed card fee on piece sales took out of their part, or, for Past Lives, out of the artists'."""
+    ours = key[0] == RecipientKind.PL.value
+    return sum(cents for row in counted for payee, cents in row.line.fee_borne.items() if ours or payee == key)
+
+
 def _adds_up(
-    alloc: RecipientAllocation, counted: list[TransactionRow], result: ReconciliationResult, *, scoped: bool
+    name: str, alloc: RecipientAllocation, counted: list[TransactionRow], result: ReconciliationResult, *, scoped: bool
 ) -> Card:
-    amounts = _sources(counted, (alloc.kind.value, alloc.recipient_id), scoped=scoped)
+    key = (alloc.kind.value, alloc.recipient_id)
+    amounts = _sources(counted, key, scoped=scoped)
     if alloc.kind is RecipientKind.GUILD:
         frozen = result.voting_snapshotted_on
         why = (
@@ -213,6 +225,10 @@ def _adds_up(
         ]
     else:
         amounts.append(Amount("total", "Total for these dates", dollars(alloc.total_cents), strong=True))
+    if alloc.kind is not RecipientKind.PL:  # its own fees are a card of their own (``_keeps``)
+        borne = _borne(counted, key)
+        why = "Their part of the card fee on piece sales, already off the amounts above" if borne else ""
+        amounts.append(Amount("fees", f"Stripe fees taken from {name}", dollars(borne), why))
     return Card(f"How {dollars(alloc.combined_cents)} Adds Up", amounts, [], [])
 
 
@@ -270,10 +286,10 @@ _GUILD_PAID = (
 
 def _keeps(result: ReconciliationResult, audit: AuditReport) -> Card:
     """What Past Lives is left with of its part: the Past Lives keeps tile, a line at a time."""
-    unread, taken = audit.fee_unread_count, audit.fee_taken_cents
+    taken = audit.fee_taken_cents
     fee_notes = [
         f"{dollars(taken)} more came off piece sales before the split" if taken else "",
-        f"{_count(unread, 'fee is', 'fees are')} not read yet" if unread else "",
+        fee_gaps(audit),
     ]
     amounts = [
         Amount("part", "Past Lives' part", dollars(result.pl_total_cents)),
@@ -303,11 +319,6 @@ def _keeps(result: ReconciliationResult, audit: AuditReport) -> Card:
 # ---------------------------------------------------------------------------
 
 
-def _who_pays(name: str, key: RecipientKey, counted: list[TransactionRow], audit: AuditReport, *, scoped: bool) -> Card:
-    """Who pays the card fees on the counted payments, and what they came to, for someone who may see one."""
-    return Card("Who Pays Stripe", [], [], [NOT_YOUR_FEE] if scoped else _fee_words(name, key, counted, audit))
-
-
 def _fee_words(name: str, key: RecipientKey, counted: list[TransactionRow], audit: AuditReport) -> list[str]:
     kinds = {row.line.source_kind for row in counted} - {"tour_credit"}
     if not kinds:
@@ -318,14 +329,13 @@ def _fee_words(name: str, key: RecipientKey, counted: list[TransactionRow], audi
         whose = "Every other share" if ours else f"{name}'s share"
         words.append(f"Past Lives pays Stripe's card fee out of its own part. {whose} is worked out before the fee.")
     if "piece" in kinds:
-        borne = sum(cents for row in counted for payee, cents in row.line.fee_borne.items() if ours or payee == key)
         words.append(
             "A piece sale takes a fixed card fee off before the split: 2.9% plus 30 cents. It took "
-            f"{dollars(borne)} out of {"the artists' parts" if ours else f"{name}'s part"}."
+            f"{dollars(_borne(counted, key))} out of {"the artists' parts" if ours else f"{name}'s part"}."
         )
     fees = f"The card fees read on these payments came to {dollars(audit.fee_cents - audit.fee_estimated_cents)}."
-    if unread := audit.fee_unread_count:
-        fees += f" {_count(unread, 'more is', 'more are')} not read yet."
+    if gaps := fee_gaps(audit):
+        fees += f" That leaves out {gaps}."
     words.append(fees)
     if RecipientKind(key[0]).is_producer:
         words.append(_PAYOUTS_BILL)
@@ -342,13 +352,11 @@ def _row(row: TransactionRow, *, scoped: bool) -> StatementRow:
     badge = next((part.payout.badge for part in row.payout_parts), None)
     if scoped and any(part.payout.state in (LineState.RETRYING, LineState.UNCONFIRMED) for part in row.payout_parts):
         badge = _ON_ITS_WAY
-    if scoped:
-        fee = ""
-    elif line.stripe_fee_cents:
-        fee = dollars(line.stripe_fee_cents)
-    else:
-        fee = "Not read yet" if line.stripe_fee_cents is None and line.stripe_payment_intent_ids else "None"
-    return StatementRow(row, line.item.replace(" — ", ", "), badge, fee)
+    fee, paid_by = "None", ""
+    if line.stripe_fee_cents or line.unread_fee is not None:
+        fee = dollars(line.stripe_fee_cents) if line.unread_fee is None else line.unread_fee.value
+        paid_by = "Off before the split" if line.source_kind == "piece" else "Paid by Past Lives"
+    return StatementRow(row, line.item.replace(" — ", ", "), badge, fee, paid_by)
 
 
 # ---------------------------------------------------------------------------
@@ -363,6 +371,37 @@ def _nothing(key: RecipientKey, name: str) -> RecipientAllocation:
         accounts = producer_accounts([cast(int, key[1])])
         _badge_producers(defaultdict(list, {alloc.kind: [alloc]}), accounts, payouts_switched_on=payouts_on())
     return alloc
+
+
+#: What Reports leaves out of a person's row, by the kind of row (``PaymentsScope._filter``). A guild's holds all there is.
+_NOT_ON_REPORTS = {
+    RecipientKind.INSTRUCTOR: "It leaves out payments for a class you no longer teach.",
+    RecipientKind.ORIENTATOR: "It leaves out orientations you gave for a guild you do not lead or staff.",
+    RecipientKind.MANAGER: "It leaves out reservations of equipment of a guild you do not lead or staff.",
+    RecipientKind.CUBBY_PAYEE: "It leaves out cubby rent of a guild you do not lead or staff.",
+    RecipientKind.ARTIST: "It leaves out every piece sale.",
+    RecipientKind.TOUR_CREDIT: "It is about tour and referral credits alone.",
+}
+
+
+def not_on_reports(kind: RecipientKind, *, sell_url: str, payouts_url: str) -> Covers | None:
+    """What to tell a person without Financials about their own ``kind`` of statement; None when it can leave nothing out.
+
+    It says what Reports never holds, never whether there is any. A page they cannot open is not named: ``sell_url`` is
+    Sell Your Work, and ``payouts_url`` the Payouts tab, whose earnings go back ``payouts.EARNINGS_LOOKBACK``.
+    """
+    if kind not in _NOT_ON_REPORTS:
+        return None
+    words, links = ["This covers what Reports shows you.", _NOT_ON_REPORTS[kind]], []
+    if kind is RecipientKind.ARTIST and sell_url:
+        words.append("Sell Your Work lists each sale with your share.")
+        links.append(Link("Open Sell Your Work", sell_url))
+    if payouts_url:
+        words.append(
+            f"The Payouts tab in Settings lists what you earned in the last {EARNINGS_LOOKBACK.days} days, in every role."
+        )
+        links.append(Link("Open Payouts", payouts_url))
+    return Covers(" ".join(words), links)
 
 
 def _role(kind: RecipientKind) -> str:
@@ -403,16 +442,19 @@ def build_statement(
     kept = {id(row) for rows in (counted, *states.values()) for row in rows}
     shown = [row for row in ledger.rows if id(row) in kept]
 
-    audit = result.audit_report()
+    if scoped:
+        fee_words = [NOT_YOUR_FEE]
+    else:
+        audit = result.audit_report()
+        theirs = {(row.line.source_kind, row.line.source_pk) for row in counted}
+        ours = AuditReport(result, [ln for ln in audit.lines if (ln.source_kind, ln.source_pk) in theirs])
+        fee_words = _fee_words(name, key, counted, audit if kind is RecipientKind.PL else ours)
     if kind is RecipientKind.PL:
         where = _keeps(result, audit)
     elif kind is RecipientKind.GUILD:
         where = Card("How It Is Paid", [], [], [_GUILD_PAID])
     else:
         where = _where(alloc, states, ledger, scoped=scoped)
-    if kind is not RecipientKind.PL:
-        theirs = {(row.line.source_kind, row.line.source_pk) for row in counted}
-        audit = AuditReport(result, [ln for ln in audit.lines if (ln.source_kind, ln.source_pk) in theirs])
 
     credits = None
     if kind.is_producer and not scoped and key == result.holding((RecipientKind.TOUR_CREDIT.value, key[1])):
@@ -426,9 +468,9 @@ def build_statement(
         dates=ReportPeriod(result.window.start_dt, result.window.end_dt).dates_label,
         setup=alloc.payout_badge.label if alloc.payout_badge is not None else "",
         others=_others(result, key, query),
-        adds_up=_adds_up(alloc, counted, result, scoped=scoped),
+        adds_up=_adds_up(name, alloc, counted, result, scoped=scoped),
         where=where,
-        who_pays=_who_pays(name, key, counted, audit, scoped=scoped),
+        who_pays=Card("Who Pays Stripe", [], [], fee_words),
         rows=[_row(row, scoped=scoped) for row in shown],
         left_out=len(ledger.rows) - len(shown),
         left_out_url=f"{dashboard}?{ledger.query}",

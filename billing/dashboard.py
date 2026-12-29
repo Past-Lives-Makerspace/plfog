@@ -22,7 +22,7 @@ from core.reports import next_month, report_months
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from billing.reconciliation import ReconciliationResult
+    from billing.reconciliation import AuditReport, ReconciliationResult
 
 #: Rows on one page of Payments and Transactions.
 PER_PAGE = 25
@@ -122,6 +122,17 @@ def kept_words(result: ReconciliationResult) -> str:
     return "kept after refunds" if refunded else "kept above their shares"
 
 
+def fee_gaps(audit: AuditReport) -> str:
+    """The card fees a figure is without: "3 fees not read yet and 2 not known". "" when it has them all."""
+    gaps = [(audit.fee_unread_count, "not read yet"), (audit.fee_never_count, "not known")]
+    said = [(count, words) for count, words in gaps if count]
+    if not said:
+        return ""
+    (count, words), *rest = said
+    first = f"{count:,} fee{'' if count == 1 else 's'} {words}"
+    return " and ".join([first, *(f"{count:,} {words}" for count, words in rest)])
+
+
 def reconciliation_tiles(result: ReconciliationResult) -> list[MoneyTile]:
     """Reconciliation's four figures for a holder of Financials, each read from the engine and its audit report."""
     from billing.reconciliation import RecipientKind
@@ -132,9 +143,8 @@ def reconciliation_tiles(result: ReconciliationResult) -> list[MoneyTile]:
     )
     if result.paid_over_cents:
         keeps += f", less {signed_dollars(result.paid_over_cents)} {kept_words(result)}"
-    unread = audit.fee_unread_count
-    if unread:
-        keeps += f". {unread} fee{'' if unread == 1 else 's'} not read yet"
+    if gaps := fee_gaps(audit):
+        keeps += f". {gaps}"
     voting = result.voting_total_cents
     on_credits = sum(row.owed_now_cents for row in result.groups[RecipientKind.TOUR_CREDIT])
     return [

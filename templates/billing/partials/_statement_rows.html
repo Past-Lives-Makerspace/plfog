@@ -6,7 +6,7 @@
       <th scope="col">Transaction</th>
       <th scope="col" class="pl-tx-num">Paid</th>
       <th scope="col" class="pl-tx-num">Share</th>
-      {% if not reconciliation_scoped %}<th scope="col" class="pl-tx-num pl-tx-table__fee">Stripe fee, paid by Past Lives</th>{% endif %}
+      {% if not reconciliation_scoped %}<th scope="col" class="pl-tx-num">Stripe fee</th>{% endif %}
       <th scope="col">Payout</th>
       {% if not reconciliation_scoped and not in_print %}<th scope="col" class="pl-tx-actions">Actions</th>{% endif %}
     </tr>
@@ -23,7 +23,7 @@
       </td>
       <td class="pl-tx-num" data-label="Paid">{% if line.source_kind == "tour_credit" %}<span class="pl-tx-quiet">No payment</span>{% else %}{{ line.gross_cents|cents_as_dollars }}{% if line.refunded_cents %}<span class="pl-tx-sub pl-tx-short">{{ line.refunded_cents|cents_as_dollars }} refunded</span>{% endif %}{% endif %}</td>
       <td class="pl-tx-num" data-label="Share" data-statement-share>{{ row.share_cents|signed_dollars }}</td>
-      {% if not reconciliation_scoped %}<td class="pl-tx-num" data-label="Stripe fee, paid by Past Lives">{{ item.fee }}{% if line.source_kind == "piece" %}<span class="pl-tx-sub">Off before the split</span>{% endif %}</td>{% endif %}
+      {% if not reconciliation_scoped %}<td class="pl-tx-num" data-label="Stripe fee">{{ item.fee }}{% if item.fee_paid_by %}<span class="pl-tx-sub pl-tx-short">{{ item.fee_paid_by }}</span>{% endif %}</td>{% endif %}
       <td class="pl-tx-table__wide pl-tx-table__payout" data-label="Payout">{% if item.badge and not in_print %}<span class="pl-tx-state"><span class="pl-status-badge pl-status-badge--{{ item.badge.tone }}">{{ item.badge.label }}</span></span>{% elif item.badge %}{{ item.badge.label }}{% else %}<span class="pl-tx-quiet">{{ row.payout_words }}</span>{% endif %}</td>
       {% if not reconciliation_scoped and not in_print %}
       <td class="pl-tx-actions">

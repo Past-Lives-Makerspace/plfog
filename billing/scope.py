@@ -377,7 +377,7 @@ class PaymentsScope:
 
     def own_line(self, line: TransactionLine) -> TransactionLine:
         """``line`` for its own page (#1897), of a transaction already known to be in this scope: as Reports lists it,
-        and with other people's shares and what Stripe kept taken off it too, so the page has none of them to show."""
+        and with other people's shares taken off it too, so the page has none of them to show."""
         if self.everything:
             return line
         keys = _line_keys(line, self.recipient_keys)
@@ -388,10 +388,6 @@ class PaymentsScope:
             labels={key: label for key, label in line.labels.items() if key in keys},
             paid_out={key: cents for key, cents in line.paid_out.items() if key in keys},
             covered={key: cents for key, cents in line.covered.items() if key in keys},
-            stripe_payment_intent_id="",
-            stripe_balance_payment_intent_id="",
-            stripe_fee_cents=None,
-            stripe_net_cents=None,
         )
 
     def purchase_line(self, entry_pk: int, charge_line: TransactionLine) -> TransactionLine | None:
@@ -553,7 +549,7 @@ def _line_keys(line: TransactionLine, keys: frozenset[RecipientKey]) -> frozense
 
 
 def _as_theirs(line: TransactionLine, keys: frozenset[RecipientKey]) -> TransactionLine:
-    """``line`` with the viewer's share on it, and how anyone else is paid taken off it."""
+    """``line`` with the viewer's share on it, and how anyone else is paid and what Stripe kept taken off it."""
     theirs = _line_keys(line, keys)
     return replace(
         line,
@@ -563,6 +559,11 @@ def _as_theirs(line: TransactionLine, keys: frozenset[RecipientKey]) -> Transact
         payee_kept_share=False,
         kept_note="",
         note="",
+        stripe_payment_intent_id="",
+        stripe_balance_payment_intent_id="",
+        stripe_fee_cents=None,
+        stripe_net_cents=None,
+        unread_fee=None,
     )
 
 

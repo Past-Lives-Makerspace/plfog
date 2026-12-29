@@ -67,7 +67,9 @@ def _in(test: Callable[[LinePayout, datetime, datetime], bool]) -> Callable[[Lin
 
 
 def _later(payout: LinePayout, window: PanelWindow) -> bool:
-    """Due after these dates, settled since or not: a share no column of these dates counts (#1897)."""
+    """Owed after these dates, settled since or not: a share no column of these dates counts (#1897). Most fall due after
+    them. One that fell due inside them is here too when a snapshot of longer dates already counted it, or when Stripe
+    gave it up later (``LinePayout.owed_at``)."""
     settled = payout.paid_by_hand or payout.paid_by_credit
     start, end = window.start_dt, window.end_dt
     return payout.state == LineState.DUE_LATER or (
@@ -84,7 +86,7 @@ PAYOUTS: dict[str, tuple[str, Callable[[LinePayout, PanelWindow], bool]]] = {
     "retrying": ("Stripe retrying", lambda payout, _window: payout.retrying),
     "hand": ("Paid by hand", _in(lambda payout, start, end: payout.paid_in(start, end))),
     "credit": ("Paid by credit", _in(lambda payout, start, end: payout.credit_in(start, end))),
-    "later": ("Due after these dates", _later),
+    "later": (str(LineState.DUE_LATER.label), _later),
 }
 
 #: The states a share paid before the dates can be counted in: it is in them only because it fell due in them.
@@ -345,7 +347,7 @@ def _options(result: ReconciliationResult) -> list[tuple[str, list[RecipientOpti
 def recipient_name(key: RecipientKey, scope: PaymentsScope) -> str:
     """The name of a recipient whose statement the viewer may open (#1897), whether or not these dates hold anything of
     theirs, so stepping to another month keeps saying whose they are. "" for one who is not the viewer's to look up, as
-    for one that does not exist."""
+    for one that does not exist; a member with no name on file does exist."""
     from membership.models import Guild, Member
 
     kind, pk = key
@@ -356,7 +358,7 @@ def recipient_name(key: RecipientKey, scope: PaymentsScope) -> str:
     if kind == RecipientKind.GUILD.value:
         return Guild.objects.filter(pk=cast(int, pk)).values_list("name", flat=True).first() or ""
     member = Member.objects.filter(pk=cast(int, pk)).first()
-    return member.finance_name if member is not None else ""
+    return "" if member is None else member.finance_name or "No name on file"
 
 
 def listed(row: TransactionRow, filters: Filters, window: PanelWindow) -> bool:
@@ -402,7 +404,7 @@ def build_transactions(
         known = value in labels
         name = labels[value] if known else recipient_name(chosen, scope)
         recipient_label = name or "This recipient"
-        statement = statement_url(chosen) if name and scope.opens_statement(chosen) else ""
+        statement = statement_url(chosen) if (known or name) and scope.opens_statement(chosen) else ""
     # What a scoped viewer's row may show or be found by: the shares of the rows Reports gives them, no one else's.
     visible = None
     if scope.is_scoped:

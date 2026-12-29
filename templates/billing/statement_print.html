@@ -19,6 +19,7 @@ on forced light Letter sheets with no buttons, links or site navigation. It open
     <div><div class="pl-report-sheet__org">Past Lives Makerspace</div><h1 class="pl-report-sheet__title">Statement: {{ statement.name }}</h1></div>
     <div class="pl-report-sheet__period"><strong>{{ statement.dates }}</strong>{{ statement.role }}{% if statement.setup %}<br>{{ statement.setup }}{% endif %}</div>
   </header>
+  {% if statement_covers %}<p class="pl-tx-notice pl-tx-notice--spaced" data-statement-covers>{{ statement_covers.words }}</p>{% endif %}
   {% if statement.is_empty %}
   <p class="pl-report-sheet__section">{% if reconciliation_scoped %}Reports holds nothing{% else %}There is nothing{% endif %} for {{ statement.name }} in these dates.</p>
   {% else %}

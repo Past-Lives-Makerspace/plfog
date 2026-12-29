@@ -51,7 +51,7 @@ from billing.payments_panel import (
 from billing.payouts import _SOURCE_FIELDS, PAYOUT_DELAY, LineState, PayoutBadge, producer_accounts
 from billing.reconciliation import PL_LABEL, PieceFee, RecipientKind, piece_sales, statement_url, transaction_line
 from billing.scope import PaymentsScope
-from billing.stripe_fees import FEE_READING_STARTS
+from billing.stripe_fees import FEE_READING_STARTS, UnreadFee, unread_fee
 from billing.transactions_panel import TransactionRow
 from classes.templatetags.classes_tags import signed_dollars as dollars
 from membership.names import user_name_or_email
@@ -129,9 +129,15 @@ class Segment:
     cents: int
 
 
-def split_words(split: list[Segment]) -> str:
-    """The split bar for someone who cannot see it."""
-    return ", ".join(f"{part.label} {dollars(part.cents)}" for part in split)
+class WithSplit:
+    """Anything drawn under a split bar."""
+
+    split: list[Segment]
+
+    @property
+    def split_words(self) -> str:
+        """The split bar for someone who cannot see it."""
+        return ", ".join(f"{part.label} {dollars(part.cents)}" for part in self.split)
 
 
 @dataclass(frozen=True)
@@ -190,7 +196,7 @@ class Purchase:
 
 
 @dataclass(frozen=True)
-class TransactionPage:
+class TransactionPage(WithSplit):
     """The whole page, in words, for one viewer. The pane, its refresh and the print sheet all draw this."""
 
     kind: str
@@ -214,10 +220,6 @@ class TransactionPage:
     @property
     def number(self) -> str:
         return f"{self.label} #{self.pk}"
-
-    @property
-    def split_words(self) -> str:
-        return split_words(self.split)
 
     @property
     def payouts_title(self) -> str:
@@ -795,15 +797,13 @@ def _stripe_fee(found: _Found, source: _Source, records: dict[str, StripeFeeReco
         cents = line.stripe_fee_cents
     if cents is not None:
         return _Fee(cents, dollars(-cents), ". ".join(filter(None, _fee_notes(found, source, records))))
-    if any(record.status == StripeFeeRecord.Status.NOT_FOUND for record in records.values()):
-        return _Fee(None, "Not known", "Paid by Past Lives. Neither of Past Lives' Stripe accounts has this payment")
-    if found.date < FEE_READING_STARTS:
-        return _Fee(
-            None,
-            "Not recorded",
-            f"Paid by Past Lives. Fees are read for payments from {_long_day(FEE_READING_STARTS)} on",
-        )
-    return _Fee(None, "Not read yet", "Paid by Past Lives. The portal reads Stripe's fees once a day")
+    unread = unread_fee(found.date, records.values())
+    why = {
+        UnreadFee.NOT_FOUND: "Neither of Past Lives' Stripe accounts has this payment",
+        UnreadFee.TOO_OLD: f"Fees are read for payments from {_long_day(FEE_READING_STARTS)} on",
+        UnreadFee.WAITING: "The portal reads Stripe's fees once a day",
+    }[unread]
+    return _Fee(None, unread.value, f"Paid by Past Lives. {why}")
 
 
 def _fee_notes(found: _Found, source: _Source, records: dict[str, StripeFeeRecord]) -> list[str]:

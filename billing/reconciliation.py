@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from billing.models import BillingSettings, PayoutAccount, ReconciliationSnapshot, TabCharge, TransactionAdjustment
     from billing.payments_panel import PanelWindow
     from billing.payouts import LinePayout, PayoutBadge
+    from billing.stripe_fees import UnreadFee
     from membership.models import Guild, Member
 
 _HUNDRED = Decimal("100")
@@ -127,6 +128,9 @@ _PRODUCER_KINDS = frozenset(
 # Where a member's tour or referral credit (#1311) is held: their first producer row in this order, else their own
 # Tour and Referral Credits row (Felix, 2026-12-14).
 _TOUR_CREDIT_HOMES = ("instructor", "orientator", "manager", "cubby_payee", "artist")
+
+# As long as a number in an address or a post may be: every id and amount fits, and nothing overflows the database.
+MAX_DIGITS = 18
 
 # A recipient key: (kind_value, recipient_id) — recipient_id is None only for PL.
 RecipientKey = tuple[str, "int | None"]
@@ -222,6 +226,9 @@ class TransactionLine:
     # no fee record yet, Stripe not read yet, or not a Stripe payment. Never read None as zero.
     stripe_fee_cents: int | None = None
     stripe_net_cents: int | None = None
+    # Why a card charge's fee is unknown: still to be read, or never going to be (#1897). None when there is no charge or
+    # the fee is known.
+    unread_fee: UnreadFee | None = None
     # Reports for a guild lead, staff or instructor (#1294): the cents of this line that are theirs. None
     # on the unscoped reconciliation, where every recipient's share is shown.
     viewer_share_cents: int | None = None
@@ -2220,13 +2227,13 @@ def statement_url(key: RecipientKey) -> str:
 
 
 def parse_recipient(raw: str) -> RecipientKey | None:
-    """The recipient ``recipient_param`` wrote, or None for anything else."""
+    """The recipient ``recipient_param`` wrote, or None for anything else, a number longer than any id included."""
     kind, _sep, pk = raw.partition(":")
     if raw == RecipientKind.PL.value:
         return (kind, None)
     if kind not in {member.value for member in RecipientKind} - {RecipientKind.PL.value}:
         return None
-    return (kind, int(pk)) if pk.isdecimal() else None
+    return (kind, int(pk)) if pk.isdecimal() and len(pk) <= MAX_DIGITS else None
 
 
 def split_by_weight(total: int, weights: list[int]) -> list[int]:
@@ -2247,6 +2254,7 @@ def attach_stripe_fees(lines: list[TransactionLine]) -> list[TransactionLine]:
     takes both charges' fees and nets added, and stays unknown until both are read.
     """
     from billing.models import StripeFeeRecord
+    from billing.stripe_fees import unread_fee
 
     indexes_by_pi: dict[str, list[int]] = {}
     for index, line in enumerate(lines):
@@ -2280,7 +2288,12 @@ def attach_stripe_fees(lines: list[TransactionLine]) -> list[TransactionLine]:
                 stripe_fee_cents=sum(fee for fee, _ in parts),
                 stripe_net_cents=sum(net for _, net in parts),
             )
-    return attached
+    return [
+        replace(line, unread_fee=unread_fee(line.date, [records[pi] for pi in intents if pi in records]))
+        if line.stripe_fee_cents is None and (intents := line.stripe_payment_intent_ids)
+        else line
+        for line in attached
+    ]
 
 
 def _attach_payouts(
@@ -2775,6 +2788,7 @@ class AuditLine:
     shares: list[AuditShare]
     reason: str = ""  # why the treasurer omitted or re-split it (``TransactionAdjustment.reason``)
     fee_estimated: bool = False  # a piece sale's card fee taken out of its net, with no recorded Stripe fee behind it
+    fee_never_read: bool = False  # live lines only, never frozen: its fee will not be read (``UnreadFee.never``, #1897)
 
     @property
     def fee_taken_cents(self) -> int:
@@ -2846,6 +2860,7 @@ class AuditLine:
             shares=shares,
             # The fee taken out of the net with no recorded Stripe fee behind it (a pending record's or the fixed one).
             fee_estimated=line.gross_cents - line.refunded_cents - line.net_cents > 0 and line.stripe_fee_cents is None,
+            fee_never_read=line.unread_fee is not None and line.unread_fee.never,
             reason=(adjustments[(line.source_kind, line.source_pk)].reason if line.omitted or line.overridden else ""),
         )
 
@@ -3042,13 +3057,20 @@ class AuditReport:
     @property
     def past_lives_keeps_cents(self) -> int:
         """Past Lives' part less the Stripe fees it pays and what payees kept above their shares, which it covered; a fee
-        not read yet is not in it (``fee_unread_count``). It is what those transactions' own pages add up to."""
+        not known is not in it (``fee_unread_count``, ``fee_never_count``). It is what those transactions' own pages add
+        up to, but for one case: seats of one card charge confirmed in different windows. A window splits the charge's
+        fee among the seats it lists, and a page among all of them."""
         return self.result.pl_total_cents - self.fee_from_past_lives_cents - self.result.paid_over_cents
 
     @property
     def fee_unread_count(self) -> int:
-        """Stripe charges whose fee is not read yet, a piece sale standing on its fixed estimate included."""
-        return self.fee_unknown_count + self.fee_estimated_count
+        """Stripe charges whose fee is still to be read, a piece sale standing on its fixed estimate included."""
+        return self.fee_unknown_count + self.fee_estimated_count - self.fee_never_count
+
+    @property
+    def fee_never_count(self) -> int:
+        """Stripe charges whose fee will never be read: older than the reading, or on neither Stripe account (#1897)."""
+        return sum(1 for line in self.counted if line.fee_never_read)
 
     @property
     def deposited_cents(self) -> int:
