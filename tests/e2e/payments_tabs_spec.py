@@ -161,3 +161,14 @@ def describe_the_payments_dashboard_tabs():
             expect(page.locator(".pl-tx-card").first).to_be_visible()
             assert page.evaluate(_TOO_WIDE) == [], tab
             assert page.evaluate("document.documentElement.scrollWidth") <= 390, tab
+
+    def it_runs_the_page_script_again_on_a_boosted_tab_change(live_server, page: Page, login_via_code):
+        _holder(login_via_code, "boost-holder@example.com")
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(f"{live_server.url}{reverse('billing_admin_dashboard')}?tab=payments")
+        for tab in ("settings", "reconciliation", "payments"):
+            page.locator(f'nav [data-dashboard-tab="{tab}"]').click()
+            expect(page.locator(f'nav [data-dashboard-tab="{tab}"]')).to_have_attribute("aria-current", "page")
+        assert errors == []
+        assert page.evaluate("typeof openTabModal") == "function"

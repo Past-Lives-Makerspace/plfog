@@ -585,7 +585,7 @@
 </div>
 {% endif %}{# /add-charge modal (My Tab feature on) #}
 
-<script>
+<script>{
   {# When My Tab is off the add-charge modal is not rendered, so the tab-detail footer must not inject its opener. #}
   const TABS_ON = {{ features.my_tab.site_is_on|yesno:"true,false" }};
   let _currentTabPk = null;
@@ -689,5 +689,5 @@
     freqEl.addEventListener('change', updateDayFields);
     updateDayFields();
   }
-</script>
+}</script>
 {% endblock %}
