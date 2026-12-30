@@ -6,17 +6,36 @@ from types import SimpleNamespace
 
 import pytest
 from django.contrib.sessions.middleware import SessionMiddleware
+from django.core import signing
 from django.http import HttpResponse
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
 
-from core.visit_source import SESSION_KEY, VisitSourceMiddleware, remember, stamp_visit_source
+from core.visit_source import (
+    COOKIE_MAX_AGE,
+    COOKIE_NAME,
+    COOKIE_SALT,
+    SESSION_KEY,
+    VisitSourceMiddleware,
+    remember,
+    stamp_visit_source,
+)
 
 
-def _request(path: str = "/classes/picture-framing/", referrer: str = "", method: str = "get"):
+def _request(path: str = "/classes/picture-framing/", referrer: str = "", method: str = "get", host: str = ""):
     extra = {"HTTP_REFERER": referrer} if referrer else {}
+    if host:
+        extra["HTTP_HOST"] = host
     request = getattr(RequestFactory(), method)(path, **extra)
     SessionMiddleware(lambda r: HttpResponse()).process_request(request)
     return request
+
+
+def _cookie(value: dict) -> str:
+    return signing.dumps(value, salt=COOKIE_SALT, compress=True)
+
+
+def _stored(response: HttpResponse) -> dict:
+    return signing.loads(response.cookies[COOKIE_NAME].value, salt=COOKIE_SALT)
 
 
 def describe_remember():
@@ -225,4 +244,158 @@ def describe_stamp_visit_source():
             "came_from_campaign": "",
             "came_from_site": "",
             "came_via": "",
+            "first_source": "",
+            "first_medium": "",
+            "first_campaign": "",
+            "first_site": "",
+            "click_id_kind": "",
         }
+
+
+def describe_the_pl_src_cookie():
+    """Registrations lost their source outside one browser session (2026-12-29): the session lasts two weeks,
+    stays on one host, and is gone when the visitor clears it. A signed 90-day cookie keeps the first and the
+    latest touch beside it."""
+
+    def _run(request):
+        return VisitSourceMiddleware(lambda r: HttpResponse())(request)
+
+    def it_is_set_signed_for_90_days_secure_lax_and_http_only():
+        with override_settings(SESSION_COOKIE_SECURE=True, ATTRIBUTION_COOKIE_DOMAIN=None):
+            response = _run(_request("/classes/x/?utm_source=instagram&utm_medium=paid"))
+        morsel = response.cookies[COOKIE_NAME]
+        assert COOKIE_MAX_AGE == 60 * 60 * 24 * 90
+        assert morsel["max-age"] == COOKIE_MAX_AGE
+        assert (morsel["secure"], morsel["httponly"], morsel["samesite"]) == (True, True, "Lax")
+        assert morsel["domain"] == ""
+        assert _stored(response)["last"]["source"] == "instagram"
+
+    def it_is_shared_across_pastlives_space_when_the_setting_names_it():
+        with override_settings(ATTRIBUTION_COOKIE_DOMAIN=".pastlives.space", ALLOWED_HOSTS=["*"]):
+            response = _run(_request("/classes/x/?utm_source=instagram", host="classes.pastlives.space"))
+        assert response.cookies[COOKIE_NAME]["domain"] == ".pastlives.space"
+
+    def it_stays_host_only_on_a_host_outside_that_domain():
+        # A browser drops a cookie whose domain does not cover the host, so the onrender.com address keeps its own.
+        with override_settings(ATTRIBUTION_COOKIE_DOMAIN=".pastlives.space", ALLOWED_HOSTS=["*"]):
+            response = _run(_request("/classes/x/?utm_source=instagram", host="plfog.onrender.com"))
+        assert response.cookies[COOKIE_NAME]["domain"] == ""
+
+    def it_keeps_the_first_touch_while_the_last_one_moves():
+        first = _run(_request("/classes/x/?utm_source=instagram&utm_medium=paid&utm_campaign=wheel"))
+        request = _request("/classes/x/?utm_source=newsletter&utm_medium=email&utm_campaign=jan-catalog")
+        request.COOKIES[COOKIE_NAME] = first.cookies[COOKIE_NAME].value
+        stored = _stored(_run(request))
+        assert (stored["first"]["source"], stored["first"]["campaign"]) == ("instagram", "wheel")
+        assert (stored["last"]["source"], stored["last"]["campaign"]) == ("newsletter", "jan-catalog")
+
+    def it_writes_nothing_when_the_visit_says_nothing():
+        assert COOKIE_NAME not in _run(_request()).cookies
+
+    def it_leaves_an_unchanged_cookie_alone():
+        touch = {"source": "instagram", "medium": "", "campaign": "", "site": ""}
+        request = _request("/classes/x/?utm_source=instagram")
+        request.COOKIES[COOKIE_NAME] = _cookie({"first": touch, "last": touch})
+        assert COOKIE_NAME not in _run(request).cookies
+
+    def it_keeps_the_cookies_source_over_a_later_untagged_site_or_a_shared_link_guess():
+        touch = {"source": "instagram", "medium": "paid", "campaign": "", "site": ""}
+        for request in (_request(referrer="https://www.google.com/"), _request("/classes/my/abc/")):
+            request.COOKIES[COOKIE_NAME] = _cookie({"first": touch, "last": touch})
+            remember(request)
+            assert SESSION_KEY not in request.session
+
+    @pytest.mark.parametrize(
+        "value",
+        # Fixed ids: a signed value carries a timestamp, so as an id it differs between xdist workers that import
+        # this module a second apart, and xdist refuses to run a suite whose workers collected different names.
+        [
+            pytest.param("garbled", id="garbled"),
+            pytest.param(signing.dumps({"first": {}, "last": {}}, salt="another-salt"), id="another-salt"),
+            pytest.param(_cookie(["not", "a", "dict"]), id="not-a-dict"),
+            pytest.param(_cookie({"last": {"source": 7}}), id="not-a-string"),
+            pytest.param(_cookie({"last": "instagram"}), id="touch-not-a-dict"),
+        ],
+    )
+    def it_ignores_a_tampered_or_garbled_cookie(value):
+        request = _request("/classes/x/?utm_source=nextdoor")
+        request.COOKIES[COOKIE_NAME] = value
+        stored = _stored(_run(request))
+        assert stored["first"]["source"] == stored["last"]["source"] == "nextdoor"
+        registration = SimpleNamespace()
+        bare = _request()
+        bare.COOKIES[COOKIE_NAME] = value
+        stamp_visit_source(bare, registration)
+        assert registration.came_from_source == registration.first_source == ""
+
+
+def describe_click_ids():
+    """Meta and Google add a click ID to an ad's link (fbclid, gclid); an untagged boost recorded nothing."""
+
+    def it_reads_an_untagged_meta_click_as_facebook_paid_or_social():
+        request = _request("/classes/x/?fbclid=IwAR0abc")
+        remember(request)
+        assert request.session[SESSION_KEY] == {
+            "source": "facebook",
+            "medium": "paid_or_social",
+            "campaign": "",
+            "site": "",
+            "click": "meta",
+        }
+
+    def it_reads_it_as_instagram_when_instagram_sent_them():
+        request = _request("/classes/x/?fbclid=PAZXh0bgNhZW0", referrer="https://l.instagram.com/")
+        remember(request)
+        assert request.session[SESSION_KEY]["source"] == "instagram"
+
+    def it_reads_a_google_ads_click_as_google_cpc():
+        request = _request("/classes/x/?gclid=Cj0KCQ")
+        remember(request)
+        assert (request.session[SESSION_KEY]["source"], request.session[SESSION_KEY]["medium"]) == ("google", "cpc")
+        assert request.session[SESSION_KEY]["click"] == "google"
+
+    def it_lets_the_links_own_tags_win_and_notes_the_click_kind():
+        request = _request("/classes/x/?utm_source=instagram&utm_medium=paid&fbclid=IwAR0abc")
+        remember(request)
+        assert request.session[SESSION_KEY]["source"] == "instagram"
+        assert request.session[SESSION_KEY]["medium"] == "paid"
+        assert request.session[SESSION_KEY]["click"] == "meta"
+
+    def it_notes_the_click_kind_on_a_first_landing_carried_from_the_website():
+        request = _request("/classes/x/?utm_source=website&pl_site=facebook.com&fbclid=IwAR0abc")
+        remember(request)
+        assert request.session[SESSION_KEY]["site"] == "facebook.com"
+        assert request.session[SESSION_KEY]["click"] == "meta"
+
+    def it_never_keeps_the_raw_click_id():
+        request = _request("/classes/x/?fbclid=IwAR0-secret-click-id")
+        response = VisitSourceMiddleware(lambda r: HttpResponse())(request)
+        assert "IwAR0-secret-click-id" not in str(request.session[SESSION_KEY])
+        assert "IwAR0-secret-click-id" not in str(_stored(response))
+
+
+def describe_stamp_visit_source_from_the_cookie():
+    def it_falls_back_to_the_cookie_when_the_session_is_fresh():
+        first = {"source": "instagram", "medium": "paid", "campaign": "wheel", "site": ""}
+        last = {"source": "facebook", "medium": "paid_or_social", "campaign": "", "site": "", "click": "meta"}
+        request = _request(method="post")
+        request.COOKIES[COOKIE_NAME] = _cookie({"first": first, "last": last})
+        registration = SimpleNamespace()
+        stamp_visit_source(request, registration)
+        assert (registration.came_from_source, registration.came_from_medium, registration.click_id_kind) == (
+            "facebook",
+            "paid_or_social",
+            "meta",
+        )
+        assert (registration.first_source, registration.first_medium, registration.first_campaign) == (
+            "instagram",
+            "paid",
+            "wheel",
+        )
+
+    def it_takes_the_first_touch_from_the_session_when_there_is_no_cookie():
+        request = _request("/classes/x/?utm_source=craigslist")
+        remember(request)
+        registration = SimpleNamespace()
+        stamp_visit_source(request, registration)
+        assert (registration.first_source, registration.first_site) == ("craigslist", "")

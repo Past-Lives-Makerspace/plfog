@@ -60,6 +60,7 @@ from core.models import HERO_CROP_FIELDS, ActivityLine, HeroCropMixin
 from core.seo import DESCRIPTION_LIMIT, TITLE_LIMIT
 from core.threads import ThreadMessage, ThreadPhoto
 from core.validators import validate_image_content, validate_image_size
+from core.visit_source import STAMPED_FIELDS as VISIT_SOURCE_FIELDS
 from membership.names import user_name_or_email
 from membership.space_open import space_note_field, space_open_field
 
@@ -8585,6 +8586,43 @@ class Registration(models.Model):
             "over where they were before it; the came_from fields then hold that earlier source."
         ),
     )
+    # The visitor's FIRST touch, from the 90-day pl_src cookie (core.visit_source), beside the latest one the
+    # came_from fields hold (2026-12-29). The same as came_from when this browser came only one way.
+    first_source = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The utm_source of the first link this browser arrived by in the last 90 days. Blank if untagged.",
+    )
+    first_medium = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The utm_medium of that first link.",
+    )
+    first_campaign = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The utm_campaign of that first link.",
+    )
+    first_site = models.CharField(
+        max_length=253,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="The website that first sent this browser, by name only, when that first link carried no utm_source.",
+    )
+    click_id_kind = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        db_default="",
+        help_text="Which ad click ID the latest link carried: meta (fbclid) or google (gclid). The ID itself is not kept.",
+    )
 
     objects = RegistrationQuerySet.as_manager()
 
@@ -10031,6 +10069,8 @@ class Registration(models.Model):
             "looking_for",
             "wants_newsletter",
             *self.CHOICE_FIELDS,
+            # Where they came from stays with the seat, so a restored sale is still counted to it (2026-12-29).
+            *VISIT_SOURCE_FIELDS,
         )
         fresh = Registration(
             status=self.Status.CONFIRMED,

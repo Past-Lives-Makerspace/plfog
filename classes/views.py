@@ -168,7 +168,7 @@ from core.htmx import wants_fragment
 from core.integrations.eventbrite import EVENTBRITE_RULE_PARTS, EventbriteClient, EventbriteSync, fee_breakdown
 from core.models import SiteConfiguration
 from core.urls_util import book_absolute_url
-from core.visit_source import stamp_visit_source
+from core.visit_source import stamp_if_blank, stamp_visit_source
 
 logger = logging.getLogger(__name__)
 
@@ -1115,6 +1115,8 @@ def _resume_existing_registration(
     if not _owns_registration(request, registration):
         return _deflect_to_emailed_link(request, registration)
     if registration.status == Registration.Status.PENDING:
+        # A row started before this browser had a source takes what it knows now (2026-12-29).
+        stamp_if_blank(request, registration)
         return _resume_pending_checkout(request, registration, form)
     return _self_serve_redirect(request, registration)
 
@@ -1332,6 +1334,8 @@ def _convert_waitlist_claim(
     # The claim link's token came from the registrant's inbox, which is proof enough to
     # hand this browser the row for the rest of its session.
     _remember_registration(request, registration)
+    # The waiting row was made on an earlier visit; one with no source takes this browser's (2026-12-29).
+    stamp_if_blank(request, registration)
     if form.choice is not None or registration.option_name:
         # The second is an option picked before the class went back to one price: it comes off here. Read under the class row's lock: a pair needs two places still open (#1842).
         if not form.take_places(registration, status=Registration.Status.PENDING):

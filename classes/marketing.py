@@ -2,8 +2,8 @@
 
 The sign-up emails (the Admins' notice and the instructor's) say which piece brought each person, so
 whoever made the marketing sees it working (Morlock, 2026-12-10). It reads the tags the registration
-stored when the person arrived (``Registration.came_from_*``, ``core.visit_source``); nothing new is
-stored.
+stored when the person arrived (``Registration.came_from_*`` and the first touch ``first_*``,
+``core.visit_source``); nothing new is stored.
 
 The tags follow PLM's link convention: ``utm_source`` names the channel, ``utm_medium`` how it reached
 them (``email``, ``social``, ``paid`` for a boosted post's button), ``utm_campaign`` the piece
@@ -83,14 +83,30 @@ def came_from(registration: Registration) -> str:
 
     When pastlives.space carried over where they were before it (``came_via``), that comes first
     and the website's link second: "google.com (another website), then pastlives.space (homepage link)".
+    When this browser first came some other way (``first_*``, the 90-day cookie), that follows:
+    "...; first came from Past Lives Makerspace Nextdoor page".
 
     Returns:
         A short phrase for the ``Came from:`` line, never blank: "not known (no tracked link)" when
         the person arrived untagged from nowhere the portal could see.
     """
-    origin = _origin(registration)
+    latest = (
+        registration.came_from_source,
+        registration.came_from_medium,
+        registration.came_from_campaign,
+        registration.came_from_site,
+    )
+    origin = _origin(registration, *latest)
     if registration.came_via:
-        return f"{origin}, then {_via(registration.came_via)}"
+        origin = f"{origin}, then {_via(registration.came_via)}"
+    first = (
+        registration.first_source,
+        registration.first_medium,
+        registration.first_campaign,
+        registration.first_site,
+    )
+    if (first[0] or first[3]) and tuple(map(_tag, first)) != tuple(map(_tag, latest)):
+        origin = f"{origin}; first came from {_origin(registration, *first)}"
     return origin
 
 
@@ -103,15 +119,14 @@ def _via(via: str) -> str:
     return CHANNEL_NAMES["website"] + (f" ({_campaign_words(medium)} link)" if medium else "")
 
 
-def _origin(registration: Registration) -> str:
-    """The source the ``came_from_*`` fields name, before any way in through the website."""
-    from classes.models import Registration as RegistrationModel
-
-    source = _tag(registration.came_from_source)
-    medium = _tag(registration.came_from_medium)
-    campaign = _tag(registration.came_from_campaign)
+def _origin(registration: Registration, source: str, medium: str, campaign: str, site: str) -> str:
+    """The source one touch names (the ``came_from_*`` or the ``first_*`` fields), before any way in through the website."""
+    source, medium, campaign = _tag(source), _tag(medium), _tag(campaign)
     if source == "newsletter":
         return _newsletter_name(campaign)
+    clicked = _ad_click_name(source, medium)
+    if clicked:
+        return clicked
     if source == "instagram" and medium in PAID_MEDIUMS:
         post = f" for {_campaign_words(campaign)}" if campaign else ""
         return f"Past Lives Makerspace Instagram ad (boosted post{post})"
@@ -124,13 +139,32 @@ def _origin(registration: Registration) -> str:
         return CHANNEL_NAMES[source]
     if source:
         return " · ".join(part for part in (source, medium, campaign) if part)
-    if registration.came_from_site == "pastlives.space":
+    return _untagged(registration, site)
+
+
+def _untagged(registration: Registration, site: str) -> str:
+    """A touch with no utm_source: the website that sent them, else what the booking itself says."""
+    from classes.models import Registration as RegistrationModel
+
+    if site == "pastlives.space":
         return "pastlives.space (a link with no tag)"
-    if registration.came_from_site:
-        return f"{registration.came_from_site} (another website)"
+    if site:
+        return f"{site} (another website)"
     if registration.source == RegistrationModel.Source.EVENTBRITE:
         return CHANNEL_NAMES["eventbrite"]
     return "not known (no tracked link)"
+
+
+def _ad_click_name(source: str, medium: str) -> str:
+    """An untagged ad click as core.visit_source records it, in words, or "" for any other touch."""
+    from core.visit_source import META_CLICK_MEDIUM
+
+    if source in ("facebook", "instagram") and medium == META_CLICK_MEDIUM:
+        # Meta adds fbclid to an ordinary post's link as well as an ad's.
+        return f"{source.title()} link with Meta's click ID (an ad or a post; Meta doesn't say)"
+    if source == "google" and medium == "cpc":
+        return "Google ad"
+    return ""
 
 
 def asks_how_they_found_us(prompt: str) -> bool:
