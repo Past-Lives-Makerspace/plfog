@@ -94,6 +94,15 @@ if _cookie_domain:
     SESSION_COOKIE_DOMAIN = _cookie_domain
     CSRF_COOKIE_DOMAIN = _cookie_domain
 
+# The 90-day cookie that keeps where a class visitor came from (core.visit_source). Production shares it
+# across pastlives.space's subdomains, so a visitor who lands on one portal host and signs up on another
+# keeps their source; it carries no login. Elsewhere it stays on its own host. ATTRIBUTION_COOKIE_DOMAIN
+# overrides either; set it blank for host-only.
+ATTRIBUTION_COOKIE_DOMAIN = (
+    os.environ.get("ATTRIBUTION_COOKIE_DOMAIN", ".pastlives.space" if ENVIRONMENT == "production" else "").strip()
+    or None
+)
+
 # Theme-persistence cookie. Written client-side by the theme toggle (see
 # templates/hub/base.html) so an explicit light/dark choice follows the member
 # across subdomains of the same registrable domain — the member hub and

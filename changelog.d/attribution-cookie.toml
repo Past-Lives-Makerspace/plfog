@@ -1,0 +1,10 @@
+bump = "minor"
+date = "2026-12-30"
+audience = ["admins", "instructors"]
+title = "A sign-up keeps where the buyer came from, even weeks later"
+changes = [
+  "The portal now remembers where a visitor came from for 90 days, on every Past Lives portal address, not only until their browser session ends.",
+  "A sign-up's Came from line also names how the buyer first found us, when that was different.",
+  "Clicks from Facebook and Instagram ads and posts, and from Google ads, are counted even when the link had no tracking tags.",
+  "Finishing an unpaid sign-up, claiming a waitlist place or having a seat restored now keeps the source too.",
+]
