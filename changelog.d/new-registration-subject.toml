@@ -1,0 +1,7 @@
+bump = "patch"
+date = "2026-12-30"
+audience = ["admins"]
+title = "The admins' new registration email subject starts with \"New Registration!\""
+changes = [
+  "The subject now reads \"New Registration! Intro to Block Printing · Sat Jan 10 · 2 of 4 left · $125\", so a phone notification says what it is first.",
+]
