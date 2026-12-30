@@ -88,7 +88,7 @@ def describe_the_subject():
         offering = _class()
         _reg(offering, first_name="Sam", email="sam@example.com")
         subject, _, _ = _send(_reg(offering))
-        assert subject == "Intro to Block Printing · Sat Jan 10 · 2 of 4 left · $125"
+        assert subject == "New Registration! Intro to Block Printing · Sat Jan 10 · 2 of 4 left · $125"
 
     def it_says_full_when_the_last_seat_went():
         offering = _class(capacity=1)
@@ -127,12 +127,12 @@ def describe_the_subject():
             ),
         )
         subject, _, _ = _send(_reg(offering, amount_paid_cents=5000))
-        assert subject == "Glass Fusing · Flexible · $50"
+        assert subject == "New Registration! Glass Fusing · Flexible · $50"
 
     def it_shortens_a_long_title_at_a_word():
         offering = _class(title="An Extremely Long Class Title About Letterpress And Bookbinding")
         context = admin_registration_context(_reg(offering))
-        assert context["subject"].startswith("An Extremely Long Class Title About… · Sat Jan 10")
+        assert context["subject"].startswith("New Registration! An Extremely Long Class Title About… · Sat Jan 10")
 
 
 def describe_the_preview_line():
@@ -329,7 +329,7 @@ def describe_the_callers():
         reg = _reg(_class(), status="pending", stripe_session_id="cs_test_regemail")
         session = {"id": "cs_test_regemail", "payment_status": "paid", "payment_intent": "pi_1", "amount_total": 12500}
         assert apply_paid_class_session(reg.pk, session) == "confirmed"
-        assert _sent()[0].startswith("Intro to Block Printing · Sat Jan 10")
+        assert _sent()[0].startswith("New Registration! Intro to Block Printing · Sat Jan 10")
 
     def it_is_sent_by_the_gifted_seat_task():
         from classes.tasks import send_gifted_seat_notices
@@ -353,7 +353,7 @@ def describe_the_callers():
         ):
             eventbrite_orders._seat(offering, "o-1", "a-1", attendee)
         create.assert_called_once()
-        assert _sent()[0].startswith("Intro to Block Printing")
+        assert _sent()[0].startswith("New Registration! Intro to Block Printing")
 
 
 def describe_the_instructor_notice():
