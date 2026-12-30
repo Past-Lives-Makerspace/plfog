@@ -404,6 +404,8 @@ def emit_instructor_new_registration(registration: "Registration") -> None:
 #: How long the subject's class title may run before it is cut at a word, so the date, seats and price
 #: still show on a phone's inbox line (about 50 characters before it truncates).
 _SUBJECT_TITLE_CHARS = 36
+#: What every Admins' new registration subject starts with, ahead of the class facts.
+_SUBJECT_PREFIX = "New Registration! "
 #: How many session lines the email lists before it says "and N more".
 _DATE_LINES_SHOWN = 4
 #: Hidden characters after the preheader, so the inbox preview stops there instead of pulling in body text.
@@ -565,8 +567,8 @@ def _detail_rows(registration: "Registration", paid_html: Any, paid_text: str) -
 def admin_registration_context(registration: "Registration") -> dict[str, Any]:
     """Everything the Admins' new registration email shows, in the order it shows it (Morlock, 2026-12-29).
 
-    The subject leads with the facts an Admin scans an inbox for, "Intro to Block Printing · Sat Jan 10 ·
-    2 of 4 left · $125", each part left out when the class has none. The preheader, the inbox's preview
+    The subject opens with "New Registration!" and then the facts an Admin scans an inbox for, "Intro to
+    Block Printing · Sat Jan 10 · 2 of 4 left · $125", each part left out when the class has none. The preheader, the inbox's preview
     line, says who booked and where from. Rows carry both an escaped HTML value and the text part's words,
     so the two parts say the same facts in the same order.
     """
@@ -575,7 +577,8 @@ def admin_registration_context(registration: "Registration") -> dict[str, Any]:
     offering = registration.class_offering
     paid_word, paid_html, paid_text = _paid(registration)
     seats_line = _seats_line(offering)
-    subject = " · ".join(
+    # "New Registration!" comes first so it is the first thing the phone's notification shows (Morlock, 2026-12-30).
+    subject = _SUBJECT_PREFIX + " · ".join(
         part for part in (_short_title(offering.title), _subject_date(offering), seats_line, paid_word) if part
     )
 

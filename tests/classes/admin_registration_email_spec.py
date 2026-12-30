@@ -88,7 +88,7 @@ def describe_the_subject():
         offering = _class()
         _reg(offering, first_name="Sam", email="sam@example.com")
         subject, _, _ = _send(_reg(offering))
-        assert subject == "Intro to Block Printing · Sat Jan 10 · 2 of 4 left · $125"
+        assert subject == "New Registration! Intro to Block Printing · Sat Jan 10 · 2 of 4 left · $125"
 
     def it_says_full_when_the_last_seat_went():
         offering = _class(capacity=1)
@@ -127,7 +127,7 @@ def describe_the_subject():
             ),
         )
         subject, _, _ = _send(_reg(offering, amount_paid_cents=5000))
-        assert subject == "Glass Fusing · Flexible · $50"
+        assert subject == "New Registration! Glass Fusing · Flexible · $50"
 
     def it_shortens_a_long_title_at_a_word():
         offering = _class(title="An Extremely Long Class Title About Letterpress And Bookbinding")

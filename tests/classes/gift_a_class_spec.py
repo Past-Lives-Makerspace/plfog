@@ -315,7 +315,7 @@ def describe_the_notices():
         assert f"Paid: Gifted by {offering.instructor.staff_label} (free seat)\n" in body
         assert "$" not in body
         subject = flat.call_args.kwargs["subject"]
-        assert subject.startswith("Wheel Throwing Basics · ")
+        assert subject.startswith("New Registration! Wheel Throwing Basics · ")
         assert subject.endswith(" · 5 of 6 left · Gift")
         assert "rosa@example.com" in body
 
