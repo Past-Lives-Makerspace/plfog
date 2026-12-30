@@ -712,6 +712,9 @@ SPLIT_BY_DUE_KEY = "owed_by_due"
 A snapshot without it counted every unsent share paid in its window as owed manually, due or not.
 """
 
+FIRST_TAKEN_KEY = "first_taken_at"
+"""When a retaken snapshot's dates were first frozen (#1916); a snapshot nobody retook has only its ``taken_at``."""
+
 
 # ---------------------------------------------------------------------------
 # Percent resolution

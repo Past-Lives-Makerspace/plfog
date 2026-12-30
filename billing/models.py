@@ -2073,12 +2073,16 @@ class ReconciliationSnapshot(models.Model):
 
         The new snapshot is taken while this one still stands, so ``resolve_voting_allocation``
         reads its frozen voting figures rather than projecting fresh ones; this one is then
-        deleted in the same transaction. Its title is kept. Pending payouts it counted lose that
-        link on delete and ``freeze_split`` binds them to the new snapshot.
+        deleted in the same transaction. Its title is kept. Every payout it counted, as owed or as
+        Stripe's, is tied to the new snapshot first: one left with no snapshot would be owed again in the
+        next open month (#1916). The new one keeps when these dates were first frozen, which decides
+        where a share paid since counts (``billing.payouts._owed_at``).
 
         Returns:
             The new snapshot.
         """
+        from billing.reconciliation import FIRST_TAKEN_KEY, SPLIT_BY_DUE_KEY
+
         with transaction.atomic():
             replacement = ReconciliationSnapshot.take(
                 period_start=self.period_start,
@@ -2087,6 +2091,11 @@ class ReconciliationSnapshot(models.Model):
                 is_auto=False,
                 actor=actor,
             )
+            if SPLIT_BY_DUE_KEY in self.results:  # one from before #985 froze no due dates to keep
+                replacement.results[FIRST_TAKEN_KEY] = self.results.get(FIRST_TAKEN_KEY, self.taken_at.isoformat())
+                replacement.save(update_fields=["results"])
+            self.payouts_counted_owed.update(counted_owed_in=replacement)
+            self.payouts_counted_as_stripe.update(counted_as_stripe_in=replacement)
             self.delete()
         return replacement
 

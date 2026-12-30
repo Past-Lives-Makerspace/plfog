@@ -43,7 +43,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from operator import attrgetter
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import stripe
 from django.core.exceptions import ImproperlyConfigured
@@ -1261,18 +1261,31 @@ def _settled(relation: str) -> Q:
     )
 
 
-def snapshotted_by_due() -> list[tuple[date, date]]:
-    """The dates of every snapshot taken since #985, which counted Owed now by the window a share fell due in."""
-    from billing.reconciliation import SPLIT_BY_DUE_KEY
+class FrozenDates(NamedTuple):
+    """The dates a snapshot covers, and when they were first frozen."""
 
-    return list(
-        ReconciliationSnapshot.objects.filter(results__has_key=SPLIT_BY_DUE_KEY).values_list(
-            "period_start", "period_end"
-        )
+    start: date
+    end: date
+    frozen_at: datetime
+
+
+def snapshotted_by_due() -> list[FrozenDates]:
+    """The dates of every snapshot taken since #985, which counted Owed now by the window a share fell due in.
+
+    A retaken one was first frozen when the snapshot it replaced was (``FIRST_TAKEN_KEY``, #1916).
+    """
+    from billing.reconciliation import FIRST_TAKEN_KEY, SPLIT_BY_DUE_KEY
+
+    rows = ReconciliationSnapshot.objects.filter(results__has_key=SPLIT_BY_DUE_KEY).values_list(
+        "period_start", "period_end", "taken_at", f"results__{FIRST_TAKEN_KEY}"
     )
+    return [
+        FrozenDates(start, end, datetime.fromisoformat(first) if first else taken_at)
+        for start, end, taken_at, first in rows
+    ]
 
 
-def owed_from(due_at: datetime, periods: list[tuple[date, date]]) -> datetime:
+def owed_from(due_at: datetime, periods: list[FrozenDates]) -> datetime:
     """When a share due at ``due_at`` and counted by no snapshot becomes owed (#993).
 
     ``due_at`` itself, unless a snapshot in ``periods`` (``snapshotted_by_due``) already froze that
@@ -1282,18 +1295,18 @@ def owed_from(due_at: datetime, periods: list[tuple[date, date]]) -> datetime:
     from billing.payments_panel import PanelWindow
 
     day = timezone.localdate(due_at)
-    covering = [end for start, end in periods if start <= day <= end]
+    covering = [frozen.end for frozen in periods if frozen.start <= day <= frozen.end]
     if not covering:
         return due_at
     while covering:
         day = max(covering) + timedelta(days=1)
-        covering = [end for start, end in periods if start <= day <= end]
+        covering = [frozen.end for frozen in periods if frozen.start <= day <= frozen.end]
     return PanelWindow(start=day, end=day).start_dt
 
 
-def owed_after_snapshot(start: datetime, periods: list[tuple[date, date]], relation: str = "payout") -> Q:
-    """A filter on a source annotated with ``due_base``: its share, paid by hand and not settled, fell due
-    before ``start`` on or after the first day a snapshot in ``periods`` covers (#993).
+def owed_after_snapshot(start: datetime, periods: list[FrozenDates], relation: str = "payout") -> Q:
+    """A filter on a source annotated with ``due_base``: its share, owed by hand and not settled, or marked paid
+    since (#1916), fell due before ``start`` on or after the first day a snapshot in ``periods`` covers (#993).
 
     Such a share may be owed in a window starting at ``start`` (``owed_from``); the caller tests that.
     A share on the Stripe side is left to the send job. Matches nothing when no snapshot was taken
@@ -1303,10 +1316,18 @@ def owed_after_snapshot(start: datetime, periods: list[tuple[date, date]], relat
 
     if not periods:
         return Q(pk__in=[])
-    first = min(period_start for period_start, _ in periods)
+    first = min(frozen.start for frozen in periods)
     since = PanelWindow(start=first, end=first).start_dt
     by_hand = Q(**{f"{relation}__isnull": True}) | Q(**{f"{relation}__status": Payout.Status.OWED_MANUALLY})
-    return Q(due_base__gte=since - PAYOUT_DELAY, due_base__lt=start - PAYOUT_DELAY) & by_hand & ~_settled(relation)
+    owed = Q(due_base__gte=since - PAYOUT_DELAY, due_base__lt=start - PAYOUT_DELAY) & by_hand & ~_settled(relation)
+    paid = Q(
+        **{
+            f"{relation}__paid_by_hand_at__isnull": False,
+            f"{relation}__due_at__gte": since,
+            f"{relation}__due_at__lt": start,
+        }
+    )
+    return owed | paid
 
 
 def mark_counted_owed(snapshot: ReconciliationSnapshot, result: ReconciliationResult) -> None:
@@ -1796,8 +1817,12 @@ def line_payouts(
     return states
 
 
-def _owed_at(earning: Earning, periods: list[tuple[date, date]]) -> datetime:
-    """Where an owed share counts in Owed now (``LinePayout.owed_at``); ``periods`` is ``snapshotted_by_due()``."""
+def _owed_at(earning: Earning, periods: list[FrozenDates]) -> datetime:
+    """Where an owed share counts in Owed now (``LinePayout.owed_at``); ``periods`` is ``snapshotted_by_due()``.
+
+    A share marked paid stays in the window it was paid from: a snapshot frozen since saw it as paid, so it never
+    moves the share on (#1916).
+    """
     from billing.payments_panel import PanelWindow
 
     payout = earning.payout
@@ -1806,6 +1831,8 @@ def _owed_at(earning: Earning, periods: list[tuple[date, date]]) -> datetime:
         return PanelWindow(start=counted.period_start, end=counted.period_end).end_dt - timedelta(microseconds=1)
     if payout is not None and payout.owed_since is not None:
         return payout.owed_since
+    if payout is not None and payout.paid_by_hand_at is not None:
+        periods = [frozen for frozen in periods if frozen.frozen_at < payout.paid_by_hand_at]
     return owed_from(earning.due_at, periods)
 
 
