@@ -307,12 +307,14 @@ def describe_the_pl_src_cookie():
 
     @pytest.mark.parametrize(
         "value",
+        # Fixed ids: a signed value carries a timestamp, so as an id it differs between xdist workers that import
+        # this module a second apart, and xdist refuses to run a suite whose workers collected different names.
         [
-            "garbled",
-            signing.dumps({"first": {}, "last": {}}, salt="another-salt"),
-            _cookie(["not", "a", "dict"]),
-            _cookie({"last": {"source": 7}}),
-            _cookie({"last": "instagram"}),
+            pytest.param("garbled", id="garbled"),
+            pytest.param(signing.dumps({"first": {}, "last": {}}, salt="another-salt"), id="another-salt"),
+            pytest.param(_cookie(["not", "a", "dict"]), id="not-a-dict"),
+            pytest.param(_cookie({"last": {"source": 7}}), id="not-a-string"),
+            pytest.param(_cookie({"last": "instagram"}), id="touch-not-a-dict"),
         ],
     )
     def it_ignores_a_tampered_or_garbled_cookie(value):
