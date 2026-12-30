@@ -471,7 +471,8 @@ def describe_the_payments_tab():
         client.force_login(lead.user)
         page = client.get(f"{reverse('billing_admin_dashboard')}?tab=payments&{DATES}").content.decode()
         assert 'id="payments-status"' in page
-        assert "gift_up" not in page and "redeemed" not in page
+        for choice in ("gift_up", "redeemed", "unredeemed"):
+            assert f'<option value="{choice}"' not in page
 
     def it_reads_the_state_of_any_number_of_codes_in_one_query(django_assert_num_queries):
         for number in range(5):
@@ -489,7 +490,7 @@ def describe_an_imported_certificates_own_page():
         _holder(client)
         page = _open(client, _imported(), name)
         assert "dashboard.stripe.com" not in page
-        assert "Refund in Stripe" not in page
+        assert "data-payments-certificate-refund" not in page
         assert "Stripe payment</dt>" not in page and "Stripe&#x27;s card fee" not in page
 
     def it_says_where_it_came_from_and_what_is_left(client: Client):
@@ -510,14 +511,14 @@ def describe_an_imported_certificates_own_page():
         _holder(client)
         certificate = _sold()
         page = _open(client, certificate)
-        assert "Refund in Stripe" in page
+        assert "data-payments-certificate-refund>Refund in Stripe<" in page
         assert f"dashboard.stripe.com/payments/{certificate.stripe_payment_id}" in page
 
     def it_has_no_action_on_its_payments_row(client: Client):
         _holder(client)
         _imported()
         page = client.get(f"{reverse('billing_admin_dashboard')}?tab=payments&{DATES}").content.decode()
-        assert "dashboard.stripe.com" not in page and "Refund in Stripe" not in page
+        assert "dashboard.stripe.com" not in page and "data-payments-certificate-refund" not in page
 
 
 def describe_the_gift_credit_card():
