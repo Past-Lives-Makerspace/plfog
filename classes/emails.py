@@ -8,6 +8,7 @@ from django.template.loader import render_to_string
 
 from classes.marketing import came_from, credit_newsletter_click, they_said
 from core import email as core_email
+from core.urls_util import member_absolute_url
 from django.urls import reverse
 from django.utils import timezone
 
@@ -362,7 +363,8 @@ def emit_instructor_new_registration(registration: "Registration") -> None:
     if not instructors:
         return
     subject = f"New registration: {registration.display_name} for {offering.title}"
-    manage_url = _absolute_url(reverse("classes:teach_class_detail", kwargs={"pk": offering.pk}))
+    # The teach pages are on the members host only: on the classes host they 404 (MEMBER_ONLY_PATH_PREFIXES).
+    manage_url = member_absolute_url(reverse("classes:teach_class_detail", kwargs={"pk": offering.pk}))
     template_context = {
         "registration": registration,
         "offering": offering,
@@ -567,8 +569,6 @@ def admin_registration_context(registration: "Registration") -> dict[str, Any]:
     line, says who booked and where from. Rows carry both an escaped HTML value and the text part's words,
     so the two parts say the same facts in the same order.
     """
-    from django.conf import settings
-
     from classes.marketing import came_from_tally
 
     offering = registration.class_offering
@@ -600,8 +600,8 @@ def admin_registration_context(registration: "Registration") -> dict[str, Any]:
         "preheader_padding": range(_PREHEADER_PADDING),
         "offering": offering,
         "class_url": offering.public_url,
-        "roster_url": _absolute_url(reverse("classes:teach_class_registrations", kwargs={"pk": offering.pk})),
-        "settings_url": f"{settings.MEMBER_BASE_URL}/settings/?tab=notifications",
+        "roster_url": member_absolute_url(reverse("classes:teach_class_registrations", kwargs={"pk": offering.pk})),
+        "settings_url": member_absolute_url("/settings/?tab=notifications"),
         "date_lines": all_dates[:_DATE_LINES_SHOWN],
         "more_dates": max(0, len(all_dates) - _DATE_LINES_SHOWN),
         "instructor_names": offering.staff_instructor_names,

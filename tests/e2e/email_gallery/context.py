@@ -279,7 +279,8 @@ def welcome_context(data: SampleData) -> dict[str, Any]:
 
 def instructor_new_registration_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``classes.emails.emit_instructor_new_registration``."""
-    from classes.emails import _absolute_url, instructor_row_values
+    from classes.emails import instructor_row_values
+    from core.urls_util import member_absolute_url
 
     registration = data.registration
     offering = data.offering
@@ -289,7 +290,7 @@ def instructor_new_registration_context(data: SampleData) -> dict[str, Any]:
             "registration": registration,
             "offering": offering,
             "class_url": _class_urls(data, registration)["class_url"],
-            "manage_url": _absolute_url(reverse("classes:teach_class_detail", kwargs={"pk": offering.pk})),
+            "manage_url": member_absolute_url(reverse("classes:teach_class_detail", kwargs={"pk": offering.pk})),
             "amount_paid": f"{registration.amount_paid_cents / 100:.2f}",
             "spots_filled": offering.seats_taken,
             "minimum_signups": offering.minimum_signups if offering.minimum_signups_at_stake else None,

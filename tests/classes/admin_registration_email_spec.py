@@ -13,6 +13,7 @@ from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.conf import settings
 from django.core import mail
 from django.urls import reverse
 from django.utils import timezone
@@ -253,7 +254,7 @@ def describe_the_body():
         mail.outbox = []
         send_admin_registration_notification(_reg(offering, email="sam@example.com", status="pending"))
         _, text, _ = _sent()
-        assert "Status: Pending\n" in text
+        assert "Status: Pending payment\n" in text
 
     def it_names_who_gave_a_gifted_seat():
         offering = _class()
@@ -281,13 +282,14 @@ def describe_the_body():
     def it_links_the_class_page_and_the_roster():
         offering = _class()
         _, text, html = _send(_reg(offering))
-        roster = reverse("classes:teach_class_registrations", kwargs={"pk": offering.pk})
+        # The roster is a members host page: /classes/teach/ 404s on the classes host.
+        roster = settings.MEMBER_BASE_URL + reverse("classes:teach_class_registrations", kwargs={"pk": offering.pk})
         hrefs = _hrefs(html)
         assert offering.public_url in hrefs
-        assert any(href.endswith(roster) for href in hrefs)
+        assert roster in hrefs
         assert ">Open roster</a>" in html
         assert ">Class page</a>" in html
-        assert "Open roster: " in text and roster in text
+        assert f"Open roster: {roster}" in text
         assert f"Class page: {offering.public_url}" in text
 
     def it_ends_with_the_staff_footer_not_the_member_unsubscribe():
@@ -354,6 +356,20 @@ def describe_the_callers():
         assert _sent()[0].startswith("Intro to Block Printing")
 
 
+def describe_the_instructor_notice():
+    def it_links_manage_my_class_on_the_members_host():
+        from classes.emails import emit_instructor_new_registration
+        from classes.factories import InstructorFactory
+
+        offering = _class(instructor=InstructorFactory(user=UserFactory(email="teach@example.com")))
+        emit_instructor_new_registration(_reg(offering))
+        (msg,) = [m for m in mail.outbox if m.to == ["teach@example.com"]]
+        manage = settings.MEMBER_BASE_URL + reverse("classes:teach_class_detail", kwargs={"pk": offering.pk})
+        assert manage in _hrefs(msg.alternatives[0][0])
+        assert f"Manage my class: {manage}" in msg.body
+        assert ">Manage my class</a>" in msg.alternatives[0][0]
+
+
 def describe_the_flat_staff_alert_body():
     """The other staff alerts still write their body as text; a URL in it must still be a link (2026-12-29)."""
 
@@ -361,5 +377,5 @@ def describe_the_flat_staff_alert_body():
         from classes.emails import _flat_text_email_html
 
         html = _flat_text_email_html("Registration: https://example.com/r/1/?a=1&b=2\n<b>Dana</b>")
-        assert '<a href="https://example.com/r/1/?a=1&amp;b=2"' in html
+        assert "https://example.com/r/1/?a=1&amp;b=2" in _hrefs(html)
         assert "&lt;b&gt;Dana&lt;/b&gt;" in html
