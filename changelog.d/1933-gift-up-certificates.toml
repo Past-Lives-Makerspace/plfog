@@ -1,0 +1,18 @@
+bump = "minor"
+audience = ["admins"]
+feature = "billing.payments"
+guidance = "shots"
+target = "billing.payments-certificates"
+date = "2026-12-30"
+title = "See which gift certificates are redeemed, Gift Up ones too"
+changes = [
+  "Every gift certificate on the Payments tab now says Redeemed or Unredeemed, and Status filters by either.",
+  "Certificates bought on Gift Up, our old gift card shop, can now be brought into the portal. Once they are, their codes work on My Tab and at class checkout.",
+  "Pick Gift Up under Source to list them. They count in no money collected, and the Gift Credit card shows them on their own line.",
+]
+
+[[shots]]
+caption = "Pick Gift Up under Source and Unredeemed under Status to see the codes nobody has used."
+
+[[shots]]
+caption = "On the Credits tab, the Gift Credit card adds imported certificates on their own line."
