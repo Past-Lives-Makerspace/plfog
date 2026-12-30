@@ -455,9 +455,10 @@ def _minimum_line(offering: "ClassOffering") -> str:
     from django.utils.formats import date_format
     from django.utils.timezone import localtime
 
-    if not offering.minimum_signups_at_stake:
+    minimum = offering.minimum_signups
+    if not minimum or not offering.minimum_signups_at_stake:
         return ""
-    short = offering.minimum_signups - offering.confirmed_signup_count
+    short = minimum - offering.confirmed_signup_count
     if short <= 0:
         return ""
     closes_at = offering.registration_closes_at
