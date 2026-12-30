@@ -209,7 +209,6 @@ def describe_email_gallery_completeness():
         copy that never ships."""
         emails = gallery_emails()
         for key in (
-            "class_registration_admin_notice",
             "classes.duplicate_payment_alert",
             "classes.orphaned_payment_alert",
             "classes.billing_review_alert",
@@ -218,6 +217,13 @@ def describe_email_gallery_completeness():
         ):
             cards = [e for e in emails if key in e.event_keys]
             assert [card.renderer for card in cards] == [Renderer.INLINE_STRING], key
+
+    def it_cards_the_admins_registration_email_as_its_template_pair():
+        """2026-12-29: the Admins' new registration email left the flat body for admin_new_registration.{html,txt}."""
+        cards = [e for e in gallery_emails() if "class_registration_admin_notice" in e.event_keys]
+        assert [(card.renderer, card.html_template) for card in cards] == [
+            (Renderer.SHELL_TEMPLATE, "classes/emails/admin_new_registration.html")
+        ]
 
     def it_dedups_review_decision_two_keys():
         """M1: both decision events resolve to the single review_decision entry."""

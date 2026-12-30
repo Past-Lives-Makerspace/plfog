@@ -362,15 +362,17 @@ STRUCTURAL_EMAILS: list[GalleryEmail] = [
         key="class_registration_admin_notice",
         name="New class registration (admin copy)",
         section="Classes",
-        renderer=Renderer.INLINE_STRING,
+        renderer=Renderer.SHELL_TEMPLATE,
         trigger_note=(
             "Sent at once when someone registers for a class (a confirmed paid or free signup). The "
             "Admins' own copy of the instructor's notice: who registered, what they paid and how full the "
             "class is. Each Admin's Email switch for New class registration decides."
         ),
-        edit_pointer="Text authored in code (classes/emails.py::send_admin_registration_notification)",
+        edit_pointer=_tpl("classes/emails", "admin_new_registration"),
         audience="Every Admin whose Email switch for New class registration is on.",
         event_keys=frozenset({"class_registration_admin_notice"}),
+        text_template="classes/emails/admin_new_registration.txt",
+        html_template="classes/emails/admin_new_registration.html",
         context_builder="class_registration_admin_notice_context",
     ),
     GalleryEmail(

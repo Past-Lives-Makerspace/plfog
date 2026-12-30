@@ -312,11 +312,12 @@ def describe_the_notices():
 
             send_admin_registration_notification(Registration.objects.get(pk=seat.pk))
         body = flat.call_args.kwargs["text_body"]
-        assert f"Gifted by {offering.instructor.staff_label} (free seat)" in body
-        assert "Paid:" not in body
-        assert (
-            flat.call_args.kwargs["subject"] == "[Classes] New registration: rosa@example.com — Wheel Throwing Basics"
-        )
+        assert f"Paid: Gifted by {offering.instructor.staff_label} (free seat)\n" in body
+        assert "$" not in body
+        subject = flat.call_args.kwargs["subject"]
+        assert subject.startswith("Wheel Throwing Basics · ")
+        assert subject.endswith(" · 5 of 6 left · Gift")
+        assert "rosa@example.com" in body
 
     def it_says_gifted_when_the_giver_has_gone():
         offering = _live(_teacher())

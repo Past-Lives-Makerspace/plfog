@@ -95,8 +95,8 @@ def _admin(email: str) -> Member:
 
 
 def _admin_copies(address: str) -> list:
-    """The Admins' instant copy addressed to ``address``."""
-    return [m for m in mail.outbox if m.to == [address] and m.subject.startswith("[Classes] New registration:")]
+    """The Admins' instant copy addressed to ``address``: the one whose footer names the admin alert switch."""
+    return [m for m in mail.outbox if m.to == [address] and "class registration alerts are on" in m.body]
 
 
 def describe_send_admin_registration_notification():
@@ -121,12 +121,12 @@ def describe_send_admin_registration_notification():
         # One email per Admin, each at their own address, before any morning email.
         for address in ("admin1@example.com", "admin2@example.com"):
             (msg,) = _admin_copies(address)
-            assert "Alex Doe" in msg.subject
-            assert "Pottery Basics" in msg.subject
+            assert msg.subject.startswith("Pottery Basics · ")
+            assert "Alex Doe" in msg.body
             assert "alex@example.com" in msg.body
             assert "$80.00" in msg.body
             assert offering.instructor_names in msg.body
-            assert "Capacity: 1/6" in msg.body
+            assert "5 of 6 left" in msg.body
             assert f"/classes/{offering.slug}/" in msg.body
         assert len(mail.outbox) == 2
 
@@ -225,8 +225,8 @@ def describe_send_admin_registration_notification():
         send_admin_registration_notification(newest)
 
         body = "\n".join(m.body for m in mail.outbox)
-        assert "Capacity: 1/6" in body
-        assert "5/6" not in body
+        assert "5 of 6 left" in body
+        assert "1 of 6 left" not in body
 
     def it_agrees_with_the_instructor_email_about_the_same_signup(db, settings):
         """Both go out from the same two lines (classes/views.py and webhook_handlers.py).
@@ -248,9 +248,10 @@ def describe_send_admin_registration_notification():
         emit_instructor_new_registration(newest)
         send_admin_registration_notification(newest)
 
-        bodies = [m.body for m in mail.outbox]
-        assert len(bodies) == 2
-        assert all("1/6" in body for body in bodies)
+        (instructor_copy,) = [m.body for m in mail.outbox if m.to == ["teach@example.com"]]
+        (admin_copy,) = [m.body for m in _admin_copies("admin@example.com")]
+        assert "1/6" in instructor_copy
+        assert "5 of 6 left" in admin_copy
 
     def it_does_not_count_the_waitlist_against_capacity(db, settings):
         settings.CLASS_ADMIN_NOTIFY_EMAILS = ""
@@ -265,8 +266,8 @@ def describe_send_admin_registration_notification():
         send_admin_registration_notification(newest)
 
         body = "\n".join(m.body for m in mail.outbox)
-        assert "Capacity: 3/9" in body
-        assert "8/9" not in body
+        assert "6 of 9 left" in body
+        assert "1 of 9 left" not in body
 
     def it_sends_nothing_when_there_is_no_admin(db, settings):
         settings.CLASS_ADMIN_NOTIFY_EMAILS = ""

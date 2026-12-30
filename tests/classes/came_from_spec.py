@@ -196,8 +196,11 @@ def describe_the_sign_up_emails():
         send_admin_registration_notification(reg)
 
         body = mail.outbox[-1].body
-        assert "Paid: $148.00\nCame from (tracking): December class catalog email\n" in body
-        assert "Sign-ups from it so far: 2 ($296.00 paid)\nThey said: no answer\nCapacity:" in body
+        assert "Paid: $148.00" in body
+        assert (
+            "How they found us\nTracking: December class catalog email\nThey said: no answer\n"
+            "That source so far: 2 sign-ups, $296.00\n"
+        ) in body
 
     def it_leaves_out_the_running_total_when_nothing_is_known(db, settings):
         settings.CLASS_ADMIN_NOTIFY_EMAILS = ""
@@ -206,7 +209,7 @@ def describe_the_sign_up_emails():
         send_admin_registration_notification(_reg())
 
         body = mail.outbox[-1].body
-        assert "Came from (tracking): not known (no tracked link)\nThey said: no answer\nCapacity:" in body
+        assert "Tracking: not known (no tracked link)\nThey said: no answer\n\nOpen roster:" in body
         assert "so far" not in body
 
     def it_tells_the_admins_what_they_said_next_to_the_source(db, settings):
@@ -218,8 +221,7 @@ def describe_the_sign_up_emails():
         send_admin_registration_notification(reg)
 
         body = mail.outbox[-1].body
-        assert "Came from (tracking): pastlives.space (homepage link)\nSign-ups from it so far:" in body
-        assert "\nThey said: Google Search\nCapacity:" in body
+        assert "Tracking: pastlives.space (homepage link)\nThey said: Google Search\nThat source so far:" in body
 
     def it_tells_the_instructor_what_they_said_next_to_the_source(db):
         instructor = InstructorFactory(user=UserFactory(email="teach@example.com"))
