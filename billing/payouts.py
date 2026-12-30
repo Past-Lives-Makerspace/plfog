@@ -1322,7 +1322,8 @@ def owed_after_snapshot(start: datetime, periods: list[FrozenDates], relation: s
     owed = Q(due_base__gte=since - PAYOUT_DELAY, due_base__lt=start - PAYOUT_DELAY) & by_hand & ~_settled(relation)
     paid = Q(
         **{
-            f"{relation}__paid_by_hand_at__isnull": False,
+            # It moved past a snapshot, so it was paid once those dates were over: never before ``start``.
+            f"{relation}__paid_by_hand_at__gte": start,
             f"{relation}__due_at__gte": since,
             f"{relation}__due_at__lt": start,
         }
@@ -1330,22 +1331,34 @@ def owed_after_snapshot(start: datetime, periods: list[FrozenDates], relation: s
     return owed | paid
 
 
-def mark_counted_owed(snapshot: ReconciliationSnapshot, result: ReconciliationResult) -> None:
+def mark_counted_owed(
+    snapshot: ReconciliationSnapshot, result: ReconciliationResult, *, replacing: ReconciliationSnapshot | None = None
+) -> None:
     """Tie every share ``snapshot`` counts in Owed now to it, so no later report counts it again (#985).
 
     ``result`` is the snapshot's own reconciliation, read after ``freeze_split`` gave every such
     share its ``Payout`` row. Each share by its payee too, since a class's instructors each have a
     row that may be owed in different dates (#780). One update per source kind.
-    """
-    from billing.reconciliation import owed_shares
 
+    A share ``replacing`` counted, the snapshot a retake is about to delete, moves to ``snapshot`` when it is still
+    owed in these dates or was paid from them (#1916). One ``snapshot`` leaves out does not, so it can be owed later.
+    """
+    from billing.reconciliation import owed_shares, settled_shares
+
+    _tie_to(snapshot, owed_shares(result), Q(counted_owed_in__isnull=True))
+    if replacing is not None:
+        _tie_to(snapshot, [*owed_shares(result), *settled_shares(result)], Q(counted_owed_in=replacing))
+
+
+def _tie_to(snapshot: ReconciliationSnapshot, counted: Iterable[tuple[TransactionLine, Any]], rows: Q) -> None:
+    """Pin to ``snapshot`` the payouts of the ``counted`` shares that also match ``rows``."""
     shares: dict[str, Q] = {}
-    for line, key in owed_shares(result):
+    for line, key in counted:
         field_name = _SOURCE_FIELDS[line.source_kind]
         share = Q(**{field_name: line.source_pk, "payee_id": key[1]})
         shares[field_name] = shares[field_name] | share if field_name in shares else share
     for share in shares.values():
-        Payout.objects.filter(share, counted_owed_in__isnull=True).update(counted_owed_in=snapshot)
+        Payout.objects.filter(share, rows).update(counted_owed_in=snapshot)
 
 
 # ---------------------------------------------------------------------------

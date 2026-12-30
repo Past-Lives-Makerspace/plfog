@@ -2138,6 +2138,17 @@ def owed_shares(result: ReconciliationResult) -> list[tuple[TransactionLine, Rec
     ]
 
 
+def settled_shares(result: ReconciliationResult) -> list[tuple[TransactionLine, RecipientKey]]:
+    """Every producer share ``result`` counts in Paid by hand or Paid by credit, with its line (#1916)."""
+    start, end = result.window.start_dt, result.window.end_dt
+    return [
+        (line, key)
+        for line in [*result.lines, *result.due_earlier_lines]
+        for key, state in line.payouts.items()
+        if state.paid_in(start, end) or state.credit_in(start, end)
+    ]
+
+
 def parse_line_keys(raw: str) -> set[AdjustmentKey]:
     """The lines Mark all paid posts ("class:12,orientation:3", ``RecipientAllocation.owed_keys_param``).
 

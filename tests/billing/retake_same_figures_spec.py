@@ -8,11 +8,12 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from django.db.models import F
 
-from billing.models import Payout, ReconciliationSnapshot, TourCredit
+from billing.models import Payout, ReconciliationSnapshot, TourCredit, TransactionAdjustment
 from billing.payments_panel import PanelWindow
-from billing.payouts import mark_paid_by_hand, undo_paid_by_hand
-from billing.reconciliation import FIRST_TAKEN_KEY, SPLIT_BY_DUE_KEY, build_reconciliation
+from billing.payouts import mark_paid_by_hand, owed_after_snapshot, snapshotted_by_due, undo_paid_by_hand
+from billing.reconciliation import FIRST_TAKEN_KEY, SPLIT_BY_DUE_KEY, build_reconciliation, result_from_snapshot
 from classes.factories import ClassOfferingFactory, ClassSessionFactory, RegistrationFactory
 from tests.billing.ledger_world import World, _Builder, add_settled_states, build_world, person
 
@@ -174,15 +175,57 @@ def describe_the_dates_a_share_counts_in():
         assert Payout.objects.get(tour_credit=credit).counted_owed_in == replacement
         assert [_live(window)["owed"] for window in (DECEMBER, JANUARY)] == [5000, 0]
 
-    def it_keeps_the_link_to_the_snapshot_that_counted_a_share_as_stripes(clock: _Clock):
-        credit = _every_credit_state()["sent"]
+    def it_keeps_a_share_paid_since_the_snapshot_in_the_dates_that_counted_it(clock: _Clock):
+        credit = _every_credit_state()["owed"]
         clock.at(2027, 1, 1, 18)
         first = _take(DECEMBER)
-        Payout.objects.filter(tour_credit=credit).update(counted_as_stripe_in=first)
-
+        clock.at(2027, 1, 3, 18)
+        _mark(credit)
         replacement = first.retake()
+        assert Payout.objects.get(tour_credit=credit).counted_owed_in == replacement
+        assert [_live(window)["hand"] for window in (DECEMBER, JANUARY)] == [10000, 0]
 
-        assert Payout.objects.get(tour_credit=credit).counted_as_stripe_in == replacement
+    def it_owes_a_share_the_retake_left_out_in_the_next_open_month(clock: _Clock):
+        """Omitted when the month was retaken, then put back: no snapshot asks for it, so January must."""
+        when = datetime(2026, 12, 5, 18, tzinfo=UTC)
+        offering = ClassOfferingFactory(instructor=person("Casey Lund"))
+        ClassSessionFactory(class_offering=offering, starts_at=when)
+        signup = RegistrationFactory(class_offering=offering, amount_paid_cents=10000, confirmed_at=when)
+        share = _live(DECEMBER)["owed"]
+        assert share > 0
+        clock.at(2027, 1, 1, 18)
+        first = _take(DECEMBER)
+        clock.at(2027, 1, 3, 18)
+        omitted = TransactionAdjustment.objects.create(source_kind="class", source_pk=signup.pk, is_omitted=True)
+        replacement = first.retake()
+        omitted.delete()
+        assert result_from_snapshot(replacement).owed_now_total_cents == 0
+        assert Payout.objects.get(registration=signup).counted_owed_in is None
+        clock.at(2027, 2, 1, 18)
+        assert result_from_snapshot(_take(JANUARY)).owed_now_total_cents == share
+
+    def it_owes_a_credit_stripe_gave_up_after_the_retake_in_the_month_it_gave_up(clock: _Clock):
+        credit = _every_credit_state()["owed"]
+        clock.at(2027, 1, 1, 18)
+        first = _take(DECEMBER)
+        clock.at(2027, 1, 2, 18)
+        payout = Payout.objects.get(tour_credit=credit)
+        payout.status, payout.stripe_chosen_at = Payout.Status.PENDING, clock.now
+        payout.save()
+        first.retake()
+        clock.at(2027, 1, 10, 18)
+        payout.refresh_from_db()
+        payout.give_up("No such destination.")
+        assert [_live(window)["owed"] for window in (DECEMBER, JANUARY)] == [0, 5000]
+
+    def it_reads_no_share_paid_before_the_dates_began(clock: _Clock):
+        """Else every report would load each share ever paid by hand, only to leave it out."""
+        credits = _every_credit_state()
+        clock.at(2027, 1, 1, 18)
+        _take(OCTOBER)
+        rows = TourCredit.objects.annotate(due_base=F("created_at"))
+        found = rows.filter(owed_after_snapshot(JANUARY.start_dt, snapshotted_by_due()))
+        assert list(found) == [credits["owed"]]
 
     def it_keeps_a_share_paid_since_a_snapshot_from_before_owed_now_in_its_own_month(clock: _Clock):
         """A snapshot from before #985 tied no share to itself, so its first freeze must not move one on."""
