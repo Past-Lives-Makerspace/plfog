@@ -379,13 +379,14 @@ def _schedule_context(
             for start in starts
         }
 
+    from billing.fines import unpaid_fine_for
     from billing.late_fees import unpaid_fee_for
     from membership.late_cancel import booking_sentence, cancel_sentence, policy_for_equipment
 
     policy = policy_for_equipment(equipment)
     blockers = equipment.booking_blockers(member)
     my_reservations: list[EquipmentReservation] = []
-    unpaid_late_fee = None
+    unpaid_late_fee = unpaid_fine = None
     # A manager of this equipment never pays a late fee on it (#633), so no fee copy shows them. Role based,
     # like the exemption in EquipmentReservation.cancel(), not the preview aware ``manages``.
     fee_exempt = member is not None and member.can_manage_equipment(equipment)
@@ -416,6 +417,7 @@ def _schedule_context(
                 cancel_sentence(policy) if charges and policy.is_late(reservation.starts_at, now=now) else ""
             )
         unpaid_late_fee = unpaid_fee_for(member)
+        unpaid_fine = unpaid_fine_for(member, equipment.guild_id)
     late_cancel_sentence = "" if fee_exempt else booking_sentence(policy)
     return {
         # The Book a Time form's space still open checkbox and note (#512 part 4), house components.
@@ -460,6 +462,8 @@ def _schedule_context(
         "late_cancel_sentence": late_cancel_sentence,
         # The block until paid (#456): the requirements banner shows it with a Pay button.
         "unpaid_late_fee": unpaid_late_fee,
+        # The viewer's own unpaid fine from this equipment's guild (#1676), under it with a link to the fine.
+        "unpaid_fine": unpaid_fine,
     }
 
 
@@ -614,6 +618,7 @@ def reservation_cards(member: Member | None, queryset: EquipmentQuerySet) -> lis
     Returns:
         One ``{"equipment", "access_state", "availability"}`` dict per item.
     """
+    from billing.fines import unpaid_fines_of
     from billing.late_fees import unpaid_fee_for
 
     now = timezone.now()
@@ -637,6 +642,8 @@ def reservation_cards(member: Member | None, queryset: EquipmentQuerySet) -> lis
     oriented_ids = _member_oriented_type_ids(member)
     # The block until paid (#456) is a per-member state: one lookup for the whole grid.
     has_unpaid_fee = member is not None and unpaid_fee_for(member) is not None
+    # So is owing a guild a fine (#1676), which closes only that guild's equipment.
+    fined_guild_ids = set() if member is None else {cast(int, fine.guild_id) for fine in unpaid_fines_of(member)}
     # The member's usage agreement versions (#734): one read, and none when no card carries an agreement.
     accepted_agreements = (
         EquipmentAgreementAcceptance.objects.pairs_for(member)
@@ -650,6 +657,7 @@ def reservation_cards(member: Member | None, queryset: EquipmentQuerySet) -> lis
                 member,
                 oriented_type_ids=oriented_ids,
                 has_unpaid_fee=has_unpaid_fee,
+                fined_guild_ids=fined_guild_ids,
                 accepted_agreements=accepted_agreements,
             ),
             "availability": equipment.availability_line(),
@@ -884,7 +892,12 @@ def hub_equipment_detail(request: HttpRequest, slug: str) -> HttpResponse:
     day = _parse_day(request.GET.get("day", ""))
     schedule = _schedule_context(equipment, member, week_offset=_strip_week_of(day), selected_day=day, manages=manages)
     # The schedule builder already looked the fee up once; the banner state reads the same answer.
-    access_state = equipment.access_state(member, has_unpaid_fee=schedule["unpaid_late_fee"] is not None)
+    fined = schedule["unpaid_fine"]
+    access_state = equipment.access_state(
+        member,
+        has_unpaid_fee=schedule["unpaid_late_fee"] is not None,
+        fined_guild_ids=set() if fined is None else {fined.guild_id},
+    )
     # One row per unlocking orientation (#656): its live booking, Book link or paused note, way by way (#747).
     orientation_unlock_ways = (
         equipment.orientation_unlock_ways(member)

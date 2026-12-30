@@ -1,0 +1,8 @@
+{% comment %}
+Booking with one guild is closed by the viewer's own unpaid fine from it (#1676), said the way late_fee_notice.html
+says the late fee's: the sentence and a link to the fine, whose page takes the payment. Context: fine (a Fine).
+{% endcomment %}
+<div class="pl-late-fee-notice" data-fine-block-notice="{{ fine.pk }}">
+  <p class="pl-late-fee-notice__text">Pay your {{ fine.amount_display }} fine from {{ fine.guild_label }} to book its orientations or reserve its equipment again.</p>
+  <a href="{% url 'hub_fine' fine.pk %}" class="pl-btn pl-btn--primary pl-btn--sm">See the Fine</a>
+</div>

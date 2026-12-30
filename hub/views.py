@@ -1011,6 +1011,7 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
     # renders as the primary button instead of the quiet one under a list of times.
     orientation_has_posted_times = any(section["slots"] or section["blocks"] for section in orientation_sections)
 
+    from billing.fines import unpaid_fine_for
     from billing.late_fees import unpaid_fee_for
     from hub.forms import GuildJoinForm, OrientationAmountForm, OrientationCustomRequestForm
 
@@ -1021,6 +1022,8 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
     join_form = GuildJoinForm()
     # The block until paid (#456): the orientation section shows the fee with a Pay button.
     unpaid_late_fee = unpaid_fee_for(member) if member is not None and show_orientation else None
+    # So does the viewer's own unpaid fine from this guild (#1676), with a link to it.
+    unpaid_fine = unpaid_fine_for(member, guild.pk) if member is not None and show_orientation else None
 
     # The Wiki tab (spec B). Two gates: the feature, as this visitor has it (#1815), and a linked
     # Member. The context builder runs ONLY inside this guard, so a wiki that is off or raising
@@ -1124,6 +1127,7 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "orientation_going_slot": orientation_going_slot,
             "orientation_has_posted_times": orientation_has_posted_times,
             "unpaid_late_fee": unpaid_late_fee,
+            "unpaid_fine": unpaid_fine,
             "custom_request_form": custom_request_form,
             "custom_amount_form": custom_amount_form,
             "join_form": join_form,

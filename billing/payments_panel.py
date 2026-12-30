@@ -634,7 +634,7 @@ def _fine_rows(which: PanelWindow | Q, *, viewer_is_admin: bool, scope: Payments
     fines = (
         rows_picked(scope.restrict("fine", Fine.objects.filter(paid_at__isnull=False)), which, between("paid_at"))
         .select_related("member", "guild")
-        .prefetch_related("refunds")
+        .prefetch_related("refunds", "recompenses")
     )
     rows: list[PaymentRow] = []
     for fine in fines:

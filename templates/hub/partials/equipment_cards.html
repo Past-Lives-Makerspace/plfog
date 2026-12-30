@@ -4,7 +4,7 @@ guild page's Reservations tab (#502 part 4).
 Context:
   cards — built by hub.equipment_views.reservation_cards, which adds the annotation and the
           prefetches read here. List of dicts: {equipment, access_state, availability} where access_state is an
-          Equipment.AccessState value ("ok" / "needs_fee" / "needs_orientation" /
+          Equipment.AccessState value ("ok" / "needs_fee" / "needs_fine" / "needs_orientation" /
           "inactive_member"). The badge renders from that one state so
           the card and the detail banner can't drift.
 The whole card is the tap target (a stretched link on the name); the guild chip sits
@@ -87,6 +87,8 @@ The Staff line (#615) names the item's staff from equipment.staff_roster, and is
         <span class="pl-equip-badge pl-equip-badge--ok">You're all set</span>
         {% elif card.access_state == "needs_fee" %}
         <span class="pl-equip-badge pl-equip-badge--warn">Pay your late cancellation fee to book again</span>
+        {% elif card.access_state == "needs_fine" %}
+        <span class="pl-equip-badge pl-equip-badge--warn">Pay your fine to book again</span>
         {% elif card.access_state == "needs_orientation" %}
         <span class="pl-equip-badge pl-equip-badge--warn">Orientation needed</span>
         {% elif card.access_state == "needs_agreement" %}

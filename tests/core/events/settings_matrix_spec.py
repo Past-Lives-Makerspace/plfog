@@ -740,6 +740,9 @@ def describe_padlocked_rows():
         "billing.fine_paid": "Billing",
         "billing.fine_changed": "Billing",
         "billing.fine_refunded": "Billing",
+        # Work agreed on instead of paying it, and how that was marked: what they owe and must do.
+        "billing.fine_work_approved": "Billing",
+        "billing.fine_work_marked": "Billing",
         # A permission someone turned on for the member (#1163): a duty they must know they hold.
         "permission.granted": "Membership",
         # A class short of its minimum a day before registration closes (#1182).
@@ -759,6 +762,9 @@ def describe_padlocked_rows():
         # A fine that waits on this admin's approval, or on their decision (#1676).
         "billing.fine_needs_approval",
         "billing.fine_contested",
+        # Work on a fine they mark is late, or a fine is unpaid 30 days after its invoice.
+        "billing.fine_work_overdue",
+        "billing.fine_unpaid",
         # The request reaches only the Orientors who must act on it (#1127).
         "orientation_requested",
     }

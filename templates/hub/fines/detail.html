@@ -5,7 +5,7 @@
 {% block content %}
 {% comment %}
 A fine's own page (#1676): what the notice and the invoice emails link. The fined member sees the notice,
-Contest while the 48 hours run and Pay once it is invoiced, never who is paid what. Officers, the source of
+Contest while the 48 hours run, Pay once it is invoiced and any work agreed on instead, never who is paid what. Officers, the source of
 authority, admins and whoever decides also see the split and the buttons they may use. The view decides every
 flag; each POST checks again. A GET never charges: Pay posts, and answers with a redirect to Stripe Checkout.
 {% endcomment %}
@@ -18,7 +18,7 @@ flag; each POST checks again. A GET never charges: Pay posts, and answers with a
   <section class="hub-card pl-fine-card">
     <div class="pl-fine-head">
       <div>
-        <p class="pl-fine-total" data-fine-amount>{{ fine.amount_display }}{% if fine.is_reduced %} <s class="pl-fine-total__was">{{ fine.original_amount_display }}</s>{% endif %}</p>
+        <p class="pl-fine-total" data-fine-amount>{{ fine.amount_display }}{% if fine.came_down %} <s class="pl-fine-total__was">{{ fine.original_amount_display }}</s>{% endif %}</p>
         <p class="pl-fine-head__tier">{{ fine.tier_label }}</p>
       </div>
       {% include "hub/fines/_outcome.html" %}
@@ -35,8 +35,9 @@ flag; each POST checks again. A GET never charges: Pay posts, and answers with a
     <div class="pl-fine-callout">{% if is_fined %}You contested this fine. You owe nothing until it is decided, and we'll email you then.{% else %}Contested on {{ fine.contested_at|date:"F j, Y" }}. It is on hold until it is decided.{% endif %}</div>
     {% elif contest_open %}
     <div class="pl-fine-callout" data-fine-window>
-      {% if is_fined %}<strong>You have until {{ deadline }} to contest this.</strong> If you do, you owe nothing until it is decided. If you don't, we'll email you an invoice.{% else %}Sent {{ sent_on }}. They have until {{ deadline }} to contest it.{% endif %}
+      {% if is_fined %}<strong>You have until {{ deadline }} to contest this.</strong> If you do, you owe nothing until it is decided.{% if not work.is_open %} If you don't, we'll email you an invoice.{% endif %}{% else %}Sent {{ sent_on }}. They have until {{ deadline }} to contest it.{% endif %}
     </div>
+    {% elif fine.is_worked_off %}{# what was agreed and how it ended says it, below #}
     {% elif not fine.is_unsent %}
     <div class="pl-fine-callout" data-fine-stands>It was not contested by {{ deadline }}, so this fine stands.{% if awaits_invoice and is_fined %} We'll email you an invoice.{% endif %}</div>
     {% elif fine.status == 'awaiting_approval' %}
@@ -46,6 +47,8 @@ flag; each POST checks again. A GET never charges: Pay posts, and answers with a
     {% else %}
     <div class="pl-fine-callout"><strong>This is a draft. Nothing was sent.</strong>{% if missing %} It still needs {{ missing|join:", " }}.{% elif reasons %} An admin approves it before it goes out. {{ reasons|join:" " }}{% endif %}</div>
     {% endif %}
+
+    {% if work %}{% include "hub/fines/_work.html" %}{% endif %}
 
     {% if payment_pending %}
     <div class="pl-fine-callout" data-fine-pending role="status"><strong>Stripe has not confirmed your payment yet.</strong> Refresh in a moment.</div>
@@ -65,7 +68,7 @@ flag; each POST checks again. A GET never charges: Pay posts, and answers with a
       <div class="pl-fine-fact"><dt>What happened</dt><dd>{{ fine.description|linebreaksbr }}</dd></div>
       <div class="pl-fine-fact"><dt>When</dt><dd>{{ fine.incident_date|date:"l, F j, Y" }}</dd></div>
       <div class="pl-fine-fact"><dt>Guild</dt><dd>{% if fine.guild %}<a href="{% url 'hub_guild_detail' fine.guild.slug %}">{{ fine.guild.name }}</a>{% else %}No guild space involved{% endif %}</dd></div>
-      {% if basis %}<div class="pl-fine-fact"><dt>{% if fine.is_reduced %}Original amount{% else %}How it adds up{% endif %}</dt><dd>{{ basis }}</dd></div>{% endif %}
+      {% if basis %}<div class="pl-fine-fact"><dt>{% if fine.came_down %}Original amount{% else %}How it adds up{% endif %}</dt><dd>{{ basis }}</dd></div>{% endif %}
       <div class="pl-fine-fact"><dt>Source of authority</dt><dd>{{ fine.source_of_authority.display_name }}</dd></div>
       {% if not is_fined %}<div class="pl-fine-fact"><dt>Written by</dt><dd>{{ fine.issued_by.display_name }}</dd></div>
       {% if fine.approved_by %}<div class="pl-fine-fact"><dt>Approved by</dt><dd>{{ fine.approved_by.display_name }}, {{ fine.approved_at|date:"F j, Y" }}</dd></div>{% endif %}{% endif %}
@@ -100,14 +103,15 @@ flag; each POST checks again. A GET never charges: Pay posts, and answers with a
       <li class="pl-fine-split__row"><span class="pl-fine-split__label">{{ split.label }}<small>{{ split.recipient_name }}</small></span><span class="pl-fine-split__amount">{{ split.amount_display }}</span></li>
       {% endfor %}
     </ul>
-    {% if fine.is_void %}<p class="pl-form-note">It was voided, so nothing is owed and nobody is paid.</p>{% elif fine.is_cancelled %}<p class="pl-form-note">It was cancelled, so nothing is owed and nobody is paid.</p>{% endif %}
+    {% if fine.is_void %}<p class="pl-form-note">It was voided, so nothing is owed and nobody is paid.</p>{% elif fine.is_cancelled %}<p class="pl-form-note">It was cancelled, so nothing is owed and nobody is paid.</p>{% elif fine.is_worked_off %}<p class="pl-form-note">The work settled it, so nothing is owed and nobody is paid.</p>{% endif %}
   </section>
   {% endif %}
 
-  {% if can_send or can_edit or can_delete or can_approve or can_cancel %}
+  {% if hold_form or can_send or can_edit or can_delete or can_approve or can_cancel %}
   <div class="pl-fine-actions">
     {% if can_approve %}<button type="button" class="pl-btn pl-btn--primary" @click="$dispatch('open-confirm', 'fine-approve')" data-fine-approve>Approve and Send</button>{% endif %}
     {% if can_send and not missing %}<button type="button" class="pl-btn pl-btn--primary" @click="$dispatch('open-confirm', 'fine-send')" data-fine-send>Send the Notice</button>{% endif %}
+    {% if hold_form %}<button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('open-modal', 'fine-hold')" data-fine-hold>Let Them Work It Off</button>{% endif %}
     {% if can_edit %}<a href="{% url 'hub_fine_edit' fine.pk %}" class="pl-btn pl-btn--secondary">Edit</a>{% endif %}
     {% if can_cancel %}<button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('open-confirm', 'fine-cancel')" data-fine-cancel>Cancel This Fine</button>{% endif %}
     {% if can_delete %}<button type="button" class="pl-btn pl-btn--danger" @click="$dispatch('open-confirm', 'fine-delete')" data-fine-delete>Delete</button>{% endif %}
@@ -129,6 +133,12 @@ flag; each POST checks again. A GET never charges: Pay posts, and answers with a
 </div>
 {% if contest_form %}{% include "components/modal.html" with modal_id="fine-contest" modal_title="Contest This Fine" modal_body_include="hub/fines/_contest_form.html" %}
 {% if contest_refused %}<div x-data x-init="$nextTick(() => $dispatch('open-modal', 'fine-contest'))" data-fine-contest-refused></div>{% endif %}{% endif %}
+{% if hold_form %}{% include "components/modal.html" with modal_id="fine-hold" modal_title="Let Them Work It Off" modal_body_include="hub/fines/_hold_form.html" %}
+{% if hold_refused %}<div x-data x-init="$nextTick(() => $dispatch('open-modal', 'fine-hold'))" data-fine-hold-refused></div>{% endif %}{% endif %}
+{% if can_mark_work %}{% url 'hub_fine_mark_work' fine.pk work.pk as work_url %}
+{% if work_settles_all %}{% concat "They owe nothing on this fine, and we email them. This can't be undone." as done_message %}{% else %}{% concat work.covers_display " comes off the fine and the rest is owed. We email the member. This can't be undone." as done_message %}{% endif %}
+{% include "components/confirm_modal.html" with confirm_id="fine-work-done" confirm_title="Is the Work Done?" confirm_message=done_message confirm_action_url=work_url confirm_button_text="Work Is Done" confirm_button_style="primary" confirm_field_name="outcome" confirm_field_value="done" confirm_busy_label="Saving..." %}
+{% include "components/confirm_modal.html" with confirm_id="fine-work-refused" confirm_title="Not Good Enough?" confirm_message="The fine stands in full, and we email the member. This can't be undone." confirm_action_url=work_url confirm_button_text="Not Good Enough" confirm_field_name="outcome" confirm_field_value="not_accepted" confirm_busy_label="Saving..." %}{% endif %}
 {% if can_approve %}{% url 'hub_fine_approve' fine.pk as approve_url %}{% include "components/confirm_modal.html" with confirm_id="fine-approve" confirm_title="Approve This Fine?" confirm_message="The notice goes out by email now, and the member's 48 hours start." confirm_action_url=approve_url confirm_button_text="Approve and Send" confirm_button_style="primary" confirm_field_name="seen" confirm_field_value=seen confirm_busy_label="Sending..." %}{% endif %}
 {% if can_send and not missing %}{% url 'hub_fine_send' fine.pk as send_url %}{% include "components/confirm_modal.html" with confirm_id="fine-send" confirm_title="Send the Notice?" confirm_message="It goes out by email and can't be edited after. If an admin has to approve it first, we ask them." confirm_action_url=send_url confirm_button_text="Send the Notice" confirm_button_style="primary" confirm_busy_label="Sending..." %}{% endif %}
 {% if can_cancel %}{% url 'hub_fine_cancel' fine.pk as cancel_url %}{% include "components/confirm_modal.html" with confirm_id="fine-cancel" confirm_title="Cancel This Fine?" confirm_message="The member owes nothing, and we email them. This can't be undone." confirm_action_url=cancel_url confirm_button_text="Cancel This Fine" confirm_cancel_text="Keep It" confirm_busy_label="Cancelling..." %}{% endif %}

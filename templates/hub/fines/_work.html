@@ -1,0 +1,22 @@
+{% comment %}
+What work instead of payment was agreed on a fine and how it went (#1676), on its own page. Nothing marks it here but
+whoever approved it, or an admin standing in. Context: fine, work, work_due, work_line, is_fined, can_mark_work, damage_url.
+{% endcomment %}
+<div class="pl-fine-callout" data-fine-work="{{ work.outcome|default:'open' }}">
+  <strong>{% if fine.is_held %}On hold for {{ work.kind_words }}{% if fine.status != 'contested' %}, to finish by {{ work_due }}{% endif %}.{% elif work.is_open %}It was on hold for {{ work.kind_words }}.{% elif is_fined %}{{ work_line }}{% elif work.is_done %}The work was marked done by {{ work.marked_by.display_name }} on {{ work.marked_at|date:"F j, Y" }}.{% else %}The work was marked not good enough by {{ work.marked_by.display_name }} on {{ work.marked_at|date:"F j, Y" }}.{% endif %}</strong>
+  <p class="pl-fine-callout__text">{{ work.note|linebreaksbr }}</p>
+  {% if fine.is_held and is_fined %}
+  <p class="pl-fine-callout__text">You don't have to pay now. {{ work_line }} {{ work.approved_by.display_name }} marks it, and we'll email you.</p>
+  {% elif not is_fined %}
+  <p class="pl-fine-callout__text">Covers {{ work.covers_display|default:"all of the fine" }}. Approved by {{ work.approved_by.display_name }} on {{ work.approved_at|date:"F j, Y" }}.</p>
+  {% endif %}
+  {% if can_mark_work or damage_url %}
+  <div class="pl-fine-actions">
+    {% if can_mark_work %}
+    <button type="button" class="pl-btn pl-btn--primary" @click="$dispatch('open-confirm', 'fine-work-done')" data-fine-work-done>Work Is Done</button>
+    <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('open-confirm', 'fine-work-refused')" data-fine-work-refused>Not Good Enough</button>
+    {% endif %}
+    {% if damage_url %}<a href="{{ damage_url }}" class="pl-btn pl-btn--secondary" data-fine-damage>Fine for Damage It Caused</a>{% endif %}
+  </div>
+  {% endif %}
+</div>

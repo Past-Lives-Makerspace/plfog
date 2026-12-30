@@ -1,0 +1,16 @@
+{% comment %}The body of the modal that approves a repair or other work instead of payment (#1676). After a refusal it comes back open with what was typed. Context: fine, hold_form.{% endcomment %}
+<form class="pl-fine-hold" method="post" action="{% url 'hub_fine_hold' fine.pk %}" novalidate data-pl-busy-submit data-pl-busy-label="Saving..." data-fine-hold-form x-data="{ scope: '{{ hold_form.scope.value|default:''|escapejs }}' }">
+  {% csrf_token %}
+  <p class="pl-fine-hold__lead">The fine goes on hold, so they pay nothing until you mark the work done or not good enough.</p>
+  {% include "components/radio_group.html" with field=hold_form.kind %}
+  {% include "components/radio_group.html" with field=hold_form.scope %}
+  <div class="pl-fine-hold__row">
+    <div x-show="scope === 'part'" x-cloak class="pl-fine-input--short">{% include "components/form_field.html" with field=hold_form.covers %}</div>
+    <div class="pl-fine-input--date">{% include "components/form_field.html" with field=hold_form.due_on %}</div>
+  </div>
+  {% include "components/form_field.html" with field=hold_form.note %}
+  <div class="pl-modal__actions pl-fine-actions">
+    <button type="submit" class="pl-btn pl-btn--primary" data-pl-busy>Approve</button>
+    <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'fine-hold')">Cancel</button>
+  </div>
+</form>

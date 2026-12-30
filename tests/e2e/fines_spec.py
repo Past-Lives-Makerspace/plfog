@@ -28,12 +28,16 @@ from billing.webhook_handlers import handle_fine_checkout_completed
 from membership.models import GuildStaffMembership, Member
 from tests.billing.fine_payments_spec import FakeStripe
 from tests.membership.factories import (
+    EquipmentFactory,
     GuildFactory,
     GuildMembershipFactory,
+    GuildOrientationSettingsFactory,
     GuildStaffMembershipFactory,
     LeadershipListingFactory,
     LeadershipRoleFactory,
     MembershipPlanFactory,
+    OrientationSlotFactory,
+    OrientationTypeFactory,
 )
 
 DESKTOP = {"width": 1280, "height": 900}
@@ -593,3 +597,130 @@ def describe_a_fine_paid_out_and_on_the_register():
         page.locator("[data-fine-decide]").wait_for()
         assert page.locator("[name=share_decision]").count() == 0
         _each_width("decide-after-payout", reverse("hub_fine", args=[fine.pk]))
+
+
+def describe_a_fine_worked_off():
+    def it_closes_the_guild_s_booking_until_it_is_held_and_is_owed_again_when_the_work_falls_short(
+        live_server, page, login_via_code, settings
+    ):
+        settings.MEMBER_BASE_URL = live_server.url
+        guild = GuildFactory(name="Wood Shop")
+        GuildOrientationSettingsFactory(guild=guild)
+        slot = OrientationSlotFactory(guild=guild, orientation_type=OrientationTypeFactory(guild=guild, name="Planer"))
+        planer = EquipmentFactory(name="Planer", guild=guild)
+        admin, officer, fined = (_person(name) for name in ("Ada Admin", "Olive Officer", "Finn Fined"))
+        Member.objects.filter(pk=admin.pk).update(fog_role=Member.FogRole.ADMIN)
+        GuildStaffMembershipFactory(guild=guild, member=officer, role=GuildStaffMembership.Role.TREASURER)
+        fine = _small_fine(guild, officer, fined)
+        assert fines.send_due_invoices().sent == 1
+        url = f"{live_server.url}{reverse('hub_fine', args=[fine.pk])}"
+
+        def _each_width(name: str, address: str = url) -> None:
+            for width, size in (("phone", PHONE), ("desktop", DESKTOP)):
+                page.set_viewport_size(size)
+                page.goto(address)  # a fresh load, so a phone starts with its sidebar closed
+                page.wait_for_function(NO_SIDEWAYS_SCROLL)
+                _shoot(page, f"{name}-{width}")
+
+        def _sign_in(member: Member) -> None:
+            page.context.clear_cookies()
+            login_via_code(member.user.email)
+
+        def _mark(button: str) -> None:
+            page.goto(url)
+            page.get_by_role("button", name=button).click()
+            page.get_by_role("dialog").get_by_role("button", name=button).click()
+            page.locator(".plt-msg", has_text="Marked. We emailed Finn Fined.").wait_for()
+
+        # Unpaid: booking with the guild is closed, and each page that books says why and links the fine.
+        page.set_viewport_size(DESKTOP)
+        _sign_in(fined)
+        for name, path in (
+            ("orientations", reverse("hub_orientations")),
+            ("equipment", reverse("hub_equipment_detail", args=[planer.slug])),
+            ("guild", f"{reverse('hub_guild_detail', args=[guild.slug])}?tab=orientations"),
+        ):
+            _each_width(f"blocked-{name}", f"{live_server.url}{path}")
+            page.locator("[data-fine-block-notice]:visible").wait_for()
+        page.locator("[data-fine-block-notice]:visible").get_by_role("link", name="See the Fine").click()
+        page.wait_for_url(url)
+        assert not slot.bookings.exists()
+
+        # The source of authority lets them repair it for part of the fine; a refusal keeps what was typed.
+        _sign_in(officer)
+        for width, size in (("phone", PHONE), ("desktop", DESKTOP)):
+            page.set_viewport_size(size)
+            page.goto(url)
+            page.get_by_role("button", name="Let Them Work It Off").click()
+            page.get_by_label("Repair or undo the damage").check()
+            assert not page.get_by_label("Amount it takes off ($)").is_visible()
+            page.get_by_label("Part of the fine").check()
+            page.get_by_label("Amount it takes off ($)").fill("20")
+            page.get_by_label("Finish by").fill((timezone.localdate() + timedelta(days=14)).isoformat())
+            page.get_by_label("What they will do").fill("Clean and oil the dust collector.")
+            _shoot(page, f"approve-{width}")
+        page.get_by_role("button", name="Approve", exact=True).click()
+        page.get_by_text("That is all of it. Pick all of the fine").wait_for()
+        assert page.get_by_label("What they will do").input_value() == "Clean and oil the dust collector."
+        page.get_by_label("Amount it takes off ($)").fill("5")
+        page.get_by_role("button", name="Approve", exact=True).click()
+        page.locator(".plt-msg", has_text="This fine is on hold. We emailed Finn Fined.").wait_for()
+        assert page.locator("[data-fine-outcome]").inner_text() == "On hold for repair"
+        _shoot_email(page, "hold-email")
+        _each_width("held-officer")
+        for width, size in (("phone", PHONE), ("desktop", DESKTOP)):
+            page.set_viewport_size(size)
+            page.goto(url)
+            page.get_by_role("button", name="Work Is Done").click()
+            page.get_by_role("dialog").get_by_role("button", name="Cancel").wait_for()
+            _shoot(page, f"mark-{width}")
+
+        # On hold: nothing to pay, and booking is open again.
+        _sign_in(fined)
+        _each_width("held-member")
+        assert page.get_by_role("button", name="Pay").count() == 0
+        page.goto(f"{live_server.url}{reverse('hub_equipment_detail', args=[planer.slug])}")
+        page.get_by_text("You're all set.").wait_for()
+
+        # Not good enough: owed in full again, with a new invoice. Then a second try settles all of it.
+        _sign_in(officer)
+        _mark("Not Good Enough")
+        assert mail.outbox[-1].subject == "Invoice for your $20.00 fine"
+        _shoot_email(page, "again-invoice-email")
+        _sign_in(fined)
+        _each_width("owed-again-member")
+        page.get_by_role("button", name="Pay $20.00").wait_for()
+
+        Fine.objects.update(invoiced_at=timezone.now() - timedelta(days=30))
+        assert fines.flag_unpaid_fines().sent == 1
+        _shoot_email(page, "unpaid-30-days-email")
+        fines.hold(
+            _small_fine(guild, officer, _person("Hana Held")),
+            by=officer,
+            kind="repair",
+            covers=None,
+            due_on=timezone.localdate(),
+            note="Sand the bench.",
+        )
+        settled = _small_fine(guild, officer, _person("Sol Settled"))
+        fines.hold(settled, by=officer, kind="other", covers=None, due_on=timezone.localdate(), note="Sweep.")
+        fines.mark_work(settled, by=officer, work_pk=Fine.objects.get(pk=settled.pk).recompense.pk, done=True)
+        _shoot_email(page, "marked-email")
+        _sign_in(admin)
+        register = f"{live_server.url}{reverse('hub_violation_register')}"
+        _each_width("register", register)
+        labels = page.locator("[data-violations] [data-fine-outcome]").all_inner_texts()
+        assert sorted(labels) == ["On hold for repair", "Settled by other work", "Unpaid over 30 days"]
+
+
+def _shoot_email(page, name: str) -> None:
+    """With ``FINES_SHOTS`` set, a picture of the newest email at each width; the page is left on the email."""
+    if not os.environ.get("FINES_SHOTS"):
+        return
+    before = page.url
+    page.goto("about:blank")
+    page.set_content(mail.outbox[-1].alternatives[0][0])
+    for width, size in (("phone", PHONE), ("desktop", DESKTOP)):
+        page.set_viewport_size(size)
+        page.screenshot(path=str(Path(os.environ["FINES_SHOTS"], f"{name}-{width}.png")), full_page=True)
+    page.goto(before)

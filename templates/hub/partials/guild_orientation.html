@@ -38,6 +38,7 @@ hides the Orientations tab otherwise), so there is no empty state here. Context:
     {# The block until paid (#456): every booking road below refuses until the fee is paid. #}
     {% include "hub/partials/late_fee_notice.html" with fee=unpaid_late_fee %}
     {% endif %}
+    {% if unpaid_fine %}{% include "hub/partials/fine_block_notice.html" with fine=unpaid_fine %}{% endif %}
     {% if orientation_all_done %}
     <p style="margin:0 0 0.75rem; font-size:0.95rem; color:var(--hub-text);">✓ You've completed every orientation this guild offers.</p>
     {% endif %}

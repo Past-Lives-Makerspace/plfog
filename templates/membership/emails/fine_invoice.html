@@ -7,7 +7,7 @@
     <p style="margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #5B6B77;">What happened</p>
     <p style="margin: 0 0 16px; color: #33424F;">{{ fine.description|linebreaksbr }}</p>
     <p style="margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #5B6B77;">{{ fine.tier_label }}</p>
-    <p style="margin: 0; color: #33424F;"><strong style="font-size: 20px; color: #092E4C;">{{ fine.amount_display }}</strong>{% if basis and not fine.is_reduced %}<br><span style="font-size: 14px; color: #5B6B77;">{{ basis }}</span>{% endif %}</p>
+    <p style="margin: 0; color: #33424F;"><strong style="font-size: 20px; color: #092E4C;">{{ fine.amount_display }}</strong>{% if basis and not fine.came_down %}<br><span style="font-size: 14px; color: #5B6B77;">{{ basis }}</span>{% endif %}</p>
   </td></tr>
 </table>
 <p style="margin: 0 0 24px; text-align: center;"><a href="{{ fine_url }}" style="display: inline-block; padding: 13px 26px; border-radius: 8px; background: #EEB44B; color: #092E4C; font-weight: 700; text-decoration: none;">Pay {{ fine.amount_display }}</a></p>

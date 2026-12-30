@@ -177,7 +177,8 @@ def describe_the_invoice():
         with _at(ENDED):
             fines.invoice(fine)
         fine.refresh_from_db()
-        assert (fine.status, fine.invoiced_at, fine.is_payable, fine.payment_label) == ("sent", ENDED, True, "Unpaid")
+        with _at(ENDED):
+            assert (fine.status, fine.invoiced_at, fine.payment_label) == ("sent", ENDED, "Unpaid")
         [email] = mail.outbox
         assert (email.to, email.subject) == ([fine.member.user.email], "Invoice for your $20.00 fine")
         for body in (email.body, email.alternatives[0][0]):

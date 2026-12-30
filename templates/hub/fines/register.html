@@ -24,8 +24,8 @@ or one waiting for an approval, stands against nobody and is not here.
         <td data-label="Member">{{ fine.member.finance_name }}</td>
         <td data-label="Guild">{{ fine.guild_label }}</td>
         <td data-label="Tier">{{ fine.tier_label }}</td>
-        <td data-label="Amount" class="pl-violations-table__amount">{{ fine.amount_display }}{% if fine.is_reduced %} <span class="pl-violations-sub">was {{ fine.original_amount_display }}</span>{% endif %}</td>
-        <td data-label="Outcome">{% include "hub/fines/_outcome.html" %}{% if fine.payment_label and fine.decision %}<span class="pl-violations-sub">{{ fine.get_decision_display }}</span>{% endif %}</td>
+        <td data-label="Amount" class="pl-violations-table__amount">{{ fine.amount_display }}{% if fine.came_down %} <span class="pl-violations-sub">was {{ fine.original_amount_display }}</span>{% endif %}</td>
+        <td data-label="Outcome">{% include "hub/fines/_outcome.html" %}{% if fine.decision and fine.shows_decision_apart %}<span class="pl-violations-sub">{{ fine.get_decision_display }}</span>{% endif %}</td>
         <td data-label="Issued By">{{ fine.issued_by.finance_name }}</td>
         <td data-label="Source of Authority">{{ fine.source_of_authority.finance_name }}</td>
         <td data-label="Sent" class="pl-violations-table__date">{{ fine.sent_at|date:"M j, Y" }}</td>

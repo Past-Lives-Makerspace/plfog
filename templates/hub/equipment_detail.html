@@ -57,6 +57,11 @@
 <div class="hub-card pl-equip-banner pl-equip-banner--warn">
   {% include "hub/partials/late_fee_notice.html" with fee=unpaid_late_fee %}
 </div>
+{% elif unpaid_fine %}
+{# Then this guild's unpaid fine (#1676), the viewer's own. #}
+<div class="hub-card pl-equip-banner pl-equip-banner--warn">
+  {% include "hub/partials/fine_block_notice.html" with fine=unpaid_fine %}
+</div>
 {% elif access_state == "ok" %}
 <div class="hub-card pl-equip-banner pl-equip-banner--ok">
   <p class="pl-equip-banner__ok-text" style="margin:0;">You're all set.{% if not equipment.is_closed and not equipment.has_season %} Pick a time below.{% endif %}</p>

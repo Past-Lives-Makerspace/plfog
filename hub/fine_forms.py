@@ -1,4 +1,4 @@
-"""Forms for fines (#1676): writing one, contesting it and deciding it.
+"""Forms for fines (#1676): writing one, contesting it, deciding it, and agreeing work instead of payment.
 
 The money is never worked out here: :func:`billing.fines.split_fine` is, from the cleaned inputs, for the
 saved fine and for the form's live amount alike.
@@ -6,6 +6,7 @@ saved fine and for the form's live amount alike.
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
@@ -18,7 +19,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from billing import fines
-from billing.models import Fine
+from billing.models import Fine, FineRecompense
 from core.images import image_upload_refusal
 from membership.models import Guild, Member
 from membership.permissions import actionable_members, fining_guilds, is_effective_staff
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
 #: The guild choice that means none: told apart from a guild not picked yet.
 NO_GUILD = "none"
 TEXT_LIMIT = 2000
+NOTE_LIMIT = 500
 
 
 class _MemberChoice(forms.ModelChoiceField):
@@ -363,4 +365,54 @@ class DecisionForm(forms.Form):
             problem = fines.reduction_problem(self.fine, cleaned.get("amount"))
             if problem:
                 self.add_error("amount", problem)
+        return cleaned
+
+
+class HoldForm(forms.Form):
+    """Work the member may do instead of paying a fine: which kind, how much of it that covers, by when, and what."""
+
+    ALL, PART = "all", "part"
+
+    kind = forms.ChoiceField(label="What kind", widget=forms.RadioSelect, choices=FineRecompense.Kind.choices)
+    scope = forms.ChoiceField(
+        label="What it covers",
+        widget=forms.RadioSelect(attrs={"x-model": "scope"}),
+        choices=[(ALL, "All of the fine"), (PART, "Part of the fine")],
+    )
+    covers = forms.DecimalField(
+        label="Amount it takes off ($)",
+        required=False,
+        max_digits=10,
+        decimal_places=2,
+        widget=forms.NumberInput(attrs={"min": "0.01", "step": "0.01", "inputmode": "decimal"}),
+    )
+    due_on = forms.DateField(label="Finish by", widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"))
+    note = _Words(
+        label="What they will do",
+        max_length=NOTE_LIMIT,
+        widget=forms.Textarea(attrs={"rows": 3}),
+        help_text="The member reads this.",
+    )
+
+    def __init__(self, *args: Any, fine: Fine, **kwargs: Any) -> None:
+        # Ids of its own: the decision form can be on the same page, with a note too.
+        super().__init__(*args, **{**kwargs, "auto_id": "id_work_%s"})
+        self.fine = fine
+        self.fields["due_on"].widget.attrs["min"] = timezone.localdate().isoformat()
+
+    def clean_due_on(self) -> date:
+        day: date = self.cleaned_data["due_on"]
+        if day < timezone.localdate():
+            raise ValidationError("Pick today or a later day.")
+        return day
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = super().clean() or self.cleaned_data
+        if cleaned.get("scope") != self.PART:
+            cleaned["covers"] = None
+            self.errors.pop("covers", None)  # typed before another choice hid it
+        elif "covers" not in self.errors:
+            problem = fines.covers_problem(self.fine, cleaned.get("covers") or Decimal(0))
+            if problem:
+                self.add_error("covers", problem)
         return cleaned

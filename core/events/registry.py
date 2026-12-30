@@ -552,6 +552,12 @@ BILLING_FINE_DECIDED = "billing.fine_decided"  # the fine you contested was uphe
 BILLING_FINE_INVOICE = "billing.fine_invoice"  # the invoice for a fine that stands, with its Pay button (#1676)
 BILLING_FINE_PAID = "billing.fine_paid"  # the receipt for a fine you paid (#1676)
 BILLING_FINE_CHANGED = "billing.fine_changed"  # your fine was reduced or voided after its 48 hours (#1676)
+BILLING_FINE_WORK_APPROVED = "billing.fine_work_approved"  # you may work your fine off: it is on hold (#1676)
+BILLING_FINE_WORK_MARKED = (
+    "billing.fine_work_marked"  # the work on your fine was marked done, or not good enough (#1676)
+)
+BILLING_FINE_WORK_OVERDUE = "billing.fine_work_overdue"  # work you approved on a fine is past its due date (#1676)
+BILLING_FINE_UNPAID = "billing.fine_unpaid"  # a fine is still unpaid 30 days after its invoice (#1676)
 BILLING_FINE_REFUNDED = "billing.fine_refunded"  # money you paid for a fine went back to your card (#1676)
 BILLING_PAYOUT_FAILED_ADMIN = "billing.payout_failed_admin"  # Stripe rejected a payout transfer (#662)
 BILLING_PAYOUTS_INVITE = "billing.payouts_invite"  # a payee's first owed share: set up payouts (#662)
@@ -1388,8 +1394,27 @@ _NEW_EVENTS: list[EventType] = [
         channels=(_IN_APP_ON, _EMAIL_FORCED),
         activity_kind=None,
     ),
-    # Both go to exactly the people billing.fines names through ``recipient_user_ids``: the admins who may
-    # approve that fine, and the Guild Executor (the admins when nobody holds the title).
+    EventType(
+        key=BILLING_FINE_WORK_APPROVED,
+        label="Fine on hold for work",
+        description="You may do a repair or other work instead of paying a fine. It is on hold until then.",
+        category="Billing",
+        recipient=Recipients.SINGLE_USER,
+        channels=(_IN_APP_ON, _EMAIL_FORCED),
+        activity_kind=None,
+    ),
+    EventType(
+        key=BILLING_FINE_WORK_MARKED,
+        label="Work on a fine marked",
+        description="The work you did instead of paying a fine was marked done, or not good enough.",
+        category="Billing",
+        recipient=Recipients.SINGLE_USER,
+        channels=(_IN_APP_ON, _EMAIL_FORCED),
+        activity_kind=None,
+    ),
+    # These go to exactly the people billing.fines names through ``recipient_user_ids``: the admins who may
+    # approve that fine, the Guild Executor (the admins when nobody holds the title), whoever marks the work on it,
+    # and every admin but one it fines.
     EventType(
         key=BILLING_FINE_NEEDS_APPROVAL,
         label="Fine waiting for approval",
@@ -1403,6 +1428,24 @@ _NEW_EVENTS: list[EventType] = [
         key=BILLING_FINE_CONTESTED,
         label="Fine contested",
         description="A member contested a fine. Goes to the Guild Executor, or to admins when nobody holds that title.",
+        category="Billing",
+        recipient=Recipients.FOG_ADMINS,
+        channels=(_IN_APP_ON, _EMAIL_FORCED),
+        activity_kind=None,
+    ),
+    EventType(
+        key=BILLING_FINE_WORK_OVERDUE,
+        label="Work on a fine is late",
+        description="Work done instead of paying a fine is past its due date. Goes to the fine's source of authority.",
+        category="Billing",
+        recipient=Recipients.FOG_ADMINS,
+        channels=(_IN_APP_ON, _EMAIL_FORCED),
+        activity_kind=None,
+    ),
+    EventType(
+        key=BILLING_FINE_UNPAID,
+        label="Fine unpaid for 30 days",
+        description="A fine is still unpaid 30 days after its invoice.",
         category="Billing",
         recipient=Recipients.FOG_ADMINS,
         channels=(_IN_APP_ON, _EMAIL_FORCED),

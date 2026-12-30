@@ -396,6 +396,8 @@ urlpatterns = [
     path("fines/<int:pk>/cancel/", fine_views.hub_fine_cancel, name="hub_fine_cancel"),
     path("fines/<int:pk>/contest/", fine_views.hub_fine_contest, name="hub_fine_contest"),
     path("fines/<int:pk>/decide/", fine_views.hub_fine_decide, name="hub_fine_decide"),
+    path("fines/<int:pk>/hold/", fine_views.hub_fine_hold, name="hub_fine_hold"),
+    path("fines/<int:pk>/work/<int:work_pk>/", fine_views.hub_fine_mark_work, name="hub_fine_mark_work"),
     path("fines/<int:pk>/pay/", fine_views.hub_fine_pay, name="hub_fine_pay"),
     path("fines/<int:pk>/return/", fine_views.hub_fine_return, name="hub_fine_return"),
     # The Orientations page (#502) and its Bookings tab (#626); manage/ is the old dashboard, now a redirect to the tab.
