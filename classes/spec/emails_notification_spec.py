@@ -121,7 +121,7 @@ def describe_send_admin_registration_notification():
         # One email per Admin, each at their own address, before any morning email.
         for address in ("admin1@example.com", "admin2@example.com"):
             (msg,) = _admin_copies(address)
-            assert msg.subject.startswith("Pottery Basics · ")
+            assert msg.subject.startswith("New Registration! Pottery Basics · ")
             assert "Alex Doe" in msg.body
             assert "alex@example.com" in msg.body
             assert "$80.00" in msg.body
