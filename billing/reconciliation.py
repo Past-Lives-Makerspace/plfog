@@ -32,7 +32,16 @@ from billing.payments_panel import between, rows_picked
 from core.csv_cells import neutralise_formula
 
 if TYPE_CHECKING:
-    from billing.models import BillingSettings, PayoutAccount, ReconciliationSnapshot, TabCharge, TransactionAdjustment
+    from django.db.models import QuerySet
+
+    from billing.models import (
+        BillingSettings,
+        Credit,
+        PayoutAccount,
+        ReconciliationSnapshot,
+        TabCharge,
+        TransactionAdjustment,
+    )
     from billing.payments_panel import PanelWindow
     from billing.payouts import LinePayout, PayoutBadge
     from billing.stripe_fees import UnreadFee
@@ -3449,28 +3458,46 @@ def _outstanding_at(moment: datetime) -> tuple[int, int]:
     return int(totals["members"]), int(totals["codes"])
 
 
-def unpaid_code_holds(certificate_ids: Iterable[int]) -> dict[int, int]:
-    """Cents of each certificate's code that a checkout not yet paid holds today, by pk; one with none is left out.
+def unpaid_hold_lines(certificate_ids: Iterable[int]) -> QuerySet[Credit]:
+    """The SPENT lines on these certificates that a checkout not yet paid holds today: nothing is spent yet.
 
     By the card's own rule (:func:`_spent_q`), so a code the card still counts as not redeemed is never called
-    redeemed on Payments (#1931). One query.
+    redeemed on Payments (#1931).
     """
-    from django.db.models import Sum
-
     from billing.models import Credit
     from billing.payments_panel import PanelWindow
 
     today = timezone.localdate()
-    spent = Credit.objects.dollars().filter(
-        certificate_id__in=list(certificate_ids), member__isnull=True, kind=Credit.Kind.SPENT
-    )
-    held = (
-        spent.exclude(pk__in=spent.filter(_spent_q(None, PanelWindow(start=today, end=today).end_dt)).values("pk"))
+    spent = Credit.objects.dollars().filter(certificate_id__in=list(certificate_ids), kind=Credit.Kind.SPENT)
+    paid = spent.filter(_spent_q(None, PanelWindow(start=today, end=today).end_dt))
+    return spent.exclude(pk__in=paid.values("pk"))
+
+
+def unpaid_holds(certificate_ids: Iterable[int]) -> dict[tuple[int, int | None], int]:
+    """Cents :func:`unpaid_hold_lines` hold, by certificate and the member whose credit it is (None: the code's own).
+
+    Pass it to ``CreditQuerySet.code_balances`` or ``certificate_balance`` for what is not spent yet. One query.
+    """
+    from django.db.models import Sum
+
+    rows = (
+        unpaid_hold_lines(certificate_ids)
         .order_by()
-        .values("certificate_id")
+        .values("certificate_id", "member_id")
         .annotate(cents=Sum("amount"))
     )
-    return {row["certificate_id"]: -int(row["cents"]) for row in held}
+    return {(row["certificate_id"], row["member_id"]): -int(row["cents"]) for row in rows}
+
+
+def code_holdings(certificate_ids: Iterable[int]) -> dict[int, int]:
+    """What each certificate's code still holds, by pk, with what a checkout not yet paid holds still counted (#1931).
+
+    Above zero is Unredeemed. One that holds nothing may be left out. Two queries for any number of certificates.
+    """
+    from billing.models import Credit
+
+    pks = list(certificate_ids)
+    return Credit.objects.code_balances(pks, held=unpaid_holds(pks)) if pks else {}
 
 
 def _gift_flows(window: PanelWindow) -> dict[str, int]:

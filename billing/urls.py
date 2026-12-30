@@ -54,6 +54,16 @@ urlpatterns = [
         views.payment_late_fee_refund,
         name="billing_late_fee_refund",
     ),
+    path(
+        "admin/gift-certificates/<int:certificate_pk>/resend/form/",
+        views.certificate_resend_form,
+        name="billing_certificate_resend_form",
+    ),
+    path(
+        "admin/gift-certificates/<int:certificate_pk>/resend/",
+        views.certificate_resend,
+        name="billing_certificate_resend",
+    ),
     path("admin/reports/", views.admin_reports, name="billing_admin_reports"),
     path("admin/reports/export/csv/", views.admin_reports_csv, name="billing_admin_reports_csv"),
     # --- Reconciliation (admin-only) ---

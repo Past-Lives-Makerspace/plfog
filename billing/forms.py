@@ -932,6 +932,21 @@ class GiftCertificateForm(forms.Form):
         return cleaned
 
 
+class ResendCertificateForm(forms.Form):
+    """Resend Email on a gift certificate (#1932): the address to send it to. Never shows the code.
+
+    ``press`` is this opened modal's own id, so pressing Send twice sends once.
+    """
+
+    recipient_email = forms.EmailField(
+        max_length=254,
+        label="Send It To",
+        help_text="Check it with them first. Whoever opens the email can use the gift.",
+        widget=forms.EmailInput(attrs={"autocomplete": "off"}),
+    )
+    press = forms.UUIDField(widget=forms.HiddenInput)
+
+
 class RedeemCodeForm(forms.Form):
     """Redeem a Code on My Tab (#1490 part 3).
 

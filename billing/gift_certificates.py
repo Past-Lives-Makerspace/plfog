@@ -29,7 +29,11 @@ from core.events.registry import BILLING_GIFT_CERTIFICATE_REVERSED
 from core.tasks import enqueue_on_commit
 
 if TYPE_CHECKING:
-    from billing.models import CertificateFreeze, Credit, GiftCertificate
+    from uuid import UUID
+
+    from django.contrib.auth.models import User
+
+    from billing.models import CertificateFreeze, Credit, GiftCertificate, GiftCertificateResend
     from membership.models import Member
 
 logger = logging.getLogger(__name__)
@@ -206,10 +210,14 @@ def reconcile_landed_checkout(certificate: GiftCertificate) -> str:
     )
 
 
-def email_context(certificate: GiftCertificate) -> dict[str, object]:
-    """What both emails say: the certificate, and where the code is used."""
+def email_context(certificate: GiftCertificate, *, cents: int | None = None) -> dict[str, object]:
+    """What both emails say: the certificate, and where the code is used.
+
+    ``cents`` is what the code still holds, on an email sent again (#1932); None is the whole amount.
+    """
     return {
         "certificate": certificate,
+        "amount": certificate.amount_words(certificate.amount_cents if cents is None else cents),
         "tab_url": f"{_base_url('member')}{reverse('hub_tab_detail')}",
         "classes_url": f"{_base_url('public')}{reverse('classes:public_list')}",
     }
@@ -254,6 +262,92 @@ def send_gift_certificate_emails(certificate_id: int) -> None:
         period=f"gift_certificate:{certificate.pk}:receipt",
         recipient_user_ids=set(),
         log_activity=False,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Resend Email (#1932)
+# ---------------------------------------------------------------------------
+
+
+def left_to_send(certificate: GiftCertificate) -> int:
+    """What the code still holds, in cents, for an email sent again: what an unpaid checkout holds is still counted.
+
+    Raises:
+        CertificateNotResendableError: If its payment went back, or nothing is left on it.
+    """
+    from billing.exceptions import CertificateNotResendableError
+    from billing.reconciliation import code_holdings
+
+    if certificate.frozen_at is not None:
+        raise CertificateNotResendableError(
+            "This certificate's payment was refunded or disputed, so its code no longer works. Nothing was sent."
+        )
+    cents = code_holdings([certificate.pk]).get(certificate.pk, 0)
+    if cents <= 0:
+        raise CertificateNotResendableError(
+            "This certificate has already been redeemed, so there is nothing left on it. Nothing was sent."
+        )
+    return cents
+
+
+def resend(certificate_pk: int, *, email: str, by: User, press: UUID) -> GiftCertificateResend:
+    """Save a certificate's corrected address and send its email there again, once per ``press``.
+
+    The certificate's row is locked, so two presses of one Send at once make one resend: the second finds the first's.
+    The email is queued and goes out only once the address is saved. The buyer's receipt is never sent again.
+
+    Raises:
+        CertificateNotResendableError: If its payment went back, or nothing is left on it.
+        GiftCertificate.DoesNotExist: If it was never issued.
+    """
+    from billing.models import GiftCertificate, GiftCertificateResend
+
+    with transaction.atomic():
+        certificate = GiftCertificate.objects.select_for_update().get(pk=certificate_pk, issued_at__isnull=False)
+        made = certificate.resends.filter(press=press).first()
+        if made is not None:
+            return made
+        left_to_send(certificate)
+        certificate.recipient_email = email
+        certificate.save(update_fields=["recipient_email"])
+        made = GiftCertificateResend.objects.create(certificate=certificate, sent_to=email, sent_by=by, press=press)
+        enqueue_on_commit(send_resent_certificate_email, made.pk)
+    logger.info("Gift certificate %s: email sent again by user %s", certificate.pk, by.pk)
+    return made
+
+
+@task
+def send_resent_certificate_email(resend_id: int) -> None:
+    """Email a certificate again to the address one Send saved: the same code and message, and what the code holds now.
+
+    Safe to run twice, as :func:`send_gift_certificate_emails` is. A code used up or frozen since the press sends
+    nothing.
+    """
+    from billing.exceptions import CertificateNotResendableError
+    from billing.models import GiftCertificateResend
+    from core.events.senders import emit_with_email_shell
+
+    made = GiftCertificateResend.objects.select_related("certificate").get(pk=resend_id)
+    certificate = made.certificate
+    try:
+        context = email_context(certificate, cents=left_to_send(certificate))
+    except CertificateNotResendableError:
+        logger.warning("Gift certificate %s was used or frozen before its resend %s went out.", certificate.pk, made.pk)
+        return
+    gift = f"{context['amount']} Past Lives gift certificate"
+    sender = certificate.sender_name
+    emit_with_email_shell(
+        RECIPIENT_EVENT,
+        target=certificate,
+        context={"member": None},
+        subject=f"{sender} sent you a {gift}" if sender else f"Your {gift}",
+        text_template="billing/email/gift_certificate.txt",
+        html_template="billing/email/gift_certificate.html",
+        template_context=context,
+        email_to=made.sent_to,
+        period=f"gift_certificate:{certificate.pk}:resend:{made.pk}",
+        recipient_user_ids=set(),
     )
 
 

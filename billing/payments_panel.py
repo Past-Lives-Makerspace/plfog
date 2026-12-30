@@ -210,10 +210,17 @@ class PaymentRow:
             return ""
         return reverse(_REFUND_FORMS[self.source_kind], args=[self.source_pk])
 
+    @property
+    def resend_form_url(self) -> str:
+        """Resend Email's form (#1932), or "" for anything but a gift certificate whose code still holds money."""
+        from django.urls import reverse
+
+        return reverse("billing_certificate_resend_form", args=[self.source_pk]) if self.redeemed is False else ""
+
     def has_menu(self, *, may_refund: bool) -> bool:
         """True when the row has an action that will work, beside opening its page (#1897)."""
         sends_back = bool(self.refund_form_url or self.retry_refund_pks)
-        return bool(self.tab_pk or self.stripe_url or (may_refund and sends_back))
+        return bool(self.tab_pk or self.stripe_url or self.resend_form_url or (may_refund and sends_back))
 
     @property
     def status_label(self) -> str:
@@ -772,17 +779,15 @@ def _certificate_rows(which: PanelWindow | Q, *, scope: PaymentsScope) -> list[P
     One imported from Gift Up (#1931) has no payment in Stripe to link to. What an unpaid
     checkout holds is not spent, so its code still reads Unredeemed. Three queries for any number of them.
     """
-    from billing.models import Credit, GiftCertificate
-    from billing.reconciliation import unpaid_code_holds
+    from billing.models import GiftCertificate
+    from billing.reconciliation import code_holdings
 
     certificates = rows_picked(
         scope.restrict("certificate", GiftCertificate.objects.filter(issued_at__isnull=False)),
         which,
         between("issued_at"),
     ).select_related("buyer")
-    pks = [certificate.pk for certificate in certificates]
-    balances = Credit.objects.code_balances(pks) if pks else {}
-    holds = unpaid_code_holds(pks) if pks else {}
+    holdings = code_holdings(certificate.pk for certificate in certificates)
     rows: list[PaymentRow] = []
     for certificate in certificates:
         if certificate.frozen_at is not None:
@@ -804,11 +809,7 @@ def _certificate_rows(which: PanelWindow | Q, *, scope: PaymentsScope) -> list[P
                     "" if certificate.is_imported else f"{STRIPE_DASHBOARD}payments/{certificate.stripe_payment_id}"
                 ),
                 direct_refunded_cents=certificate.refunded_cents,
-                redeemed=(
-                    None
-                    if certificate.frozen_at is not None
-                    else balances.get(certificate.pk, 0) + holds.get(certificate.pk, 0) <= 0
-                ),
+                redeemed=None if certificate.frozen_at is not None else holdings.get(certificate.pk, 0) <= 0,
                 imported=certificate.is_imported,
             )
         )

@@ -1,6 +1,6 @@
 Hi {{ certificate.recipient_first_name }},
 
-{{ certificate.from_name }} sent you a {{ certificate.amount_display }} Past Lives gift certificate.
+{% if certificate.sender_name %}{{ certificate.from_name }} sent you a {{ amount }} Past Lives gift certificate.{% else %}Here is your {{ amount }} Past Lives gift certificate.{% endif %}
 {% if certificate.message %}
 "{{ certificate.message }}"
 {% endif %}

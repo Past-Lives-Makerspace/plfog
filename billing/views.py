@@ -16,7 +16,7 @@ from django.contrib.auth.decorators import login_required
 from django.db.models import DecimalField, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse, StreamingHttpResponse
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -1368,6 +1368,60 @@ def payment_late_fee_refund(request: HttpRequest, fee_pk: int) -> HttpResponse:
         # Stripe accepted the refund but hasn't settled it; refund.updated will.
         trigger_toast(response, "Refund sent. Stripe is processing it.", "success")
     trigger_client_event(response, "refund-done")
+    return response
+
+
+def _render_resend_form(request: HttpRequest, certificate: Any, form: Any, refused: str = "") -> HttpResponse:
+    """Resend Email's modal body (#1932): the address form, or why this certificate cannot be sent again."""
+    context = {"certificate": certificate, "form": form, "refused": refused}
+    return render(request, "billing/partials/certificate_resend_form.html", context)
+
+
+@billing_admin_access_required
+def certificate_resend_form(request: HttpRequest, certificate_pk: int) -> HttpResponse:
+    """GET partial: Resend Email's modal body, loaded by a gift certificate's menu (#1932)."""
+    from uuid import uuid4
+
+    from billing.exceptions import CertificateNotResendableError
+    from billing.forms import ResendCertificateForm
+    from billing.gift_certificates import left_to_send
+    from billing.models import GiftCertificate
+
+    certificate = get_object_or_404(GiftCertificate, pk=certificate_pk, issued_at__isnull=False)
+    try:
+        left_to_send(certificate)
+    except CertificateNotResendableError as exc:
+        return _render_resend_form(request, certificate, None, str(exc))
+    form = ResendCertificateForm(initial={"recipient_email": certificate.recipient_email, "press": uuid4()})
+    return _render_resend_form(request, certificate, form)
+
+
+@billing_admin_access_required
+@require_POST
+def certificate_resend(request: HttpRequest, certificate_pk: int) -> HttpResponse:
+    """Save the address and send the certificate's email again (#1932): 204, a toast and ``certificate-resent``."""
+    from billing.exceptions import CertificateNotResendableError
+    from billing.forms import ResendCertificateForm
+    from billing.gift_certificates import resend
+    from billing.models import GiftCertificate
+    from hub.toast import trigger_client_event, trigger_toast
+
+    certificate = get_object_or_404(GiftCertificate, pk=certificate_pk, issued_at__isnull=False)
+    form = ResendCertificateForm(request.POST)
+    if not form.is_valid():
+        return _render_resend_form(request, certificate, form)
+    try:
+        sent = resend(
+            certificate.pk,
+            email=form.cleaned_data["recipient_email"],
+            by=request.user,  # type: ignore[arg-type]
+            press=form.cleaned_data["press"],
+        )
+    except CertificateNotResendableError as exc:
+        return _render_resend_form(request, certificate, None, str(exc))
+    response = HttpResponse(status=204)
+    trigger_toast(response, f"The gift certificate is on its way to {sent.sent_to}.", "success")
+    trigger_client_event(response, "certificate-resent")
     return response
 
 
