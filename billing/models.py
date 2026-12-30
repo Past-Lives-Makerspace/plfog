@@ -2003,6 +2003,7 @@ class ReconciliationSnapshot(models.Model):
         title: str = "",
         is_auto: bool = False,
         actor: Any | None = None,
+        replacing: ReconciliationSnapshot | None = None,
     ) -> ReconciliationSnapshot:
         """Freeze the reconciliation for ``[period_start, period_end]``.
 
@@ -2013,12 +2014,13 @@ class ReconciliationSnapshot(models.Model):
         same transaction, every instructor, orientor and manager share in the window gets its
         ``Payout`` row first (``billing.payouts.freeze_split``), and the results are then read
         from those rows, so what the snapshot calls "Sent through Stripe" is what gets sent.
+        ``replacing`` is the snapshot a :meth:`retake` is about to delete.
         """
         from core.models import SiteActivity
 
         from billing.payments_panel import PanelWindow
         from billing.payouts import freeze_split, mark_counted_owed
-        from billing.reconciliation import build_reconciliation
+        from billing.reconciliation import FIRST_TAKEN_KEY, SPLIT_BY_DUE_KEY, build_reconciliation
 
         first_open_day = period_end + timedelta(days=1)
         if timezone.localdate() < first_open_day:
@@ -2044,10 +2046,13 @@ class ReconciliationSnapshot(models.Model):
             freeze_split(snapshot, window)
             result = build_reconciliation(window=window)
             snapshot.results = result.to_snapshot_dict()
+            if replacing is not None and SPLIT_BY_DUE_KEY in replacing.results:  # an older one froze no due dates
+                first_taken = replacing.results.get(FIRST_TAKEN_KEY, replacing.taken_at.isoformat())
+                snapshot.results[FIRST_TAKEN_KEY] = first_taken
             snapshot.grand_total_cents = result.grand_total_cents
             snapshot.save(update_fields=["results", "grand_total_cents"])
             # Every share this snapshot counts in Owed now is owed in its dates only (#985).
-            mark_counted_owed(snapshot, result)
+            mark_counted_owed(snapshot, result, replacing=replacing)
         SiteActivity.log(SiteActivity.Kind.RECONCILIATION_SNAPSHOT_TAKEN, actor=actor, target=snapshot)
         if is_auto:
             from billing.money_report import send_money_report
@@ -2073,8 +2078,10 @@ class ReconciliationSnapshot(models.Model):
 
         The new snapshot is taken while this one still stands, so ``resolve_voting_allocation``
         reads its frozen voting figures rather than projecting fresh ones; this one is then
-        deleted in the same transaction. Its title is kept. Pending payouts it counted lose that
-        link on delete and ``freeze_split`` binds them to the new snapshot.
+        deleted in the same transaction. Its title is kept. A share it counted as owed is tied to the new
+        snapshot when that counts it too, owed or paid since, or the next open month would ask for it again
+        (#1916); one the new snapshot leaves out is free to be owed there. The new one keeps when these dates
+        were first frozen, which decides where a share paid since counts (``billing.payouts._owed_at``).
 
         Returns:
             The new snapshot.
@@ -2086,6 +2093,7 @@ class ReconciliationSnapshot(models.Model):
                 title=self.title,
                 is_auto=False,
                 actor=actor,
+                replacing=self,
             )
             self.delete()
         return replacement

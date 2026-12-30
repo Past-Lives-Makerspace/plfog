@@ -1,0 +1,9 @@
+bump = "patch"
+date = "2026-12-30"
+audience = ["admins"]
+feature = "admin.reconciliation"
+title = "Paid shares stay in their own month"
+changes = [
+  "On Reconciliation, a share you marked paid by hand or paid by credit now stays in its month after that month's snapshot is taken. Before, it dropped out of the month's totals.",
+  "Taking a month's snapshot again gives the same figures when nothing changed, and a share it counted as owed is not asked for again the next month.",
+]

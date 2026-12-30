@@ -712,6 +712,9 @@ SPLIT_BY_DUE_KEY = "owed_by_due"
 A snapshot without it counted every unsent share paid in its window as owed manually, due or not.
 """
 
+FIRST_TAKEN_KEY = "first_taken_at"
+"""When a retaken snapshot's dates were first frozen (#1916); a snapshot nobody retook has only its ``taken_at``."""
+
 
 # ---------------------------------------------------------------------------
 # Percent resolution
@@ -2132,6 +2135,17 @@ def owed_shares(result: ReconciliationResult) -> list[tuple[TransactionLine, Rec
         for line in [*result.lines, *result.due_earlier_lines]
         for key, state in line.payouts.items()
         if state.owed_in(window.start_dt, window.end_dt)
+    ]
+
+
+def settled_shares(result: ReconciliationResult) -> list[tuple[TransactionLine, RecipientKey]]:
+    """Every producer share ``result`` counts in Paid by hand or Paid by credit, with its line (#1916)."""
+    start, end = result.window.start_dt, result.window.end_dt
+    return [
+        (line, key)
+        for line in [*result.lines, *result.due_earlier_lines]
+        for key, state in line.payouts.items()
+        if state.paid_in(start, end) or state.credit_in(start, end)
     ]
 
 
