@@ -154,6 +154,14 @@ def describe_send_follow_up_view():
             assert "27,000 square feet" in body
             assert "26,000" not in body
 
+    def it_asks_for_four_things_to_match_its_four_bullets(dayzie: Member):
+        # The list under "Getting started" has four bullets; the line said "three" (Morlock 2026-12-29).
+        signed_in(dayzie).post(_url(_past(dayzie)), **HTMX)
+        sent = mail.outbox[0]
+        for body in (sent.body, sent.alternatives[0][0]):
+            assert "let us know four things" in body
+            assert "three things" not in body
+
     def it_records_the_send_and_swaps_the_row_with_a_toast(dayzie: Member):
         booking = _past(dayzie, visitor_name="Sam Rivera")
         response = signed_in(dayzie).post(_url(booking), **HTMX)
