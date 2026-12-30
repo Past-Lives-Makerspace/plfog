@@ -1074,8 +1074,8 @@ def describe_the_minimum_beside_capacity():
         admin.save(update_fields=["fog_role"])
         offering = _live_class(starts_in=timedelta(days=10), minimum=3, confirmed=0, instructor=_instructor())
         send_admin_registration_notification(_paid(offering))
-        body = "\n".join(m.body for m in mail.outbox if m.subject.startswith("[Classes] New registration:"))
-        assert "Needs 3 confirmed to run." in body
+        body = "\n".join(m.body for m in mail.outbox if m.to == ["min-admin@example.com"])
+        assert "Needs 2 more to run by " in body
 
     def it_answers_the_class_lists_with_no_query_per_row(client: Client):
         instructor = _instructor()

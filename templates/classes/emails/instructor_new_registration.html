@@ -22,50 +22,19 @@
         <p style="margin: 0 0 24px; font-size: 16px; color: #33424f; line-height: 1.5;">{% if registration.full_name %}{{ registration.full_name }} ({{ registration.email }}){% else %}{{ registration.email }}{% endif %} just registered for <a href="{{ class_url }}" style="color: #0d4876; text-decoration: none; font-weight: 700;">{{ offering.title }}</a>.</p>
 
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-            <tr>
-            <td style="padding: 10px 0; border-top: 1px solid rgba(13, 72, 118, 0.12);">
-                <span style="font-size: 12px; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">Status</span><br>
-                <span style="font-size: 14px; color: #33424f;">{{ registration.get_status_display }}</span>
-            </td>
-            </tr>
-            <tr>
-            <td style="padding: 10px 0; border-top: 1px solid rgba(13, 72, 118, 0.12);">
-                <span style="font-size: 12px; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">Paid</span><br>
-                <span style="font-size: 14px; color: #33424f;">{% if registration.is_gifted %}Gifted{% if registration.gifted_by %} by {{ registration.gifted_by.staff_label }}{% endif %}, free seat{% else %}${{ amount_paid }}{% endif %}</span>
-            </td>
-            </tr>
-            {% if registration.option_name %}<tr>
-            <td style="padding: 10px 0; border-top: 1px solid rgba(13, 72, 118, 0.12);">
-                <span style="font-size: 12px; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">Option</span><br>
-                <span style="font-size: 14px; color: #33424f;">{{ registration.option_summary }}</span>
-            </td>
-            </tr>{% endif %}
-            <tr>
-            <td style="padding: 10px 0; border-top: 1px solid rgba(13, 72, 118, 0.12);">
-                <span style="font-size: 12px; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">Came from (tracking)</span><br>
-                <span style="font-size: 14px; color: #33424f;">{{ came_from }}</span>
-            </td>
-            </tr>
-            <tr>
-            <td style="padding: 10px 0; border-top: 1px solid rgba(13, 72, 118, 0.12);">
-                <span style="font-size: 12px; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">They said</span><br>
-                <span style="font-size: 14px; color: #33424f;">{{ they_said }}</span>
-            </td>
-            </tr>
-            <tr>
-            <td style="padding: 10px 0; border-top: 1px solid rgba(13, 72, 118, 0.12);">
-                <span style="font-size: 12px; color: #55697a; text-transform: uppercase; letter-spacing: 0.08em;">Spots filled</span><br>
-                <span style="font-size: 14px; color: #33424f;">{{ spots_filled }}/{{ capacity }}</span>{% if minimum_signups %}<br>
-                <span style="font-size: 13px; color: #55697a;">Needs {{ minimum_signups }} to run. If fewer are confirmed once registration closes, the class is cancelled and everyone is refunded.</span>{% endif %}
-            </td>
-            </tr>
+            {% include "classes/emails/_email_row.html" with label="Status" value=registration.get_status_display %}
+            {% include "classes/emails/_email_row.html" with label="Paid" value=paid_label %}
+            {% if registration.option_name %}{% include "classes/emails/_email_row.html" with label="Option" value=registration.option_summary %}{% endif %}
+            {% include "classes/emails/_email_row.html" with label="Came from (tracking)" value=came_from %}
+            {% include "classes/emails/_email_row.html" with label="They said" value=they_said %}
+            {% include "classes/emails/_email_row.html" with label="Spots filled" value=spots_line note=minimum_note %}
         </table>
 
         {% if manage_url %}
         <!-- CTA -->
-        <div style="text-align: center; margin: 24px 0 0;">
-            <a href="{{ manage_url }}" style="display: inline-block; padding: 12px 32px; background-color: #0d4876; color: #FFFFFF; font-size: 14px; font-weight: 700; text-decoration: none; border-radius: 6px;">Manage my class</a>
-        </div>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top: 18px;">
+        <tr><td align="center">{% include "classes/emails/_email_button.html" with url=manage_url label="Manage my class" %}</td></tr>
+        </table>
         {% endif %}
         <p style="margin: 16px 0 0; font-size: 12px; color: #55697a; text-align: center;"><a href="{{ class_url }}" style="color: #0d4876; text-decoration: none;">View the class page</a></p>
     </td>

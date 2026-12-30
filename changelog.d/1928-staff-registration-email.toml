@@ -1,0 +1,10 @@
+bump = "minor"
+date = "2026-12-30"
+audience = ["admins"]
+title = "The new registration email to admins leads with the date, seats left and price"
+changes = [
+  "The subject now reads like \"Intro to Block Printing · Sat Jan 10 · 2 of 4 left · $125\", so the inbox line says what happened.",
+  "The email shows the class's dates and times, says FULL or how many seats are left, and shows the minimum only until it is met.",
+  "Each fact has its own label: who booked (with a Member tag), seats, what they paid with any code and the list price, the order number and the newsletter answer.",
+  "Open Roster and Class Page are buttons, and the footer says which setting sends it instead of offering a member unsubscribe link.",
+]

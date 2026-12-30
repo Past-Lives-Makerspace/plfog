@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING, Any
 
 from django.template.loader import render_to_string
 
-from classes.marketing import came_from, came_from_lines, credit_newsletter_click, they_said
+from classes.marketing import came_from, credit_newsletter_click, they_said
 from core import email as core_email
+from core.urls_util import member_absolute_url
 from django.urls import reverse
 from django.utils import timezone
 
@@ -40,14 +41,16 @@ def _flat_text_email_html(text: str) -> str:
     The instructor/admin new-registration notices assemble their bodies as plain text.
     Values are HTML-escaped, blank-line-separated blocks become paragraphs and single
     newlines become ``<br>``, so the result is the same dark branded card the rest of
-    our emails use instead of a bare plain-text message.
+    our emails use instead of a bare plain-text message. A URL or address in the text
+    becomes a link: escaped as plain text, the Admins' "View the class:" URL could not
+    be clicked (2026-12-29).
     """
-    from django.utils.html import escape
+    from django.utils.html import urlize
 
     from core.events.templates import wrap_email_html
 
     blocks = [block for block in text.split("\n\n") if block.strip()]
-    fragment = "".join("<p>" + escape(block).replace("\n", "<br>") + "</p>" for block in blocks)
+    fragment = "".join("<p>" + urlize(block, autoescape=True).replace("\n", "<br>") + "</p>" for block in blocks)
     return wrap_email_html(fragment)
 
 
@@ -318,6 +321,29 @@ def send_class_welcome_email_test(offering: "ClassOffering", recipient_email: st
     )
 
 
+def instructor_row_values(registration: "Registration", context: dict[str, Any]) -> dict[str, str]:
+    """The instructor notice's Paid and Spots filled rows as the shared row partial shows them.
+
+    ``context`` is the notice's own (``amount_paid``, ``spots_filled``, ``capacity``, ``minimum_signups``).
+    """
+    if registration.is_gifted:
+        giver = registration.gifted_by
+        paid = f"Gifted by {giver.staff_label}, free seat" if giver is not None else "Gifted, free seat"
+    else:
+        paid = f"${context['amount_paid']}"
+    minimum = context["minimum_signups"]
+    return {
+        "paid_label": paid,
+        "spots_line": f"{context['spots_filled']}/{context['capacity']}",
+        "minimum_note": (
+            f"Needs {minimum} to run. If fewer are confirmed once registration closes, "
+            "the class is cancelled and everyone is refunded."
+        )
+        if minimum
+        else "",
+    }
+
+
 def emit_instructor_new_registration(registration: "Registration") -> None:
     """Emit the instructor's new-registration notice: flat email + in-app row, one event.
 
@@ -337,7 +363,8 @@ def emit_instructor_new_registration(registration: "Registration") -> None:
     if not instructors:
         return
     subject = f"New registration: {registration.display_name} for {offering.title}"
-    manage_url = _absolute_url(reverse("classes:teach_class_detail", kwargs={"pk": offering.pk}))
+    # The teach pages are on the members host only: on the classes host they 404 (MEMBER_ONLY_PATH_PREFIXES).
+    manage_url = member_absolute_url(reverse("classes:teach_class_detail", kwargs={"pk": offering.pk}))
     template_context = {
         "registration": registration,
         "offering": offering,
@@ -352,6 +379,7 @@ def emit_instructor_new_registration(registration: "Registration") -> None:
         "capacity": offering.capacity,
         "minimum_signups": offering.minimum_signups if offering.minimum_signups_at_stake else None,
     }
+    template_context.update(instructor_row_values(registration, template_context))
     # No trigger_kind → emit labels the audit row with the event key
     # (instructor_new_registration), one vocabulary so the log joins to the event + prefs.
     email_message = Message(
@@ -373,8 +401,226 @@ def emit_instructor_new_registration(registration: "Registration") -> None:
     )
 
 
+#: How long the subject's class title may run before it is cut at a word, so the date, seats and price
+#: still show on a phone's inbox line (about 50 characters before it truncates).
+_SUBJECT_TITLE_CHARS = 36
+#: How many session lines the email lists before it says "and N more".
+_DATE_LINES_SHOWN = 4
+#: Hidden characters after the preheader, so the inbox preview stops there instead of pulling in body text.
+_PREHEADER_PADDING = 60
+
+
+def _money(cents: int) -> str:
+    """ "$125.00", the way the email's rows show an amount."""
+    return f"${cents / 100:,.2f}"
+
+
+def _short_money(cents: int) -> str:
+    """ "$125", or "$125.50" when there are cents: the subject has no room for ".00"."""
+    return f"${cents // 100:,}" if cents % 100 == 0 else _money(cents)
+
+
+def _short_title(title: str) -> str:
+    """The class title cut at a word to fit the subject, with an ellipsis when cut."""
+    if len(title) <= _SUBJECT_TITLE_CHARS:
+        return title
+    cut = title[: _SUBJECT_TITLE_CHARS + 1].rsplit(" ", 1)[0].rstrip(" ,:;-")
+    return f"{cut}…"
+
+
+def _subject_date(offering: "ClassOffering") -> str:
+    """ "Sat Jan 10", "+N" when more sessions follow; "Flexible" for a booked-with-the-instructor class; else ""."""
+    from django.utils.formats import date_format
+    from django.utils.timezone import localtime
+
+    if offering.is_flexible:
+        return "Flexible"
+    starts = list(offering.sessions.order_by("starts_at").values_list("starts_at", flat=True))
+    if not starts:
+        return ""
+    first = date_format(localtime(starts[0]), "D M j")
+    return f"{first} +{len(starts) - 1}" if len(starts) > 1 else first
+
+
+def _seats_line(offering: "ClassOffering") -> str:
+    """ "2 of 4 left", "FULL", or "" for a flexible class, which has no seat cap."""
+    left = offering.spots_remaining
+    if left is None:
+        return ""
+    return "FULL" if left == 0 else f"{left} of {offering.capacity} left"
+
+
+def _minimum_line(offering: "ClassOffering") -> str:
+    """ "Needs 2 more to run by Fri Jan 9" while the minimum can still cancel the class and is not met; else ""."""
+    from django.utils.formats import date_format
+    from django.utils.timezone import localtime
+
+    minimum = offering.minimum_signups
+    if not minimum or not offering.minimum_signups_at_stake:
+        return ""
+    short = minimum - offering.confirmed_signup_count
+    if short <= 0:
+        return ""
+    closes_at = offering.registration_closes_at
+    by = f" by {date_format(localtime(closes_at), 'D M j')}" if closes_at and closes_at > timezone.now() else ""
+    return f"Needs {short} more to run{by}"
+
+
+def _list_price_cents(registration: "Registration") -> int:
+    """What the seat costs before any code, sale or credit: the option's price as picked, else the class's."""
+    return registration.option_price_cents or registration.class_offering.price_cents
+
+
+def _paid(registration: "Registration") -> tuple[str, str, str]:
+    """The Paid row as ``(subject word, html, text)``: a bold amount with any code and list price, Free, or a gift."""
+    from django.utils.html import format_html
+
+    if registration.is_gifted:
+        giver = registration.gifted_by
+        text = f"Gifted by {giver.staff_label} (free seat)" if giver is not None else "Gifted (free seat)"
+        return "Gift", text, text
+    paid = registration.amount_paid_cents
+    list_cents = _list_price_cents(registration)
+    gift = registration.gift_or_none
+    if paid == 0 and list_cents == 0:
+        return "Free", "Free", "Free"
+    parts = [_money(paid)]
+    if registration.discount_code is not None:
+        parts.append(f"code {registration.discount_code.code}")
+    if paid < list_cents:
+        parts.append(f"list price {_money(list_cents)}")
+    if registration.credit_cents:
+        parts.append(f"{_money(registration.credit_cents)} of it from credit")
+    if registration.balance_due_cents:
+        parts.append(f"{_money(registration.balance_due_cents)} still owed")
+    if gift is not None:
+        buyer = f"{gift.buyer_first_name} {gift.buyer_last_name}".strip()
+        parts.append(f"a gift from {buyer}" if registration.is_gift else f"booked by {buyer}")
+    word = _short_money(paid) + (" gift" if registration.is_gift else "")
+    html = format_html('<strong style="color: #092E4C;">{}</strong>{}', parts[0], "".join(f" · {p}" for p in parts[1:]))
+    return word, html, " · ".join(parts)
+
+
+def _account_tag(registration: "Registration") -> str:
+    """ "Member" for an active membership, "Has an account" for any other linked account, else ""."""
+    from membership.models import Member
+
+    member = registration.member
+    if member is None:
+        return ""
+    return "Member" if member.status == Member.Status.ACTIVE else "Has an account"
+
+
+def _row(label: str, html: Any, text: str, note: str = "") -> dict[str, Any]:
+    """One labeled row: ``value`` is escaped HTML for the HTML email, ``text`` the same fact for the text part."""
+    return {"label": label, "value": html, "text": text, "note": note}
+
+
+def _detail_rows(registration: "Registration", paid_html: Any, paid_text: str) -> list[dict[str, Any]]:
+    """Who, Seats, Paid, Order, Newsletter, and Status only when it is not Confirmed: the email's labeled rows."""
+    from django.utils.html import format_html
+
+    from classes.models import RegistrationStatus
+
+    tag = _account_tag(registration)
+    tag_html = (
+        format_html(
+            ' <span style="display: inline-block; padding: 1px 8px; border-radius: 10px; background-color: #e6eef5;'
+            ' color: #0d4876; font-size: 12px; font-weight: 700;">{}</span>',
+            tag,
+        )
+        if tag
+        else ""
+    )
+    email_link = format_html(
+        '<a href="mailto:{0}" style="color: #0d4876; text-decoration: underline;">{0}</a>', registration.email
+    )
+    if registration.full_name:
+        who_html = format_html("<strong>{}</strong>{}<br>{}", registration.full_name, tag_html, email_link)
+        who_text = f"{registration.full_name} <{registration.email}>"
+    else:
+        who_html = format_html("{}{}", email_link, tag_html)
+        who_text = registration.email
+    seats = str(registration.places) + (f" · {registration.option_name}" if registration.option_name else "")
+    rows = [
+        _row("Who", who_html, who_text + (f" · {tag}" if tag else "")),
+        _row("Seats", seats, seats),
+        _row("Paid", paid_html, paid_text),
+    ]
+    if registration.is_eventbrite and registration.eventbrite_order_id:
+        order = f"Eventbrite order {registration.eventbrite_order_id}"
+    else:
+        order = registration.order_number
+    if order:
+        rows.append(_row("Order", order, order))
+    if not registration.is_gifted:
+        newsletter = "Yes" if registration.wants_newsletter else "No"
+        rows.append(_row("Newsletter", newsletter, newsletter))
+    if registration.status != RegistrationStatus.CONFIRMED:
+        status = registration.get_status_display()
+        rows.append(_row("Status", format_html("<strong>{}</strong>", status), status))
+    return rows
+
+
+def admin_registration_context(registration: "Registration") -> dict[str, Any]:
+    """Everything the Admins' new registration email shows, in the order it shows it (Morlock, 2026-12-29).
+
+    The subject leads with the facts an Admin scans an inbox for, "Intro to Block Printing · Sat Jan 10 ·
+    2 of 4 left · $125", each part left out when the class has none. The preheader, the inbox's preview
+    line, says who booked and where from. Rows carry both an escaped HTML value and the text part's words,
+    so the two parts say the same facts in the same order.
+    """
+    from classes.marketing import came_from_tally
+
+    offering = registration.class_offering
+    paid_word, paid_html, paid_text = _paid(registration)
+    seats_line = _seats_line(offering)
+    subject = " · ".join(
+        part for part in (_short_title(offering.title), _subject_date(offering), seats_line, paid_word) if part
+    )
+
+    tracking = came_from(registration)
+    said = they_said(registration)
+    tally = came_from_tally(registration)
+    tally_line = ""
+    if tally is not None:
+        count, cents = tally
+        tally_line = f"That source so far: {count} sign-up{'' if count == 1 else 's'}, {_money(cents)}"
+    who = registration.first_name or registration.email
+    if tally is not None:
+        preheader = (
+            f"{who} booked via {tracking} · {tally[0]} sign-up{'' if tally[0] == 1 else 's'} from that source so far"
+        )
+    else:
+        preheader = f"{who} booked · no tracked link · they said {said}"
+
+    all_dates = offering.date_lines
+    return {
+        "subject": subject,
+        "preheader": preheader,
+        "preheader_padding": range(_PREHEADER_PADDING),
+        "offering": offering,
+        "class_url": offering.public_url,
+        "roster_url": member_absolute_url(reverse("classes:teach_class_registrations", kwargs={"pk": offering.pk})),
+        "settings_url": member_absolute_url("/settings/?tab=notifications"),
+        "date_lines": all_dates[:_DATE_LINES_SHOWN],
+        "more_dates": max(0, len(all_dates) - _DATE_LINES_SHOWN),
+        "instructor_names": offering.staff_instructor_names,
+        "seats_line": seats_line,
+        "seats_full": seats_line == "FULL",
+        "minimum_line": _minimum_line(offering),
+        "rows": _detail_rows(registration, paid_html, paid_text),
+        "paid_text": paid_text,
+        "found_rows": [
+            _row("Tracking", tracking, tracking),
+            _row("They said", said, said),
+        ],
+        "tally_line": tally_line,
+    }
+
+
 def send_admin_registration_notification(registration: "Registration") -> None:
-    """Emit the Admins' copy of a new registration: one flat email at once, no in-app row.
+    """Emit the Admins' copy of a new registration: one email at once, no in-app row.
 
     Its own event, ``class_registration_admin_notice`` (#524), so it has a row under
     Admin / Permissions and each Admin's Email switch decides; it used to ride the
@@ -382,40 +628,19 @@ def send_admin_registration_notification(registration: "Registration") -> None:
     ``fog_admins`` resolver picks the people and each gets the email at their
     notification address. The event declares no bell, so admins get the email only.
     #894 part 4 moved it into the 8 AM staff digest; Felix made it instant again on
-    2026-11-17.
+    2026-11-17. The body is ``admin_new_registration.{html,txt}`` over
+    :func:`admin_registration_context` (2026-12-29).
     """
     from core.events.senders import emit_flat_email
 
     credit_newsletter_click(registration)  # a no-op when the instructor's email already asked
-    offering = registration.class_offering
-    class_url = offering.public_url
-    subject = f"[Classes] New registration: {registration.display_name} — {offering.title}"
-    minimum_line = f"Needs {offering.minimum_signups} confirmed to run.\n" if offering.minimum_signups_at_stake else ""
-    # A gifted seat (#1703) has no name until its holder finishes, and paid nothing: it says who gave it.
-    who = f"{registration.full_name} ({registration.email})" if registration.full_name else registration.email
-    giver = registration.gifted_by
-    paid_line = (
-        (f"Gifted by {giver.staff_label} (free seat)\n" if giver is not None else "Gifted (free seat)\n")
-        if registration.is_gifted
-        else f"Paid: ${registration.amount_paid_cents / 100:.2f}\n"
-    )
-    body = (
-        f"{who} "
-        f'registered for "{offering.title}" (instructor: {offering.staff_instructor_names or "N/A"}).\n\n'
-        f"Status: {registration.get_status_display()}\n"
-        + (f"Option: {registration.option_summary}\n" if registration.option_name else "")
-        + paid_line
-        + "".join(f"{line}\n" for line in came_from_lines(registration))
-        + f"Capacity: {offering.seats_taken}/{offering.capacity}\n"
-        f"{minimum_line}\n"
-        f"View the class: {class_url}"
-    )
+    context = admin_registration_context(registration)
     emit_flat_email(
         "class_registration_admin_notice",
         target=registration,
-        subject=subject,
-        text_body=body,
-        html_body=_flat_text_email_html(body),
+        subject=context["subject"],
+        text_body=render_to_string("classes/emails/admin_new_registration.txt", context),
+        html_body=render_to_string("classes/emails/admin_new_registration.html", context),
         period=f"reg:{registration.pk}:admin_notice",
     )
 

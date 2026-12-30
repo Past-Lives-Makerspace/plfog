@@ -1,0 +1,22 @@
+{% autoescape off %}{{ offering.title }}
+{% for line in date_lines %}{{ line }}
+{% endfor %}{% if more_dates %}and {{ more_dates }} more session{{ more_dates|pluralize }}
+{% endif %}{% if instructor_names %}with {{ instructor_names }}
+{% endif %}{% if seats_line %}
+{{ seats_line }}
+{% endif %}{% if minimum_line %}{{ minimum_line }}
+{% endif %}
+{% for row in rows %}{{ row.label }}: {{ row.text }}
+{% if row.note %}  {{ row.note }}
+{% endif %}{% endfor %}
+How they found us
+{% for row in found_rows %}{{ row.label }}: {{ row.text }}
+{% endfor %}{% if tally_line %}{{ tally_line }}
+{% endif %}
+Open roster: {{ roster_url }}
+Class page: {{ class_url }}
+
+--
+You get this because class registration alerts are on for your admin account.
+Change it in your notification settings (Admin / Permissions, New class registration): {{ settings_url }}
+{% endautoescape %}

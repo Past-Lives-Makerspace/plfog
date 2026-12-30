@@ -279,23 +279,26 @@ def welcome_context(data: SampleData) -> dict[str, Any]:
 
 def instructor_new_registration_context(data: SampleData) -> dict[str, Any]:
     """Mirrors ``classes.emails.emit_instructor_new_registration``."""
-    from classes.emails import _absolute_url
+    from classes.emails import instructor_row_values
+    from core.urls_util import member_absolute_url
 
     registration = data.registration
     offering = data.offering
-    return {
+    built: dict[str, Any] = {
         "subject": f"New registration: {registration.first_name} {registration.last_name} for {offering.title}",
         "template_context": {
             "registration": registration,
             "offering": offering,
             "class_url": _class_urls(data, registration)["class_url"],
-            "manage_url": _absolute_url(reverse("classes:teach_class_detail", kwargs={"pk": offering.pk})),
+            "manage_url": member_absolute_url(reverse("classes:teach_class_detail", kwargs={"pk": offering.pk})),
             "amount_paid": f"{registration.amount_paid_cents / 100:.2f}",
             "spots_filled": offering.seats_taken,
             "minimum_signups": offering.minimum_signups if offering.minimum_signups_at_stake else None,
             "capacity": offering.capacity,
         },
     }
+    built["template_context"].update(instructor_row_values(registration, built["template_context"]))
+    return built
 
 
 def review_request_context(data: SampleData) -> dict[str, Any]:
@@ -567,25 +570,11 @@ def duplicate_payment_alert_context(data: SampleData) -> dict[str, Any]:
 
 
 def class_registration_admin_notice_context(data: SampleData) -> dict[str, Any]:
-    """Reproduces ``classes.emails.send_admin_registration_notification`` exactly."""
+    """The real ``classes.emails.admin_registration_context``, as ``send_admin_registration_notification`` renders it."""
+    from classes.emails import admin_registration_context
 
-    registration = data.registration
-    offering = data.offering
-    class_url = offering.public_url
-    instructor = offering.staff_instructor_names or "N/A"
-    minimum_line = f"Needs {offering.minimum_signups} confirmed to run.\n" if offering.minimum_signups_at_stake else ""
-    return {
-        "subject": f"[Classes] New registration: {registration.first_name} {registration.last_name} — {offering.title}",
-        "text_body": (
-            f"{registration.first_name} {registration.last_name} ({registration.email}) "
-            f'registered for "{offering.title}" (instructor: {instructor}).\n\n'
-            f"Status: {registration.get_status_display()}\n"
-            f"Paid: ${registration.amount_paid_cents / 100:.2f}\n"
-            f"Capacity: {offering.seats_taken}/{offering.capacity}\n"
-            f"{minimum_line}\n"
-            f"View the class: {class_url}"
-        ),
-    }
+    context = admin_registration_context(data.registration)
+    return {"subject": context["subject"], "template_context": context}
 
 
 def registration_resume_link_context(data: SampleData) -> dict[str, Any]:

@@ -1,0 +1,12 @@
+{% comment %}
+One labeled row of a staff or instructor email's detail table: a small muted label over its value.
+Context: label (text), value (text, or HTML already escaped with format_html), note (optional muted line).
+Shared by instructor_new_registration.html and admin_new_registration.html. Colors are explicit so a
+dark mode client never inverts the text onto its own background (13px labels in #55697a pass 4.5:1 on white).
+{% endcomment %}<tr>
+<td style="padding: 10px 0; border-top: 1px solid #dde3e9;">
+    <span style="font-size: 13px; line-height: 1.4; color: #55697a; text-transform: uppercase; letter-spacing: 0.06em;">{{ label }}</span><br>
+    <span style="font-size: 16px; line-height: 1.5; color: #33424f;">{{ value }}</span>{% if note %}<br>
+    <span style="font-size: 13px; line-height: 1.5; color: #55697a;">{{ note }}</span>{% endif %}
+</td>
+</tr>

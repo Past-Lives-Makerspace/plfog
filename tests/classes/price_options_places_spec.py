@@ -153,7 +153,7 @@ def describe_the_roster():
         row = signup(offering, walnut)
         with patch("core.events.senders.emit_flat_email") as flat:
             send_admin_registration_notification(row)
-        assert "Option: Walnut frame (2 people)\n" in flat.call_args.kwargs["text_body"]
+        assert "Seats: 2 · Walnut frame\n" in flat.call_args.kwargs["text_body"]
         emit_instructor_new_registration(row)
         assert any("Option: Walnut frame (2 people)" in message.body for message in mail.outbox)
 

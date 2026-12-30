@@ -1,0 +1,70 @@
+{% comment %}
+The Admins' copy of a new class registration (event class_registration_admin_notice), built by
+classes.emails.admin_registration_context. Key facts first (the class, its date, seats left), then
+labeled rows, then how they found us, then two buttons. A staff footer, never the member unsubscribe one.
+Inline styles and explicit colors throughout: mail clients strip <style> and dark mode inverts what is left unset.
+Keep admin_new_registration.txt in the same order.
+{% endcomment %}{% load site_urls %}<!DOCTYPE html>
+<html lang="en" xml:lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>{{ subject }}</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #eef0f3; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;">
+<div data-preheader style="display: none; max-height: 0; overflow: hidden; mso-hide: all; font-size: 1px; line-height: 1px; color: #eef0f3; opacity: 0;">{{ preheader }}{% for _ in preheader_padding %}&#847; &zwnj; &nbsp; {% endfor %}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #eef0f3;">
+<tr>
+<td align="center" style="padding: 24px 12px;">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width: 600px; width: 100%;">
+    <tr>
+    <td style="background-color: #092E4C; border-radius: 12px 12px 0 0; padding: 14px 24px;">
+        <a href="{% member_base_url %}" style="font-size: 15px; font-weight: 700; color: #F4EFDD; text-decoration: none; letter-spacing: 0.02em;">Past Lives Makerspace</a>
+        <span style="font-size: 13px; color: #F4EFDD;">&nbsp;·&nbsp;New registration</span>
+    </td>
+    </tr>
+    <tr>
+    <td height="4" style="height: 4px; line-height: 4px; font-size: 0; background-color: #EEB44B;">&nbsp;</td>
+    </tr>
+    <tr>
+    <td style="background-color: #ffffff; border: 1px solid #e3e7ec; border-top: 0; border-radius: 0 0 12px 12px; padding: 28px 24px 24px;">
+        <h1 style="margin: 0 0 6px; font-size: 22px; line-height: 1.3; font-weight: 700; color: #092E4C;"><a href="{{ class_url }}" style="color: #092E4C; text-decoration: underline;">{{ offering.title }}</a></h1>
+        {% for line in date_lines %}<p style="margin: 0; font-size: 16px; line-height: 1.5; color: #33424f;">{{ line }}</p>{% endfor %}
+        {% if more_dates %}<p style="margin: 0; font-size: 13px; line-height: 1.5; color: #55697a;">and {{ more_dates }} more session{{ more_dates|pluralize }}</p>{% endif %}
+        {% if instructor_names %}<p style="margin: 4px 0 0; font-size: 16px; line-height: 1.5; color: #33424f;">with {{ instructor_names }}</p>{% endif %}
+
+        {% if seats_line %}<p style="margin: 18px 0 0; font-size: 18px; line-height: 1.4; font-weight: 700; color: {% if seats_full %}#9b1c1c{% else %}#0d4876{% endif %};">{{ seats_line }}</p>{% endif %}
+        {% if minimum_line %}<p style="margin: 2px 0 0; font-size: 15px; line-height: 1.5; color: #8a4b00;">{{ minimum_line }}</p>{% endif %}
+
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top: 18px;">
+            {% for row in rows %}{% include "classes/emails/_email_row.html" with label=row.label value=row.value note=row.note %}{% endfor %}
+        </table>
+
+        <p style="margin: 22px 0 0; font-size: 13px; line-height: 1.4; color: #55697a; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700;">How they found us</p>
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top: 6px;">
+            {% for row in found_rows %}{% include "classes/emails/_email_row.html" with label=row.label value=row.value note=row.note %}{% endfor %}
+        </table>
+        {% if tally_line %}<p style="margin: 8px 0 0; font-size: 15px; line-height: 1.5; color: #33424f;">{{ tally_line }}</p>{% endif %}
+
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top: 22px;">
+        <tr>
+        <td align="center">
+            {% include "classes/emails/_email_button.html" with url=roster_url label="Open roster" %}{% include "classes/emails/_email_button.html" with url=class_url label="Class page" secondary=True %}
+        </td>
+        </tr>
+        </table>
+    </td>
+    </tr>
+    <tr>
+    <td style="padding: 20px 12px 0; text-align: center;">
+        <p style="margin: 0; font-size: 13px; line-height: 1.5; color: #55697a;">You get this because class registration alerts are on for your admin account.<br><a href="{{ settings_url }}" style="color: #0d4876; text-decoration: underline;">Change it in your notification settings</a> (Admin / Permissions, New class registration).</p>
+    </td>
+    </tr>
+</table>
+</td>
+</tr>
+</table>
+</body>
+</html>
