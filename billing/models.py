@@ -4259,11 +4259,21 @@ class CreditQuerySet(models.QuerySet["Credit"]):
 
         0 once the certificate is frozen; less what a partial refund could not freeze (:meth:`refund_hidden`).
         """
-        lines = self.dollars().spendable().filter(certificate=certificate, member__isnull=True)
-        totals = lines.aggregate(total=Coalesce(Sum("amount"), 0), partly=_PARTLY_REFUNDED)
-        if not totals["partly"]:
-            return int(totals["total"])
-        return int(totals["total"]) - self.refund_hidden([certificate.pk]).get((certificate.pk, None), 0)
+        return self.code_balances([certificate.pk]).get(certificate.pk, 0)
+
+    def code_balances(self, certificate_ids: Iterable[int]) -> dict[int, int]:
+        """:meth:`code_balance` of many certificates at once, by pk; one no spendable line names is left out. One query."""
+        rows = list(
+            self.dollars()
+            .spendable()
+            .filter(certificate_id__in=list(certificate_ids), member__isnull=True)
+            .order_by()
+            .values("certificate_id")
+            .annotate(cents=Sum("amount"), partly=_PARTLY_REFUNDED)
+        )
+        partly = [row["certificate_id"] for row in rows if row["partly"]]
+        hidden = self.refund_hidden(partly) if partly else {}
+        return {row["certificate_id"]: int(row["cents"]) - hidden.get((row["certificate_id"], None), 0) for row in rows}
 
     def certificate_balance(self, certificate: GiftCertificate) -> int:
         """What is left to spend of a certificate's money, in cents, whoever holds it: its code and every redeemer.
@@ -4420,6 +4430,7 @@ class Credit(models.Model):
         RESTORED = "restored", "Given back by a cancel"
         ENDED_EARLY = "ended_early", "Ended early"
         BOUGHT = "bought", "Gift certificate bought"
+        IMPORTED = "imported", "Gift certificate imported"
         REDEEMED = "redeemed", "Gift certificate redeemed"
         REFUNDED = "refunded", "Refunded as credit"
         FROZEN = "frozen", "Gift certificate payment reversed"
@@ -4695,7 +4706,14 @@ class GiftCertificate(models.Model):
     unguessable code and a BOUGHT dollar line in the credit ledger owned by the certificate, so
     the code holds its balance before anyone redeems it. A pending row whose Checkout was
     abandoned stays pending and holds nothing. Certificates never expire and carry no fees.
+
+    One bought on Gift Up, the gift card shop before the portal's (#1931), is imported already issued
+    (:meth:`add_imported`): its own code, whatever it still held, and no Stripe charge.
     """
+
+    class Source(models.TextChoices):
+        PORTAL = "portal", "Portal"
+        GIFT_UP = "gift_up", "Gift Up"
 
     #: The preset amounts on the buy page, in whole dollars (Felix, 2026-12-06).
     PRESET_DOLLARS: ClassVar[tuple[int, ...]] = (25, 50, 100, 150)
@@ -4709,7 +4727,16 @@ class GiftCertificate(models.Model):
     #: The letters a code is drawn from: no 0, O, 1, I or L, so it reads aloud and types without doubt.
     CODE_ALPHABET: ClassVar[str] = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
-    amount_cents = models.PositiveIntegerField(help_text="What the buyer paid and the code is worth, in cents.")
+    source = models.CharField(
+        max_length=10,
+        choices=Source.choices,
+        default=Source.PORTAL,
+        db_default="portal",
+        help_text="Where it was bought: here, through Stripe, or on Gift Up and imported (#1931).",
+    )
+    amount_cents = models.PositiveIntegerField(
+        help_text="What the code is worth, in cents: what the buyer paid here, or what a Gift Up code held when imported."
+    )
     recipient_name = models.CharField(max_length=100, help_text="Who the certificate is for.")
     recipient_email = models.EmailField(help_text="Where the code is sent once the payment lands.")
     message = models.CharField(
@@ -4727,10 +4754,13 @@ class GiftCertificate(models.Model):
         help_text="The member who bought it while signed in; blank for a buyer with no account.",
     )
     code = models.CharField(
-        max_length=12,
+        max_length=40,
         blank=True,
         default="",
-        help_text="The code the recipient redeems, like PL-7KQM-3VXA; blank until the payment lands.",
+        help_text=(
+            "The code the recipient redeems, like PL-7KQM-3VXA, or a Gift Up code as gift_certificates.normalize_code "
+            "reads it; blank until the payment lands."
+        ),
     )
     stripe_session_id = models.CharField(
         max_length=255, blank=True, default="", help_text="The Stripe Checkout Session that pays for it."
@@ -4739,7 +4769,9 @@ class GiftCertificate(models.Model):
         max_length=255, blank=True, default="", help_text="The PaymentIntent that paid for it; blank until paid."
     )
     issued_at = models.DateTimeField(
-        null=True, blank=True, help_text="When the payment landed and the code was made; blank while pending."
+        null=True,
+        blank=True,
+        help_text="When the payment landed and the code was made, or a Gift Up code was imported; blank while pending.",
     )
     frozen_at = models.DateTimeField(
         null=True,
@@ -4762,7 +4794,9 @@ class GiftCertificate(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["code"], condition=~Q(code=""), name="uq_giftcert_code"),
             models.CheckConstraint(
-                condition=Q(amount_cents__gte=1000, amount_cents__lte=50000), name="ck_giftcert_amount"
+                condition=Q(source="gift_up", amount_cents__gt=0)
+                | Q(source="portal", amount_cents__gte=1000, amount_cents__lte=50000),
+                name="ck_giftcert_amount",
             ),
             # A code exactly when issued: a pending certificate holds nothing anyone could type.
             models.CheckConstraint(
@@ -4811,6 +4845,11 @@ class GiftCertificate(models.Model):
     def is_issued(self) -> bool:
         """Whether the payment landed and the code exists."""
         return self.issued_at is not None
+
+    @property
+    def is_imported(self) -> bool:
+        """Whether it was bought on Gift Up (#1931): no Stripe charge of Past Lives' is behind its money."""
+        return self.source == GiftCertificate.Source.GIFT_UP
 
     @property
     def refunded_cents(self) -> int:
@@ -4890,6 +4929,18 @@ class GiftCertificate(models.Model):
             amount=self.amount_cents,
             certificate=self,
             kind=Credit.Kind.BOUGHT,
+        )
+
+    def add_imported(self) -> None:
+        """Save this unsaved Gift Up certificate, issued now, with the line its code holds (#1931).
+
+        Dated the day it is imported, so no month already closed changes. Its line is IMPORTED, never BOUGHT:
+        nothing was sold here. Sends nothing and writes no activity.
+        """
+        self.issued_at = timezone.now()
+        self.save(force_insert=True)
+        Credit.objects.create(
+            unit=Credit.Unit.DOLLARS, amount=self.amount_cents, certificate=self, kind=Credit.Kind.IMPORTED
         )
 
     def freeze(self, cents: int | None) -> CertificateFreeze:

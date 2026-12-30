@@ -133,10 +133,10 @@ def describe_certificate_rows():
         [row] = build_payments_ledger(window=_window()).rows
         assert (row.status, row.direct_refunded_cents) == ("partial", 1500)
 
-    def it_reads_every_certificate_and_its_buyer_in_one_query(django_assert_num_queries):
+    def it_reads_every_certificate_its_buyer_and_what_its_code_holds_in_two_queries(django_assert_num_queries):
         _certificate(buyer=MemberFactory())
         _certificate(buyer=MemberFactory(), code="PL-EEEE-FFFF")
-        with django_assert_num_queries(1):
+        with django_assert_num_queries(2):
             rows = build_payments_ledger(window=_window(), source="certificate").rows
         assert len(rows) == 2
 

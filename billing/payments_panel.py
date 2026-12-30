@@ -46,6 +46,14 @@ SOURCE_LABELS = {
     "certificate": "Gift certificate",
 }
 
+#: The Source choice that narrows gift certificates to the ones bought on Gift Up (#1931). Not a kind of row: those
+#: are ``certificate`` rows, listed under Gift certificate too.
+GIFT_UP = "gift_up"
+GIFT_UP_LABEL = "Gift Up"
+
+#: The Source select, as its value and label.
+SOURCE_CHOICES = {**SOURCE_LABELS, GIFT_UP: GIFT_UP_LABEL}
+
 STATUS_LABELS = {
     "paid": "Paid",
     "partial": "Partially refunded",
@@ -77,7 +85,17 @@ _REFUND_FORMS = {
 }
 
 #: The Status select, as its value and label.
-STATUS_CHOICES = (("paid", "Paid"), ("refunded", "Refunded"), ("partial", "Partially refunded"), ("failed", "Failed"))
+STATUS_CHOICES = (
+    ("paid", "Paid"),
+    ("refunded", "Refunded"),
+    ("partial", "Partially refunded"),
+    ("failed", "Failed"),
+    ("redeemed", "Redeemed"),
+    ("unredeemed", "Unredeemed"),
+)
+
+#: The two Status choices only a gift certificate can match, by what ``PaymentRow.redeemed`` they ask for (#1931).
+REDEEMED_FILTERS = {"redeemed": True, "unredeemed": False}
 
 # The Failed filter chip matches BOTH red-row meanings; the badge text disambiguates.
 _STATUS_FILTERS = {
@@ -101,6 +119,7 @@ CSV_HEADERS = [
     "Refund Source",
     "Refund Settled",
     "Refund Credit",
+    "Redeemed",
 ]
 
 
@@ -139,6 +158,10 @@ class PaymentRow:
     credit_cents: int | None = 0
     # A scoped viewer's tab row (#1294): one purchase, whose number is a TabEntry's, not the charge's.
     is_purchase: bool = False
+    # Gift certificate rows (#1931): whether the code holds nothing any more. None on any other row, and on a
+    # certificate whose payment went back, which is neither.
+    redeemed: bool | None = None
+    imported: bool = False  # bought on Gift Up: no money of the portal's, so in no total
 
     @property
     def detail_url(self) -> str:
@@ -197,6 +220,11 @@ class PaymentRow:
         return STATUS_LABELS[self.status]
 
     @property
+    def redeemed_label(self) -> str:
+        """ "Redeemed" or "Unredeemed" for a gift certificate (#1931), "" for a row that is neither."""
+        return "" if self.redeemed is None else ("Redeemed" if self.redeemed else "Unredeemed")
+
+    @property
     def source_label(self) -> str:
         return SOURCE_LABELS[self.source_kind]
 
@@ -211,8 +239,9 @@ class PaymentRow:
 
     @property
     def collected_cents(self) -> int:
-        """What this row took by card or by hand, for Collected: none for a failed charge, never its credit part (#1826)."""
-        if self.status == "charge_failed":
+        """What this row took by card or by hand, for Collected: none for a failed charge or a Gift Up certificate
+        (#1931), never its credit part (#1826)."""
+        if self.status == "charge_failed" or self.imported:
             return 0
         return (self.amount_cents or 0) - (self.credit_cents or 0)
 
@@ -740,14 +769,16 @@ def _certificate_rows(which: PanelWindow | Q, *, scope: PaymentsScope) -> list[P
     A pending certificate's checkout took nothing and is no row. Certificates are refunded only in the
     Stripe dashboard, so the action is a link to the payment there. A dispute or full refund froze it,
     reading Refunded; a partial refund reads Partially refunded with the refunded total under the amount.
+    One imported from Gift Up (#1931) has no payment in Stripe to link to. Two queries for any number of them.
     """
-    from billing.models import GiftCertificate
+    from billing.models import Credit, GiftCertificate
 
     certificates = rows_picked(
         scope.restrict("certificate", GiftCertificate.objects.filter(issued_at__isnull=False)),
         which,
         between("issued_at"),
     ).select_related("buyer")
+    balances = Credit.objects.code_balances([certificate.pk for certificate in certificates]) if certificates else {}
     rows: list[PaymentRow] = []
     for certificate in certificates:
         if certificate.frozen_at is not None:
@@ -765,8 +796,12 @@ def _certificate_rows(which: PanelWindow | Q, *, scope: PaymentsScope) -> list[P
                 status=status,
                 # issued_at is non-null here: the queryset filters on it above.
                 date=cast(datetime, certificate.issued_at),
-                stripe_url=f"{STRIPE_DASHBOARD}payments/{certificate.stripe_payment_id}",
+                stripe_url=(
+                    "" if certificate.is_imported else f"{STRIPE_DASHBOARD}payments/{certificate.stripe_payment_id}"
+                ),
                 direct_refunded_cents=certificate.refunded_cents,
+                redeemed=None if certificate.frozen_at is not None else balances.get(certificate.pk, 0) <= 0,
+                imported=certificate.is_imported,
             )
         )
     return rows
@@ -831,12 +866,16 @@ def build_payments_ledger(
 
     scope = PaymentsScope(everything=True) if scope is None else scope
     builders = _row_builders(scope, viewer_is_admin=viewer_is_admin)
-    kinds = [source] if source in builders else list(builders)
+    kinds = ["certificate"] if source == GIFT_UP else [source] if source in builders else list(builders)
     rows = [row for kind in kinds for row in builders[kind](window)]
+    if source == GIFT_UP:
+        rows = [row for row in rows if row.imported]
 
     wanted = _STATUS_FILTERS.get(status)
     if wanted is not None:
         rows = [row for row in rows if row.status in wanted]
+    elif status in REDEEMED_FILTERS:
+        rows = [row for row in rows if row.redeemed is REDEEMED_FILTERS[status]]
 
     rows.sort(key=lambda row: row.date, reverse=True)
     wanted_words = LedgerSearch(search)
@@ -886,7 +925,7 @@ def _csv_lines(ledger: PaymentsLedger, writer: Any) -> Iterator[str]:
     for row in ledger.rows:
         base = [
             timezone.localtime(row.date).date().isoformat(),
-            row.source_label,
+            GIFT_UP_LABEL if row.imported else row.source_label,
             neutralise_formula(row.payer_name),
             neutralise_formula(row.item),
             _csv_dollars(row.amount_cents),
@@ -897,10 +936,10 @@ def _csv_lines(ledger: PaymentsLedger, writer: Any) -> Iterator[str]:
             # A cubby refund (#1294) or a certificate's (#1826) is on the payment itself, not a PaymentRefund row.
             made_in = "Stripe" if row.source_kind == "certificate" else "Cubbies"
             refunded = _csv_dollars(row.direct_refunded_cents)
-            yield writer.writerow([*base, "Succeeded", refunded, "", made_in, "", ""])
+            yield writer.writerow([*base, "Succeeded", refunded, "", made_in, "", "", row.redeemed_label])
             continue
         if not row.refund_rows:
-            yield writer.writerow([*base, "", "", "", "", "", ""])
+            yield writer.writerow([*base, "", "", "", "", "", "", row.redeemed_label])
             continue
         for refund in row.refund_rows:
             yield writer.writerow(
@@ -912,6 +951,7 @@ def _csv_lines(ledger: PaymentsLedger, writer: Any) -> Iterator[str]:
                     refund.get_source_display(),
                     timezone.localtime(refund.settled_at).date().isoformat() if refund.settled_at else "",
                     _csv_dollars(None if row.amount_hidden else refund.credit_cents),
+                    row.redeemed_label,
                 ]
             )
 

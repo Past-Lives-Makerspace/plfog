@@ -393,13 +393,19 @@ def _payments_panel_context(request: HttpRequest) -> dict[str, object]:
     from django.core.paginator import Paginator
 
     from billing.dashboard import PER_PAGE, DashboardPeriod, payments_tiles, period_bar
-    from billing.payments_panel import SOURCE_LABELS, STATUS_CHOICES, build_payments_ledger
+    from billing.payments_panel import (
+        GIFT_UP,
+        REDEEMED_FILTERS,
+        SOURCE_CHOICES,
+        STATUS_CHOICES,
+        build_payments_ledger,
+    )
     from billing.scope import PaymentsScope
     from hub.view_as import has_refund_authority
 
     period = DashboardPeriod.from_params(request.GET)
     source = request.GET.get("source", "all")
-    source = source if source in SOURCE_LABELS else "all"
+    source = source if source in SOURCE_CHOICES else "all"
     status = request.GET.get("status", "all")
     status = status if status in dict(STATUS_CHOICES) else "all"
     search = " ".join(request.GET.get("search", "").split())
@@ -422,7 +428,7 @@ def _payments_panel_context(request: HttpRequest) -> dict[str, object]:
     payments_query = urlencode({**period.params, **filters, **({"page": page.number} if page.number > 1 else {})})
     # A piece sale and a gift certificate are nobody's guild or class, so a scoped viewer is not offered them (#1294),
     # nor fines when they may open none (#1676).
-    unlisted = {"piece", "certificate"} if scope.is_scoped else set()
+    unlisted = {"piece", "certificate", GIFT_UP, *REDEEMED_FILTERS} if scope.is_scoped else set()
     if not scope.sees_fines:
         unlisted.add("fine")
     return {
@@ -432,8 +438,8 @@ def _payments_panel_context(request: HttpRequest) -> dict[str, object]:
         "payments_cleared_query": urlencode({"tab": "payments", **period.params}),
         "payments_search": search,
         "payments_filtered": bool(filters),
-        "payments_sources": [(key, label) for key, label in SOURCE_LABELS.items() if key not in unlisted],
-        "payments_statuses": STATUS_CHOICES,
+        "payments_sources": [(key, label) for key, label in SOURCE_CHOICES.items() if key not in unlisted],
+        "payments_statuses": [(key, label) for key, label in STATUS_CHOICES if key not in unlisted],
         "payments_tiles": payments_tiles(ledger.collected_cents, ledger.refunded_cents, ledger.net_cents),
         "payments_bar": period_bar(
             period, key="payments", tab="payments", filters=filters, csv_url=reverse("billing_admin_payments_csv")

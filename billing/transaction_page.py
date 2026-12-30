@@ -41,6 +41,7 @@ from billing.models import (
 )
 from billing.payments_panel import (
     PURCHASE,
+    GIFT_UP_LABEL,
     SOURCE_LABELS,
     STATUS_LABELS,
     STRIPE_DASHBOARD,
@@ -617,7 +618,7 @@ def _fine_source(found: _Found) -> _Source:
 def _certificate_source(found: _Found) -> _Source:
     certificate = GiftCertificate.objects.get(pk=found.pk)
     source = _Source(
-        paid_words="by card",
+        paid_words=f"on {GIFT_UP_LABEL}" if certificate.is_imported else "by card",
         payment_ids=[(certificate.stripe_payment_id, "")],
         facts=[Fact("recipient", "For", [Link(certificate.recipient_name)])],
         certificate=certificate,
@@ -1050,7 +1051,8 @@ def _unsplit_money(found: _Found, source: _Source, records: dict[str, StripeFeeR
         return _Money(amounts, notices=[why])
     row = cast(PaymentRow, found.row)
     fee = _stripe_fee(found, source, records)
-    amounts.append(_fee_amount(fee))
+    if not row.imported:
+        amounts.append(_fee_amount(fee))
     if source.certificate is not None:
         unspent = Credit.objects.certificate_balance(source.certificate)
         amounts.append(Amount("unspent", "Still to spend", dollars(unspent), strong=True))
@@ -1058,6 +1060,9 @@ def _unsplit_money(found: _Found, source: _Source, records: dict[str, StripeFeeR
             "A gift certificate is not split when it is sold. Guilds and people are paid their shares from it when the "
             "code is spent, by whatever it is spent on."
         )
+        if row.imported:
+            bought = f"It was bought on {GIFT_UP_LABEL}, so it is not in Collected and has no Stripe payment here."
+            return _Money(amounts, notices=[bought, why])
         return _Money(amounts, notices=[why, *_who_pays(found, fee)])
     amounts.append(_keeps(cast(int, row.amount_cents) - row.refunded_cents, fee))
     why = "A late fee is not split. Past Lives keeps it, and it is not in Reconciliation."
@@ -1348,6 +1353,8 @@ def _paid_event(found: _Found, source: _Source) -> Event:
         line = cast("TransactionLine", found.line)
         return Event(f"{_sentence(line.item.partition(': ')[2])}. Credit recorded", line.date)
     row = cast(PaymentRow, found.row)
+    if row.imported:
+        return Event(f"It was imported from {GIFT_UP_LABEL}", row.date)
     if row.status == "charge_failed":
         return Event("Stripe tried the card and it did not go through", row.date)
     if found.sight is Sight.NO_AMOUNTS:
@@ -1573,7 +1580,7 @@ def _records(found: _Found, source: _Source, held: _Held) -> list[Fact]:
 def _holder_records(found: _Found, source: _Source, held: _Held) -> list[Fact]:
     facts: list[Fact] = []
     row, line = found.row, found.line
-    if row is not None:
+    if row is not None and not row.imported:
         facts.append(Fact("stripe", "Stripe payment", _payment_links(source, held.fees)))
         facts.append(Fact("refunds", "Refunds", _refund_links(row, held.refunds, source)))
     if any(record.status == StripeFeeRecord.Status.RECORDED for record in held.fees.values()):
@@ -1668,6 +1675,10 @@ def _badges(found: _Found, people: list[PersonPaid]) -> list[PayoutBadge]:
         badges.append(PayoutBadge(words, _STATUS_TONES[row.status]))
     if len(people) == 1:
         badges.append(people[0].badge)
+    if row is not None and row.redeemed is not None:
+        badges.append(PayoutBadge(row.redeemed_label, "muted" if row.redeemed else "gift"))
+    if row is not None and row.imported:
+        badges.append(PayoutBadge(GIFT_UP_LABEL, "muted"))
     if row is not None and row.pre_cms:
         badges.append(PayoutBadge("Drupal / pre-CMS", "muted"))
     if line is not None and line.overridden:

@@ -40,6 +40,7 @@
     <tbody>
       <tr><th scope="row"><span class="pl-recon-gift__sign"></span>Outstanding on {{ gift.start_day|date:"M j" }}</th><td>{{ gift.start_cents|cents_as_dollars }}</td></tr>
       <tr><th scope="row"><span class="pl-recon-gift__sign">+</span>Certificates sold ({{ gift.sold_count }})</th><td>{{ gift.sold_cents|cents_as_dollars }}</td></tr>
+      {% if gift.imported_count %}<tr data-recon-gift-imported><th scope="row"><span class="pl-recon-gift__sign">+</span>Imported from Gift Up ({{ gift.imported_count }})<span class="pl-recon-gift__hint">Bought on the old gift card shop, so not sold here</span></th><td>{{ gift.imported_cents|cents_as_dollars }}</td></tr>{% endif %}
       <tr><th scope="row"><span class="pl-recon-gift__sign">+</span>Returned as credit by refunds ({{ gift.returned_count }})<span class="pl-recon-gift__hint">Credit given back by a cancel or refund</span></th><td>{{ gift.returned_cents|cents_as_dollars }}</td></tr>
       <tr><th scope="row"><span class="pl-recon-gift__sign">&minus;</span>Spent on payments ({{ gift.spent_count }})<span class="pl-recon-gift__hint">The credit part of each line on Transactions</span></th><td>{% if gift.spent_cents %}&minus;{% endif %}{{ gift.spent_cents|cents_as_dollars }}</td></tr>
     </tbody>
