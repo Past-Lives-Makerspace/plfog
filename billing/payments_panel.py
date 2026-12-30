@@ -158,7 +158,7 @@ class PaymentRow:
     credit_cents: int | None = 0
     # A scoped viewer's tab row (#1294): one purchase, whose number is a TabEntry's, not the charge's.
     is_purchase: bool = False
-    # Gift certificate rows (#1931): whether the code holds nothing any more. None on any other row, and on a
+    # Gift certificate rows (#1931): whether the code holds nothing any more, an unpaid checkout's hold aside. None on any other row, and on a
     # certificate whose payment went back, which is neither.
     redeemed: bool | None = None
     imported: bool = False  # bought on Gift Up: no money of the portal's, so in no total
@@ -190,7 +190,7 @@ class PaymentRow:
     def matches(self, search: LedgerSearch) -> bool:
         """Whether the search finds this row, by what it shows: a hidden amount is no part of it (#1892)."""
         return search.matches(
-            texts=[self.payer_name, self.item],
+            texts=[self.payer_name, self.item, *([GIFT_UP_LABEL] if self.imported else [])],
             source_label=self.source_label,
             number=self.source_pk,
             amounts=[
@@ -769,16 +769,20 @@ def _certificate_rows(which: PanelWindow | Q, *, scope: PaymentsScope) -> list[P
     A pending certificate's checkout took nothing and is no row. Certificates are refunded only in the
     Stripe dashboard, so the action is a link to the payment there. A dispute or full refund froze it,
     reading Refunded; a partial refund reads Partially refunded with the refunded total under the amount.
-    One imported from Gift Up (#1931) has no payment in Stripe to link to. Two queries for any number of them.
+    One imported from Gift Up (#1931) has no payment in Stripe to link to. What an unpaid
+    checkout holds is not spent, so its code still reads Unredeemed. Three queries for any number of them.
     """
     from billing.models import Credit, GiftCertificate
+    from billing.reconciliation import unpaid_code_holds
 
     certificates = rows_picked(
         scope.restrict("certificate", GiftCertificate.objects.filter(issued_at__isnull=False)),
         which,
         between("issued_at"),
     ).select_related("buyer")
-    balances = Credit.objects.code_balances([certificate.pk for certificate in certificates]) if certificates else {}
+    pks = [certificate.pk for certificate in certificates]
+    balances = Credit.objects.code_balances(pks) if pks else {}
+    holds = unpaid_code_holds(pks) if pks else {}
     rows: list[PaymentRow] = []
     for certificate in certificates:
         if certificate.frozen_at is not None:
@@ -800,7 +804,11 @@ def _certificate_rows(which: PanelWindow | Q, *, scope: PaymentsScope) -> list[P
                     "" if certificate.is_imported else f"{STRIPE_DASHBOARD}payments/{certificate.stripe_payment_id}"
                 ),
                 direct_refunded_cents=certificate.refunded_cents,
-                redeemed=None if certificate.frozen_at is not None else balances.get(certificate.pk, 0) <= 0,
+                redeemed=(
+                    None
+                    if certificate.frozen_at is not None
+                    else balances.get(certificate.pk, 0) + holds.get(certificate.pk, 0) <= 0
+                ),
                 imported=certificate.is_imported,
             )
         )

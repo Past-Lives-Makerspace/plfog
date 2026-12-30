@@ -180,6 +180,20 @@ def describe_a_row_it_refuses():
         with pytest.raises(CommandError, match="The file has no column named Balance, Buyer Name"):
             _run(path)
 
+    @pytest.mark.parametrize("encoding", ["cp1252", "utf-16"])
+    @pytest.mark.parametrize("flags", [[], ["--write"]])
+    def it_stops_at_a_file_that_is_not_utf_8(path: Path, encoding: str, flags: list[str]):
+        _file(path, {}, {"code": "WILL0W99", "buyer_name": "Zoë Quaintance"})
+        path.write_bytes(path.read_text(encoding="utf-8-sig").encode(encoding))
+        with pytest.raises(CommandError, match="The file is not UTF-8. Save it as CSV UTF-8 and run this again."):
+            _run(path, *flags)
+        assert not GiftCertificate.objects.exists()
+
+    def it_reads_an_accented_name_from_a_utf_8_file(path: Path):
+        _file(path, {"buyer_name": "Zoë Quaintance"})
+        _run(path, "--write")
+        assert GiftCertificate.objects.get().buyer_name == "Zoë Quaintance"
+
     def it_stops_at_an_empty_file(path: Path):
         path.write_text("", encoding="utf-8")
         with pytest.raises(CommandError, match="The file has no column named Code"):

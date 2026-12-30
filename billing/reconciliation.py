@@ -3435,6 +3435,30 @@ def _outstanding_at(moment: datetime) -> tuple[int, int]:
     return int(totals["members"]), int(totals["codes"])
 
 
+def unpaid_code_holds(certificate_ids: Iterable[int]) -> dict[int, int]:
+    """Cents of each certificate's code that a checkout not yet paid holds today, by pk; one with none is left out.
+
+    By the card's own rule (:func:`_spent_q`), so a code the card still counts as not redeemed is never called
+    redeemed on Payments (#1931). One query.
+    """
+    from django.db.models import Sum
+
+    from billing.models import Credit
+    from billing.payments_panel import PanelWindow
+
+    today = timezone.localdate()
+    spent = Credit.objects.dollars().filter(
+        certificate_id__in=list(certificate_ids), member__isnull=True, kind=Credit.Kind.SPENT
+    )
+    held = (
+        spent.exclude(pk__in=spent.filter(_spent_q(None, PanelWindow(start=today, end=today).end_dt)).values("pk"))
+        .order_by()
+        .values("certificate_id")
+        .annotate(cents=Sum("amount"))
+    )
+    return {row["certificate_id"]: -int(row["cents"]) for row in held}
+
+
 def _gift_flows(window: PanelWindow) -> dict[str, int]:
     """Certificates sold and imported, credit given back and credit spent in ``window``, with counts. Three queries.
 

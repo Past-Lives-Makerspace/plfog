@@ -474,10 +474,55 @@ def describe_the_payments_tab():
         for choice in ("gift_up", "redeemed", "unredeemed"):
             assert f'<option value="{choice}"' not in page
 
-    def it_reads_the_state_of_any_number_of_codes_in_one_query(django_assert_num_queries):
+    @pytest.mark.parametrize("source", ["gift_up", "certificate"])
+    def it_reads_unredeemed_while_an_unpaid_checkout_holds_the_whole_code(client: Client, source: str):
+        certificate = _imported() if source == "gift_up" else _sold()
+        registration = RegistrationFactory(status=Registration.Status.PENDING, confirmed_at=None)
+        Credit.objects.create(
+            unit=Credit.Unit.DOLLARS,
+            amount=-5000,
+            certificate=certificate,
+            kind=Credit.Kind.SPENT,
+            registration=registration,
+        )
+        _holder(client)
+        dashboard, export = reverse("billing_admin_dashboard"), reverse("billing_admin_payments_csv")
+
+        def seen() -> tuple[list[int], str, bool, int]:
+            """How many rows each status lists, the CSV's last cell, the page's badge and what the card counts."""
+            listed = [
+                build_payments_ledger(window=DECEMBER, source=source, status=status).total_count
+                for status in ("unredeemed", "redeemed")
+            ]
+            page = client.get(f"{dashboard}?tab=payments&{DATES}").content.decode()
+            assert ("data-payments-redeemed>Unredeemed<" in page) is (listed == [1, 0])
+            text = b"".join(client.get(f"{export}?{DATES}&source={source}").streaming_content).decode()
+            own = client.get(reverse("billing_transaction", args=["certificate", certificate.pk])).content.decode()
+            gift = gift_credit_summary(DECEMBER)
+            assert gift is not None
+            return listed, list(csv.reader(io.StringIO(text)))[1][-1], ">Unredeemed</span>" in own, gift.end_codes_cents
+
+        assert Credit.objects.code_balance(certificate) == 0
+        assert seen() == ([1, 0], "Unredeemed", True, 5000)
+
+        Registration.objects.filter(pk=registration.pk).update(
+            status=Registration.Status.CONFIRMED, confirmed_at=NOW
+        )  # paid: the same line is now a spend
+        assert seen() == ([0, 1], "Redeemed", False, 0)
+
+    @pytest.mark.parametrize(
+        ("search", "found"),
+        [("gift up", 1), ("Gift Up", 1), ("gift certificate", 2), ("quaintance", 1), ("gift down", 0)],
+    )
+    def it_finds_a_row_by_its_gift_up_badge(search: str, found: int):
+        _imported()
+        _sold()
+        assert build_payments_ledger(window=DECEMBER, search=search).total_count == found
+
+    def it_reads_the_state_of_any_number_of_codes_at_once(django_assert_num_queries):
         for number in range(5):
             _imported(f"FERN4821KQ{number}")
-        with django_assert_num_queries(2):
+        with django_assert_num_queries(3):
             assert len(build_payments_ledger(window=DECEMBER, source="gift_up").rows) == 5
 
 

@@ -62,7 +62,10 @@ class Command(BaseCommand):
 
     def handle(self, *args: Any, **options: Any) -> None:
         with open(options["csv_path"], encoding="utf-8-sig", newline="") as file, transaction.atomic():
-            plan = read_plan(file)
+            try:
+                plan = read_plan(file)
+            except UnicodeDecodeError as exc:
+                raise CommandError("The file is not UTF-8. Save it as CSV UTF-8 and run this again.") from exc
             self._list(plan)
             total = dollars_label(sum(certificate.amount_cents for _line, certificate in plan.adding))
             summary = f"{len(plan.adding)} to add ({total}), {len(plan.already)} already imported, {len(plan.refused)} refused."
