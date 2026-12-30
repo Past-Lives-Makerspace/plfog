@@ -30,12 +30,14 @@ the links to its booking and to the page of what was bought. A scoped viewer has
           {% if row.source_kind == "tab" %}<span class="pl-help"><span class="pl-help__icon" tabindex="0" role="img" aria-label="Tab refunds: Tab charges are refunded in Stripe for now.">?</span><span class="pl-help__bubble">Tab charges are refunded in Stripe for now. Refunds made there will appear here once tab reconciliation ships.</span></span>{% endif %}
         </span>
         {% if row.pre_cms %}<span class="pl-tx-mark"><span class="pl-status-badge pl-status-badge--muted" data-payments-pre-cms>Drupal / pre-CMS</span></span>{% endif %}
+        {% if row.imported %}<span class="pl-tx-mark"><span class="pl-status-badge pl-status-badge--muted" data-payments-gift-up>Gift Up</span></span>{% endif %}
       </td>
       <td data-label="Paid by">{% if row.tab_pk %}<button type="button" class="pl-tx-name" onclick="openTabModal({{ row.tab_pk }})">{{ row.payer_name }}</button>{% elif row.payer_url %}<a href="{{ row.payer_url }}" class="pl-payer-link">{{ row.payer_name }}</a>{% else %}{{ row.payer_name }}{% endif %}</td>
       <td class="pl-tx-num" data-label="Amount"{% if row.amount_hidden %} data-payments-hidden{% endif %}>
         {% if row.amount_hidden %}Hidden{% else %}
         {{ row.amount_cents|cents_as_dollars }}
         {% if row.credit_cents %}<span class="pl-tx-sub" data-payments-credit>{{ row.credit_cents|cents_as_dollars }} paid with credit, not in Collected</span>{% endif %}
+        {% if row.imported %}<span class="pl-tx-sub">Paid on Gift Up, not in Collected</span>{% endif %}
         {% for refund in row.succeeded_refunds %}
         {% if refund.card_cents %}<span class="pl-tx-sub">− {{ refund.card_cents|cents_as_dollars }} refunded{% if refund.settled_at %} {{ refund.settled_at|date:"M j" }}{% endif %}</span>{% endif %}
         {% if refund.credit_cents %}<span class="pl-tx-sub" data-payments-refund-credit>− {{ refund.credit_cents|cents_as_dollars }} refunded to credit</span>{% endif %}
@@ -44,12 +46,15 @@ the links to its booking and to the page of what was bought. A scoped viewer has
         {% endif %}
       </td>
       <td data-label="Status">
+        <span{% if row.redeemed_label %} class="pl-tx-state"{% endif %}>
         {% if row.status == "paid" %}<span class="pl-status-badge pl-status-badge--ok">Paid</span>
         {% elif row.status == "partial" %}<span class="pl-status-badge pl-status-badge--warn">Partially refunded</span>
         {% elif row.status == "refunded" %}<span class="pl-status-badge pl-status-badge--muted">Refunded</span>
         {% elif row.status == "refund_pending" %}<span class="pl-status-badge pl-status-badge--warn">Refund pending ({{ row.pending_age }})</span>
         {% else %}<span class="pl-status-badge pl-status-badge--fail">{{ row.status_label }}</span>
         {% endif %}
+        </span>
+        {% if row.redeemed_label %}<span class="pl-tx-state"><span class="pl-status-badge pl-status-badge--{% if row.redeemed %}muted{% else %}gift{% endif %}" data-payments-redeemed>{{ row.redeemed_label }}</span></span>{% endif %}
         {% if row.source_kind == "piece" %}<span class="pl-tx-sub" data-payments-final>All sales are final</span>{% endif %}
       </td>
       {% if not payments_scoped %}

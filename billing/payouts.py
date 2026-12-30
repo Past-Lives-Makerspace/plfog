@@ -259,7 +259,8 @@ class Earning:
 
         A class signup (#1490 part 5), a reservation (part 7) or a piece sale (part 8) paid partly or
         wholly with credit went through Stripe when its card part did (or it has none) and every credit
-        part names the gift certificate whose Stripe charge it came from; credit with no certificate behind it leaves the whole share owed by hand.
+        part names the gift certificate whose Stripe charge it came from; credit with no certificate behind it, or one
+        imported from Gift Up (#1931), leaves the whole share owed by hand.
         So does a part paid by hand: that money never reached Stripe, and one share has one state, so
         none of it is sent from a certificate's charge.
         """
@@ -380,6 +381,7 @@ def _reservations() -> QuerySet[Any]:
     for CONFIRMED, or a paid season that kept its payment on a cancel after it started (#1095,
     ``share_due``; ``run_payouts``, ``_refresh_amount``). ``created_at`` stands in for paid at.
     """
+    from billing.reconciliation import credits_prefetch
     from membership.models import EquipmentReservation
 
     return (
@@ -387,7 +389,7 @@ def _reservations() -> QuerySet[Any]:
         .exclude(status=EquipmentReservation.Status.PENDING_PAYMENT)
         .select_related("equipment__payee", "equipment__guild", "member", "payout__payee", "payout__counted_owed_in")
         # credits: credit_spend.paid_parts reads how a booking was paid (#1490 part 7).
-        .prefetch_related("refunds", "credits", "payout__credit_transfers")
+        .prefetch_related("refunds", credits_prefetch(), "payout__credit_transfers")
     )
 
 
@@ -409,13 +411,14 @@ def _sales() -> QuerySet[Any]:
     fixed card fee, so no sale waits on Stripe's (#1586)."""
     from django.db.models import Prefetch
 
+    from billing.reconciliation import credits_prefetch
     from sell.models import Sale, SaleArtist
 
     return Sale.objects.select_related("piece").prefetch_related(
         Prefetch("artist_shares", queryset=SaleArtist.objects.select_related("member").order_by("pk")),
         Prefetch("payouts", queryset=Payout.objects.select_related("counted_owed_in")),
         # credits: credit_spend.paid_parts reads how a sale was paid (#1490 part 8).
-        "credits",
+        credits_prefetch(),
         # refunds: a refund lowers what the sale splits (#1744).
         "refunds",
     )

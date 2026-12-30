@@ -12,7 +12,8 @@ it, because the spend never happened. Once the row confirms they are its payment
 Every SPENT line names the gift certificate whose money it spends (#1490 part 5): a code's line
 its own certificate, and a member's credit is drawn oldest certificate first, one line per
 certificate, credit with no certificate behind it last. A payee's share is then sent from each
-certificate's own Stripe charge (``Payout.transfer_parts``).
+certificate's own Stripe charge (``Payout.transfer_parts``). A certificate imported from Gift Up has no
+charge (#1931), so its credit counts as credit with no certificate behind it and the share is owed by hand.
 
 Three things are paid with credit (#1490 part 7): a class signup, an equipment reservation and a
 tab charge. Each line names the one it paid for (``Credit.registration``, ``reservation`` or
@@ -500,8 +501,9 @@ def _member_spend_lines(source: Payable, member_id: int, cents: int) -> list[Cre
 class PaidParts:
     """How a class signup's or a reservation's money still stands (#1490 part 5): the card's part, each certificate's, and by hand.
 
-    ``credit_cents_by_certificate`` maps a certificate pk, or None for credit with no certificate
-    behind it, to the credit it paid that no refund has given back. ``hand_cents`` is what staff
+    ``credit_cents_by_certificate`` maps a certificate pk, or None for credit with no certificate's
+    Stripe charge behind it (none at all, or one imported from Gift Up, #1931), to the credit it paid
+    that no refund has given back. ``hand_cents`` is what staff
     marked paid by hand: money outside Stripe, so no share of it is sent from any charge.
     """
 
@@ -524,8 +526,8 @@ def paid_parts(source: Registration | EquipmentReservation | Sale) -> PaidParts:
     """How ``source`` was paid, less refunds: the card part Stripe still holds, and the credit by certificate.
 
     ``source`` is a class signup, an equipment reservation (#1490 part 7) or a piece sale (part 8).
-    Reads ``source.credits`` and, for a signup or a reservation, ``source.refunds``, so a list prefetches
-    them (``reconciliation.class_line_prefetches``). The card part is what Stripe charged (the price less
+    Reads ``source.credits`` with each line's certificate and, for a signup or a reservation, ``source.refunds``,
+    so a list prefetches them (``reconciliation.class_line_prefetches``, ``credits_prefetch``). The card part is what Stripe charged (the price less
     credit and money paid by hand) less the card parts of succeeded refunds. A piece sale is never
     refunded: its card part is what the card paid.
     """
@@ -535,7 +537,8 @@ def paid_parts(source: Registration | EquipmentReservation | Sale) -> PaidParts:
     credit: dict[int | None, int] = {}
     for line in source.credits.all():
         if line.unit == Credit.Unit.DOLLARS and line.kind in (Credit.Kind.SPENT, Credit.Kind.RESTORED):
-            credit[line.certificate_id] = credit.get(line.certificate_id, 0) - line.amount
+            charged_to = None if line.certificate is None or line.certificate.is_imported else line.certificate_id
+            credit[charged_to] = credit.get(charged_to, 0) - line.amount
     credit = {key: cents for key, cents in credit.items() if cents > 0}
     if isinstance(source, Sale):
         card = source.card_cents if source.stripe_payment_intent_id else 0

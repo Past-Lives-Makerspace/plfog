@@ -302,6 +302,7 @@
       <tbody>
         <tr><td>Outstanding on {{ gift.start_day|date:"M j" }}</td><td class="r">{{ gift.start_cents|cents_as_dollars }}</td></tr>
         <tr><td>+ Certificates sold ({{ gift.sold_count }}) {% if gift.sold_count %}<span class="muted">{% if gift.fee_cents is None %}Stripe's fee {% if gift.fee_never_read %}not known{% else %}not read yet{% endif %}{% else %}Stripe kept {{ gift.fee_cents|cents_as_dollars }}{% endif %}</span>{% endif %}</td><td class="r">{{ gift.sold_cents|cents_as_dollars }}</td></tr>
+        {% if gift.imported_count %}<tr><td>+ Imported from Gift Up ({{ gift.imported_count }})</td><td class="r">{{ gift.imported_cents|cents_as_dollars }}</td></tr>{% endif %}
         <tr><td>+ Returned as credit by refunds ({{ gift.returned_count }})</td><td class="r">{{ gift.returned_cents|cents_as_dollars }}</td></tr>
         <tr><td>&minus; Spent on payments ({{ gift.spent_count }})</td><td class="r">{% if gift.spent_cents %}&minus;{% endif %}{{ gift.spent_cents|cents_as_dollars }}</td></tr>
       </tbody>

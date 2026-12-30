@@ -891,6 +891,15 @@ def _class_lines(
     return [_class_line(reg, percents, adjustments, pre_cms=reg.is_pre_cms) for reg in registrations]
 
 
+def credits_prefetch() -> Any:
+    """The credit lines ``credit_spend.paid_parts`` reads, each with its certificate, for ``prefetch_related``."""
+    from django.db.models import Prefetch
+
+    from billing.models import Credit
+
+    return Prefetch("credits", queryset=Credit.objects.select_related("certificate"))
+
+
 def class_line_prefetches() -> tuple[Any, ...]:
     """What ``class_payees`` (#780) and ``credit_spend.paid_parts`` (#1490 part 5) read, for a registration
     queryset's ``prefetch_related``."""
@@ -904,7 +913,7 @@ def class_line_prefetches() -> tuple[Any, ...]:
             queryset=Payout.objects.select_related("payee", "counted_owed_in").prefetch_related("credit_transfers"),
         ),
         "class_offering__instructor_rows",
-        "credits",
+        credits_prefetch(),
     )
 
 
@@ -1033,7 +1042,7 @@ def _reservation_lines(
             between("created_at"),
         )
         .select_related("equipment__payee", "equipment__guild", "member", "payout__payee")
-        .prefetch_related("refunds", "credits")
+        .prefetch_related("refunds", credits_prefetch())
     )
     return [_reservation_line(reservation, percents, adjustments) for reservation in reservations]
 
@@ -2063,7 +2072,7 @@ def _due_earlier_lines(
         .annotate(due_base=Greatest("starts_at", "created_at"))
         .filter(due("payout"))
         .select_related("equipment__payee", "equipment__guild", "member", "payout__payee")
-        .prefetch_related("refunds", "credits")
+        .prefetch_related("refunds", credits_prefetch())
     )
     # Nothing is taught: a cubby share falls due 48 hours after payment (#979).
     cubby_payments = (
@@ -3287,8 +3296,8 @@ class GiftCreditSummary:
 
     Certificates sold are not revenue, so they count in no total, guild or Past Lives column; a
     spend counts in the line it pays for at full gross. The card rolls the owed total forward:
-    outstanding at the start, plus sold, plus credit given back by refunds, less spent, is the
-    outstanding at the end. A spend counts when its signup confirmed, so a checkout's hold is
+    outstanding at the start, plus sold, plus imported from Gift Up (#1931), plus credit given back
+    by refunds, less spent, is the outstanding at the end. A spend counts when its signup confirmed, so a checkout's hold is
     still outstanding. ``fee_cents`` is Stripe's fee on the certificates sold, None while any of
     them is not read yet.
     """
@@ -3312,6 +3321,9 @@ class GiftCreditSummary:
     fee_never_read: bool = (
         False  # live only, never frozen: no fee missing from ``fee_cents`` is still to be read (#1897)
     )
+    # Gift Up codes imported in these dates (#1931): owed, never sold. A snapshot taken before it froze neither.
+    imported_cents: int = 0
+    imported_count: int = 0
 
     @property
     def end_cents(self) -> int:
@@ -3320,8 +3332,8 @@ class GiftCreditSummary:
 
     @property
     def is_quiet(self) -> bool:
-        """True when nothing was sold, spent or given back in these dates: the card shows the total unchanged."""
-        return not (self.sold_cents or self.spent_cents or self.returned_cents)
+        """True when nothing was sold, imported, spent or given back in these dates: the card shows the total unchanged."""
+        return not (self.sold_cents or self.imported_cents or self.spent_cents or self.returned_cents)
 
     @property
     def day_before(self) -> date:
@@ -3437,8 +3449,32 @@ def _outstanding_at(moment: datetime) -> tuple[int, int]:
     return int(totals["members"]), int(totals["codes"])
 
 
+def unpaid_code_holds(certificate_ids: Iterable[int]) -> dict[int, int]:
+    """Cents of each certificate's code that a checkout not yet paid holds today, by pk; one with none is left out.
+
+    By the card's own rule (:func:`_spent_q`), so a code the card still counts as not redeemed is never called
+    redeemed on Payments (#1931). One query.
+    """
+    from django.db.models import Sum
+
+    from billing.models import Credit
+    from billing.payments_panel import PanelWindow
+
+    today = timezone.localdate()
+    spent = Credit.objects.dollars().filter(
+        certificate_id__in=list(certificate_ids), member__isnull=True, kind=Credit.Kind.SPENT
+    )
+    held = (
+        spent.exclude(pk__in=spent.filter(_spent_q(None, PanelWindow(start=today, end=today).end_dt)).values("pk"))
+        .order_by()
+        .values("certificate_id")
+        .annotate(cents=Sum("amount"))
+    )
+    return {row["certificate_id"]: -int(row["cents"]) for row in held}
+
+
 def _gift_flows(window: PanelWindow) -> dict[str, int]:
-    """Certificates sold, credit given back and credit spent in ``window``, with counts. Three queries.
+    """Certificates sold and imported, credit given back and credit spent in ``window``, with counts. Three queries.
 
     A count is of payments: signups, reservations, tab charges (#1490 part 7) and piece sales (part 8).
     """
@@ -3452,12 +3488,15 @@ def _gift_flows(window: PanelWindow) -> dict[str, int]:
     # the card still rolls forward: start, plus sold, plus given back, less spent, is the end.
     sold = made & Q(kind__in=[Credit.Kind.BOUGHT, Credit.Kind.FROZEN])
     bought = made & Q(kind=Credit.Kind.BOUGHT)
+    imported = made & Q(kind=Credit.Kind.IMPORTED)
     returned = made & Q(kind__in=[Credit.Kind.RESTORED, Credit.Kind.REFUNDED])
     spent = _spent_q(window.start_dt, window.end_dt)
     lines = Credit.objects.dollars()
     flows = lines.aggregate(
         sold=Coalesce(Sum("amount", filter=sold), 0),
         sold_count=Count("pk", filter=bought),
+        imported=Coalesce(Sum("amount", filter=imported), 0),
+        imported_count=Count("pk", filter=imported),
         returned=Coalesce(Sum("amount", filter=returned), 0),
         spent=Coalesce(Sum("amount", filter=spent), 0),
     )
@@ -3468,15 +3507,15 @@ def _gift_flows(window: PanelWindow) -> dict[str, int]:
 
 
 def _certificate_fee_cents(window: PanelWindow) -> tuple[int | None, bool]:
-    """Stripe's fee on the certificates issued in ``window`` (#984 records), None while any is not known, and whether
-    every one missing never will be (``stripe_fees.unread_fee``)."""
+    """Stripe's fee on the certificates sold in ``window`` (#984 records), None while any is not known, and whether
+    every one missing never will be (``stripe_fees.unread_fee``). A Gift Up certificate was not sold here."""
     from billing.models import GiftCertificate, StripeFeeRecord
     from billing.stripe_fees import unread_fee
 
     sold = list(
-        GiftCertificate.objects.filter(issued_at__gte=window.start_dt, issued_at__lt=window.end_dt).values_list(
-            "issued_at", "stripe_payment_id"
-        )
+        GiftCertificate.objects.filter(
+            source=GiftCertificate.Source.PORTAL, issued_at__gte=window.start_dt, issued_at__lt=window.end_dt
+        ).values_list("issued_at", "stripe_payment_id")
     )
     records = StripeFeeRecord.objects.by_payment_intent([pi for _issued_at, pi in sold])
     fees = [records[pi].fee_after_refunds_cents if pi in records else None for _issued_at, pi in sold]
@@ -3520,6 +3559,8 @@ def gift_credit_summary(window: PanelWindow) -> GiftCreditSummary | None:
         end_codes_cents=end_codes,
         previous_sold_cents=before["sold"],
         previous_spent_cents=before["spent"],
+        imported_cents=flows["imported"],
+        imported_count=flows["imported_count"],
     )
 
 
@@ -3664,6 +3705,7 @@ def _gift_credit_rows(gift: GiftCreditSummary, writer: Any) -> Iterator[str]:
     rows = [
         (f"Outstanding on {gift.start_day.isoformat()}", "", gift.start_cents),
         ("Certificates sold", str(gift.sold_count), gift.sold_cents),
+        *([("Imported from Gift Up", str(gift.imported_count), gift.imported_cents)] if gift.imported_count else []),
         ("Returned as credit by refunds", str(gift.returned_count), gift.returned_cents),
         ("Spent on payments", str(gift.spent_count), -gift.spent_cents),
         (f"Outstanding on {gift.end_day.isoformat()}", "", gift.end_cents),
