@@ -5762,6 +5762,8 @@ _ACTIVITY_GROUPS = {
         CmsActivity.Kind.REGISTRATION_CANCELLED,
         CmsActivity.Kind.REGISTRATION_REFUNDED,
         CmsActivity.Kind.REGISTRATION_RESTORED,
+        CmsActivity.Kind.REGISTRATION_COMPLETED,
+        CmsActivity.Kind.REGISTRATION_COMPLETION_UNDONE,
     ],
     "waitlist": [
         CmsActivity.Kind.WAITLIST_JOINED,
@@ -7035,6 +7037,41 @@ def registration_send_payment_link(request: HttpRequest, pk: int) -> HttpRespons
     response = _row_response(request, registration)
     trigger_toast(response, f"Payment link sent to {registration.email}.", "success")
     return response
+
+
+def _set_registration_complete(request: HttpRequest, pk: int, *, done: bool) -> HttpResponse:
+    """Mark a flexible-class student finished, or undo it, from their roster row."""
+    from classes.exceptions import RegistrationStateError
+    from hub.toast import trigger_toast
+
+    registration = _registration_manageable_or_403(request, pk)
+    try:
+        if done:
+            registration.mark_complete(actor=request.user)
+        else:
+            registration.undo_complete(actor=request.user)
+    except RegistrationStateError as exc:
+        response = _registration_row_response(request, registration)
+        trigger_toast(response, str(exc), "error")
+        return response
+    response = _registration_row_response(request, registration)
+    name = registration.first_name or registration.email
+    trigger_toast(response, f"{name} marked complete." if done else f"{name} is no longer marked complete.", "success")
+    return response
+
+
+@login_required
+@require_POST
+def registration_mark_complete(request: HttpRequest, pk: int) -> HttpResponse:
+    """Mark one student finished with a flexible class: no email, no refund, the seat stays Confirmed."""
+    return _set_registration_complete(request, pk, done=True)
+
+
+@login_required
+@require_POST
+def registration_undo_complete(request: HttpRequest, pk: int) -> HttpResponse:
+    """Clear a Mark complete made by mistake."""
+    return _set_registration_complete(request, pk, done=False)
 
 
 @login_required
