@@ -1,5 +1,5 @@
 """What every report page is built from (FRONTEND.md, Report Pages): the period, the change against
-the period before it, tiles, the split bar and ranked lists.
+the period before it, tiles, the split bar, ranked lists and step lists.
 
 A report sums its own figures and hands them to these; the partials under
 ``templates/components/report/`` draw them. Kiln Reports (#1234) was the first, the orientation
@@ -8,10 +8,11 @@ discounts report (#1856) the second. The period's form is :class:`core.forms.Rep
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
+from itertools import pairwise
 from typing import Literal
 
 from django.utils import timezone
@@ -253,3 +254,68 @@ def bar_fill(value: Decimal | int, top: Decimal | int) -> str:
     if not top:
         return "0.0"
     return f"{(Decimal(value) * 100 / Decimal(top)).quantize(Decimal('0.1'), rounding=ROUND_HALF_UP)}"
+
+
+@dataclass(frozen=True)
+class Step:
+    """One step of a step list: how many reached it, how many went no further, and its bar.
+
+    The bar is measured against everyone who took the first step: ``kept_fill`` percent went on from
+    here and ``left_fill`` percent stopped.
+    """
+
+    rank: int
+    name: str
+    reached: int
+    left: int
+    kept_fill: str
+    left_fill: str
+    is_worst: bool
+    tip_more: str
+
+    @property
+    def reached_label(self) -> str:
+        """How many reached it, as the row shows it."""
+        return _count(self.reached)
+
+    @property
+    def left_label(self) -> str:
+        """How many left here, as the row shows it."""
+        return _count(self.left)
+
+
+@dataclass(frozen=True)
+class StepList:
+    """A step list card: the steps people go through in order, and ``foot``, the finish line and who crossed it."""
+
+    key: str
+    slot: str  # "1" to "6" or "accent"
+    title: str
+    sub: str
+    head: str
+    steps: tuple[Step, ...]
+    foot: tuple[str, str]
+
+
+def steps(counts: Sequence[tuple[str, int]]) -> tuple[Step, ...]:
+    """The steps of a :class:`StepList` from ``(name, how many reached it)`` in order, the finish line last.
+
+    Whoever reached a step and not the next one left there. The step most people left is the worst one;
+    every step that shares the most is, and none is when nobody left.
+    """
+    left = [max(now - after, 0) for (_, now), (_, after) in pairwise(counts)]
+    most = max(left)
+    first = counts[0][1]
+    return tuple(
+        Step(
+            rank=rank,
+            name=name,
+            reached=reached,
+            left=gone,
+            kept_fill=bar_fill(reached - gone, first),
+            left_fill=bar_fill(gone, first),
+            is_worst=bool(gone) and gone == most,
+            tip_more=f"{gone:,} left here · {percent(gone, reached)}% of them",
+        )
+        for rank, ((name, reached), gone) in enumerate(zip(counts, left, strict=False), start=1)
+    )

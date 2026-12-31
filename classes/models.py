@@ -33,6 +33,7 @@ from django.db.models import (
     F,
     IntegerField,
     Max,
+    Min,
     OuterRef,
     Q,
     Subquery,
@@ -10849,3 +10850,104 @@ class InstructorResource(models.Model):
 
     def __str__(self) -> str:
         return self.label
+
+
+class CheckoutCountManager(models.Manager["CheckoutCount"]):
+    """Adding to the daily totals (#1937)."""
+
+    def add(self, day: date_type, keys: Iterable[str]) -> None:
+        """Add one to each of ``keys`` on ``day``, all of them or none.
+
+        Callers pass the keys in the order :class:`CheckoutCount` lists them, so two visitors counted
+        at once take the rows in the same order and never wait on each other in a circle.
+        """
+        with transaction.atomic():
+            for key in keys:
+                row = self.filter(day=day, key=key)
+                if row.update(count=F("count") + 1):
+                    continue
+                try:
+                    with transaction.atomic():
+                        self.create(day=day, key=key, count=1)
+                except IntegrityError:  # another visitor wrote the day's first one meanwhile
+                    row.update(count=F("count") + 1)
+
+    def totals(self, first: date_type, last: date_type) -> dict[str, int]:
+        """Each part's and reason's total from ``first`` to ``last``, both days included; one with none is absent."""
+        rows = self.filter(day__gte=first, day__lte=last).order_by().values("key").annotate(total=Sum("count"))
+        return {row["key"]: row["total"] for row in rows}
+
+    def began_on(self) -> date_type | None:
+        """The first day anything was counted, None before that."""
+        began: date_type | None = self.aggregate(began=Min("day"))["began"]
+        return began
+
+
+class CheckoutCount(models.Model):
+    """How many visitors reached one part of the class sign-up form, or were stopped for one reason, on one day (#1937).
+
+    A total and nothing else: no visitor, account, class or address is stored, here or beside it. What
+    counts, and when, is ``classes/checkout_visits.py``; the report is ``hub/checkout_report.py``.
+    """
+
+    class Part(models.TextChoices):
+        """The parts of a sign-up, in order."""
+
+        OPENED = "opened", "Opened the form"
+        DETAILS = "details", "Your details"
+        QUESTIONS = "questions", "Questions"
+        WAIVER = "waiver", "Waiver"
+        NEXT = "next", "Pressed Next"
+        PAYMENT = "payment", "Payment page"
+        SIGNED_UP = "signed_up", "Signed up"
+
+    class Reason(models.TextChoices):
+        """Why pressing Next did not go through."""
+
+        NAME = "no_name", "Name missing"
+        EMAIL = "bad_email", "Email missing or mistyped"
+        EMAIL_REFUSED = "email_refused", "Email not accepted for this seat"
+        OPTION = "no_option", "No price option picked"
+        GUEST = "guest_details", "Another person's details missing"
+        QUESTION = "no_answer", "A question not answered"
+        DISCOUNT = "bad_discount", "Discount code not valid"
+        SIGNATURE = "not_signed", "Waiver not signed"
+        AGREEMENT = "not_ticked", "Waiver box not ticked"
+        PHOTO = "photo_not_ticked", "Photo release box not ticked"
+        FULL = "class_full", "Class filled up"
+        CHANGED = "changed", "Price, seats or credit changed"
+        OTHER = "other", "Something else"
+
+    #: The part of the form each reason belongs to.
+    REASON_PARTS: ClassVar[dict[str, str]] = {
+        Reason.NAME: Part.DETAILS,
+        Reason.EMAIL: Part.DETAILS,
+        Reason.EMAIL_REFUSED: Part.DETAILS,
+        Reason.OPTION: Part.DETAILS,
+        Reason.GUEST: Part.DETAILS,
+        Reason.QUESTION: Part.QUESTIONS,
+        Reason.DISCOUNT: Part.QUESTIONS,
+        Reason.SIGNATURE: Part.WAIVER,
+        Reason.AGREEMENT: Part.WAIVER,
+        Reason.PHOTO: Part.WAIVER,
+        Reason.FULL: Part.NEXT,
+        Reason.CHANGED: Part.NEXT,
+        Reason.OTHER: Part.NEXT,
+    }
+
+    day = models.DateField(help_text="The day the visits counted here opened the form, in Portland time.")
+    key = models.CharField(
+        max_length=20,
+        choices=[*Part.choices, *Reason.choices],
+        help_text="The part of the form reached, or the reason Next did not go through.",
+    )
+    count = models.PositiveIntegerField(help_text="How many times that day. A total, never who.")
+
+    objects = CheckoutCountManager()
+
+    class Meta:
+        ordering = ["-day", "key"]
+        constraints = [models.UniqueConstraint(fields=["day", "key"], name="unique_checkout_count_day_key")]
+
+    def __str__(self) -> str:
+        return f"{self.get_key_display()} on {self.day}: {self.count}"

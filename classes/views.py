@@ -99,7 +99,7 @@ from classes.composer import (
 from classes.composer_saves import accepts_class_edit, accepts_new_class, save_class_edit, save_new_class
 from classes.grouping import CatalogGroup, admin_group_rows, catalog_key, grouped_catalog
 from classes.lifecycle import ADMIN_FACETS, INSTRUCTOR_FACETS, facet_rows, resolve_facet
-from classes import class_images, lifecycle_actions
+from classes import checkout_visits, class_images, lifecycle_actions
 from classes.exceptions import PlacesTakenError
 from classes.pricing import CHOICE_PARAM, EVENTBRITE_REFUSAL, STANDARD_KEY
 from classes.authoring_api import QUESTION_ANSWERED
@@ -107,6 +107,7 @@ from classes.questions import prefill_answers
 from classes.table import prepare_table, table_search
 from classes.forms import (
     CategoryForm,
+    CheckoutCountForm,
     ClassCancelForm,
     ClassGuildMoveForm,
     ClassOfferingForm,
@@ -140,6 +141,7 @@ from classes.models import (
     READINESS_MIN_DESCRIPTION_CHARS,
     Category,
     CategoryInUse,
+    CheckoutCount,
     ClassApproval,
     ClassImage,
     ClassInstructor,
@@ -163,7 +165,7 @@ from classes.models import (
     flexible_window_has_ended,
     readiness_items,
 )
-from core.abuse_limits import client_rate_key
+from core.abuse_limits import client_rate_key, record_keyed_attempt
 from core.htmx import wants_fragment
 from core.integrations.eventbrite import EVENTBRITE_RULE_PARTS, EventbriteClient, EventbriteSync, fee_breakdown
 from core.models import SiteConfiguration
@@ -866,6 +868,7 @@ def _confirm_free_registration(
             release_request_hold(registration, spend)
     if not ours:
         return _moved_on(request, registration)
+    checkout_visits.reach(request, registration.class_offering, CheckoutCount.Part.SIGNED_UP)
     _announce_free_seat(registration)
     return redirect("classes:register_success", **registration.class_offering.register_kwargs)
 
@@ -1171,6 +1174,7 @@ def _resume_pending_checkout(request: HttpRequest, registration: Registration, f
     if session is not None and session["status"] == "open":
         unchanged = session["amount_total"] == spend.card_cents and registration.credit_cents == spend.credit_cents
         if unchanged and session["url"]:
+            checkout_visits.reach(request, registration.class_offering, CheckoutCount.Part.PAYMENT)
             return redirect(session["url"])
     from billing.exceptions import CreditChangedError
 
@@ -1342,7 +1346,7 @@ def _convert_waitlist_claim(
             registration.refresh_from_db()
             if registration.status != Registration.Status.WAITLISTED:
                 return _self_serve_redirect(request, registration)  # a second click: the first one took it
-            form.add_error(None, form.places_refusal())
+            form.add_error(None, ValidationError(form.places_refusal(), code=CheckoutCount.Reason.FULL))
             return None
     elif not registration.start_claim():
         registration.refresh_from_db()
@@ -1440,6 +1444,8 @@ def _start_registration_payment(
     # Paid class — kick off Stripe Checkout.
     from billing import stripe_utils
 
+    visit_day = checkout_visits.checkout_metadata(request, offering)
+
     success_url = request.build_absolute_uri(_paid_landing(registration))
     cancel_url = (
         request.build_absolute_uri(reverse("classes:register_cancelled", kwargs=offering.register_kwargs))
@@ -1461,6 +1467,8 @@ def _start_registration_payment(
                 **_credit_metadata(form, spend),
                 # Which option this page sells, so its payment buys that one whatever the row says by then (#1842).
                 **registration.option_metadata(),
+                # The day this visit opened the form, so its payment counts as Signed up there (#1937).
+                **visit_day,
             },
             # The key has to change when the session being replaced changes, or Stripe
             # answers a re-mint with the very session we just expired. Keyed on the row,
@@ -1468,7 +1476,9 @@ def _start_registration_payment(
             # same stale session still share a key, so they share one new session rather
             # than leaving a second payable page open.
             idempotency_key=f"class-checkout-reg-{registration.pk}-{spend.card_cents}-{previous_session_id or 'first'}"
-            + (f"-option-{registration.price_option_id or 'standard'}" if registration.option_name else ""),
+            + (f"-option-{registration.price_option_id or 'standard'}" if registration.option_name else "")
+            # Stripe refuses a key it has seen with other metadata, and the day is metadata.
+            + "".join(f"-visit-{day}" for day in visit_day.values()),
         )
     except Exception:
         if rollback_on_failure:
@@ -1476,6 +1486,7 @@ def _start_registration_payment(
         raise
 
     if _attach_checkout(registration, checkout, replaces=previous_session_id, price_cents=final_price):
+        checkout_visits.reach(request, offering, CheckoutCount.Part.PAYMENT)
         return redirect(checkout["url"])
     return _moved_on(request, registration)
 
@@ -1592,7 +1603,7 @@ def _submit_registration(
         try:
             registration, created = _save_registration(form, offering, form.cleaned_data["email"])
         except PlacesTakenError as refusal:
-            form.add_error(None, str(refusal))
+            form.add_error(None, ValidationError(str(refusal), code=CheckoutCount.Reason.FULL))
             return None
         if created:
             # This browser made it, so this browser may resume it. Written before any Stripe
@@ -1609,6 +1620,25 @@ def _submit_registration(
     if _refuses_signup(form, existing):
         return None
     return _resume_existing_registration(request, existing, form)
+
+
+def _answer_signup(
+    request: HttpRequest, form: RegistrationForm, *, existing: Registration | None, claim: Registration | None
+) -> HttpResponse | None:
+    """Act on a posted form (:func:`_submit_registration`), counting how far its visit got (#1937).
+
+    Returns None when the form was refused, so the page redraws with the reason. A waitlist signup counts nothing.
+    """
+    if form.is_waitlist:
+        return _submit_registration(request, form, existing=existing, claim=claim) if form.is_valid() else None
+    offering = form.offering
+    checkout_visits.press_next(request, offering, request.session.get(_SESSION_REGISTRATION_KEY, []))
+    response = _submit_registration(request, form, existing=existing, claim=claim) if form.is_valid() else None
+    if response is None:
+        checkout_visits.refuse(request, offering, form)
+    else:
+        checkout_visits.refuse_if_sent_back(request, offering, response)
+    return response
 
 
 def _posts_group_order(request: HttpRequest) -> bool:
@@ -1675,17 +1705,18 @@ def _start_group_order(request: HttpRequest, form: RegistrationForm) -> HttpResp
             locked = ClassOffering.objects.select_for_update().get(pk=offering.pk)
             spots = locked.spots_remaining
             if form.choice is not None and spots is not None and form.places_needed > spots:
-                form.add_error(None, form.places_refusal(spots))
+                form.add_error(None, ValidationError(form.places_refusal(spots), code=CheckoutCount.Reason.FULL))
                 return None
             if form.choice is None and spots is not None and form.seat_count > spots:
-                form.add_error(None, seats_left_refusal(max(spots, 0)))
+                form.add_error(None, ValidationError(seats_left_refusal(max(spots, 0)), code=CheckoutCount.Reason.FULL))
                 return None
             rows = form.save_group_order(stamp=lambda registration: stamp_visit_source(request, registration))
             if form.choice is None:
                 for row in rows:
                     row.count_people_if_options_came()
     except IntegrityError:
-        form.add_error(None, f"{SEAT_ALREADY_SEATED}. Check the people under Who's Coming?")
+        taken = f"{SEAT_ALREADY_SEATED}. Check the people under Who's Coming?"
+        form.add_error(None, ValidationError(taken, code=CheckoutCount.Reason.GUEST))
         return None
     for row in rows:
         _remember_registration(request, row)
@@ -1744,6 +1775,7 @@ def _start_order_payment(request: HttpRequest, form: RegistrationForm, rows: lis
     if spend.card_cents == 0:
         if not _confirm_free_order(request, rows):
             return _order_moved_on(request, rows)
+        checkout_visits.reach(request, offering, CheckoutCount.Part.SIGNED_UP)
         send_order_receipt(rows, key=f"free:{rows[0].pk}")
         return redirect(landing)
 
@@ -1769,6 +1801,7 @@ def _start_order_payment(request: HttpRequest, form: RegistrationForm, rows: lis
     if spend.code_cents:
         metadata["gift_certificate_id"] = str(cast("GiftCertificate", form.gift_certificate).pk)
     metadata.update(lead.option_metadata())  # every seat of an order has the one option (#1842)
+    metadata.update(checkout_visits.checkout_metadata(request, offering))  # one visit, whatever the seats (#1937)
     try:
         checkout = stripe_utils.create_class_checkout_session(
             amount_cents=spend.card_cents,
@@ -1789,6 +1822,7 @@ def _start_order_payment(request: HttpRequest, form: RegistrationForm, rows: lis
         row.stripe_session_id = checkout["id"]
         row.amount_paid_cents = price  # provisional, credit included; the webhook books each seat's share
         row.save(update_fields=["stripe_session_id", "amount_paid_cents"])
+    checkout_visits.reach(request, offering, CheckoutCount.Part.PAYMENT)
     return redirect(checkout["url"])
 
 
@@ -1887,6 +1921,7 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
         # The class filled after Who's Coming? was drawn. The waitlist takes one person and has no
         # rows, so posting on would queue the buyer alone without asking.
         messages.error(request, ORDER_CLASS_FULL)
+        checkout_visits.reach(request, offering, CheckoutCount.Part.NEXT, [CheckoutCount.Reason.FULL])
         return redirect(offering.register_path)
 
     form = RegistrationForm(
@@ -1908,8 +1943,8 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
         quote_seats=_quoted_seats(request),
     )
 
-    if request.method == "POST" and form.is_valid():
-        response = _submit_registration(request, form, existing=existing, claim=claim)
+    if request.method == "POST":
+        response = _answer_signup(request, form, existing=existing, claim=claim)
         if response is not None:
             return response
 
@@ -1938,12 +1973,44 @@ def register(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
             # A Discount QR's code rides along when the date picker switches runs (#1452).
             "register_query": _register_code_query(request),
             "answers_prefilled": answers_prefilled,
+            # How far people get in this form (#1937); a waitlist visit is not one of them.
+            "counts_visit": not is_waitlist,
+            "checkout_field_reasons": checkout_visits.FIELD_REASONS,
             # The form opening for a seat starts a checkout; a re-shown POST or the waitlist does not.
             "meta_pixel_event": (
                 _meta_pixel_event("InitiateCheckout", offering) if request.method == "GET" and not is_waitlist else None
             ),
         },
     )
+
+
+#: How many counts one address may send in an hour and in a day: one visit sends about five, and a whole
+#: makerspace shares an address (:func:`core.abuse_limits.client_rate_key`).
+CHECKOUT_COUNT_HOURLY_LIMIT = 300
+CHECKOUT_COUNT_DAILY_LIMIT = 1500
+
+
+@require_POST
+def checkout_count(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
+    """The register page saying which part of the form its visitor used (#1937), or why the browser refused Next.
+
+    Open to whoever can open the form, so it takes only the parts and reasons :class:`CheckoutCountForm`
+    knows, and only so many from one address. Answers with nothing to show.
+    """
+    allowed, _ = record_keyed_attempt(
+        "checkout_count",
+        client_rate_key(request),
+        hourly_limit=CHECKOUT_COUNT_HOURLY_LIMIT,
+        daily_limit=CHECKOUT_COUNT_DAILY_LIMIT,
+    )
+    if not allowed:
+        return HttpResponse(status=429)
+    form = CheckoutCountForm(request.POST)
+    if not form.is_valid():
+        return HttpResponseBadRequest()
+    part, reasons = CheckoutCount.Part(form.cleaned_data["part"]), form.cleaned_data["reason"]
+    checkout_visits.report(request, _register_run(class_slug, pk), part, map(CheckoutCount.Reason, reasons))
+    return HttpResponse(status=204)
 
 
 def register_success(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:

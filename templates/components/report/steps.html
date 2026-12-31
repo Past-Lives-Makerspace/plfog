@@ -1,0 +1,20 @@
+{% comment %}
+A step list (report standard, #1937): the steps people go through, in order, for a flow somebody can leave part way. A
+real table: each step with a bar measured against everyone who took the first one (solid went on, striped left here),
+how many reached it and how many left, and a mark on the step most people left. Expects report_key, list
+(core.reports.StepList) and, on the print sheet, print. On screen each row is a tab stop with tooltip data.
+{% endcomment %}
+<table class="pl-report-rank pl-report-steps" data-{{ report_key }}-report-table="{{ list.key }}">
+    <thead><tr><th scope="col">{{ list.head }}</th><th scope="col" class="pl-report-rank__num">Reached</th><th scope="col" class="pl-report-rank__num">Left here</th></tr></thead>
+    <tbody>
+        {% for step in list.steps %}
+        <tr{% if not print %} tabindex="0" data-tip-value="{{ step.reached_label }} reached this" data-tip-name="{{ step.name }}" data-tip-more="{{ step.tip_more }}"{% endif %}>
+            <td class="pl-report-rank__name"><div class="pl-report-rank__who"><span class="pl-report-rank__rank">{{ step.rank }}</span><span>{{ step.name }}{% if step.is_worst %}<span class="pl-report-steps__mark">Most leave here</span>{% endif %}<span class="pl-report-rank__track pl-report-steps__track"><span class="pl-report-rank__fill" style="--pl-w: {{ step.kept_fill }}%"></span><span class="pl-report-steps__left" style="--pl-w: {{ step.left_fill }}%"></span></span></span></div></td>
+            <td class="pl-report-rank__num">{{ step.reached_label }}</td>
+            <td class="pl-report-rank__num">{{ step.left_label }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+    <tfoot><tr><td>{{ list.foot.0 }}</td><td class="pl-report-rank__num">{{ list.foot.1 }}</td><td class="pl-report-rank__num"></td></tr></tfoot>
+</table>
+<ul class="pl-report-steps__key" aria-hidden="true"><li><i></i>Kept going</li><li><i class="pl-report-steps__key-left"></i>Left here</li></ul>

@@ -140,6 +140,16 @@
 .pl-report-callout .pl-report-ico { width: 16px; height: 16px; margin-top: 0.15rem; }
 .pl-report-callout strong { color: var(--hub-text); font-weight: 600; }
 
+/* ---- Step list: a ranked list in the order people go through it, each bar split into who went on and who left ---- */
+.pl-report-steps__track { display: flex; overflow: hidden; }
+.pl-report-steps__track .pl-report-rank__fill { flex: none; border-radius: 0; }
+.pl-report-steps__left { display: block; flex: none; width: var(--pl-w, 0%); height: 100%; background: repeating-linear-gradient(135deg, var(--pl-c) 0 2px, transparent 2px 5px); }
+.pl-report-steps__mark { display: inline-block; margin-left: 0.5rem; padding: 0.05rem 0.5rem; border: 1px solid var(--hub-border-strong); border-radius: 999px; font-size: 0.75rem; font-weight: 500; white-space: nowrap; }
+.pl-report-steps__key { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; margin: 1rem 0 0; padding: 0; list-style: none; font-size: 0.8125rem; color: var(--hub-text-muted); }
+.pl-report-steps__key li { display: flex; align-items: center; gap: 0.45rem; }
+.pl-report-steps__key i { width: 20px; height: 6px; border-radius: 3px; background: var(--pl-c); }
+.pl-report-steps__key .pl-report-steps__key-left { background: repeating-linear-gradient(135deg, var(--pl-c) 0 2px, transparent 2px 5px); }
+
 /* ---- Tooltip: one per page, filled by static/js/reports.js with textContent ---- */
 .pl-report-tip { position: fixed; z-index: 50; pointer-events: none; max-width: 16rem; padding: 0.55rem 0.75rem; border-radius: 8px; background: var(--hub-elevated); border: 1px solid var(--hub-border-strong); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28); font-size: 0.8125rem; color: var(--hub-text-muted); line-height: 1.45; opacity: 0; transform: translateY(4px); transition: opacity 0.1s ease, transform 0.1s ease; }
 .pl-report-tip.is-on { opacity: 1; transform: none; }
@@ -174,6 +184,7 @@
     .pl-report-rank .pl-report-rank__share { display: none; }
     .pl-report-rank__meta { display: block; margin: 0.1rem 0 0; }
     .pl-report-split__legend { flex-direction: column; }
+    .pl-report-steps__mark { display: block; width: fit-content; margin: 0.3rem 0 0.1rem; }
 }
 
 /* ---- Print / Save as PDF: the standalone sheet, forced light on one Letter page ---- */
@@ -219,6 +230,8 @@ body.pl-report-print-body { margin: 0; padding: 2rem 1rem; background: #9aa3ad; 
 .pl-report-sheet .pl-report-rank__meta, .pl-report-sheet .pl-report-rank__rank { font-size: 7.5pt; }
 .pl-report-sheet .pl-report-rank__who { grid-template-columns: 1.2rem minmax(0, 1fr); }
 .pl-report-sheet .pl-report-rank__track { height: 4px; margin: 0.03in 0 0; }
+.pl-report-sheet .pl-report-steps__mark { padding: 0 0.06in; font-size: 7pt; }
+.pl-report-sheet .pl-report-steps__key { margin-top: 0.08in; font-size: 7.5pt; }
 .pl-report-sheet .pl-report-rank .pl-report-rank__num + .pl-report-rank__num { padding-left: 0.12in; }
 .pl-report-sheet .pl-report-callout { margin-top: 0.08in; padding: 0.06in 0.1in; font-size: 7.5pt; border-radius: 5px; }
 .pl-report-sheet .pl-report-callout .pl-report-ico { width: 11px; height: 11px; margin-top: 0.02in; }

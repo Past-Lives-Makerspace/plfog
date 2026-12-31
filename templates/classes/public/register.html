@@ -32,7 +32,7 @@
           <span style="color:var(--steel-dim)">— or just book below and we can make you a free account in one step.</span>
         </div>
         {% endif %}
-        <div class="reg-summary pl-reg-summary">
+        <div class="reg-summary pl-reg-summary" data-checkout-part="details">
           <div>{{ offering.title|strip_date_suffix }}</div>
           {% if form.price_choices %}{% include "classes/public/_price_option_picker.html" %}
           {% elif form.claimed_choice %}
@@ -123,7 +123,7 @@
           </div>
         {% endif %}
 
-        <form method="post" id="reg-form" class="reg-form" style="margin-top:14px" hx-boost="false" data-submit-guard>
+        <form method="post" id="reg-form" class="reg-form" style="margin-top:14px" hx-boost="false" data-submit-guard{% if counts_visit %} data-checkout-count="{% url 'classes:checkout_count' class_slug=offering.register_kwargs.class_slug pk=offering.pk %}"{% endif %}>
           {% csrf_token %}
           {% if form.shows_payer_line %}
           {# A signed in member pays as themselves (#1671): the fields still post, hidden. #}
@@ -131,7 +131,7 @@
           {{ form.first_name.as_hidden }}{{ form.last_name.as_hidden }}{{ form.email.as_hidden }}{{ form.phone.as_hidden }}
           {% else %}
           {% if form.seats %}<div class="pl-reg-you">Your Details, for the Receipt</div>{% endif %}
-          <div class="reg-row">
+          <div class="reg-row" data-checkout-part="details">
             <div class="reg-field">
               <label for="{{ form.first_name.id_for_label }}">First name</label>
               {{ form.first_name }}
@@ -143,7 +143,7 @@
               {% if form.last_name.errors %}<ul class="reg-errors">{% for e in form.last_name.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
             </div>
           </div>
-          <div class="reg-row">
+          <div class="reg-row" data-checkout-part="details">
             <div class="reg-field">
               <label for="{{ form.email.id_for_label }}">Email</label>
               {{ form.email }}
@@ -157,7 +157,7 @@
           </div>
           {% endif %}
           {% if form.seats %}{% include "classes/public/_seats.html" %}{% endif %}
-          <div class="pl-reg-attendee"{% if form.seats %} x-show="hasMe"{% endif %}>
+          <div class="pl-reg-attendee" data-checkout-part="questions"{% if form.seats %} x-show="hasMe"{% endif %}>
             <div class="reg-field">
               <label for="{{ form.pronouns.id_for_label }}">Pronouns (optional)</label>
               {{ form.pronouns }}
@@ -172,7 +172,7 @@
             </div>
           </div>
           {% if form.discount_code %}
-          <div class="reg-field" id="reg-discount-field">
+          <div class="reg-field" id="reg-discount-field" data-checkout-part="questions">
             <label for="{{ form.discount_code.id_for_label }}">Discount code (optional)</label>
             {{ form.discount_code }}
             {% if form.discount_code.errors %}<ul class="reg-errors">{% for e in form.discount_code.errors %}<li>{{ e }}</li>{% endfor %}</ul>{% endif %}
@@ -183,13 +183,13 @@
 
           {# How they heard is the order's, so every buyer is asked it, gift only orders too; it is kept on every seat. #}
           {% if form.order_question_fields %}
-          <div id="order-questions-block">
+          <div id="order-questions-block" data-checkout-part="questions">
           {% include "classes/public/_custom_questions.html" with question_fields=form.order_question_fields %}
           </div>
           {% endif %}
 
           {# Your answers, your newsletter box and your waiver are for your own seat (#1671): shown only while a row is Me. #}
-          <div class="pl-seats-mine"{% if form.seats %} x-show="hasMe"{% endif %}>
+          <div class="pl-seats-mine" data-checkout-part="questions"{% if form.seats %} x-show="hasMe"{% endif %}>
           <div id="custom-questions-block">
             {% if answers_prefilled %}
             <div class="reg-prefill-note" style="margin:12px 0 0;padding:8px 12px;border-radius:8px;background:var(--surface-2,#eef4f9);font-size:12px;color:var(--steel-dim);">
@@ -278,4 +278,9 @@
     });
   })();
 </script>
+{% if counts_visit %}
+{# How far people get in this form (#1937): counts only, nothing about the visitor. #}
+{{ checkout_field_reasons|json_script:"pl-checkout-reasons" }}
+<script src="{% static 'js/checkout_counts.js' %}"></script>
+{% endif %}
 {% endblock %}

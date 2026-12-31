@@ -96,7 +96,7 @@ Six tags: `first-time-student` and `start-tour-series` start a series; `second-t
 
 ## Report pages (`core/reports.py`)
 
-What every report page shares (FRONTEND.md, Report Pages): `ReportPeriod` and `previous_window`, `delta`, the `Tile`, `SplitPart`, `RankRow` and `RankList` data, `report_months` for the month picker, and `core.forms.ReportPeriodForm`. Drawn by `templates/components/report/`. Used by `kiln/reports.py` and `hub/orientation_discounts.py`; each report sums its own figures.
+What every report page shares (FRONTEND.md, Report Pages): `ReportPeriod` and `previous_window`, `delta`, the `Tile`, `SplitPart`, `RankRow` and `RankList` data, `steps` and `StepList` for a flow people leave part way, `report_months` for the month picker, and `core.forms.ReportPeriodForm`. Drawn by `templates/components/report/`. Used by `kiln/reports.py` and `hub/orientation_discounts.py`; each report sums its own figures.
 
 ## Guidance and search
 

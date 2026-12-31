@@ -1,0 +1,19 @@
+/* The Checkout page (#1937) and its print sheet, over reports.css: the sentence that answers the question
+   before any number does, the note under the lists, and three tiles where the standard has four. */
+.pl-checkout-answer { padding: 1.25rem 1.5rem; }
+.pl-checkout-answer p { margin: 0; }
+.pl-checkout-answer .pl-checkout-answer__headline { margin-bottom: 0.35rem; font-family: var(--font-heading); font-weight: 700; font-size: 1.35rem; line-height: 1.35; color: var(--hub-text); }
+.pl-checkout-answer__detail { font-size: 0.9375rem; color: var(--hub-text-muted); }
+.pl-checkout-note { margin: 0; font-size: 0.8125rem; color: var(--hub-text-muted); }
+@media (max-width: 639px) {
+    .pl-checkout-answer { padding: 1.25rem; }
+    .pl-checkout-answer .pl-checkout-answer__headline { font-size: 1.2rem; }
+    .pl-report-tile:last-child { grid-column: 1 / -1; }
+}
+
+/* The Letter sheet */
+.pl-report-sheet .pl-checkout-answer { padding: 0; }
+.pl-report-sheet .pl-checkout-answer .pl-checkout-answer__headline { margin-bottom: 0.04in; font-size: 14pt; }
+.pl-report-sheet .pl-checkout-answer__detail { font-size: 9.5pt; }
+.pl-report-sheet .pl-report-tiles { grid-template-columns: repeat(3, 1fr); }
+.pl-report-sheet .pl-report-sheet__foot span:last-child { flex: none; }

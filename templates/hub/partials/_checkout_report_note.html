@@ -1,0 +1,2 @@
+{# What the Checkout report counts and since when (#1937). Expects began_on. #}
+{% if began_on %}Counting began {{ began_on|date:"F j, Y" }}.{% else %}Counting begins with the next person who opens the form.{% endif %} Only totals are kept: no names, no emails. Eventbrite sign-ups and waitlists are not included.
