@@ -5069,8 +5069,15 @@ class GiftCertificateResend(models.Model):
     """One time staff sent a certificate's email again (#1932): who, when, and to what address.
 
     Made by :func:`billing.gift_certificates.resend` under the certificate's row lock. ``press`` is the opened
-    modal's own id, so a double press is one resend and opening it again is another.
+    modal's own id: the same address from it twice is one resend, a corrected one or a modal opened again is another.
+    ``outcome`` is what then happened to the email, written by its task.
     """
+
+    class Outcome(models.TextChoices):
+        WAITING = "waiting", "Waiting to go out"
+        SENT = "sent", "Sent"
+        REFUSED = "refused", "Refused by the email service"
+        NOTHING_LEFT = "nothing_left", "Not sent, the code was used or stopped working first"
 
     certificate = models.ForeignKey(
         GiftCertificate, on_delete=models.CASCADE, related_name="resends", help_text="The certificate sent again."
@@ -5084,14 +5091,24 @@ class GiftCertificateResend(models.Model):
         help_text="Who pressed Send; blank once their account is deleted.",
     )
     press = models.UUIDField(help_text="The id of the modal it was sent from, so a double press sends once.")
+    outcome = models.CharField(
+        max_length=12,
+        choices=Outcome.choices,
+        default=Outcome.WAITING,
+        help_text="What happened to the email, written once its task has run.",
+    )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When they pressed Send.")
 
     class Meta:
         ordering = ["created_at", "pk"]
-        constraints = [models.UniqueConstraint(fields=["certificate", "press"], name="uq_giftcert_resend_press")]
 
     def __str__(self) -> str:
-        return f"Gift certificate {self.certificate_id} resent to {self.sent_to}"
+        return f"Gift certificate {self.certificate_id} to {self.sent_to} ({self.get_outcome_display()})"
+
+    @property
+    def went_wrong(self) -> bool:
+        """True when its task ran and the email did not go out."""
+        return self.outcome in (self.Outcome.REFUSED, self.Outcome.NOTHING_LEFT)
 
 
 # ---------------------------------------------------------------------------

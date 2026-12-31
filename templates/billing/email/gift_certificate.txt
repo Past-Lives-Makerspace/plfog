@@ -1,4 +1,4 @@
-Hi {{ certificate.recipient_first_name }},
+{% autoescape off %}Hi {{ certificate.recipient_first_name }},
 
 {% if certificate.sender_name %}{{ certificate.from_name }} sent you a {{ amount }} Past Lives gift certificate.{% else %}Here is your {{ amount }} Past Lives gift certificate.{% endif %}
 {% if certificate.message %}
@@ -14,4 +14,4 @@ How to use it:
 It never expires and no fees come off it. Spend it in parts: what is left carries over.
 
 See the classes: {{ classes_url }}
-{% include "membership/emails/_footer.txt" %}
+{% include "membership/emails/_footer.txt" %}{% endautoescape %}

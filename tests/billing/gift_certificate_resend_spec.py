@@ -17,6 +17,7 @@ from django.contrib.auth.models import User
 from django.core import mail
 from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from billing import gift_certificates
@@ -224,7 +225,8 @@ def describe_sending():
         )
 
         assert response.status_code == 204
-        assert "certificate-resent" in response["HX-Trigger"] and _NEW in response["HX-Trigger"]
+        assert "certificate-resent" in response["HX-Trigger"]
+        assert f"The email to {_NEW} is queued." in response["HX-Trigger"]  # it has not gone out yet
         certificate.refresh_from_db()
         assert certificate.recipient_email == _NEW
         [email] = sent
@@ -265,6 +267,19 @@ def describe_sending():
         assert again.status_code == 204
         assert certificate.resends.count() == 2
 
+    def it_sends_to_a_corrected_address_from_the_same_modal(client: Client, outbox: Any):
+        _holder(client)
+        certificate = _sold()
+        press = _press(client, certificate)
+        sent = []
+        for typed in ("wrong@example.com", _NEW, _NEW, "wrong@example.com"):
+            _response, emails = outbox(client, _send(certificate), {"recipient_email": typed, "press": press})
+            sent.append([email.to[0] for email in emails])
+            certificate.refresh_from_db()
+            assert certificate.recipient_email == typed
+
+        assert sent == [["wrong@example.com"], [_NEW], [], ["wrong@example.com"]]
+
     def it_keeps_one_press_to_its_own_certificate():
         by, press = _member().user, uuid4()
         made = [gift_certificates.resend(c.pk, email=_NEW, by=by, press=press) for c in (_sold(), _imported())]
@@ -282,6 +297,47 @@ def describe_sending():
         gift_certificates.redeem(_member("quick"), certificate.code)
         gift_certificates.send_resent_certificate_email.func(made.pk)
         assert mail.outbox == []
+        made.refresh_from_db()
+        assert made.outcome == "nothing_left"
+
+    def it_reads_as_sent_when_the_first_run_was_cut_off_after_sending():
+        made = gift_certificates.resend(_sold().pk, email=_NEW, by=_member().user, press=uuid4())
+        gift_certificates.send_resent_certificate_email.func(made.pk)
+        GiftCertificateResend.objects.update(outcome="waiting")
+        gift_certificates.send_resent_certificate_email.func(made.pk)
+        made.refresh_from_db()
+        assert (made.outcome, len(mail.outbox)) == ("sent", 1)
+
+    def it_sends_even_when_a_name_holds_a_line_break():
+        certificate = _sold(message="")
+        GiftCertificate.objects.filter(pk=certificate.pk).update(
+            from_name="Jor\r\ndan", recipient_name="Tamsin\nHolloway"
+        )
+        made = gift_certificates.resend(certificate.pk, email=_NEW, by=_member().user, press=uuid4())
+        gift_certificates.send_resent_certificate_email.func(made.pk)
+        gift_certificates.send_gift_certificate_emails.func(certificate.pk)
+        assert [email.subject for email in mail.outbox] == [
+            "Jor dan sent you a $50 Past Lives gift certificate",
+            "Jor dan sent you a $50 Past Lives gift certificate",
+            "Your receipt: $50 gift certificate for Tamsin Holloway",
+        ]
+
+    def it_writes_names_plainly_in_the_text_and_escaped_in_the_html():
+        name, message = "Niamh O'Brien & Co", "It's <yours>"
+        certificate = _sold(message=message)
+        GiftCertificate.objects.filter(pk=certificate.pk).update(from_name=name, recipient_name=name, buyer_name=name)
+        made = gift_certificates.resend(certificate.pk, email=_NEW, by=_member().user, press=uuid4())
+        gift_certificates.send_resent_certificate_email.func(made.pk)
+        gift_certificates.send_gift_certificate_emails.func(certificate.pk)
+
+        resent, gift, receipt = mail.outbox
+        for email in (resent, gift, receipt):
+            html = email.alternatives[0][0]
+            assert name in email.body and "&#x27;" not in email.body and "&amp;" not in email.body
+            assert "O&#x27;Brien &amp; Co" in html and "O'Brien" not in html
+        for email in (resent, gift):
+            assert f'"{message}"' in email.body
+            assert "It&#x27;s &lt;yours&gt;" in email.alternatives[0][0]
 
     @pytest.mark.parametrize(
         ("fields", "subject", "opening"),
@@ -341,11 +397,59 @@ def describe_the_record_of_a_resend():
         assert (log.trigger_kind, log.status) == ("billing.gift_certificate", "sent")
         for name in ("billing_transaction", "billing_transaction_pane", "billing_transaction_print"):
             assert re.search(rf"The email was sent again to {_NEW} by \w+", _page(client, certificate, name))
-        assert str(GiftCertificateResend.objects.get()) == f"Gift certificate {certificate.pk} resent to {_NEW}"
+        assert str(GiftCertificateResend.objects.get()) == f"Gift certificate {certificate.pk} to {_NEW} (Sent)"
+
+    def it_says_an_email_the_service_refused_was_not_sent_and_lets_it_be_sent_again(client: Client, outbox: Any):
+        _holder(client)
+        certificate = _sold()
+        data = {"recipient_email": _NEW, "press": _press(client, certificate)}
+        with patch("core.email._deliver", side_effect=OSError("address rejected")):
+            response, sent = outbox(client, _send(certificate), data)
+
+        assert (response.status_code, sent) == (204, [])
+        assert TransactionalEmailLog.objects.get(to_email=_NEW).status == "failed"
+        page = _page(client, certificate)
+        assert f"for {_NEW}. The email was not sent: the email service refused it" in page
+        assert "The email was sent again" not in page
+
+        _response, sent = outbox(client, _send(certificate), data)  # the same modal, once it is known to have failed
+        assert [email.to for email in sent] == [[_NEW]]
+        assert f"The email was sent again to {_NEW}" in _page(client, certificate)
+
+    def it_says_so_while_the_email_waits_and_when_the_code_was_used_first(client: Client):
+        _holder(client)
+        certificate = _sold()
+        made = gift_certificates.resend(certificate.pk, email=_NEW, by=_member().user, press=uuid4())
+        assert f"for {_NEW}. The email has not gone out yet" in _page(client, certificate)
+
+        gift_certificates.redeem(_member("quick"), certificate.code)
+        gift_certificates.send_resent_certificate_email.func(made.pk)
+
+        page = _page(client, certificate)
+        assert "The email was not sent: the code was used or stopped working first" in page
+        assert "The email was sent again" not in page
+
+    def it_reads_any_number_of_resends_in_as_many_queries(client: Client):
+        _holder(client)
+        certificate = _sold()
+
+        def queries() -> int:
+            with CaptureQueriesContext(connection) as found:
+                _page(client, certificate)
+            return len(found)
+
+        gift_certificates.resend(certificate.pk, email=_NEW, by=_member("first").user, press=uuid4())
+        queries()  # what a process reads once and keeps
+        one = queries()
+        for number in range(4):
+            by = _member(f"sender{number}").user
+            gift_certificates.resend(certificate.pk, email=_NEW, by=by, press=uuid4())
+        assert queries() == one
 
     def it_shows_an_admin_without_financials_too(client: Client):
         certificate = _sold()
-        gift_certificates.resend(certificate.pk, email=_NEW, by=_member().user, press=uuid4())
+        made = gift_certificates.resend(certificate.pk, email=_NEW, by=_member().user, press=uuid4())
+        gift_certificates.send_resent_certificate_email.func(made.pk)
         client.force_login(User.objects.create_superuser(username="desk", password="p", email="desk@example.com"))
         assert f"The email was sent again to {_NEW}" in _page(client, certificate)
 

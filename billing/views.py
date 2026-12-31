@@ -1420,7 +1420,9 @@ def certificate_resend(request: HttpRequest, certificate_pk: int) -> HttpRespons
     except CertificateNotResendableError as exc:
         return _render_resend_form(request, certificate, None, str(exc))
     response = HttpResponse(status=204)
-    trigger_toast(response, f"The gift certificate is on its way to {sent.sent_to}.", "success")
+    # The email goes out by task, so whether it was sent is not known yet: the certificate's page says, once it is.
+    words = f"Address saved. The email to {sent.sent_to} is queued. The certificate's page says when it is sent."
+    trigger_toast(response, words, "success")
     trigger_client_event(response, "certificate-resent")
     return response
 

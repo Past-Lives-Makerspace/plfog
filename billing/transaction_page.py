@@ -29,6 +29,7 @@ from billing.models import (
     Fine,
     FineSplit,
     GiftCertificate,
+    GiftCertificateResend,
     LateCancellationFee,
     PaymentRefund,
     Payout,
@@ -635,8 +636,8 @@ def _certificate_source(found: _Found) -> _Source:
     if certificate.frozen_at is not None:
         source.events.append(Event("The payment went back, so the certificate was frozen", when=certificate.frozen_at))
     source.events += [
-        Event(f"The email was sent again to {sent.sent_to}{_by(sent.sent_by)}", sent.created_at)
-        for sent in certificate.resends.select_related("sent_by__member")
+        Event(_resend_words(resend), resend.created_at)
+        for resend in certificate.resends.select_related("sent_by__member")
     ]
     if not found.everything:
         return source
@@ -661,6 +662,18 @@ def _certificate_source(found: _Found) -> _Source:
             source.events.append(Event(f"{dollars(credit.amount)} came back from {where.text}", credit.created_at))
     source.facts.append(Fact("spent", "Spent on", list(spent.values()) or [Link("Nothing yet")]))
     return source
+
+
+def _resend_words(resend: GiftCertificateResend) -> str:
+    """What became of one Resend Email (#1932): sent only when the email service took it."""
+    outcomes = GiftCertificateResend.Outcome
+    asked = f"Resend Email was pressed{_by(resend.sent_by)} for {resend.sent_to}"
+    return {
+        outcomes.SENT: f"The email was sent again to {resend.sent_to}{_by(resend.sent_by)}",
+        outcomes.WAITING: f"{asked}. The email has not gone out yet",
+        outcomes.REFUSED: f"{asked}. The email was not sent: the email service refused it",
+        outcomes.NOTHING_LEFT: f"{asked}. The email was not sent: the code was used or stopped working first",
+    }[outcomes(resend.outcome)]
 
 
 def _tab_source(found: _Found) -> _Source:

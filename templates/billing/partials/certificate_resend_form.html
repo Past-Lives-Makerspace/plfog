@@ -19,7 +19,7 @@ billing_certificate_resend. Needs certificate, form and refused. It never shows 
     {% csrf_token %}
     {{ form.press }}
     {% include "components/form_field.html" with field=form.recipient_email %}
-    <p class="pl-refund-consequence">This saves the address and sends the gift again, with the same code. The buyer gets nothing.</p>
+    <p class="pl-refund-consequence">This saves the address and sends the gift again, with the same code. The buyer is not emailed.</p>
     <div class="pl-modal__actions">
         <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'resend-modal')">Cancel</button>
         <button type="submit" class="pl-btn pl-btn--primary">Send</button>
