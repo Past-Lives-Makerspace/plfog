@@ -673,6 +673,7 @@ def _resend_words(resend: GiftCertificateResend) -> str:
         outcomes.WAITING: f"{asked}. The email has not gone out yet",
         outcomes.REFUSED: f"{asked}. The email was not sent: the email service refused it",
         outcomes.NOTHING_LEFT: f"{asked}. The email was not sent: the code was used or stopped working first",
+        outcomes.CORRECTED: f"{asked}. The email was not sent: the address was corrected first",
     }[outcomes(resend.outcome)]
 
 

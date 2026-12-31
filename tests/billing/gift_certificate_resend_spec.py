@@ -15,7 +15,7 @@ from uuid import uuid4
 import pytest
 from django.contrib.auth.models import User
 from django.core import mail
-from django.db import connection
+from django.db import connection, transaction
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -300,6 +300,40 @@ def describe_sending():
         made.refresh_from_db()
         assert made.outcome == "nothing_left"
 
+    def it_sends_only_the_corrected_address_when_the_first_still_waits(client: Client):
+        _holder(client)
+        certificate, by, press = _sold(), _member().user, uuid4()
+        wrong, right = (
+            gift_certificates.resend(certificate.pk, email=email, by=by, press=press)
+            for email in ("wrong@example.com", _NEW)
+        )
+        for made in (right, wrong):  # whichever the worker takes first
+            gift_certificates.send_resent_certificate_email.func(made.pk)
+            made.refresh_from_db()
+
+        assert [email.to for email in mail.outbox] == [[_NEW]]
+        assert (wrong.outcome, right.outcome) == ("corrected", "sent")
+        page = _page(client, certificate)
+        assert "for wrong@example.com. The email was not sent: the address was corrected first" in page
+        assert f"The email was sent again to {_NEW}" in page
+
+    def it_sends_both_of_two_waiting_for_the_same_address():
+        certificate, by = _sold(), _member().user
+        waiting = [gift_certificates.resend(certificate.pk, email=_NEW, by=by, press=uuid4()) for _ in range(2)]
+        for made in waiting:
+            gift_certificates.send_resent_certificate_email.func(made.pk)
+        assert [email.to for email in mail.outbox] == [[_NEW], [_NEW]]
+        assert set(certificate.resends.values_list("outcome", flat=True)) == {"sent"}
+
+    def it_leaves_one_already_sent_as_sent_when_the_address_is_corrected_later():
+        certificate, by = _sold(), _member().user
+        first = gift_certificates.resend(certificate.pk, email="wrong@example.com", by=by, press=uuid4())
+        gift_certificates.send_resent_certificate_email.func(first.pk)
+        gift_certificates.resend(certificate.pk, email=_NEW, by=by, press=uuid4())
+        gift_certificates.send_resent_certificate_email.func(first.pk)
+        first.refresh_from_db()
+        assert (first.outcome, len(mail.outbox)) == ("sent", 1)
+
     def it_reads_as_sent_when_the_first_run_was_cut_off_after_sending():
         made = gift_certificates.resend(_sold().pk, email=_NEW, by=_member().user, press=uuid4())
         gift_certificates.send_resent_certificate_email.func(made.pk)
@@ -538,3 +572,25 @@ def describe_two_presses_at_once():
 
         assert len(made) == 2 and made[0] == made[1]
         assert queued.call_count == 1
+
+    def it_waits_for_a_correction_being_saved_and_then_does_not_send():
+        certificate, user = _sold(), User.objects.create_user(username="two_hands")
+        with patch("billing.gift_certificates.enqueue_on_commit"):
+            wrong = gift_certificates.resend(certificate.pk, email="wrong@example.com", by=user, press=uuid4())
+
+            def send() -> None:
+                try:
+                    gift_certificates.send_resent_certificate_email.func(wrong.pk)
+                finally:
+                    connection.close()
+
+            worker = threading.Thread(target=send)
+            with transaction.atomic():
+                gift_certificates.resend(certificate.pk, email=_NEW, by=user, press=uuid4())
+                worker.start()
+                worker.join(timeout=2)
+                assert worker.is_alive()  # held by the certificate's row lock until the correction commits
+            worker.join(timeout=30)
+
+        wrong.refresh_from_db()
+        assert (wrong.outcome, mail.outbox) == ("corrected", [])

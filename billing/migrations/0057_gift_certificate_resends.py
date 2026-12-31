@@ -46,6 +46,7 @@ class Migration(migrations.Migration):
                                 "nothing_left",
                                 "Not sent, the code was used or stopped working first",
                             ),
+                            ("corrected", "Not sent, the address was corrected first"),
                         ],
                         default="waiting",
                         help_text="What happened to the email, written once its task has run.",

@@ -338,23 +338,31 @@ def send_resent_certificate_email(resend_id: int) -> None:
     """Email a certificate again to the address one Send saved: the same code and message, and what the code holds now.
 
     Records what really happened on the resend, which the certificate's page reads. Safe to run twice, as
-    :func:`send_gift_certificate_emails` is. A code used up or frozen since the press sends nothing.
+    :func:`send_gift_certificate_emails` is. A code used up or frozen since the press sends nothing,
+    and neither does a resend still waiting when a newer one corrected its address: the newest always goes.
     """
     from billing.exceptions import CertificateNotResendableError
-    from billing.models import GiftCertificateResend
+    from billing.models import GiftCertificate, GiftCertificateResend
     from core.events.senders import emit_with_email_shell
 
-    made = GiftCertificateResend.objects.select_related("certificate").get(pk=resend_id)
+    made = GiftCertificateResend.objects.get(pk=resend_id)
     if made.outcome == GiftCertificateResend.Outcome.SENT:
         return
-    certificate = made.certificate
-    try:
-        context = email_context(certificate, cents=left_to_send(certificate))
-    except CertificateNotResendableError:
-        logger.warning("Gift certificate %s was used or frozen before its resend %s went out.", certificate.pk, made.pk)
-        made.outcome = GiftCertificateResend.Outcome.NOTHING_LEFT
-        made.save(update_fields=["outcome"])
-        return
+    # Under the lock every resend is made under, so an address corrected in time is always seen.
+    with transaction.atomic():
+        certificate = GiftCertificate.objects.select_for_update().get(pk=made.certificate_id)
+        newer = certificate.resends.filter(pk__gt=made.pk)
+        try:
+            if newer.exclude(sent_to=made.sent_to).exists():
+                made.outcome = GiftCertificateResend.Outcome.CORRECTED
+            else:
+                context = email_context(certificate, cents=left_to_send(certificate))
+        except CertificateNotResendableError:
+            made.outcome = GiftCertificateResend.Outcome.NOTHING_LEFT
+        if made.went_wrong:
+            made.save(update_fields=["outcome"])
+            logger.info("Gift certificate %s: resend %s was not sent: %s", certificate.pk, made.pk, made.outcome)
+            return
     gift = f"{context['amount']} Past Lives gift certificate"
     sender = certificate.sender_name
     result = emit_with_email_shell(

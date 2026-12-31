@@ -5078,6 +5078,7 @@ class GiftCertificateResend(models.Model):
         SENT = "sent", "Sent"
         REFUSED = "refused", "Refused by the email service"
         NOTHING_LEFT = "nothing_left", "Not sent, the code was used or stopped working first"
+        CORRECTED = "corrected", "Not sent, the address was corrected first"
 
     certificate = models.ForeignKey(
         GiftCertificate, on_delete=models.CASCADE, related_name="resends", help_text="The certificate sent again."
@@ -5108,7 +5109,7 @@ class GiftCertificateResend(models.Model):
     @property
     def went_wrong(self) -> bool:
         """True when its task ran and the email did not go out."""
-        return self.outcome in (self.Outcome.REFUSED, self.Outcome.NOTHING_LEFT)
+        return self.outcome not in (self.Outcome.WAITING, self.Outcome.SENT)
 
 
 # ---------------------------------------------------------------------------
