@@ -489,7 +489,9 @@ def describe_fee_accounts():
 def describe_iter_paid_payouts():
     def it_yields_each_paid_payout_with_its_balance_transactions():
         client = MagicMock()
-        client.v1.payouts.list.return_value.auto_paging_iter.return_value = [SimpleNamespace(id="po_fake_1")]
+        client.v1.payouts.list.return_value.auto_paging_iter.return_value = [
+            SimpleNamespace(id="po_fake_1", automatic=True)
+        ]
         client.v1.balance_transactions.list.return_value.auto_paging_iter.return_value = [
             SimpleNamespace(id="txn_fake_1"),
             SimpleNamespace(id="txn_fake_2"),
@@ -502,6 +504,22 @@ def describe_iter_paid_payouts():
             params={"status": "paid", "arrival_date": {"gte": AVAILABLE_TS}, "limit": 100}
         )
         client.v1.balance_transactions.list.assert_called_once_with(params={"payout": "po_fake_1", "limit": 100})
+
+    def it_never_asks_stripe_for_a_manual_payouts_transactions():
+        client = MagicMock()
+        client.v1.payouts.list.return_value.auto_paging_iter.return_value = [
+            SimpleNamespace(id="po_fake_manual", automatic=False),
+            SimpleNamespace(id="po_fake_auto", automatic=True),
+        ]
+        client.v1.balance_transactions.list.return_value.auto_paging_iter.return_value = [
+            SimpleNamespace(id="txn_fake_1")
+        ]
+        since = datetime.fromtimestamp(AVAILABLE_TS, tz=UTC)
+        assert list(stripe_utils.iter_paid_payouts(client=client, arrived_since=since)) == [
+            ("po_fake_manual", []),
+            ("po_fake_auto", ["txn_fake_1"]),
+        ]
+        client.v1.balance_transactions.list.assert_called_once_with(params={"payout": "po_fake_auto", "limit": 100})
 
 
 # ---------------------------------------------------------------------------
