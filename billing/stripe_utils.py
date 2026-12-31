@@ -1330,11 +1330,15 @@ def retrieve_charge_settlement(*, payment_intent_id: str) -> ChargeSettlement | 
 def iter_paid_payouts(*, client: stripe.StripeClient, arrived_since: datetime) -> Iterator[tuple[str, list[str]]]:
     """Each paid Stripe payout on ``client``'s account that arrived since ``arrived_since``, with its balance transaction ids.
 
-    Only automatic payouts list their balance transactions; a manual one yields an empty list.
+    Stripe lists balance transactions only for automatic payouts and refuses the call for a manual
+    one, so a manual payout yields an empty list without asking.
     """
     payouts = client.v1.payouts.list(
         params={"status": "paid", "arrival_date": {"gte": int(arrived_since.timestamp())}, "limit": 100}
     )
     for payout in payouts.auto_paging_iter():
+        if not payout.automatic:
+            yield payout.id, []
+            continue
         transactions = client.v1.balance_transactions.list(params={"payout": payout.id, "limit": 100})
         yield payout.id, [transaction.id for transaction in transactions.auto_paging_iter()]
