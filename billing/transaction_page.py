@@ -29,6 +29,7 @@ from billing.models import (
     Fine,
     FineSplit,
     GiftCertificate,
+    GiftCertificateResend,
     LateCancellationFee,
     PaymentRefund,
     Payout,
@@ -50,7 +51,16 @@ from billing.payments_panel import (
     payment_row,
 )
 from billing.payouts import _SOURCE_FIELDS, PAYOUT_DELAY, LineState, PayoutBadge, producer_accounts
-from billing.reconciliation import PL_LABEL, PieceFee, RecipientKind, piece_sales, statement_url, transaction_line
+from billing.reconciliation import (
+    PL_LABEL,
+    PieceFee,
+    RecipientKind,
+    piece_sales,
+    statement_url,
+    transaction_line,
+    unpaid_hold_lines,
+    unpaid_holds,
+)
 from billing.scope import PaymentsScope
 from billing.stripe_fees import FEE_READING_STARTS, UnreadFee, unread_fee
 from billing.transactions_panel import TransactionRow
@@ -625,14 +635,23 @@ def _certificate_source(found: _Found) -> _Source:
     )
     if certificate.frozen_at is not None:
         source.events.append(Event("The payment went back, so the certificate was frozen", when=certificate.frozen_at))
+    source.events += [
+        Event(_resend_words(resend), resend.created_at)
+        for resend in certificate.resends.select_related("sent_by__member")
+    ]
     if not found.everything:
         return source
     if certificate.reversed_cents and certificate.frozen_at is None:
         source.events.append(Event(f"{dollars(certificate.reversed_cents)} was refunded in Stripe"))
     source.credits = list(certificate.credits.select_related("member").order_by("created_at", "pk"))
+    held = set(unpaid_hold_lines([certificate.pk]).values_list("pk", flat=True))
     spent: dict[str, Link] = {}
     for credit in source.credits:
         where = _spent_where(credit)
+        if where is not None and credit.pk in held:
+            words = f"{dollars(-credit.amount)} held for {where.text}, whose checkout is not paid yet"
+            source.events.append(Event(words, credit.created_at))
+            continue
         if where is not None:
             spent.setdefault(where.url, where)
         if credit.kind == Credit.Kind.REDEEMED and credit.member is not None:
@@ -643,6 +662,19 @@ def _certificate_source(found: _Found) -> _Source:
             source.events.append(Event(f"{dollars(credit.amount)} came back from {where.text}", credit.created_at))
     source.facts.append(Fact("spent", "Spent on", list(spent.values()) or [Link("Nothing yet")]))
     return source
+
+
+def _resend_words(resend: GiftCertificateResend) -> str:
+    """What became of one Resend Email (#1932): sent only when the email service took it."""
+    outcomes = GiftCertificateResend.Outcome
+    asked = f"Resend Email was pressed{_by(resend.sent_by)} for {resend.sent_to}"
+    return {
+        outcomes.SENT: f"The email was sent again to {resend.sent_to}{_by(resend.sent_by)}",
+        outcomes.WAITING: f"{asked}. The email has not gone out yet",
+        outcomes.REFUSED: f"{asked}. The email was not sent: the email service refused it",
+        outcomes.NOTHING_LEFT: f"{asked}. The email was not sent: the code was used or stopped working first",
+        outcomes.CORRECTED: f"{asked}. The email was not sent: the address was corrected first",
+    }[outcomes(resend.outcome)]
 
 
 def _tab_source(found: _Found) -> _Source:
@@ -1054,7 +1086,9 @@ def _unsplit_money(found: _Found, source: _Source, records: dict[str, StripeFeeR
     if not row.imported:
         amounts.append(_fee_amount(fee))
     if source.certificate is not None:
-        unspent = Credit.objects.certificate_balance(source.certificate)
+        # What a checkout not yet paid holds is still to spend, as its Unredeemed badge says (#1932).
+        held = unpaid_holds([source.certificate.pk])
+        unspent = Credit.objects.certificate_balance(source.certificate, held=held)
         amounts.append(Amount("unspent", "Still to spend", dollars(unspent), strong=True))
         why = (
             "A gift certificate is not split when it is sold. Guilds and people are paid their shares from it when the "

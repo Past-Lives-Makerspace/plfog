@@ -1412,7 +1412,7 @@ def describe_the_actions():
         assert items("credited") == ["Undo Paid by Credit"]
         assert items("tab") == ["Omit", "Open Tab", "Open in Stripe"]
         assert items("failed_tab") == ["Open Tab"]
-        assert items("certificate") == ["Refund in Stripe"]
+        assert items("certificate") == ["Resend Email", "Refund in Stripe"]
         assert items("late_fee") == ["Refund"]
         assert items("piece_refunded") == items("own_account") == []
         assert "Actions ▾" not in Page(client, world.rows["piece_refunded"]).text

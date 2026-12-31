@@ -23,7 +23,7 @@ from .exceptions import TabLimitExceededError, TabLockedError
 from .fields import EncryptedCharField
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Iterator, Mapping
 
     from django.contrib.auth.models import User
 
@@ -4187,7 +4187,9 @@ class CreditQuerySet(models.QuerySet["Credit"]):
         """
         return self.filter(Q(certificate__isnull=True) | Q(certificate__frozen_at__isnull=True))
 
-    def refund_hidden(self, certificate_ids: Iterable[int]) -> dict[tuple[int, int | None], int]:
+    def refund_hidden(
+        self, certificate_ids: Iterable[int], *, held: Mapping[tuple[int, int | None], int] | None = None
+    ) -> dict[tuple[int, int | None], int]:
         """Cents each owner's lines on a partly refunded certificate must not count, by ``(certificate, member)``.
 
         A partial refund freezes only what its certificate still holds; anything already spent or
@@ -4197,7 +4199,10 @@ class CreditQuerySet(models.QuerySet["Credit"]):
         order :meth:`GiftCertificate.freeze` takes it in. Reading, not writing, so no path that
         gives credit back can miss it. The balance reads call it only when a line they read names a
         partly refunded certificate, so an ordinary balance stays one query.
+
+        ``held`` counts what unpaid checkouts hold, by the same key, as back with its owner.
         """
+        held = held or {}
         reversed_by_pk = dict(
             GiftCertificate.objects.filter(
                 pk__in=list(certificate_ids), reversed_cents__gt=0, frozen_at__isnull=True
@@ -4223,7 +4228,8 @@ class CreditQuerySet(models.QuerySet["Credit"]):
         for pk, owners in by_certificate.items():
             owed = reversed_by_pk[pk] + sum(int(owner["frozen"]) for owner in owners)
             for owner in sorted(owners, key=lambda owner: (owner["member_id"] is not None, owner["first"])):
-                part = min(max(0, int(owner["cents"])), max(0, owed))
+                has = int(owner["cents"]) + held.get((pk, owner["member_id"]), 0)
+                part = min(max(0, has), max(0, owed))
                 if part:
                     hidden[(pk, owner["member_id"])] = part
                 owed -= part
@@ -4269,8 +4275,14 @@ class CreditQuerySet(models.QuerySet["Credit"]):
         """
         return self.code_balances([certificate.pk]).get(certificate.pk, 0)
 
-    def code_balances(self, certificate_ids: Iterable[int]) -> dict[int, int]:
-        """:meth:`code_balance` of many certificates at once, by pk; one no spendable line names is left out. One query."""
+    def code_balances(
+        self, certificate_ids: Iterable[int], *, held: Mapping[tuple[int, int | None], int] | None = None
+    ) -> dict[int, int]:
+        """:meth:`code_balance` of many certificates at once, by pk; one no spendable line names is left out. One query.
+
+        ``held`` (``reconciliation.unpaid_holds``) counts what checkouts not yet paid hold as still on the code.
+        """
+        held = held or {}
         rows = list(
             self.dollars()
             .spendable()
@@ -4280,18 +4292,28 @@ class CreditQuerySet(models.QuerySet["Credit"]):
             .annotate(cents=Sum("amount"), partly=_PARTLY_REFUNDED)
         )
         partly = [row["certificate_id"] for row in rows if row["partly"]]
-        hidden = self.refund_hidden(partly) if partly else {}
-        return {row["certificate_id"]: int(row["cents"]) - hidden.get((row["certificate_id"], None), 0) for row in rows}
+        hidden = self.refund_hidden(partly, held=held) if partly else {}
+        return {
+            key[0]: int(row["cents"]) + held.get(key, 0) - hidden.get(key, 0)
+            for row in rows
+            for key in [(row["certificate_id"], None)]
+        }
 
-    def certificate_balance(self, certificate: GiftCertificate) -> int:
+    def certificate_balance(
+        self, certificate: GiftCertificate, *, held: Mapping[tuple[int, int | None], int] | None = None
+    ) -> int:
         """What is left to spend of a certificate's money, in cents, whoever holds it: its code and every redeemer.
 
         The balances' own rules (:meth:`spendable`, :meth:`refund_hidden`): 0 once it is frozen, and less what a partial
-        refund could not freeze.
+        refund could not freeze. ``held`` (``reconciliation.unpaid_holds``) counts what checkouts not yet paid hold as
+        still there.
         """
-        lines = self.dollars().spendable().filter(certificate=certificate)
-        total = int(lines.aggregate(total=Coalesce(Sum("amount"), 0))["total"])
-        return total - sum(self.refund_hidden([certificate.pk]).values())
+        if certificate.frozen_at is not None:
+            return 0
+        held = held or {}
+        lines = self.dollars().filter(certificate=certificate)
+        total = int(lines.aggregate(total=Coalesce(Sum("amount"), 0))["total"]) + sum(held.values())
+        return total - sum(self.refund_hidden([certificate.pk], held=held).values())
 
     def hours_by_item(self, member: Member) -> list[HoursBalance]:
         """A member's hours credit above zero on each item, by item name. Two queries for any number of items."""
@@ -4820,8 +4842,19 @@ class GiftCertificate(models.Model):
     @property
     def amount_display(self) -> str:
         """The amount as the page and emails write it: "$50", or "$50.25" with cents."""
-        dollars, cents = divmod(self.amount_cents, 100)
+        return self.amount_words(self.amount_cents)
+
+    @staticmethod
+    def amount_words(amount_cents: int) -> str:
+        """``amount_cents`` as the page and emails write it: "$50", or "$50.25" with cents."""
+        dollars, cents = divmod(amount_cents, 100)
         return f"${dollars}" if not cents else f"${dollars}.{cents:02d}"
+
+    @property
+    def sender_name(self) -> str:
+        """Who the email says sent it, or "" when nobody else did: no name, or bought on Gift Up for themself (#1932)."""
+        for_themself = self.is_imported and self.from_name == self.recipient_name
+        return "" if for_themself else self.from_name.strip()
 
     @property
     def recipient_first_name(self) -> str:
@@ -5030,6 +5063,53 @@ class GiftCertificate(models.Model):
         return Credit.objects.create(
             unit=Credit.Unit.DOLLARS, amount=balance, member=member, certificate=self, kind=Credit.Kind.REDEEMED
         )
+
+
+class GiftCertificateResend(models.Model):
+    """One time staff sent a certificate's email again (#1932): who, when, and to what address.
+
+    Made by :func:`billing.gift_certificates.resend` under the certificate's row lock. ``press`` is the opened
+    modal's own id: the same address from it twice is one resend, a corrected one or a modal opened again is another.
+    ``outcome`` is what then happened to the email, written by its task.
+    """
+
+    class Outcome(models.TextChoices):
+        WAITING = "waiting", "Waiting to go out"
+        SENT = "sent", "Sent"
+        REFUSED = "refused", "Refused by the email service"
+        NOTHING_LEFT = "nothing_left", "Not sent, the code was used or stopped working first"
+        CORRECTED = "corrected", "Not sent, the address was corrected first"
+
+    certificate = models.ForeignKey(
+        GiftCertificate, on_delete=models.CASCADE, related_name="resends", help_text="The certificate sent again."
+    )
+    sent_to = models.EmailField(help_text="The address it was sent to, saved on the certificate at the same time.")
+    sent_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="Who pressed Send; blank once their account is deleted.",
+    )
+    press = models.UUIDField(help_text="The id of the modal it was sent from, so a double press sends once.")
+    outcome = models.CharField(
+        max_length=12,
+        choices=Outcome.choices,
+        default=Outcome.WAITING,
+        help_text="What happened to the email, written once its task has run.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, help_text="When they pressed Send.")
+
+    class Meta:
+        ordering = ["created_at", "pk"]
+
+    def __str__(self) -> str:
+        return f"Gift certificate {self.certificate_id} to {self.sent_to} ({self.get_outcome_display()})"
+
+    @property
+    def went_wrong(self) -> bool:
+        """True when its task ran and the email did not go out."""
+        return self.outcome not in (self.Outcome.WAITING, self.Outcome.SENT)
 
 
 # ---------------------------------------------------------------------------

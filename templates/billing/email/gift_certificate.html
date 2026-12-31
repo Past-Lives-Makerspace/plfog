@@ -1,12 +1,12 @@
 {% extends "membership/emails/_base.html" %}
 {% block content %}
 <p style="margin: 0 0 8px; font-size: 14px; color: #55697a;">Hi {{ certificate.recipient_first_name }},</p>
-<p style="margin: 0 0 24px; font-size: 18px; font-weight: 700; color: #092E4C;">{{ certificate.from_name }} sent you a Past Lives gift certificate.</p>
+<p style="margin: 0 0 24px; font-size: 18px; font-weight: 700; color: #092E4C;">{% if certificate.sender_name %}{{ certificate.from_name }} sent you a Past Lives gift certificate.{% else %}Here is your Past Lives gift certificate.{% endif %}</p>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 24px; border-radius: 16px; background-color: #092E4C;">
 <tr><td style="padding: 24px; color: #F4EFDD;">
   <p style="margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: #EEB44B;">Gift Certificate</p>
-  <p style="margin: 16px 0 0; font-size: 44px; font-weight: 900; line-height: 1; color: #EEB44B;">{{ certificate.amount_display }}</p>
-  <p style="margin: 8px 0 0; font-size: 15px;">For {{ certificate.recipient_first_name }}, from {{ certificate.from_name }}</p>
+  <p style="margin: 16px 0 0; font-size: 44px; font-weight: 900; line-height: 1; color: #EEB44B;">{{ amount }}</p>
+  <p style="margin: 8px 0 0; font-size: 15px;">For {{ certificate.recipient_first_name }}{% if certificate.sender_name %}, from {{ certificate.from_name }}{% endif %}</p>
   {% if certificate.message %}<p style="margin: 8px 0 0; font-size: 14px; font-style: italic; color: #d9d3bf;">&ldquo;{{ certificate.message }}&rdquo;</p>{% endif %}
   <p style="margin: 20px 0 0; font-size: 12px; color: #d9d3bf;">Your code</p>
   <p style="margin: 4px 0 0; font-family: Menlo, Consolas, monospace; font-size: 22px; font-weight: 700; letter-spacing: 0.14em; color: #F4EFDD;">{{ certificate.code }}</p>

@@ -16,6 +16,7 @@ is issued whatever the switch says: the money is in hand.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -29,7 +30,11 @@ from core.events.registry import BILLING_GIFT_CERTIFICATE_REVERSED
 from core.tasks import enqueue_on_commit
 
 if TYPE_CHECKING:
-    from billing.models import CertificateFreeze, Credit, GiftCertificate
+    from uuid import UUID
+
+    from django.contrib.auth.models import User
+
+    from billing.models import CertificateFreeze, Credit, GiftCertificate, GiftCertificateResend
     from membership.models import Member
 
 logger = logging.getLogger(__name__)
@@ -206,10 +211,23 @@ def reconcile_landed_checkout(certificate: GiftCertificate) -> str:
     )
 
 
-def email_context(certificate: GiftCertificate) -> dict[str, object]:
-    """What both emails say: the certificate, and where the code is used."""
+#: Line breaks and the other characters that do not print. A name may hold one; an email's subject may not.
+CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+
+
+def _subject(words: str) -> str:
+    """``words`` safe as an email's subject: a name with a line break in it would otherwise stop the whole send."""
+    return CONTROL_CHARACTERS.sub(" ", words)
+
+
+def email_context(certificate: GiftCertificate, *, cents: int | None = None) -> dict[str, object]:
+    """What both emails say: the certificate, and where the code is used.
+
+    ``cents`` is what the code still holds, on an email sent again (#1932); None is the whole amount.
+    """
     return {
         "certificate": certificate,
+        "amount": certificate.amount_words(certificate.amount_cents if cents is None else cents),
         "tab_url": f"{_base_url('member')}{reverse('hub_tab_detail')}",
         "classes_url": f"{_base_url('public')}{reverse('classes:public_list')}",
     }
@@ -234,7 +252,9 @@ def send_gift_certificate_emails(certificate_id: int) -> None:
         RECIPIENT_EVENT,
         target=certificate,
         context={"member": None},
-        subject=f"{certificate.from_name} sent you a {certificate.amount_display} Past Lives gift certificate",
+        subject=_subject(
+            f"{certificate.from_name} sent you a {certificate.amount_display} Past Lives gift certificate"
+        ),
         text_template="billing/email/gift_certificate.txt",
         html_template="billing/email/gift_certificate.html",
         template_context=context,
@@ -246,7 +266,9 @@ def send_gift_certificate_emails(certificate_id: int) -> None:
         RECEIPT_EVENT,
         target=certificate,
         context={"member": None},
-        subject=f"Your receipt: {certificate.amount_display} gift certificate for {certificate.recipient_name}",
+        subject=_subject(
+            f"Your receipt: {certificate.amount_display} gift certificate for {certificate.recipient_name}"
+        ),
         text_template="billing/email/gift_certificate_receipt.txt",
         html_template="billing/email/gift_certificate_receipt.html",
         template_context=context,
@@ -255,6 +277,110 @@ def send_gift_certificate_emails(certificate_id: int) -> None:
         recipient_user_ids=set(),
         log_activity=False,
     )
+
+
+# ---------------------------------------------------------------------------
+# Resend Email (#1932)
+# ---------------------------------------------------------------------------
+
+
+def left_to_send(certificate: GiftCertificate) -> int:
+    """What the code still holds, in cents, for an email sent again: what an unpaid checkout holds is still counted.
+
+    Raises:
+        CertificateNotResendableError: If its payment went back, or nothing is left on it.
+    """
+    from billing.exceptions import CertificateNotResendableError
+    from billing.reconciliation import code_holdings
+
+    if certificate.frozen_at is not None:
+        raise CertificateNotResendableError(
+            "This certificate's payment was refunded or disputed, so its code no longer works. Nothing was sent."
+        )
+    cents = code_holdings([certificate.pk]).get(certificate.pk, 0)
+    if cents <= 0:
+        raise CertificateNotResendableError(
+            "This certificate has already been redeemed, so there is nothing left on it. Nothing was sent."
+        )
+    return cents
+
+
+def resend(certificate_pk: int, *, email: str, by: User, press: UUID) -> GiftCertificateResend:
+    """Save a certificate's corrected address and send its email there again.
+
+    The certificate's row is locked, so two presses of one Send at once make one resend: the second finds the first's.
+    Only the same address from the same modal (``press``) is a double press. A corrected address is a new resend, and
+    so is one whose email is already known not to have gone out.
+    The email is queued and goes out only once the address is saved. The buyer's receipt is never sent again.
+
+    Raises:
+        CertificateNotResendableError: If its payment went back, or nothing is left on it.
+        GiftCertificate.DoesNotExist: If it was never issued.
+    """
+    from billing.models import GiftCertificate, GiftCertificateResend
+
+    with transaction.atomic():
+        certificate = GiftCertificate.objects.select_for_update().get(pk=certificate_pk, issued_at__isnull=False)
+        last = certificate.resends.filter(press=press).last()
+        if last is not None and last.sent_to == email and not last.went_wrong:
+            return last
+        left_to_send(certificate)
+        certificate.recipient_email = email
+        certificate.save(update_fields=["recipient_email"])
+        made = GiftCertificateResend.objects.create(certificate=certificate, sent_to=email, sent_by=by, press=press)
+        enqueue_on_commit(send_resent_certificate_email, made.pk)
+    logger.info("Gift certificate %s: resend %s asked for by user %s", certificate.pk, made.pk, by.pk)
+    return made
+
+
+@task
+def send_resent_certificate_email(resend_id: int) -> None:
+    """Email a certificate again to the address one Send saved: the same code and message, and what the code holds now.
+
+    Records what really happened on the resend, which the certificate's page reads. Safe to run twice, as
+    :func:`send_gift_certificate_emails` is. A code used up or frozen since the press sends nothing,
+    and neither does a resend still waiting when a newer one corrected its address: the newest always goes.
+    """
+    from billing.exceptions import CertificateNotResendableError
+    from billing.models import GiftCertificate, GiftCertificateResend
+    from core.events.senders import emit_with_email_shell
+
+    made = GiftCertificateResend.objects.get(pk=resend_id)
+    if made.outcome == GiftCertificateResend.Outcome.SENT:
+        return
+    # Under the lock every resend is made under, so an address corrected in time is always seen.
+    with transaction.atomic():
+        certificate = GiftCertificate.objects.select_for_update().get(pk=made.certificate_id)
+        newer = certificate.resends.filter(pk__gt=made.pk)
+        try:
+            if newer.exclude(sent_to=made.sent_to).exists():
+                made.outcome = GiftCertificateResend.Outcome.CORRECTED
+            else:
+                context = email_context(certificate, cents=left_to_send(certificate))
+        except CertificateNotResendableError:
+            made.outcome = GiftCertificateResend.Outcome.NOTHING_LEFT
+        if made.went_wrong:
+            made.save(update_fields=["outcome"])
+            logger.info("Gift certificate %s: resend %s was not sent: %s", certificate.pk, made.pk, made.outcome)
+            return
+    gift = f"{context['amount']} Past Lives gift certificate"
+    sender = certificate.sender_name
+    result = emit_with_email_shell(
+        RECIPIENT_EVENT,
+        target=certificate,
+        context={"member": None},
+        subject=_subject(f"{sender} sent you a {gift}" if sender else f"Your {gift}"),
+        text_template="billing/email/gift_certificate.txt",
+        html_template="billing/email/gift_certificate.html",
+        template_context=context,
+        email_to=made.sent_to,
+        period=f"gift_certificate:{certificate.pk}:resend:{made.pk}",
+        recipient_user_ids=set(),
+    )
+    # Released is the email service's refusal; a duplicate is one that went out before this run was cut off.
+    outcomes = GiftCertificateResend.Outcome
+    made.outcome = outcomes.REFUSED if result.released else outcomes.SENT
+    made.save(update_fields=["outcome"])
 
 
 # ---------------------------------------------------------------------------

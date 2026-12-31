@@ -11,5 +11,8 @@
 <button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" @click="closeAndRefocus()" data-payments-fine-retry
         hx-post="{% url 'billing_payment_refund_retry' refund_pk %}" hx-swap="none">Retry Refund</button>
 {% endfor %}{% endif %}
+{% if row.resend_form_url %}<button type="button" class="pl-row-menu__item" role="menuitem" data-payments-resend
+        hx-get="{{ row.resend_form_url }}" hx-target="#resend-modal-body" hx-swap="innerHTML"
+        @click="closeAndRefocus(); document.getElementById('resend-modal-body').innerHTML = 'Loading…'; $dispatch('open-modal', 'resend-modal')">Resend Email</button>{% endif %}
 {% if row.source_kind == "certificate" and row.stripe_url %}<a href="{{ row.stripe_url }}" target="_blank" rel="noopener" class="pl-row-menu__item" role="menuitem" data-payments-certificate-refund>Refund in Stripe</a>
 {% elif row.stripe_url %}<a href="{{ row.stripe_url }}" target="_blank" rel="noopener" class="pl-row-menu__item" role="menuitem" data-payments-stripe>Open in Stripe</a>{% endif %}

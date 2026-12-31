@@ -24,7 +24,7 @@ from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from billing.gift_certificates import normalize_code
+from billing.gift_certificates import CONTROL_CHARACTERS, normalize_code
 from billing.models import GiftCertificate, dollars_label
 
 #: The file's headings, by what the import reads from each. Placeholders until the real export arrives.
@@ -127,6 +127,9 @@ def _certificate(row: dict[Any, Any]) -> GiftCertificate:
     cells = {name: (row[heading] or "").strip() for name, heading in COLUMNS.items()}
     if not cells["buyer_name"]:
         raise RowRefusedError("it names no buyer")
+    for name in ("buyer_name", "recipient_name"):
+        if CONTROL_CHARACTERS.search(cells[name]):
+            raise RowRefusedError(f"{COLUMNS[name]} holds a line break or another character that does not print")
     certificate = GiftCertificate(
         source=GiftCertificate.Source.GIFT_UP,
         code=_code(cells["code"]),

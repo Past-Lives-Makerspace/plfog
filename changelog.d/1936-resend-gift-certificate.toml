@@ -1,0 +1,18 @@
+bump = "minor"
+audience = ["admins"]
+feature = "billing.payments"
+guidance = "shots"
+target = "billing.payments-certificates"
+date = "2026-12-30"
+title = "Send a gift certificate's email again"
+changes = [
+  "When a gift certificate never arrived, press Resend Email in its menu on Payments, or on its own page. Correct the address first if it was wrong.",
+  "It goes to the recipient alone, with the same code and what is left on it. The certificate's page says who sent it, when, and if it did not go out.",
+  "While a checkout is not paid yet, a certificate's page no longer counts that money as spent.",
+]
+
+[[shots]]
+caption = "Open the menu of an unredeemed gift certificate and press Resend Email."
+
+[[shots]]
+caption = "Check the address, change it if it is wrong, and press Send."

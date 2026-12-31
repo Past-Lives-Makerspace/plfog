@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from pathlib import Path
 from typing import Any
 
@@ -155,6 +156,16 @@ def describe_a_row_it_refuses():
     def it_says_why(path: Path, change: dict[str, str], reason: str):
         _file(path, change)
         assert f"line 2: refused, {reason}" in _run(path)
+
+    @pytest.mark.parametrize("name", ["buyer_name", "recipient_name"])
+    @pytest.mark.parametrize("bad", ["\n", "\r\n", "\t", "\x07", "\x85", "\u2028"])
+    def it_refuses_a_name_with_a_line_break_or_another_control_character(path: Path, name: str, bad: str):
+        _file(path, {name: f"Pim{bad}Quaintance"})
+        reason = f"{COLUMNS[name]} holds a line break or another character that does not print"
+        assert re.search(rf"line \d+: refused, {reason}", _run(path))
+        with pytest.raises(CommandError, match="1 refused. Nothing was written"):
+            _run(path, "--write")
+        assert not GiftCertificate.objects.exists()
 
     def it_refuses_two_codes_in_the_file_that_read_alike(path: Path):
         _file(path, {"code": "WREN2468"}, {"code": "pl-wren-2468"})

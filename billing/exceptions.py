@@ -55,6 +55,10 @@ class GiftCodeUsedError(GiftCodeError):
         super().__init__("This gift certificate has already been redeemed, so there is nothing left on it to add.")
 
 
+class CertificateNotResendableError(Exception):
+    """Raised when a gift certificate's email cannot be sent again (#1932); ``str()`` is what staff read."""
+
+
 class GiftCodeTriesExceededError(GiftCodeError):
     """Raised when a member has typed too many codes that match nothing; the cap lifts within the hour."""
 

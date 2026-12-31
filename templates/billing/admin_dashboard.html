@@ -176,7 +176,7 @@
   {% if active_tab in money_tabs %}{% include "components/report/icons.html" %}{% endif %}
 
   {% if active_tab == "payments" %}
-  <div class="pl-tx-pane" x-data @refund-done.window="$dispatch('close-modal', 'refund-modal')">
+  <div class="pl-tx-pane" x-data @refund-done.window="$dispatch('close-modal', 'refund-modal')" @certificate-resent.window="$dispatch('close-modal', 'resend-modal')">
     {% include "billing/partials/_dashboard_period_bar.html" with bar=payments_bar %}
     {% if payments_bar.page %}
     <div class="pl-tx-pane" data-pane-refresh
@@ -186,6 +186,7 @@
     </div>
     {% endif %}
     {% include "components/modal.html" with modal_id="refund-modal" modal_title="Refund Payment" modal_size="sm" %}
+    {% if not payments_scoped %}{% include "components/modal.html" with modal_id="resend-modal" modal_title="Resend Email" modal_size="sm" %}{% endif %}
   </div>
   {% endif %}
 
