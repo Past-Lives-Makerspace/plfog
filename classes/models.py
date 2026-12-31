@@ -8515,6 +8515,14 @@ class Registration(models.Model):
     registered_at = models.DateTimeField(auto_now_add=True, help_text="When this registration was created.")
     confirmed_at = models.DateTimeField(null=True, blank=True, help_text="When payment confirmed, if any.")
     cancelled_at = models.DateTimeField(null=True, blank=True, help_text="When this registration was cancelled.")
+    # A flexible class is booked one student at a time, so it finishes one student at a time.
+    # Before this, Cancel class was the only way an instructor could say "done", and it told
+    # every student the class was cancelled and every admin that refunds were owed.
+    completed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the instructor marked this student finished with a flexible class. Status stays Confirmed.",
+    )
     # Eventbrite bookings (#652). db_default on each: the migration applies while the previous
     # release still serves, and its INSERTs omit these columns (STANDARDS.md section 10).
     source = models.CharField(
@@ -9295,6 +9303,59 @@ class Registration(models.Model):
             release_registration_hold(self)
             self.status = self.Status.WAITLISTED
             self.save(update_fields=["status", "credit_cents"])
+
+    @property
+    def can_mark_complete(self) -> bool:
+        """A seat-holder on a flexible class: the one place finishing is per student."""
+        return self.status == self.Status.CONFIRMED and self.class_offering.is_flexible
+
+    def mark_complete(self, actor: "User | None") -> None:
+        """Mark this student finished with a flexible class.
+
+        Nothing else changes: the booking stays Confirmed and paid, nobody is emailed, and no
+        refund is owed. The activity row records who marked it.
+
+        Raises:
+            RegistrationStateError: If the class is not flexible, the seat is not held, or the
+                student is already marked complete.
+        """
+        self._set_completed(actor, done=True)
+
+    def undo_complete(self, actor: "User | None") -> None:
+        """Clear a Mark complete made by mistake.
+
+        Raises:
+            RegistrationStateError: If the student was not marked complete.
+        """
+        self._set_completed(actor, done=False)
+
+    def _set_completed(self, actor: "User | None", *, done: bool) -> None:
+        from classes import activity
+        from classes.exceptions import RegistrationStateError
+
+        with transaction.atomic():
+            current = (
+                type(self)
+                ._default_manager.select_related("class_offering")
+                .select_for_update(of=("self",))
+                .get(pk=self.pk)
+            )
+            if not current.can_mark_complete:
+                raise RegistrationStateError(
+                    "Only a student holding a seat in a flexible class can be marked complete."
+                )
+            if done and current.completed_at is not None:
+                raise RegistrationStateError("This student is already marked complete.")
+            if not done and current.completed_at is None:
+                raise RegistrationStateError("This student isn't marked complete.")
+            self.completed_at = timezone.now() if done else None
+            self.save(update_fields=["completed_at"])
+            activity.log(
+                CmsActivity.Kind.REGISTRATION_COMPLETED if done else CmsActivity.Kind.REGISTRATION_COMPLETION_UNDONE,
+                class_offering=self.class_offering,
+                registration=self,
+                actor=actor,
+            )
 
     def mark_paid(self, actor: "User | None", note: str = "") -> None:
         """Settle an unpaid promoted registration by hand (cash, comped, check).
@@ -10453,6 +10514,8 @@ class CmsActivity(models.Model):
         REGISTRATION_MOVED = "registration_moved", "Moved"
         REGISTRATION_MARKED_PAID = "registration_marked_paid", "Marked paid"
         REGISTRATION_RESTORED = "registration_restored", "Restored"
+        REGISTRATION_COMPLETED = "registration_completed", "Marked complete"
+        REGISTRATION_COMPLETION_UNDONE = "registration_completion_undone", "Complete undone"
         PAYMENT_LINK_SENT = "payment_link_sent", "Payment link sent"
         DUPLICATE_PAYMENT = "duplicate_payment", "Duplicate payment received"
         WAITLIST_JOINED = "waitlist_joined", "Joined waitlist"

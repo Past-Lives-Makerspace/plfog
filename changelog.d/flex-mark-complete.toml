@@ -1,0 +1,18 @@
+bump = "minor"
+audience = ["instructors", "admins"]
+feature = "classes.teach"
+guidance = "shots"
+target = "classes.mark-complete"
+date = "2026-12-31"
+title = "Mark each flexible-class student complete"
+changes = [
+  "On a flexible class, each student's row on the roster now has Mark Complete. It shows them as Finished with the date, and Undo Complete clears it.",
+  "Marking a student complete emails nobody and changes nothing about their payment. The class stays listed for new students.",
+  "Cancel class on a flexible class now points to Mark Complete, and to the Last day setting for stopping new sign-ups, before it cancels anything.",
+]
+
+[[shots]]
+caption = "On your flexible class's Registrations tab, open a student's menu and press Mark Complete."
+
+[[shots]]
+caption = "Their row now reads Finished with the date. Nobody is emailed, and the class stays listed."

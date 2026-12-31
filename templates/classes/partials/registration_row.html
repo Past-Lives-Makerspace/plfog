@@ -21,6 +21,7 @@ Context:
     <td style="font-size:0.9rem;">{{ reg.email }}</td>
     <td>
         {{ reg.get_status_display }}
+        {% if reg.completed_at and reg.status == 'confirmed' %}<span class="pl-status-badge pl-status-badge--ok" data-roster-flag="completed">Finished {{ reg.completed_at|date:"M j" }}</span>{% endif %}
         {% if reg.refund_state == "failed" %}<span class="pl-status-badge pl-status-badge--fail">Refund failed</span>
         {% elif reg.refund_state == "partial" %}<span class="pl-status-badge pl-status-badge--warn">Partially refunded</span>
         {% elif reg.refund_state == "full" and reg.status != "refunded" %}<span class="pl-status-badge pl-status-badge--muted" data-roster-flag="refunded">Refunded</span>{% endif %}

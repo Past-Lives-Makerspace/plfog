@@ -18,6 +18,21 @@ Student on top). Dividers render only between non-empty groups.
         @click="closeAndRefocus(); $dispatch('{% if reg.restore_needs_charge_choice %}open-modal{% else %}open-confirm{% endif %}', 'restore-reg-{{ reg.pk }}')">Restore</button>
 {% endif %}
 {% endif %}
+{% if can_manage and offering.is_flexible and reg.status == 'confirmed' %}
+{# A flexible class finishes one student at a time; this is the "done" that Cancel class never was. #}
+<div class="pl-row-menu__divider" role="separator"></div>
+{% if reg.completed_at %}
+<button type="button" class="pl-row-menu__item" role="menuitem" data-roster-action="undo-complete"
+        hx-post="{% url 'classes:registration_undo_complete' reg.pk %}"
+        hx-target="#reg-row-{{ reg.pk }}" hx-swap="outerHTML" hx-disabled-elt="this"
+        @click="closeAndRefocus()">Undo Complete</button>
+{% else %}
+<button type="button" class="pl-row-menu__item" role="menuitem" data-roster-action="mark-complete" data-guidance-target="classes.mark-complete"
+        hx-post="{% url 'classes:registration_mark_complete' reg.pk %}"
+        hx-target="#reg-row-{{ reg.pk }}" hx-swap="outerHTML" hx-disabled-elt="this"
+        @click="closeAndRefocus()">Mark Complete</button>
+{% endif %}
+{% endif %}
 {% if can_manage and reg.status == 'pending' %}
 <div class="pl-row-menu__divider" role="separator"></div>
 <button type="button" class="pl-row-menu__item" role="menuitem"

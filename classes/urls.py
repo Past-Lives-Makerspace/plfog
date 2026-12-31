@@ -324,6 +324,8 @@ urlpatterns = [
         name="registration_send_payment_link",
     ),
     path("registrations/<int:pk>/mark-paid/", views.registration_mark_paid, name="registration_mark_paid"),
+    path("registrations/<int:pk>/mark-complete/", views.registration_mark_complete, name="registration_mark_complete"),
+    path("registrations/<int:pk>/undo-complete/", views.registration_undo_complete, name="registration_undo_complete"),
     path(
         "registrations/<int:pk>/confirm-pending/",
         views.registration_confirm_pending,
