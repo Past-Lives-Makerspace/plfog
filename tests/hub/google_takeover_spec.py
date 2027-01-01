@@ -657,11 +657,30 @@ def describe_changing_the_audience():
         google.master = _item(_at(1, 9, 12), **extras)
         row = _row(feeds["public"], _at(1, 9, 12))
         _save(client, row, django_capture_on_commit_callbacks, google_calendar_target="member")
-        assert google.writes == [("patch", PUBLIC_CAL, "evt1"), ("move", MEMBER_CAL, "evt1")]
+        assert google.writes == [("move", MEMBER_CAL, "evt1"), ("patch", MEMBER_CAL, "evt1")]
         assert _extras(google.master) == extras
         event = CommunityEvent.objects.get()
         assert (event.google_event_id, event.google_calendar_id) == ("evt1", MEMBER_CAL)
+        # It keeps its UID there, so the other calendar's next import is its echo.
+        from hub.calendar_service import sync_calendar_feed
+
+        with patch("hub.calendar_service.fetch_ical", return_value=_ical(_vevent("20270109T120000"))):
+            sync_calendar_feed(feeds["member"])
+        _row(feeds["member"], _at(1, 9, 12))
         assert _titles(client, "Food Bank") == 1
+
+    def it_keeps_a_save_google_took_half_of_for_the_retry_to_finish(
+        client, feeds, google, manager, django_capture_on_commit_callbacks
+    ):
+        google.master = _item(_at(1, 9, 12))
+        row = _row(feeds["public"], _at(1, 9, 12))
+        with patch.object(GoogleCalendarClient, "update_event", side_effect=GoogleCalendarError("backend error")):
+            response = _save(client, row, django_capture_on_commit_callbacks, google_calendar_target="member")
+        assert response.status_code == 302
+        event = CommunityEvent.objects.get()
+        assert (event.sync_state, event.google_calendar_id) == (CommunityEvent.SyncState.FAILED, MEMBER_CAL)
+        call_command("retry_calendar_pushes")
+        assert google.writes == [("move", MEMBER_CAL, "evt1"), ("patch", MEMBER_CAL, "evt1")]
 
     def it_writes_nothing_when_google_refuses(client, feeds, google, manager, django_capture_on_commit_callbacks):
         google.master = _item(_at(1, 9, 12))

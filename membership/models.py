@@ -13796,7 +13796,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
 
     # --- Google Calendar sync (delegates to core.integrations) ----------------
 
-    def push_to_google(self, *, actor: User | None = None) -> None:
+    def push_to_google(self, *, actor: User | None = None) -> bool:
         """Push this event to its linked Google Calendar and persist the sync fields.
 
         Best-effort: the service records ``PENDING``/``FAILED`` instead of raising, so a
@@ -13805,7 +13805,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         """
         from core.integrations.google_calendar import push_community_event
 
-        push_community_event(self, actor=actor)
+        took = push_community_event(self, actor=actor)
         self.save(
             update_fields=[
                 "google_event_id",
@@ -13818,6 +13818,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
                 "updated_at",
             ]
         )
+        return took
 
     def remove_from_google(self) -> None:
         """Delete this event from Google (best-effort). Call BEFORE deleting the FOG row —

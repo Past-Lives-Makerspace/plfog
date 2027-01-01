@@ -380,7 +380,8 @@ def portal_event_for(entry: CalendarEvent) -> CommunityEvent | None:
 def take_over(entry: CalendarEvent, original: Original, event: CommunityEvent, *, by: User) -> None:
     """Save ``event``, the composer's filled in :func:`draft_event`, as the portal event this entry is from now on.
 
-    One transaction, with Google's answer inside it: the save stands only if Google took it. The
+    One transaction, with Google's answer inside it: the save stands only if Google took it, or
+    took the first half of a change of calendar, whose rest the retry job sends. The
     rows are locked first, so of two people saving at once the second finds the first one's event.
     What is left (the dates changed on their own, the old Discord copies) follows on the queue.
 
@@ -405,8 +406,7 @@ def take_over(entry: CalendarEvent, original: Original, event: CommunityEvent, *
         _save_as_known(event, by=by)
         changed = _save_changed_dates(entry, event, original, by=by) if event.is_recurring else []
         _carry_discord_copies(rows, event, changed)
-        event.push_to_google(actor=by)
-        if event.sync_state != CommunityEvent.SyncState.SYNCED:
+        if not event.push_to_google(actor=by):
             logger.warning("Google refused the edit of %s: %s", entry.uid, event.sync_error)
             raise OriginalUnavailable(UNREACHABLE)
         enqueue_on_commit(finish_take_over, entry.origin, entry.uid, [other.pk for other in changed])

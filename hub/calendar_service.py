@@ -171,11 +171,25 @@ def pushed_google_uids() -> set[str]:
     return set(events) | set(sessions)
 
 
+def _originals() -> set[tuple[str, str]]:
+    """Each event made in Google that is a portal event now, as ``(calendar, UID)`` (:attr:`CalendarEvent.origin`).
+
+    On the calendar it was edited on, and on the one it is on since: an event moved to the
+    makerspace's other calendar keeps its UID there.
+    """
+    edited = CommunityEvent.objects.exclude(import_source="")
+    made_there = edited.filter(import_source__startswith="google:").values("import_source_uid")
+    now_on = CommunityEvent.objects.pushed().filter(google_ical_uid__in=made_there)
+    return set(edited.values_list("import_source", "import_source_uid")) | {
+        (f"google:{calendar_id}", uid)
+        for calendar_id, uid in now_on.values_list("google_calendar_id", "google_ical_uid")
+    }
+
+
 def _our_uids_on(origin: str) -> set[str]:
     """The UIDs of ours one calendar (:attr:`CalendarEvent.origin`) may hold: what we pushed, and the originals
     on that very calendar that are portal events now."""
-    originals = CommunityEvent.objects.filter(import_source=origin).values_list("import_source_uid", flat=True)
-    return pushed_google_uids() | set(originals)
+    return pushed_google_uids() | {uid for calendar, uid in _originals() if calendar == origin}
 
 
 def our_feed_rows() -> Q:
@@ -187,11 +201,10 @@ def our_feed_rows() -> Q:
     Council Meeting and the ICS export. The import skips them by the same rule.
     """
     ours = Q(uid__in=pushed_google_uids())
-    edited_here: dict[str, list[str]] = {}
-    rows = CommunityEvent.objects.exclude(import_source="").values_list("import_source", "import_source_uid")
-    for origin, uid in rows:
-        edited_here.setdefault(origin, []).append(uid)
-    for origin, uids in edited_here.items():
+    by_calendar: dict[str, list[str]] = {}
+    for origin, uid in _originals():
+        by_calendar.setdefault(origin, []).append(uid)
+    for origin, uids in by_calendar.items():
         ours |= Q(pk__in=CalendarEvent.objects.from_origin(origin, *uids).values("pk"))
     return ours
 

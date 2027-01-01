@@ -57,6 +57,10 @@ class GoogleCalendarError(Exception):
     """A Google Calendar API call failed (wrapped so callers can record ``sync_error``)."""
 
 
+class GoogleCalendarHalfDone(GoogleCalendarError):
+    """Google took the first of an update and a move and refused the second; the next push does the rest."""
+
+
 class GoogleCalendarConfig:
     """Sentinel names for the two "why we're not pushing" reasons, so tests + the sync
     badge share one source of truth for the copy."""
@@ -293,12 +297,16 @@ def _mark(event: CommunityEvent | ClassSession, state: str, error: str) -> None:
         event.synced_at = timezone.now()
 
 
-def push_community_event(event: CommunityEvent, *, actor: User | None = None) -> None:
+def push_community_event(event: CommunityEvent, *, actor: User | None = None) -> bool:
     """Insert or update the event on its target Google calendar; set the sync fields.
 
     NEVER raises — records ``PENDING`` (sync off / no calendar) or ``FAILED`` (API error)
     instead, so the FOG save is never rolled back. Does not itself save; the model's
     ``push_to_google`` persists the mutated fields.
+
+    Returns:
+        Whether Google holds any of the change: all of it, or the first half of a change of
+        calendar, which is ``FAILED`` and finished by the next push.
     """
     from core.models import SiteConfiguration
     from membership.models import CommunityEvent as CE
@@ -312,10 +320,10 @@ def push_community_event(event: CommunityEvent, *, actor: User | None = None) ->
 
     if not (client.enabled and config.google_calendar_sync_enabled):
         _mark(event, CE.SyncState.PENDING, GoogleCalendarConfig.SYNC_OFF)
-        return
+        return False
     if not target:
         _mark(event, CE.SyncState.PENDING, GoogleCalendarConfig.NO_CALENDAR)
-        return
+        return False
 
     body = _build_event_body(event, actor=actor)
     try:
@@ -326,35 +334,83 @@ def push_community_event(event: CommunityEvent, *, actor: User | None = None) ->
         if event.google_schedule:
             event.google_schedule = schedule_fingerprint(event, event.skipped_dates)
         _mark(event, CE.SyncState.SYNCED, "")
+        return True
     except GoogleCalendarError as exc:
         _mark(event, CE.SyncState.FAILED, str(exc)[:_SYNC_ERROR_MAX])
+        return isinstance(exc, GoogleCalendarHalfDone)
 
 
 def _update_copy(
     client: GoogleCalendarClient, event: CommunityEvent, target: str, body: dict[str, Any]
 ) -> dict[str, Any]:
-    """Update the event's Google copy where it is, then move it if its target calendar changed.
+    """Update the event's Google copy, moving it first or last when its target calendar changed.
 
-    In that order, so a refusal at either step leaves one whole event on the calendar the row
-    names, for the next push to finish. A copy that is not there may have moved already, in a
-    push whose answer was lost; one on neither calendar was deleted by hand and is made again.
-    Any other failure propagates, so :func:`push_community_event` records ``FAILED``.
+    The order keeps members-only words off the public calendar, where they would stay if the
+    next call failed: an event going to the members calendar moves before it is updated, and
+    one going public is updated before it moves. A move is written on ``event`` at once, so a
+    push that fails after it is finished by the next one on the right calendar.
+
+    Raises:
+        GoogleCalendarHalfDone: Google took one of the two steps.
+        GoogleCalendarError: Google refused the first. Either way the event is whole on the
+            calendar ``event.google_calendar_id`` names, except after a move whose answer was
+            lost, which :func:`_move_copy` finds on the next push.
     """
-    held_on = event.google_calendar_id or target
+    from membership.models import CommunityEvent as CE
+
     changes = _changes(event, body)
-    try:
-        g = client.update_event(held_on, event.google_event_id, changes)
-    except GoogleCalendarError as exc:
-        if held_on == target or not _is_gone(exc):
-            raise
-    else:
-        return g if held_on == target else client.move_event(held_on, event.google_event_id, target)
-    try:
+    if event.google_calendar_id in ("", target):
         return client.update_event(target, event.google_event_id, changes)
+
+    updated = False
+    if event.google_calendar_target == CE.GoogleCalendarTarget.PUBLIC:
+        try:
+            client.update_event(event.google_calendar_id, event.google_event_id, changes)
+            updated = True
+        except GoogleCalendarError as exc:
+            if not _is_gone(exc):
+                raise  # gone: perhaps moved already, which the move below finds out
+    try:
+        moved = _move_copy(client, event, target)
+        if moved is None:
+            return client.insert_event(target, body)
+        event.google_event_id = moved["id"]
+        event.google_ical_uid = moved.get("iCalUID") or event.google_ical_uid
+        event.google_calendar_id = target
+        return moved if updated else client.update_event(target, event.google_event_id, changes)
+    except GoogleCalendarError as exc:
+        if updated or event.google_calendar_id == target:
+            raise GoogleCalendarHalfDone(str(exc)) from exc
+        raise
+
+
+def _move_copy(client: GoogleCalendarClient, event: CommunityEvent, target: str) -> dict[str, Any] | None:
+    """Move the event's copy to ``target`` and return it there, or None when neither calendar has one.
+
+    A move that finds nothing (404 or 410) may have happened already, in a push whose answer was
+    lost, so the destination is looked at before anything is made again; and a copy still on its
+    old calendar means the move itself was refused, never that a second one is wanted.
+    """
+    try:
+        return client.move_event(event.google_calendar_id, event.google_event_id, target)
     except GoogleCalendarError as exc:
         if not _is_gone(exc):
             raise
-    return client.insert_event(target, body)
+        already_there = _copy_on(client, target, event.google_event_id)
+        if already_there is None and _copy_on(client, event.google_calendar_id, event.google_event_id) is not None:
+            raise
+        return already_there
+
+
+def _copy_on(client: GoogleCalendarClient, calendar_id: str, event_id: str) -> dict[str, Any] | None:
+    """The live event ``event_id`` on a calendar, or None when it is not there or was deleted."""
+    try:
+        item = client.get_event(calendar_id, event_id)
+    except GoogleCalendarError as exc:
+        if _is_gone(exc):
+            return None
+        raise
+    return None if item.get("status") == "cancelled" else item
 
 
 def _changes(event: CommunityEvent, body: dict[str, Any]) -> dict[str, Any]:
@@ -393,8 +449,9 @@ def has_guests(item: dict[str, Any]) -> bool:
 def audience_hold(event: CommunityEvent) -> str:
     """Why the event's audience, which is the calendar it is on, must stay; ``""`` when it may change.
 
-    Moving an event hands it to another organizer, which its guests would notice, and a series
-    some of whose dates are events of their own here would leave them behind.
+    Moving an event hands it to another organizer, and Google does not say its guests come along,
+    so one with guests stays. A series some of whose dates are events of their own here would
+    leave them behind.
     """
     if not (event.google_event_id and event.google_calendar_id):
         return ""
