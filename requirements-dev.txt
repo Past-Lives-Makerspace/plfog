@@ -102,7 +102,7 @@ discord-py==2.7.1
     # via
     #   -c requirements.txt
     #   -r requirements.in
-dj-database-url==3.1.2
+dj-database-url==3.2.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -123,7 +123,7 @@ django==6.0.11
     #   djangorestframework
     #   drf-spectacular
     #   drf-spectacular-sidecar
-django-allauth==65.23.2
+django-allauth==65.23.3
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -152,7 +152,7 @@ django-tasks-db==0.13.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
-django-unfold==0.112.0
+django-unfold==0.113.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
@@ -324,7 +324,7 @@ pillow-heif==1.9.0
     # via
     #   -c requirements.txt
     #   -r requirements.in
-playwright==1.66.0
+playwright==1.66.1
     # via
     #   -r requirements-dev.in
     #   axe-playwright-python
@@ -350,11 +350,11 @@ protobuf==7.36.2
     #   google-api-core
     #   googleapis-common-protos
     #   proto-plus
-psycopg==3.3.10
+psycopg==3.3.11
     # via
     #   -c requirements.txt
     #   -r requirements.in
-psycopg-binary==3.3.10
+psycopg-binary==3.3.11
     # via
     #   -c requirements.txt
     #   psycopg

@@ -18,6 +18,6 @@ Faker>=40.83.0
 respx>=0.21
 # Local dev only (shell_plus and friends); settings.py adds it to INSTALLED_APPS when installed.
 django-extensions>=3.2
-playwright>=1.66.0
+playwright>=1.66.1
 pytest-playwright>=0.5
 axe-playwright-python>=0.1

@@ -4,13 +4,13 @@
 # requirements-dev.in.
 # 6.0 is the first release with django.tasks, which the durable task queue runs on (core/tasks.py).
 Django>=6.0,<6.1
-django-allauth>=65.23.2
+django-allauth>=65.23.3
 django-oauth-toolkit>=3.4,<4.0
-django-unfold>=0.112.0
+django-unfold>=0.113.0
 gunicorn>=23.0
 whitenoise>=6.8
-psycopg[binary]>=3.3.10
-dj-database-url>=2.3
+psycopg[binary]>=3.3.11
+dj-database-url>=3.2.0
 django-anymail[resend]>=12.0
 # sentry-sdk 3.0 removed sentry_sdk.scrubber, which plfog/settings.py imports for the door_code
 # scrubber, so every build failed at collectstatic. Lift the ceiling with that import moved.
