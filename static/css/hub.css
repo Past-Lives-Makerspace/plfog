@@ -3628,7 +3628,7 @@ a:hover { color: var(--hub-link-hover); }
     display: flex; gap: 0.5rem; font-size: 0.8125rem;
 }
 .pl-profile-preview__contact-row > span:first-child {
-    flex-shrink: 0; min-width: 56px;
+    flex-shrink: 0; min-width: 64px;
     color: var(--hub-text-muted);
     font-size: 0.6875rem; font-weight: 700;
     text-transform: uppercase; letter-spacing: 0.04em;
