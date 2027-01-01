@@ -3461,6 +3461,16 @@ a:hover { color: var(--hub-link-hover); }
 
 .pl-profile-row textarea { resize: vertical; min-height: 96px; }
 
+/* Birthday: month, day and year side by side, as wide as what they hold (rule 28) */
+.pl-birthday-fields {
+    display: grid; grid-template-columns: 9rem 5.5rem 9rem; gap: 0.75rem;
+}
+.pl-profile-row .pl-birthday-fields input { height: 100%; }
+@media (max-width: 560px) {
+    .pl-birthday-fields { grid-template-columns: 1fr 1fr; }
+    .pl-birthday-fields > :last-child { grid-column: 1 / -1; }
+}
+
 .pl-profile-row input:focus,
 .pl-profile-row select:focus,
 .pl-profile-row textarea:focus {

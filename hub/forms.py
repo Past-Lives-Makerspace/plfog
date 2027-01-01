@@ -23,6 +23,7 @@ from django.core.validators import MaxLengthValidator
 from django.db.models import Case, Q, QuerySet, TextChoices, Value, When
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.dates import MONTHS
 from django.utils.formats import date_format
 from django.utils.html import escape
 from django.utils.text import slugify
@@ -742,6 +743,38 @@ class ProfileSettingsForm(NameShownFieldMixin, MemberPhotoFormBase):
         label="Marketing opportunities",
     )
 
+    # The birthday (#1956): a month and a day that go together, and a year that may stay empty.
+    birth_month = forms.TypedChoiceField(
+        required=False,
+        coerce=int,
+        empty_value=None,
+        choices=[("", "Month"), *MONTHS.items()],
+        widget=forms.Select(attrs={"aria-label": "Birthday month"}),
+    )
+    birth_day = forms.TypedChoiceField(
+        required=False,
+        coerce=int,
+        empty_value=None,
+        choices=[("", "Day"), *((day, str(day)) for day in range(1, 32))],
+        widget=forms.Select(attrs={"aria-label": "Birthday day"}),
+    )
+    birth_year = forms.IntegerField(
+        required=False,
+        min_value=1900,
+        widget=forms.TextInput(
+            attrs={
+                "aria-label": "Birth year, optional",
+                "placeholder": "Year (optional)",
+                "inputmode": "numeric",
+                "maxlength": "4",
+            }
+        ),
+        error_messages={
+            "invalid": "Enter the year as four digits, like 1990.",
+            "min_value": "Enter the year as four digits, like 1990.",
+        },
+    )
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         # Admins, Guild Leads, and Instructors are always listed —
@@ -755,20 +788,48 @@ class ProfileSettingsForm(NameShownFieldMixin, MemberPhotoFormBase):
         self._make_name_shown_optional(self.fields)
         self.name_shown_examples = name_shown_examples(self.instance)
 
-        current = self.instance.directory_visibility if self.instance and self.instance.pk else {}
         for field_name in Member.DIRECTORY_TOGGLEABLE_FIELDS:
             self.fields[f"{self.VISIBILITY_PREFIX}{field_name}"] = forms.BooleanField(
                 required=False,
-                initial=bool(current.get(field_name, True)),
+                initial=self.instance.is_public(field_name),
                 label=f"Show {field_name.replace('_', ' ')} on my directory card",
             )
+
+    def clean(self) -> dict[str, Any]:
+        """Hold the birthday together once each of its parts is valid by itself."""
+        cleaned = cast(dict[str, Any], super().clean())
+        if not {"birth_month", "birth_day", "birth_year"} & set(self.errors):
+            self._check_birthday(cleaned["birth_month"], cleaned["birth_day"], cleaned["birth_year"])
+        return cleaned
+
+    def _check_birthday(self, month: int | None, day: int | None, year: int | None) -> None:
+        """Refuse half a birthday, a date that does not exist and one that has not happened yet."""
+        if month is None and day is None:
+            if year is not None:
+                self.add_error("birth_year", "Pick a month and day to go with the year.")
+            return
+        if month is None:
+            self.add_error("birth_month", "Pick a month to go with the day.")
+            return
+        if day is None:
+            self.add_error("birth_day", "Pick a day to go with the month.")
+            return
+        try:
+            # With no year any leap year does, so February 29 is accepted.
+            born = date(2000 if year is None else year, month, day)
+        except ValueError:
+            shown = f"{MONTHS[month]} {day}" if year is None else f"{MONTHS[month]} {day}, {year}"
+            self.add_error("birth_day", f"{shown} is not a real date.")
+            return
+        if year is not None and born > timezone.localdate():
+            self.add_error("birth_year", "That date has not happened yet.")
 
     def _apply_directory_fields(self, member: Member) -> None:
         """Force-list privileged roles and fold the visibility toggles into JSON."""
         if member.must_be_listed_in_directory:
             member.show_in_directory = True
         member.directory_visibility = {
-            field_name: bool(self.cleaned_data.get(f"{self.VISIBILITY_PREFIX}{field_name}", True))
+            field_name: bool(self.cleaned_data[f"{self.VISIBILITY_PREFIX}{field_name}"])
             for field_name in Member.DIRECTORY_TOGGLEABLE_FIELDS
         }
 
@@ -791,6 +852,9 @@ class ProfileSettingsForm(NameShownFieldMixin, MemberPhotoFormBase):
             "phone",
             "discord_handle",
             "about_me",
+            "birth_month",
+            "birth_day",
+            "birth_year",
             "profile_photo",
             "show_in_directory",
             "name_shown_to_members",
