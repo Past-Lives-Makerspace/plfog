@@ -1,0 +1,7 @@
+bump = "patch"
+audience = ["members"]
+date = "2027-01-01"
+title = "Class reminder emails show the right time in the subject"
+changes = [
+  "The subject line of a class reminder showed the class eight hours late, like 10:30 PM for a 2:30 PM class. It now shows the same time as the email itself.",
+]

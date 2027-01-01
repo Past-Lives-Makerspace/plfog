@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("membership", "0341_upcoming_members"),
+        ("membership", "0342_who_can_reserve"),
     ]
 
     operations = [

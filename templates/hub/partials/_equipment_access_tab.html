@@ -1,0 +1,61 @@
+{% comment %}
+The equipment manage page's Who Can Reserve tab (#1952, mockups/1952-reserve-guide.html?view=access).
+Context from equipment_views._access_tab_context:
+  access_form        — EquipmentReserveAccessForm; its choice_hints is the line under each choice
+  approves_reservers — whether the viewer may change the Approved Members list (permissions.can_approve_reservers)
+  approved_reservers — the AdminCapability rows behind it, each with its member and granted_by
+  approve_form, approve_form_open — the + Add a Member modal's form, open again after a refused add
+{% endcomment %}
+{% load hub_tags %}
+<div class="hub-card pl-equip-panel pl-equip-access" data-who-can-reserve data-guidance-target="reservations.who-can-reserve">
+  <h2 class="hub-detail-label pl-equip-panel__title" id="equip-access-title">Who Can Reserve</h2>
+  <form method="post" action="{% url 'hub_equipment_access_save' equipment.slug %}" class="hub-form">
+    {% csrf_token %}
+    <div class="pl-radio-group" role="radiogroup" aria-labelledby="equip-access-title">
+      {% for radio in access_form.who_can_reserve %}
+      <label class="pl-radio-option">
+        {{ radio.tag }}
+        <span class="pl-radio-option__label">{{ radio.choice_label }}<span class="pl-radio-option__hint">{{ access_form.choice_hints|get_item:radio.data.value }}</span></span>
+      </label>
+      {% endfor %}
+    </div>
+    {% for error in access_form.who_can_reserve.errors %}<p class="pl-field-error" role="alert">{{ error }}</p>{% endfor %}
+    <div class="pl-equip-access__actions">
+      <button type="submit" class="pl-btn pl-btn--primary">Save</button>
+    </div>
+  </form>
+</div>
+
+{% if approves_reservers %}
+<div class="hub-card pl-equip-panel pl-equip-access" data-approved-members data-guidance-target="reservations.approved-members">
+  <div class="pl-equip-access__head">
+    <h2 class="hub-detail-label pl-equip-access__title">Approved Members</h2>
+    <button type="button" class="hub-btn hub-btn--sm" @click="$dispatch('open-modal', 'equip-reserver-add')">+ Add a Member</button>
+  </div>
+  <p class="hub-text-muted pl-equip-access__lead">They can reserve every room set to approved members, not only this one.</p>
+  {% if approved_reservers %}
+  <table class="pl-members-table pl-equip-access__table">
+    <thead><tr><th scope="col">Name</th><th scope="col">Added by</th><th scope="col">Actions</th></tr></thead>
+    <tbody>
+      {% for grant in approved_reservers %}
+      <tr data-approved-member="{{ grant.member_id }}">
+        <td>{{ grant.member.staff_label }}</td>
+        <td>{% if grant.granted_by %}{{ grant.granted_by.member.display_name|default:"An admin" }}{% else %}Not recorded{% endif %}</td>
+        <td>{% include "components/row_actions.html" with menu_include="hub/partials/_equipment_reserver_menu.html" menu_label="Actions for "|add:grant.member.staff_label %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="pl-equip-access__empty" data-approved-members-empty>No approved members yet.</p>
+  {% endif %}
+</div>
+{% for grant in approved_reservers %}
+{% with key=grant.member_id|stringformat:"s" %}
+{% url 'hub_equipment_reserver_remove' equipment.slug grant.member_id as reserver_remove_url %}
+{% include "components/confirm_modal.html" with confirm_id="del-reserver-"|add:key confirm_action_url=reserver_remove_url confirm_title="Remove this approved member?" confirm_message=grant.member.staff_label|add:" will no longer be able to reserve rooms set to approved members. Reservations they already made stay." confirm_button_text="Remove" %}
+{% endwith %}
+{% endfor %}
+{% include "components/modal.html" with modal_id="equip-reserver-add" modal_title="Add a Member" modal_size="sm" modal_body_include="hub/partials/_equipment_reserver_add_form.html" %}
+{% if approve_form_open %}<div x-data x-init="$nextTick(() => $dispatch('open-modal', 'equip-reserver-add'))" hidden></div>{% endif %}
+{% endif %}

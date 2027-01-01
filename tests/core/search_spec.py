@@ -22,6 +22,7 @@ from hub.views import ADMIN_TOOL_SECTIONS
 from membership.models import AdminCapability, GuildStaffMembership, Member
 from classes.factories import ClassOfferingFactory
 from tests.membership.factories import (
+    EquipmentFactory,
     GuildFactory,
     GuildMembershipFactory,
     GuildStaffMembershipFactory,
@@ -81,6 +82,7 @@ def describe_index_for():
         member = _member(fog_role=Member.FogRole.ADMIN)
         give_financials(member.user)
         GuildFactory(is_active=True)
+        EquipmentFactory()  # Who Can Reserve (#1952) opens on an item they manage
         keys = _keys(member)
         assert {"admin.manage-members", "admin.discord-settings", "classes.teach", "guild.staff"} <= keys
         assert set(GUIDANCE) - {"account.payouts"} <= keys  # Payouts follows their own earnings (OWN_GATES)

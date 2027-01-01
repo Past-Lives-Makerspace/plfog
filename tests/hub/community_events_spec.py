@@ -1121,6 +1121,48 @@ def describe_events_tab_visibility():
         assert b"+ Add event" in resp.content
         assert reverse("hub_event_add").encode() in resp.content
 
+    def it_shows_a_calendar_administrator_edit_and_delete_that_both_work(client: Client):
+        _granted_user("cal_manager", AdminCapability.Capability.EVENTS_APPROVER)
+        live = CommunityEventFactory(community=True, title="Open Mic Night")
+        client.login(username="cal_manager", password="pass")
+        edit, delete = reverse("hub_event_edit", args=[live.pk]), reverse("hub_event_delete", args=[live.pk])
+        page = client.get(reverse("hub_community_calendar")).content.decode()
+        assert f'href="{edit}"' in page
+        assert f'action="{delete}"' in page
+        assert client.get(edit).status_code == 200
+        assert client.post(delete).status_code == 302
+        assert not CommunityEvent.objects.filter(pk=live.pk).exists()
+
+    def it_shows_a_calendar_administrator_the_scheduled_events_with_both_actions(client: Client):
+        _granted_user("cal_parked", AdminCapability.Capability.EVENTS_APPROVER)
+        parked = CommunityEventFactory(
+            community=True,
+            moderation_state=CommunityEvent.ModerationState.SCHEDULED,
+            publish_at=timezone.now() + timedelta(days=3),
+        )
+        client.login(username="cal_parked", password="pass")
+        resp = client.get(reverse("hub_community_calendar"))
+        page = resp.content.decode()
+        assert list(resp.context["scheduled_events"]) == [parked]
+        assert "pl-scheduled-events" in page
+        assert f'href="{reverse("hub_event_edit", args=[parked.pk])}"' in page
+        assert f'action="{reverse("hub_event_delete", args=[parked.pk])}"' in page
+
+    def it_shows_neither_to_a_can_create_events_holder(client: Client):
+        _granted_user("cal_creator", AdminCapability.Capability.EVENT_CREATOR)
+        live = CommunityEventFactory(community=True, title="Open Mic Night")
+        CommunityEventFactory(
+            community=True,
+            moderation_state=CommunityEvent.ModerationState.SCHEDULED,
+            publish_at=timezone.now() + timedelta(days=3),
+        )
+        client.login(username="cal_creator", password="pass")
+        page = client.get(reverse("hub_community_calendar")).content.decode()
+        assert "Open Mic Night" in page
+        assert reverse("hub_event_edit", args=[live.pk]) not in page
+        assert reverse("hub_event_delete", args=[live.pk]) not in page
+        assert "pl-scheduled-events" not in page
+
 
 @pytest.mark.django_db
 def describe_header_cta():

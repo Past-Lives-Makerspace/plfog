@@ -226,7 +226,7 @@
     {% include "hub/partials/_my_proposed_events.html" %}
 
     {% comment %}
-      Admin-only: site-wide events parked in SCHEDULED. Absent for non-admins (scheduled_events is
+      Managers only (an admin or a Calendar Administrator): site-wide events parked in SCHEDULED. Absent for everyone else (scheduled_events is
       empty), and absent when there are none — so a parked event stays findable/editable/cancellable.
     {% endcomment %}
     {% if scheduled_events %}

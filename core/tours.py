@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
 
-from django.urls import reverse
+from django.urls import resolve, reverse
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -774,7 +774,9 @@ def _step_href(navigate: str, kwargs: dict[str, Any], query: dict[str, Any]) -> 
     return path
 
 
-def _tour_payload(tour: Tour, member: Member, *, autostart: bool, entry_path: str | None = None) -> dict[str, Any]:
+def _tour_payload(
+    request: HttpRequest, tour: Tour, member: Member, *, autostart: bool, entry_path: str | None = None
+) -> dict[str, Any]:
     """The json_script payload ``pl_tour.js`` consumes.
 
     Resolves each step's ``navigate`` to a concrete relative href (member-resolved
@@ -783,14 +785,20 @@ def _tour_payload(tour: Tour, member: Member, *, autostart: bool, entry_path: st
     resolver raises ``ValueError`` (no eligible object → a shorter, still-coherent
     tour rather than a 500).
 
+    Steps on a page the feature gate refuses this visitor are dropped too (#1954): the one that
+    navigates there and every later one that stays there, up to the next step onto an open page.
+
     ``entry_path`` is the entry page actually being served, when it is one: a guild staff tour's
     entry depends on the guild, and the member's first guild (``entry_url_kwargs``) is the wrong
     one on any other, where the runtime's location check would refuse every step.
     """
+    from hub.feature_gate import refusing_feature
+
     if entry_path is None:
         entry_kwargs = tour.entry_url_kwargs(member) if tour.entry_url_kwargs is not None else {}
         entry_path = reverse(tour.entry_url_name, kwargs=entry_kwargs)
     current_path = entry_path
+    refused = refusing_feature(request, tour.entry_url_name) is not None
     steps: list[dict[str, Any]] = []
     for step in tour.steps:
         try:
@@ -803,6 +811,9 @@ def _tour_payload(tour: Tour, member: Member, *, autostart: bool, entry_path: st
         if step.navigate is not None:
             href = _step_href(step.navigate, nav_kwargs, query)
             current_path = urlsplit(href).path
+            refused = refusing_feature(request, resolve(current_path).view_name) is not None
+        if refused:
+            continue
         steps.append(
             {
                 "target": step.target,
@@ -857,7 +868,7 @@ def tour_offer_context(request: HttpRequest, tour_key: str) -> dict[str, Any]:
     if request.GET.get("tour") == tour_key:
         return {
             "tour": tour,
-            "tour_json": _tour_payload(tour, member, autostart=True, entry_path=entry_path),
+            "tour_json": _tour_payload(request, tour, member, autostart=True, entry_path=entry_path),
             "show_tour_offer": False,
             "tour_autostart": True,
         }
@@ -882,7 +893,7 @@ def tour_offer_context(request: HttpRequest, tour_key: str) -> dict[str, Any]:
         return empty
     return {
         "tour": tour,
-        "tour_json": _tour_payload(tour, member, autostart=False, entry_path=entry_path),
+        "tour_json": _tour_payload(request, tour, member, autostart=False, entry_path=entry_path),
         "show_tour_offer": True,
         "tour_autostart": False,
     }
