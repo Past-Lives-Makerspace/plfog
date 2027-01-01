@@ -2121,10 +2121,14 @@ _CURATED: dict[str, EventCopy] = {
     ),
     # class.under_minimum — a day before registration closes, the class is still short of its
     # minimum signups (#1182). To every instructor; names the count, the minimum, how many more
-    # it needs and when it will be cancelled.
+    # it needs and when it will be cancelled. on_date / on_date_and_time say when the class first meets
+    # and arrive PRE-BUILT with their leading " on ", empty for a class with no dates, so no space
+    # goes before them (#1955).
     "class.under_minimum": EventCopy(
         placeholders=(
             "class_title",
+            "on_date",
+            "on_date_and_time",
             "confirmed_count",
             "minimum_signups",
             "needed_count",
@@ -2133,6 +2137,8 @@ _CURATED: dict[str, EventCopy] = {
         ),
         sample_context={
             "class_title": "Make Two Mugs",
+            "on_date": " on Sunday, November 22",
+            "on_date_and_time": " on Sunday, November 22 at 6:00 PM",
             "confirmed_count": "2",
             "minimum_signups": "4",
             "needed_count": "2",
@@ -2141,16 +2147,17 @@ _CURATED: dict[str, EventCopy] = {
         },
         channels={
             Channel.IN_APP: ChannelCopy(
-                subject="{{ class_title }} needs {{ needed_count }} more signups",
+                subject="{{ class_title }}{{ on_date }} needs {{ needed_count }} more signups",
                 body_text=(
                     "{{ confirmed_count }} of the {{ minimum_signups }} it needs to run. "
                     "It will be cancelled on {{ cancel_at }} if it is still short."
                 ),
             ),
             Channel.EMAIL: ChannelCopy(
-                subject="{{ class_title }} needs {{ needed_count }} more signups to run",
+                subject="{{ class_title }}{{ on_date }} needs {{ needed_count }} more signups to run",
                 body_text=(
-                    "Your class {{ class_title }} has {{ confirmed_count }} confirmed signups. "
+                    "Your class {{ class_title }}{{ on_date_and_time }} has {{ confirmed_count }} "
+                    "confirmed signups. "
                     "It needs {{ minimum_signups }} to run, so {{ needed_count }} more.\n\n"
                     "If it is still short when registration closes on {{ cancel_at }}, it will be "
                     "cancelled and everyone who signed up will be refunded.\n\n"
@@ -2158,8 +2165,9 @@ _CURATED: dict[str, EventCopy] = {
                     "Past Lives Makerspace"
                 ),
                 body_html=(
-                    "<p>Your class <strong>{{ class_title }}</strong> has {{ confirmed_count }} confirmed "
-                    "signups. It needs {{ minimum_signups }} to run, so {{ needed_count }} more.</p>"
+                    "<p>Your class <strong>{{ class_title }}</strong>{{ on_date_and_time }} has "
+                    "{{ confirmed_count }} confirmed signups. It needs {{ minimum_signups }} to run, "
+                    "so {{ needed_count }} more.</p>"
                     "<p>If it is still short when registration closes on <strong>{{ cancel_at }}</strong>, "
                     "it will be cancelled and everyone who signed up will be refunded.</p>"
                     '<p style="text-align:center;margin:24px 0 8px;"><a href="{{ manage_url }}" '
