@@ -761,6 +761,7 @@ class ProfileSettingsForm(NameShownFieldMixin, MemberPhotoFormBase):
     birth_year = forms.IntegerField(
         required=False,
         min_value=1900,
+        max_value=9999,
         widget=forms.TextInput(
             attrs={
                 "aria-label": "Birth year, optional",
@@ -772,6 +773,7 @@ class ProfileSettingsForm(NameShownFieldMixin, MemberPhotoFormBase):
         error_messages={
             "invalid": "Enter the year as four digits, like 1990.",
             "min_value": "Enter the year as four digits, like 1990.",
+            "max_value": "Enter the year as four digits, like 1990.",
         },
     )
 
@@ -796,8 +798,17 @@ class ProfileSettingsForm(NameShownFieldMixin, MemberPhotoFormBase):
             )
 
     def clean(self) -> dict[str, Any]:
-        """Hold the birthday together once each of its parts is valid by itself."""
+        """Hold the birthday together once each of its parts is valid by itself.
+
+        A post with no birthday row in it (a page opened before the row existed) keeps the saved
+        birthday and its switch, instead of reading as the member clearing them.
+        """
         cleaned = cast(dict[str, Any], super().clean())
+        if self.add_prefix("birth_month") not in self.data:
+            for name in ("birth_month", "birth_day", "birth_year"):
+                cleaned[name] = getattr(self.instance, name)
+            cleaned[f"{self.VISIBILITY_PREFIX}birthday"] = self.instance.is_public("birthday")
+            return cleaned
         if not {"birth_month", "birth_day", "birth_year"} & set(self.errors):
             self._check_birthday(cleaned["birth_month"], cleaned["birth_day"], cleaned["birth_year"])
         return cleaned

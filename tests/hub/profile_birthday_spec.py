@@ -93,6 +93,14 @@ def describe_saving_a_birthday():
         _save_profile(client, birth_month="", birth_day="", birth_year="")
         assert _birthday_of(member) == (None, None, None)
 
+    def it_keeps_the_birthday_and_its_switch_when_a_post_has_no_birthday_row(client: Client):
+        member = _login(client)
+        _save_profile(client, birth_month="3", birth_day="14", birth_year=str(YEAR), show_birthday="on")
+        _save_profile(client, pronouns="they/them")
+        assert _birthday_of(member) == (3, 14, YEAR)
+        assert member.pronouns == "they/them"
+        assert member.is_public("birthday") is True
+
     def it_shows_the_member_their_saved_birthday(client: Client):
         member = _login(client)
         Member.objects.filter(pk=member.pk).update(birth_month=3, birth_day=14, birth_year=YEAR)
@@ -112,6 +120,7 @@ def describe_refusing_a_birthday():
             (("2", "30", ""), "birth_day", "February 30 is not a real date."),
             (("2", "29", "1990"), "birth_day", "February 29, 1990 is not a real date."),
             (("3", "14", "90"), "birth_year", "Enter the year as four digits, like 1990."),
+            (("3", "14", "3000000000"), "birth_year", "Enter the year as four digits, like 1990."),
             (("3", "14", "soon"), "birth_year", "Enter the year as four digits, like 1990."),
         ],
     )
