@@ -14,6 +14,8 @@ it reached and the sign-ups it took to payment; what is stored for good is a tot
   when the browser refused it. A Next that arrives, the payment page and a free sign-up are counted here.
 - A paid sign-up counts when its payment confirms. The Checkout carries the visit's day
   (:func:`checkout_metadata`), so a sign-up staff confirm by hand, which has none, is not counted.
+- A crawler counts nothing (:func:`is_crawler`): the class pages are public, and one that runs a page's
+  scripts reports it opened like a person's browser does.
 - A waitlist visit counts nothing: the register view never calls in here for one.
 
 Counting never touches the sign-up: every function here logs its own failure and returns.
@@ -22,6 +24,7 @@ Counting never touches the sign-up: every function here logs its own failure and
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Iterable, Mapping
 from datetime import date
 from functools import wraps
@@ -68,6 +71,16 @@ FIELD_REASONS: tuple[tuple[str, Reason], ...] = (
 )
 #: What the email field says of an address that is itself fine to read.
 _EMAIL_TYPED_WRONG = frozenset({"required", "invalid"})
+
+
+#: How a crawler names itself in its user agent: its kind, or the "+http" address explaining it. Not a
+#: Cubot, which is a make of phone.
+_CRAWLER = re.compile(r"(?<!cu)bot|crawl|spider|indexer|externalhit|externalagent|\+https?:", re.IGNORECASE)
+
+
+def is_crawler(request: HttpRequest) -> bool:
+    """Whether the request says it comes from a crawler, like Meta's or Google's. One that hides is not caught."""
+    return _CRAWLER.search(request.headers.get("User-Agent", "")) is not None
 
 
 def _never_raises[**P](count: Callable[P, None]) -> Callable[P, None]:

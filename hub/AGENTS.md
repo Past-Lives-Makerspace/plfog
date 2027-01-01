@@ -40,6 +40,7 @@ Rules:
 | `admin_home.py`, `admin_home_views.py` | Home's Admin tab and its CSV; the Guild Officers CSV |
 | `officer_home.py`, `officer_dashboard.py`, `officer_cards.py`, `officer_latest.py` | Home's Guild Officers tab |
 | `council_notes_views.py` | Council Meeting notes under `/home/council-notes/` |
+| `equipment_access_views.py` | The item manage page's Who Can Reserve tab (#1952): the setting, and adding and removing approved members |
 | `council_reminders_views.py` | Council Reminders under `/home/council-reminders/` (`council_secretary_required`) |
 | `home.py` | Home's context (`build_home_context`, `HomeBanner`, `UPCOMING_CAP`) |
 | `announcement_admin_views.py`, `spotlight_views.py`, `spotlight_forms.py`, `spotlight.py` | Spotlight messages (Home ticker) and the sidebar version card |
@@ -68,7 +69,7 @@ Rules:
 | `leadership_views.py`, `location_views.py`, `notification_views.py`, `notification_forms.py` | Leadership Directory, Locations, notification copy admin |
 | `permission_setup_views.py`, `staff_onboarding_views.py`, `tutorial.py`, `day_off_views.py` | Get Set Up card, guild staff walkthrough, self serve tutorial, old Days Off redirects |
 | `api_token.py` | Settings > API (#1792): an admin's own DRF token; create, replace and revoke post to `user_settings` by `form_id`, the key shows once in that answer |
-| `feature_gate.py` | `FeatureGateMiddleware` (#1815): a feature in Admins and chosen people refuses its `Feature.pages` on the members surface through `fog_admin_required`; no other state closes a page |
+| `feature_gate.py` | `FeatureGateMiddleware` (#1815): a feature in Admins and chosen people refuses its `Feature.pages` on the members surface through `fog_admin_required`; no other state closes a page. `refusing_feature(request, view_name)` is its answer, and guided tours ask it too, to leave out stops on refused pages (#1954) |
 | `view_as.py`, `context_processors.py`, `autosave.py`, `toast.py` | View As preview, `hub_sidebar` context, autosave JSON, HTMX toasts |
 | `wiki_views.py` | member wiki; every view `@login_required` except the sticker route, and never gated on the wiki switch |
 

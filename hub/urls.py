@@ -17,6 +17,7 @@ from . import (
     day_off_views,
     discord_views,
     door_code_views,
+    equipment_access_views,
     equipment_session_views,
     equipment_views,
     event_admin_views,
@@ -640,6 +641,22 @@ urlpatterns = [
         "equipment/<slug:slug>/manage/staff/<int:pk>/remove/",
         equipment_views.hub_equipment_staff_remove,
         name="hub_equipment_staff_remove",
+    ),
+    # Who Can Reserve (#1952): the setting, and the approved members behind its middle choice.
+    path(
+        "equipment/<slug:slug>/manage/access/",
+        equipment_access_views.hub_equipment_access_save,
+        name="hub_equipment_access_save",
+    ),
+    path(
+        "equipment/<slug:slug>/manage/access/members/add/",
+        equipment_access_views.hub_equipment_reserver_add,
+        name="hub_equipment_reserver_add",
+    ),
+    path(
+        "equipment/<slug:slug>/manage/access/members/<int:member_pk>/remove/",
+        equipment_access_views.hub_equipment_reserver_remove,
+        name="hub_equipment_reserver_remove",
     ),
     # Equipment-owned orientations: type formset, one-off slots, slot cancel (manage tab).
     path(

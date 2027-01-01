@@ -45,7 +45,8 @@ def describe_the_sell_your_work_tour():
         assert TOUR.auto_offer is False
 
     def it_walks_from_the_pieces_page_to_new_piece_in_order(piece_sales_on):
-        steps = _tour_payload(TOUR, SellerFactory(), autostart=True)["steps"]
+        seller = SellerFactory()
+        steps = _tour_payload(_request(seller), TOUR, seller, autostart=True)["steps"]
         assert [(_key(step["target"]), step["page_path"]) for step in steps] == [
             ("sell.new-piece", reverse("sell:pieces")),
             ("sell.photos", reverse("sell:new")),
@@ -75,10 +76,12 @@ def describe_the_sell_your_work_tour():
         client = signed_in(seller)
         pages = {
             path: client.get(path).content.decode()
-            for path in {step["page_path"] for step in _tour_payload(TOUR, seller, autostart=True)["steps"]}
+            for path in {
+                step["page_path"] for step in _tour_payload(_request(seller), TOUR, seller, autostart=True)["steps"]
+            }
         }
         assert "data-sell-empty" in pages[reverse("sell:pieces")]
-        for step in _tour_payload(TOUR, seller, autostart=True)["steps"]:
+        for step in _tour_payload(_request(seller), TOUR, seller, autostart=True)["steps"]:
             assert f'data-help-key="{_key(step["target"])}"' in pages[step["page_path"]], step["title"]
 
 

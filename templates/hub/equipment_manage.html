@@ -1,5 +1,5 @@
 {% extends "hub/base.html" %}
-{% load static hub_tags tab_picker %}
+{% load static hub_tags tab_picker guidance %}
 {% block title %}Manage {{ equipment.name }}{% endblock %}
 {% block extra_head %}{{ block.super }}
 <link rel="stylesheet" href="{% static 'css/equipment-manage.css' %}">
@@ -12,7 +12,7 @@
 <div class="pl-btn-row" style="margin-bottom:1rem;">
   {% if equipment.is_active %}<a href="{% url 'hub_equipment_flyer' equipment.slug %}" target="_blank" data-pl-new-window rel="noopener" class="pl-btn pl-btn--secondary pl-btn--sm" data-qr-sheet-link>Print QR Sheet</a>{% endif %}
 </div>
-<h1 class="hub-page-title">Manage {{ equipment.name }}</h1>
+<div class="pl-equip-manage__head"><h1 class="hub-page-title">Manage {{ equipment.name }}</h1>{% whats_new_button "reservations.who-can-reserve" %}</div>
 
 {# The server sanitizes ?tab= to a known pane (view whitelist), so render its value alone — reading the raw URL param here would let /manage/?tab=bogus blank both panes. #}
 <div x-data="{ section: '{{ active_tab }}' }">
@@ -20,6 +20,7 @@
 <nav role="tablist" class="pl-tabs">
   <button type="button" class="vote-tab" :class="section === 'details' ? 'vote-tab--active' : ''" @click="section = 'details'">Details</button>
   <button type="button" class="vote-tab" :class="section === 'staff' ? 'vote-tab--active' : ''" @click="section = 'staff'">Staff</button>
+  <button type="button" class="vote-tab" :class="section === 'access' ? 'vote-tab--active' : ''" @click="section = 'access'">Who Can Reserve{% new_badge "reservations.who-can-reserve" %}</button>
   <button type="button" class="vote-tab" :class="section === 'hours' ? 'vote-tab--active' : ''" @click="section = 'hours'">Hours &amp; Limits</button>
   <button type="button" class="vote-tab" :class="section === 'reservations' ? 'vote-tab--active' : ''" @click="section = 'reservations'">Reservations</button>
   <button type="button" class="vote-tab" :class="section === 'orientation' ? 'vote-tab--active' : ''" @click="section = 'orientation'">Orientation</button>
@@ -90,6 +91,11 @@
       </div>
     </div>
   </div>
+</div>
+
+{# ── Who Can Reserve tab (#1952): the setting, then the approved members behind its middle choice. ── #}
+<div x-show="section === 'access'" {% if active_tab != "access" %}x-cloak{% endif %}>
+  {% include "hub/partials/_equipment_access_tab.html" %}
 </div>
 
 {# ── Hours & Limits tab — the hours formset + availability + limits, one Save (spec §7.4). ── #}

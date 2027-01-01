@@ -218,6 +218,33 @@ def describe_the_address_that_receives_the_counts():
         assert [_report(client, offering, part) for part in ("opened", "details", "waiver")] == [204, 204, 429]
         assert _counts() == _parts("opened", "details")
 
+    @pytest.mark.parametrize(
+        "agent",
+        [
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/159.0.0.0 Safari/537.36 (compatible; "
+            "meta-webindexer/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler))",
+            "Mozilla/5.0 AppleWebKit/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html) Chrome/159.0",
+            "facebookexternalhit/1.1",
+            "meta-externalagent/1.1",
+        ],
+    )
+    def it_counts_nothing_for_a_crawler(client: Client, agent: str):
+        sent = client.post(_url(paid_class()), {"part": "opened"}, headers={"User-Agent": agent})
+        assert sent.status_code == 204
+        assert _counts() == {}
+
+    @pytest.mark.parametrize(
+        "agent",
+        [
+            "",
+            "Mozilla/5.0 (Linux; Android 14; CUBOT KINGKONG 9) AppleWebKit/537.36 Chrome/159.0 Mobile Safari/537.36",
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1 [FBAN/FBIOS;FBAV/500.0]",
+        ],
+    )
+    def it_counts_a_person_on_any_phone_or_in_the_facebook_app(client: Client, agent: str):
+        client.post(_url(paid_class()), {"part": "opened"}, headers={"User-Agent": agent})
+        assert _counts() == _parts("opened")
+
     def it_never_writes_an_old_session_back(client: Client):
         """A report crossing a sign-up keeps what the sign-up wrote on the session meanwhile."""
         offering = paid_class()

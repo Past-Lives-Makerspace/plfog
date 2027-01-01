@@ -53,7 +53,12 @@
 
 {# ── Requirements banner — exactly one state, from access_state (spec §7.3). ── #}
 {# An unpaid late cancellation fee (#456) comes first: it blocks booking whatever else is met. #}
-{% if unpaid_late_fee %}
+{# Who Can Reserve (#1952) comes before all of them: nothing else the viewer pays or finishes would open it. #}
+{% if access_state == "not_allowed" %}
+<div class="hub-card pl-equip-banner pl-equip-banner--muted" data-equip-not-allowed>
+  <p class="hub-text-muted pl-equip-banner__text">{{ equipment.who_can_reserve_line }}</p>
+</div>
+{% elif unpaid_late_fee %}
 <div class="hub-card pl-equip-banner pl-equip-banner--warn">
   {% include "hub/partials/late_fee_notice.html" with fee=unpaid_late_fee %}
 </div>

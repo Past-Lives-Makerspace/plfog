@@ -9,6 +9,7 @@ here, because classes, events, orientations and equipment may still point at it.
 from __future__ import annotations
 
 from django.contrib import messages
+from django.db import transaction
 from django.db.models import Count, IntegerField, Model, OuterRef, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.http import HttpRequest, HttpResponse
@@ -65,12 +66,20 @@ def hub_admin_locations(request: HttpRequest) -> HttpResponse:
 
 @fog_admin_required
 def hub_admin_location_edit(request: HttpRequest, pk: int) -> HttpResponse:
-    """Edit one location: its name, guild, note, the locations it shares space with, and Active."""
+    """Edit one location: its name, guild, note, the locations it shares space with, and Active.
+
+    A new guild takes the room that reserves the whole location with it (#1952).
+    """
     location = get_object_or_404(Location, pk=pk)
     form = LocationForm(request.POST or None, instance=location)
     if request.method == "POST" and form.is_valid():
-        form.save()
+        with transaction.atomic():
+            form.save()
+            moved = location.move_room_to_its_guild()
         messages.success(request, f"Saved {location.name}.")
+        if moved is not None:
+            owner = f"the {moved.guild.name}" if moved.guild is not None else "no guild"
+            messages.success(request, f"{moved.name} on Reservations now belongs to {owner} too.")
         return redirect("hub_admin_locations")
     return render(
         request,

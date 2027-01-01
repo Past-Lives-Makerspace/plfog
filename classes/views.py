@@ -1997,8 +1997,11 @@ def checkout_count(request: HttpRequest, class_slug: str, pk: int) -> HttpRespon
     """The register page saying which part of the form its visitor used (#1937), or why the browser refused Next.
 
     Open to whoever can open the form, so it takes only the parts and reasons :class:`CheckoutCountForm`
-    knows, and only so many from one address. Answers with nothing to show.
+    knows, and only so many from one address. Answers with nothing to show. A crawler is answered the
+    same and not counted.
     """
+    if checkout_visits.is_crawler(request):
+        return HttpResponse(status=204)
     allowed, _ = record_keyed_attempt(
         "checkout_count",
         client_rate_key(request),

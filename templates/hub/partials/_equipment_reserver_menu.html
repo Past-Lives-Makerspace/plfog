@@ -1,0 +1,2 @@
+{# An approved member's "..." menu (#1952), inside components/row_actions.html: Remove opens its confirm. Reads grant from _equipment_access_tab.html. #}
+<button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', 'del-reserver-{{ grant.member_id }}')" data-approved-member-remove>Remove</button>

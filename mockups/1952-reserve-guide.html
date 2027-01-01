@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>#1952 mockup · one guide for reservations and events</title>
+<!--
+  #1952 mockup (static; not served by Django). Real stylesheets and class names, so the build can lift the markup.
+  Views: ?view=start · where · taken · details · reviewevent · reviewhold · home · booked · access     Theme: ?theme=light   Phone: ?phone=1   Shot: ?shot=1
+  First <style> is NEW product CSS; the second is mockup only. People and bookings are invented.
+-->
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;700&family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../static/css/hub.css">
+<link rel="stylesheet" href="../static/css/components.css">
+<link rel="stylesheet" href="../static/css/calendar.css">
+<link rel="stylesheet" href="../static/css/locations.css">
+<link rel="stylesheet" href="../static/css/space-open.css">
+<style>
+/* NEW PRODUCT CSS */
+.pl-reserve { max-width: 720px; }
+.pl-reserve__card { padding: 1.5rem; margin-top: 1.5rem; }
+.pl-reserve__card .pl-form-group > input[type="text"], .pl-reserve__card .pl-form-group > select { max-width: 520px; }
+.pl-reserve__when { display: flex; flex-wrap: wrap; gap: 1rem; }
+.pl-reserve__when > .pl-form-group { flex: 0 1 11rem; min-width: 9rem; }
+.pl-reserve__open { margin: 1rem 0 1.5rem; }
+.pl-clash { margin: 1.5rem 0 0; padding: 1rem 1.25rem; border: 1px solid; border-radius: 10px; }
+.pl-clash--taken { border-color: rgba(239, 68, 68, 0.55); background: rgba(239, 68, 68, 0.1); }
+.pl-clash--open { border-color: rgba(251, 191, 36, 0.55); background: rgba(251, 191, 36, 0.1); }
+.pl-clash__title { margin: 0; font-weight: 700; color: var(--hub-text); }
+.pl-clash__list { margin: 0.75rem 0 0; padding: 0; list-style: none; }
+.pl-clash__list strong { display: block; color: var(--hub-text); }
+.pl-clash__list span { color: var(--hub-text-muted); font-size: 0.875rem; }
+.pl-clash__next { margin: 0.75rem 0 0; color: var(--hub-text); font-size: 0.9375rem; }
+.pl-reserve__actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.5rem; }
+.pl-loc-access__people { margin-top: 1.5rem; }
+.pl-loc-access__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem; }
+.pl-loc-access__head h3 { margin: 0; font-size: 1rem; }
+.pl-loc-access__table { width: 100%; margin-top: 1rem; }
+.pl-loc-access__table th:last-child, .pl-loc-access__table td:last-child { width: 4.5rem; text-align: right; }
+  .pl-reserve__when input, .pl-reserve__when select { height: 2.5rem; box-sizing: border-box; }
+@media (max-width: 640px) {
+  .pl-locations-admin__main { min-width: 8rem; }
+  .pl-loc-access__table, .pl-loc-access__table tbody { display: block; }
+  .pl-loc-access__table thead { display: none; }
+  .pl-loc-access__table tr { display: grid !important; grid-template-columns: 1fr auto; align-items: center; padding: 0.75rem 1rem !important; }
+  .pl-loc-access__table td { display: block !important; width: auto !important; padding: 0 !important; }
+  .pl-loc-access__table td:nth-child(2) { grid-row: 2; }
+  .pl-loc-access__table td:last-child { grid-column: 2; grid-row: 1 / 3; }
+  .pl-reserve__actions > * { flex: 1 1 100%; min-height: 48px; }
+  .pl-reserve__when { gap: 0 1rem; }
+  .pl-reserve__when > .pl-form-group { flex: 1 1 8rem; min-width: 0; }
+  .pl-reserve__when > .pl-form-group:first-child { flex-basis: 100%; }
+}
+.pl-reserve-sum { margin: 1rem 0 0; }
+.pl-reserve-sum > div { display: flex; gap: 1rem; padding: 0.625rem 0; border-top: 1px solid var(--hub-border); }
+.pl-reserve-sum dt { flex: 0 0 8rem; color: var(--hub-text-muted); }
+.pl-reserve-sum dd { margin: 0; color: var(--hub-text); }
+.pl-reserve__switch { margin: 1.25rem 0 0; }
+.pl-reserve__day { margin: 1.5rem 0 0; }
+.pl-reserve__day h3 { margin: 0 0 0.75rem; }
+.pl-reserve__photo { display: flex; align-items: center; gap: 0.75rem; }
+.pl-reserve .pl-phase-tabs, .pl-reserve .pl-tab-picker { margin-top: 1.5rem; }
+</style>
+<style>
+/* mockup only */
+.mock-ph { display: none !important; }
+@media (max-width: 640px) { .mock-desk { display: none !important; } .mock-ph { display: block !important; } }
+.v { display: none; }
+.mock-switcher { position: fixed; right: 1rem; bottom: 1rem; z-index: 900; display: flex; gap: .75rem; padding: .5rem .75rem; border-radius: 8px; background: var(--hub-elevated); border: 1px solid var(--hub-border); font-size: .8rem; }
+.mock-switcher a { color: var(--hub-link); }
+html.mock-shot .mock-switcher { display: none; }
+html.mock-phone .hub-sidebar { display: none; }
+html.mock-phone .hub-main-wrapper { margin-left: 0 !important; }
+</style>
+<script>
+var p = new URLSearchParams(location.search), d = document.documentElement, view = p.get('view') || 'start';
+if (p.get('theme') === 'light') { d.setAttribute('data-theme', 'light'); d.classList.remove('dark'); }
+if (p.get('shot')) d.classList.add('mock-shot');
+if (p.get('phone')) d.classList.add('mock-phone');
+document.addEventListener('DOMContentLoaded', function () {
+  document.querySelectorAll('.v').forEach(function (e) { if (e.dataset.v.split(' ').includes(view)) e.style.display = e.dataset.d || 'block'; });
+});
+</script>
+</head>
+<body>
+<nav class="mock-switcher"><a href="?view=start">start</a><a href="?view=where">where</a><a href="?view=taken">taken</a><a href="?view=details">details</a><a href="?view=reviewevent">reviewevent</a><a href="?view=reviewhold">reviewhold</a><a href="?view=home">home</a><a href="?view=booked">booked</a><a href="?view=access">access</a></nav>
+<aside class="hub-sidebar"><nav class="hub-sidebar__nav">
+  <a class="hub-sidebar__link" href="#">Home</a><hr class="hub-sidebar__divider">
+  <a class="hub-sidebar__link hub-sidebar__link--active" href="#">Calendar</a><a class="hub-sidebar__link" href="#">Class Catalog</a><a class="hub-sidebar__link" href="#">Member Directory</a><a class="hub-sidebar__link" href="#">Orientations</a><a class="hub-sidebar__link" href="#">Reservations</a>
+</nav></aside>
+<div class="hub-main-wrapper"><main class="hub-content" id="main-content">
+
+<div class="v" data-v="start where taken details reviewevent reviewhold"><div class="pl-reserve">
+  <h1 class="hub-page-title">Reserve or Create an Event</h1>
+  <div class="v" data-v="start"><div class="pl-phase-tabs mock-desk"><button class="pl-phase-tab pl-phase-tab--active">1. Start</button><button class="pl-phase-tab">2. Where and When</button><button class="pl-phase-tab">3. Event Details</button><button class="pl-phase-tab">4. Review</button></div><details class="pl-tab-picker mock-ph"><summary class="pl-tab-picker__summary"><span class="pl-tab-picker__text"><span class="pl-tab-picker__eyebrow">Steps</span><span class="pl-tab-picker__current">Start</span></span><span class="pl-tab-picker__count">1 of 4</span><span class="pl-tab-picker__chevron"></span></summary></details></div><div class="v" data-v="where taken"><div class="pl-phase-tabs mock-desk"><button class="pl-phase-tab pl-phase-tab--done">1. Start<span class=pl-phase-tab__mark>✓</span></button><button class="pl-phase-tab pl-phase-tab--active">2. Where and When</button><button class="pl-phase-tab">3. Event Details</button><button class="pl-phase-tab">4. Review</button></div><details class="pl-tab-picker mock-ph"><summary class="pl-tab-picker__summary"><span class="pl-tab-picker__text"><span class="pl-tab-picker__eyebrow">Steps</span><span class="pl-tab-picker__current">Where and When</span></span><span class="pl-tab-picker__count">2 of 4</span><span class="pl-tab-picker__chevron"></span></summary></details></div><div class="v" data-v="details"><div class="pl-phase-tabs mock-desk"><button class="pl-phase-tab pl-phase-tab--done">1. Start<span class=pl-phase-tab__mark>✓</span></button><button class="pl-phase-tab pl-phase-tab--done">2. Where and When<span class=pl-phase-tab__mark>✓</span></button><button class="pl-phase-tab pl-phase-tab--active">3. Event Details</button><button class="pl-phase-tab">4. Review</button></div><details class="pl-tab-picker mock-ph"><summary class="pl-tab-picker__summary"><span class="pl-tab-picker__text"><span class="pl-tab-picker__eyebrow">Steps</span><span class="pl-tab-picker__current">Event Details</span></span><span class="pl-tab-picker__count">3 of 4</span><span class="pl-tab-picker__chevron"></span></summary></details></div><div class="v" data-v="reviewevent"><div class="pl-phase-tabs mock-desk"><button class="pl-phase-tab pl-phase-tab--done">1. Start<span class=pl-phase-tab__mark>✓</span></button><button class="pl-phase-tab pl-phase-tab--done">2. Where and When<span class=pl-phase-tab__mark>✓</span></button><button class="pl-phase-tab pl-phase-tab--done">3. Event Details<span class=pl-phase-tab__mark>✓</span></button><button class="pl-phase-tab pl-phase-tab--active">4. Review</button></div><details class="pl-tab-picker mock-ph"><summary class="pl-tab-picker__summary"><span class="pl-tab-picker__text"><span class="pl-tab-picker__eyebrow">Steps</span><span class="pl-tab-picker__current">Review</span></span><span class="pl-tab-picker__count">4 of 4</span><span class="pl-tab-picker__chevron"></span></summary></details></div><div class="v" data-v="reviewhold"><div class="pl-phase-tabs mock-desk"><button class="pl-phase-tab pl-phase-tab--done">1. Start<span class=pl-phase-tab__mark>✓</span></button><button class="pl-phase-tab pl-phase-tab--done">2. Where and When<span class=pl-phase-tab__mark>✓</span></button><button class="pl-phase-tab pl-phase-tab--active">3. Review</button></div><details class="pl-tab-picker mock-ph"><summary class="pl-tab-picker__summary"><span class="pl-tab-picker__text"><span class="pl-tab-picker__eyebrow">Steps</span><span class="pl-tab-picker__current">Review</span></span><span class="pl-tab-picker__count">3 of 3</span><span class="pl-tab-picker__chevron"></span></summary></details></div>
+  <div class="v hub-card pl-reserve__card" data-v="start"><div class="pl-form-group"><span class="pl-form-label">What would you like to do?</span><div class="pl-radio-group">
+    <label class="pl-radio-option"><input type="radio" name="w" value="r"><span class="pl-radio-option__label">Reserve a room or space<span class="pl-radio-option__hint">Hold it for your guild or yourself. Members are not notified.</span></span></label>
+    <label class="pl-radio-option"><input type="radio" name="w" value="t"><span class="pl-radio-option__label">Reserve a tool<span class="pl-radio-option__hint">Pick the tool, then a time on its schedule.</span></span></label>
+    <label class="pl-radio-option"><input type="radio" name="w" value="e" checked><span class="pl-radio-option__label">Create an event<span class="pl-radio-option__hint">Pick a room and time, add the details, and announce it.</span></span></label>
+  </div></div>
+  <div class="pl-form-group"><span class="pl-form-label">Who is it for?</span><div class="pl-radio-group"><label class="pl-radio-option"><input type="radio" name="a" value="m" checked><span class="pl-radio-option__label">Members<span class="pl-radio-option__hint">Goes on the members Google calendar.</span></span></label><label class="pl-radio-option"><input type="radio" name="a" value="p"><span class="pl-radio-option__label">The public<span class="pl-radio-option__hint">Goes on the public Google calendar.</span></span></label></div></div></div>
+  <div class="v" data-v="start"><div class="pl-reserve__actions"><button class="pl-btn pl-btn--primary">Next: Where and When</button><a class="pl-btn pl-btn--secondary" href="#">Cancel</a></div></div>
+
+  <div class="v hub-card pl-reserve__card" data-v="where taken">
+    <div class="pl-form-group"><label class="pl-form-label">Location</label><select id="loc"><option>Visual Arts</option><option>Common Area</option></select><p class="pl-field-hint">Rooms you can reserve. Pick Somewhere Else for an online or outside event.</p></div>
+    <div class="pl-reserve__when"><div class="pl-form-group"><label class="pl-form-label">Date</label><input type="date" value="2027-01-13"></div><div class="pl-form-group"><label class="pl-form-label">Start time</label><select><option>6:00 PM</option></select></div><div class="pl-form-group"><label class="pl-form-label">End time</label><select><option>9:00 PM</option></select></div></div>
+    <div class="pl-reserve__day"><h3 class="hub-detail-label">Visual Arts on Wednesday, January 13</h3>
+      <ul class="v pl-equip-timeline" data-v="where" data-d="flex"><li class="pl-equip-slot pl-equip-slot--free"><span class="pl-equip-slot__when">9:00 AM to 3:00 PM</span><span class="pl-equip-slot__label">Open</span></li><li class="pl-equip-slot pl-equip-slot--busy"><span class="pl-equip-slot__when">3:00 PM to 5:00 PM</span><span class="pl-equip-slot__label">Open Studio · Event</span></li><li class="pl-equip-slot pl-equip-slot--free"><span class="pl-equip-slot__when">5:00 PM to 10:00 PM</span><span class="pl-equip-slot__label">Open</span></li></ul>
+      <ul class="v pl-equip-timeline" data-v="taken" data-d="flex"><li class="pl-equip-slot pl-equip-slot--free"><span class="pl-equip-slot__when">9:00 AM to 7:00 PM</span><span class="pl-equip-slot__label">Open</span></li><li class="pl-equip-slot pl-equip-slot--busy"><span class="pl-equip-slot__when">7:00 PM to 9:00 PM</span><span class="pl-equip-slot__label">Figure Drawing · Class</span></li><li class="pl-equip-slot pl-equip-slot--free"><span class="pl-equip-slot__when">9:00 PM to 10:00 PM</span><span class="pl-equip-slot__label">Open</span></li></ul></div>
+    <div class="v pl-clash pl-clash--taken" data-v="taken" role="alert"><p class="pl-clash__title">Visual Arts is taken from 7:00 PM to 9:00 PM.</p><p class="pl-clash__next">Figure Drawing has the room. Pick another time or location.</p></div>
+    <div class="pl-toggle-row pl-reserve__open"><div class="pl-toggle-info"><div class="pl-toggle-label">Space is still open to others while this takes place</div><div class="pl-toggle-desc">Off means you have the room to yourselves.</div></div><label class="pl-toggle"><input type="checkbox"><span class="pl-toggle__slider"></span></label></div>
+  </div>
+  <div class="v" data-v="where taken"><div class="pl-reserve__actions"><button class="pl-btn pl-btn--primary">Next: Event Details</button><a class="pl-btn pl-btn--secondary" href="#">Back</a></div></div>
+
+  <div class="v hub-card pl-reserve__card" data-v="details">
+    <div class="pl-form-group"><label class="pl-form-label">Title</label><input type="text" value="Visual Arts Guild Meeting"></div>
+    <div class="pl-form-group"><span class="pl-form-label">What kind of event is this?</span><div class="pl-radio-group"><label class="pl-radio-option"><input type="radio" name="k" value="g" checked><span class="pl-radio-option__label">Guild meeting<span class="pl-radio-option__hint">Your guild is told.</span></span></label><label class="pl-radio-option"><input type="radio" name="k" value="o"><span class="pl-radio-option__label">Something else<span class="pl-radio-option__hint">A workshop, show or social.</span></span></label></div></div>
+    <div class="pl-form-group"><label class="pl-form-label">Description</label><textarea rows="4">Bring work in progress. We will plan the spring gallery show together.</textarea></div>
+    <div class="pl-form-group"><label class="pl-form-label">Photo</label><div class="pl-reserve__photo"><button class="pl-btn pl-btn--secondary">Choose a Photo</button><span class="hub-text-muted">Optional</span></div></div>
+    <div class="pl-form-group"><label class="pl-form-label">Repeats</label><select><option>Does not repeat</option></select></div>
+    <div class="pl-toggle-row"><div class="pl-toggle-info"><div class="pl-toggle-label">Schedule the announcement for later</div><div class="pl-toggle-desc">Off announces as soon as you save.</div></div><label class="pl-toggle"><input type="checkbox"><span class="pl-toggle__slider"></span></label></div>
+    <div class="pl-toggle-row"><div class="pl-toggle-info"><div class="pl-toggle-label">Remind members 1 day before</div></div><label class="pl-toggle"><input type="checkbox" checked><span class="pl-toggle__slider"></span></label></div>
+  </div>
+  <div class="v" data-v="details"><div class="pl-reserve__actions"><button class="pl-btn pl-btn--primary">Next: Review</button><a class="pl-btn pl-btn--secondary" href="#">Back</a></div></div>
+
+  <div class="v hub-card pl-reserve__card" data-v="reviewevent"><h2 class="hub-detail-label">Visual Arts Guild Meeting</h2><dl class="pl-reserve-sum"><div><dt>Where</dt><dd>Visual Arts</dd></div><div><dt>When</dt><dd>Wed, Jan 13, 6:00 PM to 9:00 PM</dd></div><div><dt>Space</dt><dd>Closed to others</dd></div><div><dt>Audience</dt><dd>Members</dd></div><div><dt>Announcement</dt><dd>As soon as you save</dd></div><div><dt>Reminder</dt><dd>1 day before</dd></div></dl></div>
+  <div class="v" data-v="reviewevent"><div class="pl-reserve__actions"><button class="pl-btn pl-btn--primary">Reserve and Announce</button><a class="pl-btn pl-btn--secondary" href="#">Back</a></div></div>
+  <div class="v hub-card pl-reserve__card" data-v="reviewhold"><div class="pl-form-group"><label class="pl-form-label">What is it for?</label><input type="text" value="Visual Arts Guild Meeting"><p class="pl-field-hint">Members see this on the Calendar.</p></div><dl class="pl-reserve-sum"><div><dt>Where</dt><dd>Visual Arts</dd></div><div><dt>When</dt><dd>Wed, Jan 13, 6:00 PM to 9:00 PM</dd></div><div><dt>Space</dt><dd>Closed to others</dd></div></dl><p class="pl-reserve__switch">Want people to come? <a href="#">Make It an Event</a></p></div>
+  <div class="v" data-v="reviewhold"><div class="pl-reserve__actions"><button class="pl-btn pl-btn--primary">Reserve</button><a class="pl-btn pl-btn--secondary" href="#">Back</a></div></div>
+</div></div>
+
+<div class="v" data-v="home"><div class="hub-page-header" style="display:flex;align-items:center;gap:.625rem;flex-wrap:wrap"><div><h1 class="hub-page-title">Reservations</h1><p class="hub-text-muted" style="margin:.25rem 0 0">Book a room, a space, or a tool you are trained on.</p></div><div style="margin-left:auto"><a class="pl-btn pl-btn--primary" href="#">Reserve or Create an Event</a></div></div>
+  <div class="pl-equip-filters" style="margin-top:1.5rem"><div class="pl-equip-chips"><a class="pl-equip-chip pl-equip-chip--active">All</a><a class="pl-equip-chip">Tools</a><a class="pl-equip-chip">Rooms</a><a class="pl-equip-chip">Spaces</a></div></div>
+  <div class="pl-equip-grid" style="margin-top:1.5rem"><div class="hub-card pl-equip-card"><div class="pl-equip-card__placeholder"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></div><div class="pl-equip-card__body"><a class="pl-equip-card__name" href="#">Common Area</a><div class="pl-equip-card__meta"><span class="hub-badge">Events Guild</span><span class="hub-badge">Room</span></div></div></div><div class="hub-card pl-equip-card"><div class="pl-equip-card__placeholder"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></div><div class="pl-equip-card__body"><a class="pl-equip-card__name" href="#">Gallery</a><div class="pl-equip-card__meta"><span class="hub-badge">Visual Arts/Gallery Guild</span><span class="hub-badge">Room</span></div></div></div><div class="hub-card pl-equip-card"><div class="pl-equip-card__placeholder"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></div><div class="pl-equip-card__body"><a class="pl-equip-card__name" href="#">Visual Arts</a><div class="pl-equip-card__meta"><span class="hub-badge">Visual Arts/Gallery Guild</span><span class="hub-badge">Room</span></div></div></div><div class="hub-card pl-equip-card"><div class="pl-equip-card__placeholder"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></div><div class="pl-equip-card__body"><a class="pl-equip-card__name" href="#">Etching Press</a><div class="pl-equip-card__meta"><span class="hub-badge">Printmaking Guild</span><span class="hub-badge">Tool</span></div></div></div><div class="hub-card pl-equip-card"><div class="pl-equip-card__placeholder"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></div><div class="pl-equip-card__body"><a class="pl-equip-card__name" href="#">Laser Engraver</a><div class="pl-equip-card__meta"><span class="hub-badge">Tech Guild</span><span class="hub-badge">Tool</span></div></div></div><div class="hub-card pl-equip-card"><div class="pl-equip-card__placeholder"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></div><div class="pl-equip-card__body"><a class="pl-equip-card__name" href="#">Loading Dock</a><div class="pl-equip-card__meta"><span class="hub-badge">Events Guild</span><span class="hub-badge">Space</span></div></div></div></div></div>
+
+<div class="v" data-v="booked"><h1 class="hub-page-title">Visual Arts</h1>
+  <div class="hub-card pl-reserve__card pl-reserve"><h2 class="hub-detail-label">Your Reservation</h2><dl class="pl-reserve-sum"><div><dt>What</dt><dd>Visual Arts Guild Meeting</dd></div><div><dt>When</dt><dd>Wed, Jan 13, 6:00 PM to 9:00 PM</dd></div><div><dt>Space</dt><dd>Closed to others</dd></div></dl>
+  <div class="pl-reserve__actions"><button class="pl-btn pl-btn--primary">Make It an Event</button><button class="pl-btn pl-btn--secondary">Edit</button><button class="pl-btn pl-btn--danger">Cancel Reservation</button></div><p class="pl-field-hint" style="margin-top:1rem">Make It an Event keeps the room and time and opens Event Details.</p></div></div>
+
+<div class="v" data-v="access"><h1 class="hub-page-title">Manage Common Area</h1>
+  <div class="hub-card pl-reserve__card pl-reserve"><h2 class="hub-detail-label">Who Can Reserve</h2><div class="pl-radio-group" style="margin-top:1rem">
+  <label class="pl-radio-option"><input type="radio" name="x" value="1"><span class="pl-radio-option__label">The Events Guild's lead and staff only<span class="pl-radio-option__hint">Nobody else sees it in the guide.</span></span></label><label class="pl-radio-option"><input type="radio" name="x" value="2" checked><span class="pl-radio-option__label">All guild leads and staff, and approved members<span class="pl-radio-option__hint">Approved members are the people listed below.</span></span></label><label class="pl-radio-option"><input type="radio" name="x" value="3"><span class="pl-radio-option__label">Every member<span class="pl-radio-option__hint">Any active member can reserve it.</span></span></label></div>
+  <div class="pl-reserve__actions"><button class="pl-btn pl-btn--primary">Save</button></div></div>
+  <div class="hub-card pl-reserve__card pl-reserve"><div class="pl-loc-access__head"><h2 class="hub-detail-label" style="margin:0">Approved Members</h2><button class="hub-btn hub-btn--sm">+ Add a Member</button></div><p class="hub-text-muted">They can reserve every room set to approved members, not only this one.</p>
+  <table class="pl-members-table pl-loc-access__table"><thead><tr><th>Name</th><th>Added by</th><th>Actions</th></tr></thead><tbody id="ppl"></tbody></table></div>
+  <script>document.getElementById('ppl').innerHTML=['Robin Sample','Alex Example'].map(function(r){return '<tr><td>'+r+'</td><td>Jordan Placeholder</td><td><button class="pl-row-menu__trigger" aria-label="Actions for '+r+'"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button></td></tr>'}).join('')</script></div>
+</main></div>
+</body></html>

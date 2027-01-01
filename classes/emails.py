@@ -1849,7 +1849,7 @@ def build_class_reminder_occurrence(
     }
     email_message: Message = email_shell_message(
         event_key="class_reminder",
-        subject=f"Reminder: {offering.title} — {session.starts_at:%a %b %-d at %-I:%M %p}",
+        subject=f"Reminder: {offering.title} — {timezone.localtime(session.starts_at):%a %b %-d at %-I:%M %p}",
         text_template="classes/emails/reminder.txt",
         html_template="classes/emails/reminder.html",
         template_context=template_context,
