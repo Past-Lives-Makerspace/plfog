@@ -23,10 +23,24 @@ from typing import Any
 from django.contrib.auth.decorators import login_required
 from django.http import HttpRequest, HttpResponseBase, HttpResponseForbidden
 
-from core.features import FeatureState, feature_owning, features_for
+from core.features import Feature, feature_owning, features_for
 
 # Owned pages that stay open on the public classes host whatever the state: the booking site.
 OPEN_ON_PUBLIC_HOST: frozenset[str] = frozenset({"classes:public_list"})
+
+
+def refusing_feature(request: HttpRequest, view_name: str) -> Feature | None:
+    """The feature that refuses this request's visitor the page ``view_name``, or None when it opens.
+
+    The one answer for the gate below and for guided tours (``core.tours``), which leave out a stop
+    on a page the gate would refuse (#1954).
+    """
+    if getattr(request, "surface", None) == "public" and view_name in OPEN_ON_PUBLIC_HOST:
+        return None
+    feature = feature_owning(view_name)
+    if feature is None or not features_for(request)[feature.key].is_refused:
+        return None
+    return feature
 
 
 class FeatureGateMiddleware:
@@ -45,14 +59,8 @@ class FeatureGateMiddleware:
         view_args: tuple[Any, ...],
         view_kwargs: dict[str, Any],
     ) -> HttpResponseBase | None:
-        view_name = request.resolver_match.view_name  # type: ignore[union-attr]
-        if getattr(request, "surface", None) == "public" and view_name in OPEN_ON_PUBLIC_HOST:
-            return None
-        feature = feature_owning(view_name)
+        feature = refusing_feature(request, request.resolver_match.view_name)  # type: ignore[union-attr]
         if feature is None:
-            return None
-        view = features_for(request)[feature.key]
-        if view.site_state != FeatureState.CHOSEN or view.is_on:
             return None
 
         def refuse(request: HttpRequest) -> HttpResponseBase:
