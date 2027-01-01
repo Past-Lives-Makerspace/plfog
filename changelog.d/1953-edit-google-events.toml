@@ -4,7 +4,7 @@ date = "2027-01-01"
 feature = "calendar.events"
 guidance = "shots"
 target = "calendar.events-tab"
-title = "Edit events made in Google Calendar"
+title = "Google Calendar events can be changed in the portal"
 changes = [
   "On the Calendar's Events tab, admins and Calendar Administrators get an Edit button on events made in Google Calendar. It opens the event here, filled in, so you can add a video link or change anything else.",
   "Once you save it, the event is edited here and not in Google Calendar. It keeps its repeat, its cancelled dates and its place on Discord, and nobody is notified.",
