@@ -2279,6 +2279,24 @@ class Member(HeroCropMixin):
             return {item.pk for item in items}
         return self.led_or_staffed_equipment_ids(items)
 
+    def reservable_equipment_ids(self, items: Iterable[Equipment]) -> set[int]:
+        """The pks of ``items`` whose Who Can Reserve setting lets this member book them (#1952).
+
+        Everyone who manages an item may always reserve it: its guild's lead and staff, its own staff rows,
+        Equipment Administrators and admins. Membership, orientations, fees and closure are
+        :meth:`Equipment.booking_blockers`'s other checks. Items open to every member cost no query; the rest
+        cost a fixed number however many. Role-based: use ``membership.permissions.reservable_equipment_ids``
+        in views to honor ``view_as``.
+        """
+        return Equipment.reservable_ids(items, self.manageable_equipment_ids, self.reserves_shared_locations)
+
+    def reserves_shared_locations(self) -> bool:
+        """True when this member may reserve items set to guild staff and approved members (#1952).
+
+        They lead or staff any guild, or hold "Can reserve locations".
+        """
+        return self.staffed_guilds.exists() or self.has_admin_capability(AdminCapability.Capability.RESERVE_LOCATIONS)
+
     def led_or_staffed_equipment_ids(self, items: Iterable[Equipment]) -> set[int]:
         """The pks of ``items`` this member manages below the site tier.
 
@@ -5625,6 +5643,9 @@ class AdminCapability(models.Model):
     ``social_archive_access_required``). Admins pass both by the actual role.
     ``COUNCIL_SECRETARY`` (#1737) is action-only too: it opens the Council Reminders page
     (``hub.view_as.council_secretary_required``) and routes nothing. Admins pass by the actual role.
+    ``RESERVE_LOCATIONS`` (#1952) is action-only: its holder books the rooms and items set to guild staff and
+    approved members (:meth:`Member.reservable_equipment_ids`). The lead and staff of the guild Site Settings
+    names give and remove it too, on the item's Who Can Reserve tab.
     For every capability but ``REFUNDS`` the capability is the master switch: ONLY holders
     receive the matching notifications (and see them on the settings page); the refund
     notice above is the one union with the Admin role. A plain Admin who does not hold it gets nothing
@@ -5642,6 +5663,7 @@ class AdminCapability(models.Model):
         REFUNDS = "refunds", "Refunds"
         EQUIPMENT = "equipment", "Equipment Administrator"
         SPACE_MANAGER = "space_manager", "Space Manager"
+        RESERVE_LOCATIONS = "reserve_locations", "Can reserve locations"
         EVENT_CREATOR = "event_creator", "Can create events"
         WEBMASTER = "webmaster", "Webmaster"
         TOUR_GUIDE = "tour_guide", "Tour Guide"
@@ -5683,6 +5705,9 @@ class AdminCapability(models.Model):
         Capability.SPACE_MANAGER: (
             "Adds rooms and spaces members can reserve, such as the loading dock, and manages the ones they add. "
             "Cannot add tools."
+        ),
+        Capability.RESERVE_LOCATIONS: (
+            "Reserves the rooms and spaces set to guild leads and staff, and approved members, such as the Common Area."
         ),
         Capability.EVENT_CREATOR: (
             "Adds events to the Calendar. Each one goes to an admin or a Calendar Administrator for a quick "
@@ -5798,6 +5823,13 @@ class AdminCapability(models.Model):
             DESCRIPTIONS[Capability.SPACE_MANAGER],
             "Add a room or space from Add Equipment. You manage each one you add from its own page.",
             (GuidePage("Add a Space", "hub_equipment_add"),),
+        ),
+        Capability.RESERVE_LOCATIONS: PermissionGuide(
+            "Permission to Reserve Locations",
+            DESCRIPTIONS[Capability.RESERVE_LOCATIONS],
+            "Open Reservations, pick a room, then pick a time on its schedule. A room kept for one guild says so "
+            "on its page.",
+            (GuidePage("Reservations", "hub_equipment_index"),),
         ),
         Capability.EVENT_CREATOR: PermissionGuide(
             "Event Creator",
@@ -5925,6 +5957,7 @@ class SetupPermission(models.TextChoices):
     REFUNDS = "refunds", "Refunds"
     EQUIPMENT = "equipment", "Equipment Administrator"
     SPACE_MANAGER = "space_manager", "Space Manager"
+    RESERVE_LOCATIONS = "reserve_locations", "Can reserve locations"
     EVENT_CREATOR = "event_creator", "Can create events"
     WEBMASTER = "webmaster", "Webmaster"
     TOUR_GUIDE = "tour_guide", "Tour Guide"
@@ -16441,6 +16474,19 @@ class Location(models.Model):
             return f"{self.name} ({self.guild.name})"
         return self.name
 
+    def move_room_to_its_guild(self) -> Equipment | None:
+        """Give the item that reserves this whole location its guild (#1952): a room belongs to its Location's guild.
+
+        Returns:
+            The room when it changed hands, or None when there is no room or it was with that guild already.
+        """
+        room = self.equipment.filter(reserves_location=True).first()
+        if room is None or room.guild_id == self.guild_id:
+            return None
+        room.guild = self.guild
+        room.save(update_fields=["guild"])
+        return room
+
 
 # ---------------------------------------------------------------------------
 # CalendarEvent
@@ -21809,7 +21855,15 @@ class Equipment(HeroCropMixin, models.Model):
         NEEDS_FINE = "needs_fine", "Pay your fine to book again"
         NEEDS_ORIENTATION = "needs_orientation", "Orientation needed"
         NEEDS_AGREEMENT = "needs_agreement", "Usage agreement needed"
+        NOT_ALLOWED = "not_allowed", "Open to some members only"
         INACTIVE_MEMBER = "inactive_member", "Membership inactive"
+
+    class ReserveAccess(models.TextChoices):
+        """Who may reserve this item (#1952). Whoever manages it always may."""
+
+        OWNING_GUILD = "owning_guild", "The owning guild's lead and staff only"
+        APPROVED = "approved", "All guild leads and staff, and approved members"
+        EVERYONE = "everyone", "Every member"
 
     name = models.CharField(max_length=120, help_text="Display name members see, e.g. CNC Router.")
     slug = models.SlugField(
@@ -21874,6 +21928,23 @@ class Equipment(HeroCropMixin, models.Model):
         related_name="equipment",
         verbose_name="Location",
         help_text="The area of the building it sits in. A reservation shows the area in use on its guild page. Optional.",
+    )
+    reserves_location = models.BooleanField(
+        default=False,
+        # The database default too: the old release inserts equipment without it while this migrates.
+        db_default=False,
+        verbose_name="Reserves the whole location",
+        help_text=(
+            "Reserving this item reserves all of its Location (#1952). Rooms and spaces only, under the "
+            "Location's own guild, and one item per Location."
+        ),
+    )
+    who_can_reserve = models.CharField(
+        max_length=20,
+        choices=ReserveAccess.choices,
+        default=ReserveAccess.EVERYONE,
+        db_default=ReserveAccess.EVERYONE,
+        help_text="Who may reserve this item (#1952). Whoever manages it always may.",
     )
     unlocking_orientations = models.ManyToManyField(
         OrientationType,
@@ -22034,12 +22105,80 @@ class Equipment(HeroCropMixin, models.Model):
     class Meta:
         ordering = ["name"]
         verbose_name_plural = "Equipment"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["area"],
+                condition=models.Q(reserves_location=True),
+                name="uq_equipment_whole_location",
+                violation_error_message="Another item already reserves the whole of this location.",
+            ),
+        ]
 
     def __str__(self) -> str:
         return f"{self.name} ({self.get_kind_display()})"
 
     def get_hero_image_field_name(self) -> str:
         return "photo"
+
+    @classmethod
+    def whole_location_problem(
+        cls, *, area: Location | None, kind: str, guild: Guild | None, exclude_pk: int | None
+    ) -> str:
+        """Why an item with these values can't reserve its whole Location (#1952), or "" when it can.
+
+        Takes the values rather than an item, so the form asks before it writes them. ``exclude_pk`` is the
+        item being edited, or None for a new one.
+        """
+        if area is None:
+            return "Pick the Location it reserves."
+        if kind not in {cls.Kind.ROOM, cls.Kind.SPACE}:
+            return "Only a Room or a Space can reserve a whole location. Change the kind, or turn this off."
+        if area.guild != guild:
+            if area.guild is None:
+                return f"{area.name} belongs to no guild, so make this item Standalone."
+            return f"{area.name} belongs to the {area.guild.name}. Pick that guild for this item."
+        first = cls.objects.filter(area=area, reserves_location=True).exclude(pk=exclude_pk).first()
+        if first is not None:
+            return f"{first.name} already reserves the whole of {area.name}."
+        return ""
+
+    @classmethod
+    def reservable_ids(
+        cls,
+        items: Iterable[Equipment],
+        manageable: Callable[[Iterable[Equipment]], set[int]],
+        reserves_shared: Callable[[], bool],
+    ) -> set[int]:
+        """The pks of ``items`` someone may reserve under Who Can Reserve: the one statement of the rule (#1952).
+
+        :meth:`Member.reservable_equipment_ids` answers ``manageable`` and ``reserves_shared`` from the member's
+        roles and ``membership.permissions.reservable_equipment_ids`` from the request. Each is asked only when
+        an item needs it, and once.
+        """
+        items = list(items)
+        allowed = {item.pk for item in items if item.who_can_reserve == cls.ReserveAccess.EVERYONE}
+        limited = [item for item in items if item.pk not in allowed]
+        if not limited:
+            return allowed
+        allowed |= manageable(limited)
+        shared = {item.pk for item in limited if item.who_can_reserve == cls.ReserveAccess.APPROVED} - allowed
+        if shared and reserves_shared():
+            allowed |= shared
+        return allowed
+
+    @property
+    def owning_guild_label(self) -> str:
+        """The first Who Can Reserve choice in words: this item's guild by name, or its managers when standalone."""
+        return f"The {self.guild.name}'s lead and staff only" if self.guild is not None else "Its managers only"
+
+    @property
+    def who_can_reserve_line(self) -> str:
+        """The one line telling someone who may not reserve this who can (#1952)."""
+        if self.who_can_reserve == self.ReserveAccess.APPROVED:
+            return "Only guild leads and staff, and approved members, can reserve this."
+        if self.guild is not None:
+            return f"Only the {self.guild.name}'s lead and staff can reserve this."
+        return "Only its managers can reserve this."
 
     @property
     def unlocking_orientation_links(self) -> list[tuple[OrientationType, str]]:
@@ -22476,6 +22615,7 @@ class Equipment(HeroCropMixin, models.Model):
         has_unpaid_fee: bool | None = None,
         fined_guild_ids: set[int] | None = None,
         accepted_agreements: set[tuple[int, str]] | None = None,
+        may_reserve: bool | None = None,
     ) -> str:
         """The one :class:`AccessState` between ``member`` and this equipment.
 
@@ -22486,10 +22626,16 @@ class Equipment(HeroCropMixin, models.Model):
         agreement versions (#734) so a page of cards costs a fixed number of queries, not a
         few per card. Omit them and the checks query per call. An unpaid fee wins over every
         other gap, then this guild's unpaid fine: each blocks booking whatever else is met.
-        The usage agreement comes after the orientation.
+        The usage agreement comes after the orientation. Someone Who Can Reserve leaves out (#1952)
+        reads that before any of them, since nothing they pay or finish would let them book;
+        ``may_reserve`` is a view's ``view_as`` aware answer.
         """
         if member is None or member.status != Member.Status.ACTIVE:
             return self.AccessState.INACTIVE_MEMBER
+        if may_reserve is None:
+            may_reserve = self.pk in member.reservable_equipment_ids([self])
+        if not may_reserve:
+            return self.AccessState.NOT_ALLOWED
         if has_unpaid_fee is None:
             from billing.late_fees import unpaid_fee_for
 
@@ -22530,19 +22676,30 @@ class Equipment(HeroCropMixin, models.Model):
             oriented_type_ids = member.completed_orientation_type_ids([t for way in ways for t in way])
         return any(all(orientation_type.pk in oriented_type_ids for orientation_type in way) for way in ways)
 
+    def _shut_out_line(self, member: Member | None) -> str:
+        """The one reason nothing ``member`` does here would let them book, or "": retired, not active, or left out
+        by Who Can Reserve (#1952)."""
+        if not self.is_active:
+            return "This equipment is retired and not taking reservations."
+        if member is None or member.status != Member.Status.ACTIVE:
+            return "Your membership needs to be active to reserve equipment."
+        if self.pk not in member.reservable_equipment_ids([self]):
+            return self.who_can_reserve_line
+        return ""
+
     def booking_blockers(self, member: Member | None) -> list[str]:
         """Ordered, member-readable reasons this member cannot book yet; empty = bookable.
 
         The single gate the requirements banner, the index badge, and ``reserve()``
         all read. Retired equipment fails closed for everyone, at the engine level —
         no crafted POST can book it. An inactive or unlinked member short-circuits —
-        the remaining checks are meaningless without an active member. Closure blocks
+        the remaining checks are meaningless without an active member. So does someone Who Can
+        Reserve leaves out (#1952): no orientation or payment would open it to them. Closure blocks
         NEW bookings only; existing reservations stand until a manager cancels each.
         """
-        if not self.is_active:
-            return ["This equipment is retired and not taking reservations."]
-        if member is None or member.status != Member.Status.ACTIVE:
-            return ["Your membership needs to be active to reserve equipment."]
+        shut_out = self._shut_out_line(member)
+        if member is None or shut_out:
+            return [shut_out]
         blockers: list[str] = []
         ways = self.unlocking_ways()
         if not self._ways_unlocked_for(ways, member):
@@ -26814,6 +26971,7 @@ _WIKI_ACCESS_LINES: dict[str, str] = {
     "needs_fine": "Pay your fine to book again.",
     "needs_orientation": "Orientation needed before you use this.",
     "needs_agreement": "Agree to the usage agreement on its equipment page before you reserve it.",
+    "not_allowed": "Only some members can reserve this. Its page says who.",
     "inactive_member": "Your membership needs to be active to use this.",
 }
 

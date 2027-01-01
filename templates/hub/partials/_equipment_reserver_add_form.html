@@ -1,0 +1,21 @@
+{% comment %}
+The Approved Members card's + Add a Member modal body (#1952): the house member picker (inquiryMemberPicker) over the
+active members who can't reserve locations yet, then Add. A refused add renders the tab again with this modal open.
+{% endcomment %}
+{% with form=approve_form %}
+<form method="post" action="{% url 'hub_equipment_reserver_add' equipment.slug %}" class="hub-form-group" novalidate data-approved-member-add>
+  {% csrf_token %}
+  <div class="pl-member-picker" x-data="inquiryMemberPicker" @input="filter()" @keydown="onKey($event)" data-member-picker>
+    {% include "components/form_field.html" with field=form.member field_hint="Type to narrow the list, then pick a name." %}
+    <ul id="{{ form.MEMBER_LIST_ID }}" class="pl-member-picker__list" role="listbox" aria-label="Members" @click="pick($event)" data-member-picker-list>
+      {% for label, note in form.member_options %}<li id="{{ form.MEMBER_LIST_ID }}-{{ forloop.counter }}" class="pl-member-picker__option" role="option" aria-selected="false" data-member-option="{{ label }}">{{ label }}<small>{{ note }}</small></li>{% endfor %}
+    </ul>
+    <p class="pl-member-picker__none" data-member-picker-none hidden>No members match.</p>
+  </div>
+  <p class="pl-form-note">They get an email saying they can reserve locations.</p>
+  <div class="pl-modal__actions">
+    <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'equip-reserver-add')">Cancel</button>
+    <button type="submit" class="pl-btn pl-btn--primary">Add</button>
+  </div>
+</form>
+{% endwith %}

@@ -364,6 +364,50 @@ def describe_the_admin_locations_page():
         assert location.is_active is False
         assert list(location.shares_space_with.all()) == []
 
+    def it_takes_the_room_to_its_new_guild_and_leaves_a_tool_there_alone(client: Client):
+        _login(client, "loc_page_room", fog_role=Member.FogRole.ADMIN)
+        old, new = GuildFactory(name="Old Owners"), GuildFactory(name="New Owners")
+        location = LocationFactory(name="Landing", guild=old)
+        room = EquipmentFactory(
+            name="Landing", kind=Equipment.Kind.ROOM, guild=old, area=location, reserves_location=True
+        )
+        tool = EquipmentFactory(name="Press", guild=old, area=location)
+        edit_url = reverse("hub_admin_location_edit", args=[location.pk])
+
+        page = client.post(edit_url, {"name": "Landing", "guild": str(new.pk), "is_active": "on"}, follow=True)
+
+        room.refresh_from_db()
+        tool.refresh_from_db()
+        assert (room.guild, tool.guild) == (new, old)
+        assert "Landing on Reservations now belongs to the New Owners too." in [
+            str(message) for message in page.context["messages"]
+        ]
+
+    def it_leaves_the_room_with_no_guild_when_the_location_has_none(client: Client):
+        _login(client, "loc_page_room_none", fog_role=Member.FogRole.ADMIN)
+        guild = GuildFactory()
+        location = LocationFactory(name="Landing", guild=guild)
+        room = EquipmentFactory(
+            name="Landing", kind=Equipment.Kind.ROOM, guild=guild, area=location, reserves_location=True
+        )
+        edit_url = reverse("hub_admin_location_edit", args=[location.pk])
+
+        client.post(edit_url, {"name": "Landing", "guild": "", "is_active": "on"})
+
+        room.refresh_from_db()
+        assert room.guild is None
+
+    def it_says_nothing_about_a_room_whose_guild_did_not_change(client: Client):
+        _login(client, "loc_page_room_same", fog_role=Member.FogRole.ADMIN)
+        guild = GuildFactory()
+        location = LocationFactory(name="Landing", guild=guild)
+        EquipmentFactory(name="Landing", kind=Equipment.Kind.ROOM, guild=guild, area=location, reserves_location=True)
+        edit_url = reverse("hub_admin_location_edit", args=[location.pk])
+
+        page = client.post(edit_url, {"name": "Landing 2", "guild": str(guild.pk), "is_active": "on"}, follow=True)
+
+        assert [str(message) for message in page.context["messages"]] == ["Saved Landing 2."]
+
     def it_shows_the_edit_form_again_when_refused(client: Client):
         _login(client, "loc_page_bad_edit", fog_role=Member.FogRole.ADMIN)
         location = LocationFactory(name="Garden")

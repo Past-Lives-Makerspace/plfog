@@ -160,6 +160,19 @@ def describe_capabilities_form():
             == AdminCapability.DESCRIPTIONS[AdminCapability.Capability.COUNCIL_SECRETARY]
         )
 
+    def it_offers_can_reserve_locations_after_space_manager():
+        # #1952: rooms set to guild staff and approved members.
+        form = MemberCapabilitiesForm({"cap_reserve_locations": "on"})
+        assert form.is_valid()
+        assert form.selected() == ["reserve_locations"]
+        fields = list(form.fields)
+        assert fields[fields.index("cap_space_manager") + 1] == "cap_reserve_locations"
+        assert form.fields["cap_reserve_locations"].label == "Can reserve locations"
+        assert (
+            form.fields["cap_reserve_locations"].help_text
+            == AdminCapability.DESCRIPTIONS[AdminCapability.Capability.RESERVE_LOCATIONS]
+        )
+
     def it_initializes_the_council_secretary_toggle_from_an_existing_grant():
         member = _member_user("secretaryinit").member
         member.admin_capabilities.create(capability=AdminCapability.Capability.COUNCIL_SECRETARY)

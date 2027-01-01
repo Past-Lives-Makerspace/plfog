@@ -1,0 +1,23 @@
+bump = "minor"
+date = "2027-01-01"
+audience = ["guild-staff", "equipment-managers", "admins"]
+title = "Choose who can reserve your guild's rooms, spaces and tools"
+feature = "reservations.who-can-reserve"
+guidance = "shots"
+target = "reservations.who-can-reserve"
+changes = [
+  "Every room, space and tool you manage has a new Who Can Reserve tab: your guild's lead and staff only, all guild leads and staff and approved members, or every member.",
+  "Nothing changes until you pick. Everything on Reservations today stays open to every member, and your guild's lead and staff can always reserve your own.",
+  "Someone who can't reserve a room still sees its schedule, with a line saying who can.",
+  "Turn on Reserves the whole location for a room that is a whole Location. Each Location can have one.",
+  "Admins can give a member the new Can reserve locations permission. So can the lead and staff of the guild picked in Site Settings, from their own room's Who Can Reserve tab.",
+]
+
+[[shots]]
+caption = "Open Manage on a room, press Who Can Reserve, pick who can book it, then press Save."
+
+[[shots]]
+caption = "With approved members picked, press + Add a Member to approve someone. Remove is in the ... menu beside their name."
+
+[[shots]]
+caption = "On the Details tab, turn on Reserves the whole location for a room that is the whole Location."

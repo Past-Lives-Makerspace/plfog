@@ -446,6 +446,52 @@ def manageable_equipment_ids(request: HttpRequest, items: Iterable[Equipment]) -
     return member.led_or_staffed_equipment_ids(items)
 
 
+def reservable_equipment_ids(request: HttpRequest, items: Iterable[Equipment]) -> set[int]:
+    """The pks of ``items`` whose Who Can Reserve setting lets this request book them (#1952).
+
+    The request side of :meth:`Member.reservable_equipment_ids`, one rule (:meth:`Equipment.reservable_ids`):
+    the manage legs are :func:`manageable_equipment_ids`, the guild leg is the editing member's, so both honor
+    ``view_as``, and "Can reserve locations" is read off the actual member like every capability gate.
+    """
+    from membership.models import AdminCapability, Equipment
+
+    def manageable(limited: Iterable[Equipment]) -> set[int]:
+        return manageable_equipment_ids(request, limited)
+
+    def reserves_shared() -> bool:
+        member = _editing_member(request)
+        if member is not None and member.staffed_guilds.exists():
+            return True
+        return _capability_counts(request, AdminCapability.Capability.RESERVE_LOCATIONS, honour_preview=False)
+
+    return Equipment.reservable_ids(items, manageable, reserves_shared)
+
+
+def can_reserve_equipment(request: HttpRequest, equipment: Equipment) -> bool:
+    """True when Who Can Reserve lets this request book ``equipment``: :func:`reservable_equipment_ids` on one item."""
+    return equipment.pk in reservable_equipment_ids(request, [equipment])
+
+
+def can_approve_reservers(request: HttpRequest, equipment: Equipment) -> bool:
+    """True when this request may add and remove Approved Members from ``equipment``'s Who Can Reserve tab (#1952).
+
+    The item must be set to guild staff and approved members. Then an admin (``view_as`` aware) may, or the lead
+    and staff of the guild Site Settings names, on that guild's own items. An Equipment Administrator or an item's
+    own manager who is neither may not.
+    """
+    from core.models import SiteConfiguration
+    from membership.models import Equipment
+
+    if equipment.who_can_reserve != Equipment.ReserveAccess.APPROVED:
+        return False
+    if is_effective_staff(request):
+        return True
+    guild = equipment.guild
+    if guild is None or SiteConfiguration.load().reservation_approver_guild_id != guild.pk:
+        return False
+    return can_edit_guild(request, guild)
+
+
 def _capability_counts(request: HttpRequest, capability: str, *, honour_preview: bool) -> bool:
     """Whether the request's actual member holds ``capability``, read as a list's scope would.
 

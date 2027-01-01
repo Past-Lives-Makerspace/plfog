@@ -116,6 +116,9 @@ NOT_MODELS: dict[str, str] = {
     "tours.TourGuideSettings": "each tour guide's own choices, on their My Hours page",
 }
 
+#: The relations that are a choice an admin makes on a settings form; :func:`is_internal` leaves every other one out.
+RELATION_SETTINGS: frozenset[str] = frozenset({"core.SiteConfiguration.reservation_approver_guild"})
+
 #: Editable fields search leaves out, and why: state the site keeps, not a choice an admin makes.
 NOT_INDEXED: dict[str, str] = {
     "core.SiteConfiguration.discord_role_message_id": "the id of the message the bot posted",
@@ -280,6 +283,7 @@ SUMMARIES: dict[str, str] = {
 SYNONYMS: dict[str, tuple[str, ...]] = {
     "core.SiteConfiguration.door_code": ("keypad", "lock", "entry code", "front door"),
     "core.SiteConfiguration.registration_mode": ("invite only", "sign up", "open registration"),
+    "core.SiteConfiguration.reservation_approver_guild": ("rooms", "reserve a room", "approved members"),
     "core.SiteConfiguration.spotlight_crawl_speed": ("ticker", "marquee", "scroll"),
     "classes.ClassSettings.waitlist_claim_window_hours": ("waitlist", "claim", "hold a spot"),
     "membership.GuildOrientationSettings.late_cancel_fee_cents": ("cancellation", "no show", "penalty"),
@@ -321,10 +325,13 @@ def setting_key(model: type[Model], field: str) -> str:
 
 
 def is_internal(field: Field[Any, Any]) -> bool:
-    """State the site keeps rather than a choice: the key, not editable, a relation, or a date or time stamp."""
+    """State the site keeps rather than a choice: the key, not editable, a date or time stamp, or a relation
+    not in :data:`RELATION_SETTINGS`."""
     from django.db import models
 
-    return field.primary_key or not field.editable or field.is_relation or isinstance(field, models.DateField)
+    if field.is_relation and f"{field.model._meta.label}.{field.name}" not in RELATION_SETTINGS:
+        return True
+    return field.primary_key or not field.editable or isinstance(field, models.DateField)
 
 
 def _summary(label: str, *help_texts: Any) -> str:

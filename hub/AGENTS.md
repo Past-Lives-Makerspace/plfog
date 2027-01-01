@@ -40,6 +40,7 @@ Rules:
 | `admin_home.py`, `admin_home_views.py` | Home's Admin tab and its CSV; the Guild Officers CSV |
 | `officer_home.py`, `officer_dashboard.py`, `officer_cards.py`, `officer_latest.py` | Home's Guild Officers tab |
 | `council_notes_views.py` | Council Meeting notes under `/home/council-notes/` |
+| `equipment_access_views.py` | The item manage page's Who Can Reserve tab (#1952): the setting, and adding and removing approved members |
 | `council_reminders_views.py` | Council Reminders under `/home/council-reminders/` (`council_secretary_required`) |
 | `home.py` | Home's context (`build_home_context`, `HomeBanner`, `UPCOMING_CAP`) |
 | `announcement_admin_views.py`, `spotlight_views.py`, `spotlight_forms.py`, `spotlight.py` | Spotlight messages (Home ticker) and the sidebar version card |
