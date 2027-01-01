@@ -31,7 +31,7 @@ from core.html_sanitize import clean_rich_body, clean_rich_html
 from core.integrations.eventbrite import EVENTBRITE_RULES, ListingCheck, fee_breakdown
 from core.widgets import PageContentEditorWidget, RichBodyEditorWidget, RichTextEditorWidget
 
-from classes import class_images
+from classes import checkout_visits, class_images
 from classes.pricing import (
     CHOICE_PARAM,
     EVENTBRITE_REFUSAL,
@@ -48,6 +48,7 @@ from classes.models import (
     LOCKED_CLASS_FAQS,
     READINESS_MIN_DESCRIPTION_CHARS,
     Category,
+    CheckoutCount,
     ClassFaq,
     ClassImage,
     ClassOffering,
@@ -3320,7 +3321,7 @@ class RegistrationForm(forms.ModelForm):
                 raise forms.ValidationError(OPTION_HAS_ROOM.format(name=option.name))
             return
         if self.places_needed > spots:
-            raise forms.ValidationError(self.places_refusal(spots))
+            raise forms.ValidationError(self.places_refusal(spots), code=CheckoutCount.Reason.FULL)
 
     #: Set when the only places left were offered to other people waiting (:meth:`places_are_open`).
     _places_offered = False
@@ -3483,12 +3484,12 @@ class RegistrationForm(forms.ModelForm):
         # None is a flexible class: no seat cap, so it is never sold out (#545).
         spots = self.offering.spots_remaining
         if not self.is_waitlist and not self.holds_seat and spots is not None and spots <= 0:
-            raise forms.ValidationError("This class is sold out.")
+            raise forms.ValidationError("This class is sold out.", code=CheckoutCount.Reason.FULL)
         if self.choice is not None:
             self._clean_price_option(spots)
         if self.seats is not None:
             if not self.seats.is_valid():
-                raise forms.ValidationError(SEAT_ROWS_REFUSED)
+                raise forms.ValidationError(SEAT_ROWS_REFUSED, code=CheckoutCount.Reason.GUEST)
             if self.is_group_order:
                 self._clean_group_order()
         # The buyer signs the photo release only for their own seat (#1671).
@@ -3505,7 +3506,7 @@ class RegistrationForm(forms.ModelForm):
             spend = self.credit_spend()
             if spend.member_cents != self.credit_shown or spend.code_cents != self.gift_shown:
                 # A balance moved since the page was drawn (another tab spent the code or the credit).
-                raise forms.ValidationError(str(CreditChangedError()))
+                raise forms.ValidationError(str(CreditChangedError()), code=CheckoutCount.Reason.CHANGED)
         return data
 
     # --- Who's Coming? (#1671) -------------------------------------------------------------------
@@ -3617,7 +3618,7 @@ class RegistrationForm(forms.ModelForm):
         count = self.seat_count
         spots = self.offering.spots_remaining
         if self.choice is None and spots is not None and count > spots:
-            raise forms.ValidationError(seats_left_refusal(max(spots, 0)))
+            raise forms.ValidationError(seats_left_refusal(max(spots, 0)), code=CheckoutCount.Reason.FULL)
         payer_email = str(self.cleaned_data.get("email") or "").lower()
         seen: set[str] = set()
         refused = False
@@ -3635,7 +3636,7 @@ class RegistrationForm(forms.ModelForm):
                 refused = True
         self._clean_code_uses(count)
         if refused:
-            raise forms.ValidationError(SEAT_ROWS_REFUSED)
+            raise forms.ValidationError(SEAT_ROWS_REFUSED, code=CheckoutCount.Reason.GUEST)
 
     def _seat_email_problem(self, email: str, *, is_me: bool, payer_email: str, seen: set[str]) -> str:
         """Why one seat's email cannot take a seat in this order, or "" when it can."""
@@ -3952,6 +3953,29 @@ class RegistrationForm(forms.ModelForm):
             cleaned_data=self.cleaned_data,
             client_ip=self.client_ip,
         )
+
+
+class CheckoutCountForm(forms.Form):
+    """What the register page reports about a visit (#1937): the part reached, and what the browser refused.
+
+    The payment page and Signed up are the server's own to count, so neither is accepted here.
+    """
+
+    part = forms.ChoiceField(
+        choices=[(part.value, part.label) for part in checkout_visits.BROWSER_PARTS],
+        help_text="The part of the form the visitor used.",
+    )
+    reason = forms.MultipleChoiceField(
+        choices=CheckoutCount.Reason.choices,
+        required=False,
+        help_text="Why the browser refused Next, with the part Pressed Next only.",
+    )
+
+    def clean(self) -> dict[str, Any]:
+        data = super().clean() or {}
+        if data.get("reason") and data.get("part") != CheckoutCount.Part.NEXT:
+            raise forms.ValidationError("A reason comes with Pressed Next only.")
+        return data
 
 
 def create_waivers(

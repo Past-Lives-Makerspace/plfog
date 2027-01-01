@@ -1,0 +1,20 @@
+bump = "minor"
+date = "2026-12-31"
+audience = ["admins"]
+feature = "admin.checkout"
+guidance = "shots"
+title = "See where people stop when they sign up for a class"
+changes = [
+  "Admins: Admin Tools has a new Checkout page. It shows how many people reach each part of the class sign-up form, and where they leave.",
+  "What Stopped Them lists why pressing Next did not go through, like a waiver that was not signed or a discount code that is not valid.",
+  "Pick a month or any dates, then download or print the numbers. Only totals are kept: no names and no emails.",
+]
+
+[[shots]]
+caption = "Open Admin Tools and pick Checkout."
+
+[[shots]]
+caption = "The sentence at the top says where most people leave."
+
+[[shots]]
+caption = "How Far People Get lists each part of the form. What Stopped Them lists the reasons."

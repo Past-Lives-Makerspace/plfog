@@ -206,6 +206,14 @@ the table's, which is what the section sorts by. A new card is a ToolCard there 
   <span class="pl-tool-card__title">{{ card.title }}</span>
   <span class="pl-tool-card__desc">How the Member Portal has grown since launch: new members, class signups, classes, CMS activity and reservations over any date range.</span>
 </a>
+{% elif card.key == "checkout" %}
+<a class="hub-card pl-tool-card" href="{% url 'hub_admin_checkout' %}" data-tool-checkout data-guidance-target="{{ card.target }}">
+  <span class="pl-tool-card__icon">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+  </span>
+  <span class="pl-tool-card__title">{{ card.title }}</span>
+  <span class="pl-tool-card__desc">How far people get when they sign up for a class, where they stop and what stopped them. Counts only.</span>
+</a>
 {% elif card.key == "usage" %}
 <a class="hub-card pl-tool-card" href="{% url 'hub_admin_usage' %}" data-tool-usage data-guidance-target="{{ card.target }}">
   <span class="pl-tool-card__icon">

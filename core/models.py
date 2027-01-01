@@ -2858,6 +2858,7 @@ class PageView(models.Model):
         "hub_admin_feedback_inbox": "Feedback Inbox",
         "hub_admin_growth": "Growth",
         "hub_admin_usage": "Usage",
+        "hub_admin_checkout": "Checkout",
         "hub_community_calendar": "Calendar",
         "hub_guild_voting": "Guild Voting",
         "hub_equipment_index": "Reservations",

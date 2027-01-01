@@ -23,6 +23,7 @@ from . import (
     event_media_views,
     feedback_views,
     fine_views,
+    checkout_views,
     growth_views,
     guild_invite_views,
     guild_members_views,
@@ -1331,6 +1332,10 @@ urlpatterns = [
     # The admin Growth dashboard (#795): counts since launch for a date range, a GET page.
     path("manage/growth/", growth_views.hub_admin_growth, name="hub_admin_growth"),
     path("manage/usage/", usage_views.hub_admin_usage, name="hub_admin_usage"),
+    # The Checkout report (#1937): how far people get in the class sign-up form.
+    path("manage/checkout/", checkout_views.hub_admin_checkout, name="hub_admin_checkout"),
+    path("manage/checkout/csv/", checkout_views.hub_admin_checkout_csv, name="hub_admin_checkout_csv"),
+    path("manage/checkout/print/", checkout_views.hub_admin_checkout_print, name="hub_admin_checkout_print"),
     # The Door Code card on Home (#813): its Change save, admin only.
     path("manage/door-code/", door_code_views.hub_admin_door_code, name="hub_admin_door_code"),
     path("manage/spotlight/", spotlight_views.hub_admin_spotlight, name="hub_admin_spotlight"),

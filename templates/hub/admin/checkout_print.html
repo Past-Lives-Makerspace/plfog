@@ -1,0 +1,45 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Checkout, {{ page.period.period_label }} · Past Lives</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{% static 'css/reports.css' %}">
+<link rel="stylesheet" href="{% static 'css/checkout-report.css' %}">
+</head>
+<body class="pl-report-print-body">
+{% comment %}
+The Checkout page's Print / Save as PDF (#1937, report standard): one forced light Letter sheet, no site navigation,
+no buttons or tooltips. The same sentence, tiles and lists as the page. It opens the print dialog on load.
+{% endcomment %}
+{% include "components/report/icons.html" with page_icons="hub/partials/_checkout_report_symbols.html" %}
+{% with report_key="checkout" %}
+<main class="pl-report-sheet pl-report" data-checkout-report-print-page>
+  <header class="pl-report-sheet__top">
+    <div><div class="pl-report-sheet__org">Past Lives Makerspace · Classes</div><h1 class="pl-report-sheet__title">Checkout</h1></div>
+    <div class="pl-report-sheet__period" data-checkout-report-period><strong>{{ page.period.period_label }}</strong>{% if page.period.is_whole_month %}{{ page.period.dates_label }} · {% endif %}compared with {{ page.compared_with }}</div>
+  </header>
+  {% if page.is_empty %}
+  {% include "hub/partials/_checkout_report_empty.html" with print=True %}
+  {% else %}
+  <div class="pl-report-sheet__section pl-checkout-answer" data-checkout-answer>
+    <p class="pl-checkout-answer__headline">{{ page.answer.headline }}</p>
+    <p class="pl-checkout-answer__detail">{{ page.answer.detail }}</p>
+  </div>
+  {% include "components/report/tiles.html" %}
+  <div class="pl-report-sheet__cols">
+    <section class="pl-report-sheet__section pl-report--{{ page.steps.slot }}">
+      <h2 class="pl-report-sheet__h">{{ page.steps.title }}</h2>
+      <p class="pl-report-sheet__sub">{{ page.steps.sub }}</p>
+      {% include "components/report/steps.html" with list=page.steps print=True %}
+    </section>
+    {% include "components/report/print_section.html" with rank=page.reasons %}
+  </div>
+  {% endif %}
+  <footer class="pl-report-sheet__foot"><span>{% include "hub/partials/_checkout_report_note.html" %}</span><span>Printed {{ printed_on|date:"F j, Y" }}</span></footer>
+</main>
+{% endwith %}
+<script>window.addEventListener("load", function () { window.print(); });</script>
+</body>
+</html>

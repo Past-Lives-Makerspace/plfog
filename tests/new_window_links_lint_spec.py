@@ -39,6 +39,7 @@ STANDALONE_URL_NAMES: frozenset[str] = frozenset(
         "billing_statement_print",
         "billing_transaction_print",
         "classes:class_flyer",
+        "hub_admin_checkout_print",
         "hub_equipment_flyer",
         "hub_event_flyer",
         "hub_guild_donate_flyer",
@@ -66,6 +67,7 @@ KNOWN_STANDALONE_TEMPLATES: frozenset[str] = frozenset(
         "billing/statement_print.html",  # billing_statement_print
         "billing/transaction_print.html",  # billing_transaction_print
         "classes/class_flyer.html",  # classes:class_flyer
+        "hub/admin/checkout_print.html",  # hub_admin_checkout_print
         "hub/equipment_flyer.html",  # hub_equipment_flyer
         "hub/event_flyer.html",  # hub_event_flyer
         "hub/guild_flyer.html",  # hub_guild_flyer

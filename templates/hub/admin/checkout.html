@@ -1,0 +1,52 @@
+{% extends "hub/base.html" %}
+{% load static %}
+{% block title %}Checkout{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/reports.css' %}">
+<link rel="stylesheet" href="{% static 'css/checkout-report.css' %}">
+{% endblock %}
+
+{% block content %}
+{% include "components/report/icons.html" with page_icons="hub/partials/_checkout_report_symbols.html" %}
+{% include "components/page_header.html" with title="Checkout" description="How far people get when they sign up for a class, and where they stop." new_key="admin.checkout" %}
+
+{% comment %}
+The Checkout report (#1937), built on the house report standard (FRONTEND.md, Report Pages) from its shared pieces.
+hub.checkout_report.checkout_report answers for this page, the CSV and the print page alike.
+{% endcomment %}
+{% url 'hub_admin_checkout_csv' as csv_url %}
+{% url 'hub_admin_checkout_print' as print_url %}
+{% with report_key="checkout" %}
+<div class="pl-report" data-checkout-report>
+    {% include "components/report/period_bar.html" %}
+
+    {% if page %}
+    {% include "components/report/head.html" with period=page.period %}
+
+    {% if page.is_empty %}
+    {% include "hub/partials/_checkout_report_empty.html" %}
+    {% else %}
+    <div class="hub-card pl-checkout-answer" data-checkout-answer>
+        <p class="pl-checkout-answer__headline">{{ page.answer.headline }}</p>
+        <p class="pl-checkout-answer__detail">{{ page.answer.detail }}</p>
+    </div>
+
+    {% include "components/report/tiles.html" %}
+
+    <div class="pl-report-grid">
+        <section class="hub-card pl-report-card pl-report-card--{{ page.steps.slot }}" data-checkout-report-card="steps">
+            <h2 class="pl-report-card__title">{{ page.steps.title }}</h2>
+            <p class="pl-report-card__sub">{{ page.steps.sub }}</p>
+            {% include "components/report/steps.html" with list=page.steps %}
+        </section>
+        {% include "components/report/rank_card.html" with rank=page.reasons %}
+    </div>
+    {% endif %}
+    {% endif %}
+
+    <p class="pl-checkout-note" data-checkout-note>{% include "hub/partials/_checkout_report_note.html" %}</p>
+</div>
+{% endwith %}
+<script src="{% static 'js/reports.js' %}"></script>
+{% endblock %}

@@ -6510,6 +6510,19 @@ ADMIN_TOOL_SECTIONS: tuple[tuple[str, tuple[ToolCard, ...]], ...] = (
                 ),
             ),
             ToolCard(
+                "checkout",
+                "Checkout",
+                "tool_checkout",
+                "How far people get when they sign up for a class, and where they stop.",
+                (
+                    "sign-ups",
+                    "registration form",
+                    "drop off",
+                    "abandoned",
+                    "analytics",
+                ),
+            ),
+            ToolCard(
                 "cubbies",
                 "Cubbies",
                 "tool_cubbies",
@@ -7150,6 +7163,7 @@ def tools_page(request: HttpRequest) -> ToolsPage | None:
         "tool_slideshow": is_admin,
         "tool_spotlight": is_admin,
         "tool_usage": is_admin,
+        "tool_checkout": is_admin,
         # The Guild Executor opens it too (#1676), so the page's own gate says who.
         "tool_violations": fines.can_see_register(request),
         # Webmaster (#1291, Felix): only an admin holding the Webmaster capability sees these twelve tiles. Each page

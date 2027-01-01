@@ -138,7 +138,9 @@ def describe_paying_with_credit_and_card():
         assert kwargs["amount_cents"] == 6000
         assert kwargs["metadata"]["credit_cents"] == "4000"
         assert kwargs["metadata"]["credit_member_id"] == str(member.pk)
-        assert kwargs["idempotency_key"] == f"class-checkout-reg-{registration.pk}-6000-first"
+        assert (
+            kwargs["idempotency_key"] == f"class-checkout-reg-{registration.pk}-6000-first-visit-{timezone.localdate()}"
+        )
         assert Credit.objects.dollar_balance(member) == 0
 
     @patch(_CHECKOUT)
@@ -256,7 +258,9 @@ def describe_coming_back_to_an_unfinished_checkout():
 
         expire.assert_called_once()
         assert mock_checkout.call_args.kwargs["amount_cents"] == 10000
-        assert mock_checkout.call_args.kwargs["idempotency_key"].endswith("-10000-cs_credit")
+        assert mock_checkout.call_args.kwargs["idempotency_key"].endswith(
+            f"-10000-cs_credit-visit-{timezone.localdate()}"
+        )
         pending.refresh_from_db()
         assert pending.credit_cents == 0
         assert Credit.objects.dollar_balance(member) == 4000

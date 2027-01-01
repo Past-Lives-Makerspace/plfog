@@ -383,6 +383,7 @@ urlpatterns = [
     # Public registration: one run of a class, under the class's address (#1260) — before the
     # bare slug catch-all below.
     path("<slug:class_slug>/register/<int:pk>/", views.register, name="register"),
+    path("<slug:class_slug>/register/<int:pk>/count/", views.checkout_count, name="checkout_count"),
     path("<slug:class_slug>/register/<int:pk>/success/", views.register_success, name="register_success"),
     path("<slug:class_slug>/register/<int:pk>/cancelled/", views.register_cancelled, name="register_cancelled"),
     # A run's old register addresses, in waitlist claim emails and open Checkouts: 301 to the new route.

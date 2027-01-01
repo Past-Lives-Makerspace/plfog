@@ -69,7 +69,7 @@ def describe_the_register_page():
 
     def it_does_not_ask_on_a_class_with_one_price(client: Client):
         response = client.get(paid_class().register_path)
-        assert "price_option" not in response.content.decode()
+        assert 'name="price_option"' not in response.content.decode()
 
     def it_offers_the_waitlist_for_an_option_that_no_longer_fits(client: Client):
         offering, walnut = options_class(capacity=1)

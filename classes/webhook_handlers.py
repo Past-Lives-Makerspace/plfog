@@ -16,6 +16,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
+from classes import checkout_visits
 from classes.emails import (
     emit_instructor_new_registration,
     send_admin_registration_notification,
@@ -173,6 +174,8 @@ def _apply_to_locked_registration(registration: Registration, session: dict[str,
     if outcome == "confirmed" and offering.status == ClassOffering.Status.CANCELLED:
         registration.leave_cancelled_class()
         outcome = "class_cancelled"
+    if outcome == "confirmed":
+        checkout_visits.count_paid(registration, session)
     return outcome
 
 

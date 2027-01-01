@@ -110,6 +110,7 @@ PAGE_NAMES = {
     "classes:teach_why": "Host a Class",
     "hours:my_hours": "My Hours",
     "hq:ledger": "HQ › PL Ledger",
+    "hub_admin_checkout": "Admin Tools › Checkout",
     "hub_admin_cms": "Admin Tools › Manage CMS",
     "hub_admin_events": "Admin Tools › Events",
     "hub_admin_features": "Admin Tools › Manage Features",
@@ -1399,6 +1400,21 @@ _GUIDANCE_LIST = (
             "Upcoming Members lists who starts later. + Add Upcoming Member starts someone when their orientation is marked oriented; book it then or later.",
             "A later start date keeps the person there until that day. A later last day keeps their access through it.",
             "The Plans tab adds a plan and changes its name or price. Airtable gets every change; nothing here charges anyone.",
+        ),
+    ),
+    # How far people get in the class sign-up form (#1937).
+    Guidance(
+        key="admin.checkout",
+        audiences=("admins",),
+        title="Checkout",
+        keywords=("checkout", "sign-ups", "registration form", "drop off", "abandoned", "analytics"),
+        summary="How far people get when they sign up for a class, and where they stop.",
+        url_name="hub_admin_checkout",
+        steps=(
+            "Open Checkout from Admin Tools. The sentence at the top says where most people leave.",
+            "How Far People Get lists each part of the sign-up form in order: how many people reached it and how many left there.",
+            "What Stopped Them lists why pressing Next did not go through, most often first.",
+            "Pick a month, or press Dates for any range. Download CSV and Print / Save as PDF keep the same numbers.",
         ),
     ),
     # The violation register (#1676): every fine sent, for admins and the Guild Executor.

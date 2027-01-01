@@ -1,5 +1,5 @@
 {# The liability waiver and, when the class asks, the photo release, shared by register.html and the Eventbrite finish form (#652). Context: form, offering, settings_obj #}
-<div class="reg-waiver">
+<div class="reg-waiver" data-checkout-part="waiver">
   <h3>Liability Waiver</h3>
   <div class="reg-waiver-text">{{ settings_obj.liability_waiver_text }}</div>
   <div class="reg-field">
@@ -15,7 +15,7 @@
 </div>
 
 {% if offering.requires_model_release %}
-<div class="reg-waiver">
+<div class="reg-waiver" data-checkout-part="waiver">
   <h3>Photo Release</h3>
   <div class="reg-waiver-text">{{ settings_obj.model_release_waiver_text }}</div>
   <div class="reg-field">

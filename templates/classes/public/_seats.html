@@ -3,7 +3,7 @@ Who's Coming? (#1671, design A): one row per seat, each Me or Someone else, at m
 the plSeats component, which the register page puts on .detail-body; the rows start from form.seats_state,
 so a redraw after an error keeps every row as typed. The rows post as the "seat" formset (SeatFormSet).
 {% endcomment %}
-<section class="pl-seats" aria-labelledby="pl-seats-title">
+<section class="pl-seats" data-checkout-part="details" aria-labelledby="pl-seats-title">
   <h3 class="pl-seats__title" id="pl-seats-title">Who's Coming?</h3>
   {% if offering.seat_people_note %}<p class="pl-seats__shared" data-seats-shared>List one person per seat. {% if offering.people_per_signup == 2 %}The person sharing their seat does{% else %}The people sharing their seat do{% endif %} not need a row.</p>{% endif %}
   {% if form.price_choices %}<p class="pl-seats__shared" x-show="people > 1" x-cloak data-option-covers x-text="'List one person per seat. Your option already covers ' + people + ' people, so the ' + (people === 2 ? 'person sharing your seat does' : 'people sharing your seat do') + ' not need a row.'"></p>{% endif %}
