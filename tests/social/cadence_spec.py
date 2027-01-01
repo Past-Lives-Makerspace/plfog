@@ -623,30 +623,35 @@ def describe_pausing_auto_generation():
     """Morlock, 2026-12-23: "PLease pause that feature"; 12-25: "I like the Submissions ... I just want to review it
     by hand for now." With the switch off, nothing draws or files a post by itself."""
 
-    def it_draws_and_files_nothing_while_paused(monkeypatch):
-        from social import tasks
+    def it_draws_and_files_nothing_while_paused(bucket, monkeypatch):
+        from social import month_builds, tasks
         from social.models import SocialSettings
 
         SocialSettings.objects.update_or_create(pk=1, defaults={"auto_generate": False})
         monkeypatch.setattr(uploads, "is_configured", lambda: True)
         touched: list[str] = []
         monkeypatch.setattr(tasks, "_refresh_class", lambda record_id: touched.append("class"))
+        monkeypatch.setattr(month_builds, "build", lambda kind, year, m: touched.append("catalog") or "built")
+        catalog = make_post(plan_kind=Submission.PlanKind.CATALOG, plan_month=_ahead(40).replace(day=1))
 
         refresh_class_posts.call(1)
-        redraw_post.call(1)
+        redraw_post.call(catalog.pk)
 
         assert touched == []
         assert refresh_every_class() == [tasks.PAUSED]
 
-    def it_draws_again_once_switched_back_on(monkeypatch):
-        from social import tasks
+    def it_draws_again_once_switched_back_on(bucket, monkeypatch):
+        from social import month_builds, tasks
         from social.models import SocialSettings
 
         SocialSettings.objects.update_or_create(pk=1, defaults={"auto_generate": True})
         monkeypatch.setattr(uploads, "is_configured", lambda: True)
         touched: list[str] = []
         monkeypatch.setattr(tasks, "_refresh_class", lambda record_id: touched.append("class"))
+        monkeypatch.setattr(month_builds, "build", lambda kind, year, m: touched.append("catalog") or "built")
+        catalog = make_post(plan_kind=Submission.PlanKind.CATALOG, plan_month=_ahead(40).replace(day=1))
 
         refresh_class_posts.call(1)
+        redraw_post.call(catalog.pk)
 
-        assert touched == ["class"]
+        assert touched == ["class", "catalog"]
