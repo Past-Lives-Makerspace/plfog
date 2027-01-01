@@ -1,7 +1,8 @@
 """Warn ex-members by Discord DM and remove them from the server when the wait is over (#898).
 
-Run weekly by ``run_scheduled_tasks`` while the job is on (it ships off). The
-work and its guards live in :func:`membership.discord_removal.process_removals`.
+Run weekly by ``run_scheduled_tasks`` while the job is on (it ships off). Run by
+hand while it is off, it says so and does nothing (#1943). The work and its guards live in
+:func:`membership.discord_removal.process_removals`.
 """
 
 from __future__ import annotations

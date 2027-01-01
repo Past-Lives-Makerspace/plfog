@@ -6,6 +6,9 @@ membership ended is warned on the next pass and removed on the one after. Every 
 and re-checked against the status it was picked for, so two overlapping passes never DM or
 kick the same person twice; the status change and its action record commit together.
 
+While the job's switch is off the pass refuses, whoever started it: the schedule, Run now or the
+command by hand (#1943).
+
 Anywhere the bot token is blank, the pass returns before it touches a row, so
 a copied queue never moves forward without Discord hearing about it.
 
@@ -58,12 +61,16 @@ def process_removals(now: datetime | None = None) -> RemovalPassStats:
     """Send the warning DMs and removals that are due.
 
     Raises:
+        JobSwitchedOffError: The job's switch is off. Nobody is warned or removed.
         RemovalPassError: When any step failed. The failed steps are already recorded on the
             history page and the rest of the pass has run.
     """
     from core.models import SiteConfiguration
-    from membership.models import DiscordRemoval
+    from core.scheduled_jobs import JobSwitchedOffError
+    from membership.models import DISCORD_REMOVAL_TASK_KEY, DiscordRemoval
 
+    if not removals_are_on():
+        raise JobSwitchedOffError(DISCORD_REMOVAL_TASK_KEY)
     if bot_disabled("ex-member removal"):
         return RemovalPassStats(ran=False)
     server_id = SiteConfiguration.load().discord_server_id.strip()

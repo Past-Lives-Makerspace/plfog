@@ -7,7 +7,8 @@ registry, the admin list can never drift out of sync with what actually runs.
 
 ``is_enabled`` and ``record_run`` are the two shared helpers. The dispatcher gates on
 ``is_enabled``; the "Run now" view deliberately does NOT, because a manual override
-should run even a paused job. Both wrap each run in ``record_run``, so every run —
+should run even a paused job. One job refuses: Discord removals raise :class:`JobSwitchedOffError`
+while switched off, and that leaves no run behind (#1943). Both wrap each run in ``record_run``, so every run —
 scheduled or manual — is recorded uniformly.
 
 A failure alerts the Webmasters at once, except a scheduled DAILY, WEEKLY or MONTHLY run:
@@ -25,6 +26,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
+from django.core.management.base import CommandError
 from django.db import models
 from django.utils import timezone
 
@@ -853,7 +855,8 @@ def is_enabled(key: str) -> bool:
 
     With no state row the answer is the job's own ``default_enabled``, so a job that ships
     off stays off on a fresh database instead of firing on the next deploy. Manual
-    "Run now" bypasses this — a manual override should run even a paused job."""
+    "Run now" bypasses this — a manual override should run even a paused job — unless the job's
+    own work asks it, as Discord removals do (#1943)."""
     from core.models import ScheduledJobState
 
     return ScheduledJobState.objects.is_enabled(key)
@@ -905,6 +908,16 @@ def retry_order(since: datetime) -> list[ScheduledJob]:
     )
 
 
+class JobSwitchedOffError(CommandError):
+    """A job that does nothing by hand while its switch is off was run by hand (#1943).
+
+    A ``CommandError``, so the command run from a shell prints the sentence and no traceback.
+    """
+
+    def __init__(self, key: str) -> None:
+        super().__init__(f"{JOBS_BY_KEY[key].name} is switched off, so nothing was done.")
+
+
 @contextlib.contextmanager
 def record_run(
     key: str,
@@ -923,6 +936,9 @@ def record_run(
     MONTHLY run, whose failure a later tick in the window retries; the window's end decides that
     alert instead (:func:`alert_unrecovered_failures`). The alert never raises, so the job's
     own exception is what propagates.
+
+    A job that refuses because it is switched off (:class:`JobSwitchedOffError`) did not run: its
+    row is deleted, nobody is alerted, and the refusal propagates for the caller to report.
     """
     from core.models import ScheduledTaskRun
 
@@ -937,6 +953,9 @@ def record_run(
     token = _current_run.set(run)
     try:
         yield run
+    except JobSwitchedOffError:
+        run.delete()
+        raise
     except Exception as exc:
         run.mark_failed(exc)
         if not defer_alert:

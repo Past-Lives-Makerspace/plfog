@@ -21,6 +21,8 @@ from tests.hub.settings_posts import jobstate_formset_post
 pytestmark = pytest.mark.django_db
 
 URL = reverse("hub_admin_automations")
+_REMOVALS = "process_discord_removals"
+_REMOVALS_OFF = "Remove ex-members from Discord is switched off, so nothing was done."
 
 
 def _superuser(client: Client):
@@ -234,6 +236,46 @@ def describe_the_discord_removal_row():
         _superuser(client)
         page = client.get(URL).content.decode()
         assert "While this is on, suspending a member also removes them from the Discord" in page
+
+    def _press(client: Client, *, ticked: bool | None = None) -> list[str]:
+        """Press its Run now, with its switch ticked or unticked beside it, or posting no switches; what the page says."""
+        data = {} if ticked is None else _settings_post(_disabled_keys=(_REMOVALS,))
+        if ticked:
+            data[f"jobstates-{_index_of(_REMOVALS)}-enabled"] = "on"
+        response = client.post(URL, data={**data, "run_job": _REMOVALS}, follow=True)
+        return [str(message) for message in response.context["messages"]]
+
+    @pytest.mark.parametrize("ticked", [None, False])
+    def it_says_it_is_off_and_keeps_no_run_when_run_now_is_pressed(client: Client, ticked: bool | None):
+        _superuser(client)
+        ScheduledJobState.objects.sync_registry()
+        assert _press(client, ticked=ticked) == [_REMOVALS_OFF]
+        assert not ScheduledTaskRun.objects.exists()
+        history = client.get(reverse("hub_admin_automation_history", args=[_REMOVALS])).content.decode()
+        assert "This automation has not run yet." in history
+
+    def it_runs_when_the_switch_is_on(client: Client):
+        _superuser(client)
+        ScheduledJobState.objects.set_enabled(_REMOVALS, True)
+        assert _press(client) == ["Ran Remove ex-members from Discord."]
+        run = ScheduledTaskRun.objects.get(task_key=_REMOVALS)
+        assert (run.succeeded, run.trigger) == (True, Trigger.MANUAL)
+
+    def it_goes_by_the_switch_saved_in_the_same_press(client: Client):
+        _superuser(client)
+        ScheduledJobState.objects.sync_registry()
+        assert _press(client, ticked=True) == ["Ran Remove ex-members from Discord."]
+        assert ScheduledJobState.objects.is_enabled(_REMOVALS) is True
+        assert _press(client, ticked=False) == [_REMOVALS_OFF]
+        assert ScheduledJobState.objects.is_enabled(_REMOVALS) is False
+        assert ScheduledTaskRun.objects.filter(task_key=_REMOVALS).count() == 1
+
+    def it_still_runs_any_other_automation_that_is_off(client: Client):
+        _superuser(client)
+        ScheduledJobState.objects.set_enabled("publish_due_events", False)
+        response = client.post(URL, data={"run_job": "publish_due_events"}, follow=True)
+        assert [str(message) for message in response.context["messages"]] == ["Ran Publish scheduled events."]
+        assert ScheduledTaskRun.objects.get(task_key="publish_due_events").succeeded
 
 
 def describe_a_retired_job_key():

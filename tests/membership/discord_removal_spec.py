@@ -12,11 +12,11 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 import respx
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.utils import timezone
 
-from core.models import AutomationAction, ScheduledJobState, SiteConfiguration
-from core.scheduled_jobs import Trigger, record_run
+from core.models import AutomationAction, ScheduledJobState, ScheduledTaskRun, SiteConfiguration
+from core.scheduled_jobs import JobSwitchedOffError, Trigger, record_run
 from membership.discord_removal import RemovalPassError, process_removals, put_on_server
 from membership.models import (
     DISCORD_CLEANUP_TEXT,
@@ -42,6 +42,11 @@ def _discord(settings):
     config = SiteConfiguration.load()
     config.discord_server_id = "srv1"
     config.save()
+
+
+def _switch(on: bool) -> None:
+    """Turn Remove ex-members from Discord on or off, as an admin does on Automations."""
+    ScheduledJobState.objects.set_enabled(DISCORD_REMOVAL_TASK_KEY, on)
 
 
 def _morning(day: date, hour: int = 10) -> datetime:
@@ -364,6 +369,10 @@ def describe_remove_from_server():
 
 
 def describe_process_removals():
+    @pytest.fixture(autouse=True)
+    def _switched_on():
+        _switch(True)
+
     def it_does_nothing_without_a_bot_token(settings):
         settings.DISCORD_BOT_TOKEN = ""
         _former(cancellation_date=date(2026, 10, 1))
@@ -453,6 +462,10 @@ def describe_process_removals():
 
 
 def describe_command():
+    @pytest.fixture(autouse=True)
+    def _switched_on():
+        _switch(True)
+
     def it_says_when_it_is_not_configured(settings, capsys):
         settings.DISCORD_BOT_TOKEN = ""
         call_command("process_discord_removals")
@@ -794,11 +807,6 @@ def describe_needs_discord_rejoin():
 def _suspend(member: Member) -> None:
     member.status = Member.Status.SUSPENDED
     member.save()
-
-
-def _switch(on: bool) -> None:
-    """Turn Remove ex-members from Discord on or off, as an admin does on Automations."""
-    ScheduledJobState.objects.set_enabled(DISCORD_REMOVAL_TASK_KEY, on)
 
 
 def describe_removing_a_suspended_member():
@@ -1189,3 +1197,66 @@ def describe_suspending_while_removals_are_off():
         kick_suspended_member.call(member.pk, removal.pk)
 
         assert DiscordRemoval.objects.get().status == DiscordRemoval.Status.CANCELLED
+
+
+def describe_the_weekly_pass_while_it_is_switched_off():
+    """#1943: nobody is warned or removed, whoever starts the pass."""
+
+    @pytest.fixture()
+    def due():
+        """One member due their warning and one due their removal; Discord would accept both."""
+        _former(discord_user_id="301", cancellation_date=date(2026, 10, 1))
+        queued = DiscordRemoval.objects.get()
+        warned = DiscordRemoval.objects.create(
+            discord_user_id="302",
+            source=DiscordRemoval.Source.CLEANUP,
+            warn_on=date(2026, 10, 1),
+            status=DiscordRemoval.Status.WARNED,
+            kick_after=_morning(date(2026, 10, 2)),
+        )
+        AutomationAction.objects.all().delete()
+        return queued, warned
+
+    @respx.mock
+    def it_refuses_by_hand_warning_and_removing_nobody(due):
+        dm = _mock_dm()
+        kick = respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(204))
+
+        with pytest.raises(
+            CommandError, match="^Remove ex-members from Discord is switched off, so nothing was done.$"
+        ):
+            call_command("process_discord_removals")
+
+        assert not dm.called and not kick.called
+        queued, warned = due
+        queued.refresh_from_db()
+        warned.refresh_from_db()
+        assert (queued.status, warned.status) == (DiscordRemoval.Status.QUEUED, DiscordRemoval.Status.WARNED)
+        assert not AutomationAction.objects.exists()
+
+    def it_leaves_no_run_and_alerts_nobody(due, monkeypatch):
+        alerted: list[object] = []
+        monkeypatch.setattr("core.scheduled_jobs.alert_webmasters", lambda *args: alerted.append(args))
+
+        with (
+            pytest.raises(JobSwitchedOffError),
+            record_run(DISCORD_REMOVAL_TASK_KEY, trigger=Trigger.MANUAL),
+        ):
+            process_removals(_morning(date(2026, 10, 26)))
+
+        assert not ScheduledTaskRun.objects.exists()
+        assert alerted == []
+
+    @respx.mock
+    def it_warns_and_removes_once_it_is_switched_on(due):
+        _mock_dm()
+        kick = respx.delete(url__regex=KICK_RE).mock(return_value=httpx.Response(204))
+        _switch(True)
+
+        call_command("process_discord_removals")
+
+        queued, warned = due
+        queued.refresh_from_db()
+        warned.refresh_from_db()
+        assert (queued.status, warned.status) == (DiscordRemoval.Status.WARNED, DiscordRemoval.Status.KICKED)
+        assert kick.call_count == 1
