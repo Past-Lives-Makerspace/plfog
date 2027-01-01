@@ -161,6 +161,43 @@ def describe_the_page():
             checkout_report(form)
 
 
+def describe_a_part_counted_twice():
+    """A browser report crossing the sign-up it came with can leave a part above the one before it."""
+
+    @pytest.fixture(autouse=True)
+    def _crossed() -> None:
+        _count(date(2027, 1, 5), opened=4, details=4, questions=4, waiver=4, next=4, payment=4, signed_up=5)
+        _count(date(2027, 2, 5), opened=5, details=6, questions=4, waiver=5, next=3, payment=3, signed_up=4)
+
+    def it_never_shows_more_than_the_part_before(admin: Client):
+        report = _page(admin)
+        assert [(step.reached, step.left) for step in report.steps.steps] == [
+            (5, 0),
+            (5, 1),
+            (4, 0),
+            (4, 1),
+            (3, 0),
+            (3, 0),
+        ]
+        assert report.steps.foot == ("Signed up", "3")
+        assert [tile.value_label for tile in report.tiles] == ["5", "3", "60"]
+        assert report.tiles[2].delta.text == "▼ 40 points vs January"
+
+    def it_shows_the_same_in_the_csv_and_in_print(admin: Client):
+        rows = list(csv.reader(io.StringIO(admin.get(CSV).content.decode())))
+        assert [row[1:] for row in rows[1:9]] == [
+            ["5", "0"],
+            ["5", "1"],
+            ["4", "0"],
+            ["4", "1"],
+            ["3", "0"],
+            ["3", "0"],
+            ["3", ""],
+            ["60%", ""],
+        ]
+        assert admin.get(PRINT).context["page"] == _page(admin)
+
+
 def describe_the_sentence():
     def _says(client: Client, **totals: int) -> tuple[str, str]:
         _count(date(2027, 2, 2), **totals)
@@ -189,7 +226,7 @@ def describe_the_sentence():
 def describe_the_finished_tile():
     def _delta(client: Client, before: tuple[int, int], now: tuple[int, int]) -> str:
         for day, (opened, signed_up) in ((date(2027, 1, 5), before), (date(2027, 2, 5), now)):
-            _count(day, opened=opened, signed_up=signed_up)
+            _count(day, **{**dict.fromkeys(FEBRUARY, opened), "signed_up": signed_up})
         return _page(client).tiles[2].delta.text
 
     def it_compares_with_a_month_when_nobody_finished(admin: Client):

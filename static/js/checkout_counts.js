@@ -36,7 +36,7 @@
         }).catch(function () {});
     }
 
-    // Once per part for each arrival; the server keeps it to once per visitor.
+    // Once per part for each arrival; the server keeps it to once a visit.
     function reach(part) {
         var form = countedForm();
         if (!form) return;

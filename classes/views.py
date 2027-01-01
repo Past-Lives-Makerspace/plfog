@@ -868,7 +868,7 @@ def _confirm_free_registration(
             release_request_hold(registration, spend)
     if not ours:
         return _moved_on(request, registration)
-    checkout_visits.reach(request, registration.class_offering, CheckoutCount.Part.SIGNED_UP)
+    checkout_visits.reach(request, registration.class_offering, CheckoutCount.Part.SIGNED_UP, signups=[registration])
     _announce_free_seat(registration)
     return redirect("classes:register_success", **registration.class_offering.register_kwargs)
 
@@ -1174,7 +1174,9 @@ def _resume_pending_checkout(request: HttpRequest, registration: Registration, f
     if session is not None and session["status"] == "open":
         unchanged = session["amount_total"] == spend.card_cents and registration.credit_cents == spend.credit_cents
         if unchanged and session["url"]:
-            checkout_visits.reach(request, registration.class_offering, CheckoutCount.Part.PAYMENT)
+            checkout_visits.reach(
+                request, registration.class_offering, CheckoutCount.Part.PAYMENT, signups=[registration]
+            )
             return redirect(session["url"])
     from billing.exceptions import CreditChangedError
 
@@ -1486,7 +1488,7 @@ def _start_registration_payment(
         raise
 
     if _attach_checkout(registration, checkout, replaces=previous_session_id, price_cents=final_price):
-        checkout_visits.reach(request, offering, CheckoutCount.Part.PAYMENT)
+        checkout_visits.reach(request, offering, CheckoutCount.Part.PAYMENT, signups=[registration])
         return redirect(checkout["url"])
     return _moved_on(request, registration)
 
@@ -1632,7 +1634,7 @@ def _answer_signup(
     if form.is_waitlist:
         return _submit_registration(request, form, existing=existing, claim=claim) if form.is_valid() else None
     offering = form.offering
-    checkout_visits.press_next(request, offering, request.session.get(_SESSION_REGISTRATION_KEY, []))
+    checkout_visits.reach(request, offering, CheckoutCount.Part.NEXT)
     response = _submit_registration(request, form, existing=existing, claim=claim) if form.is_valid() else None
     if response is None:
         checkout_visits.refuse(request, offering, form)
@@ -1775,7 +1777,7 @@ def _start_order_payment(request: HttpRequest, form: RegistrationForm, rows: lis
     if spend.card_cents == 0:
         if not _confirm_free_order(request, rows):
             return _order_moved_on(request, rows)
-        checkout_visits.reach(request, offering, CheckoutCount.Part.SIGNED_UP)
+        checkout_visits.reach(request, offering, CheckoutCount.Part.SIGNED_UP, signups=rows)
         send_order_receipt(rows, key=f"free:{rows[0].pk}")
         return redirect(landing)
 
@@ -1822,7 +1824,7 @@ def _start_order_payment(request: HttpRequest, form: RegistrationForm, rows: lis
         row.stripe_session_id = checkout["id"]
         row.amount_paid_cents = price  # provisional, credit included; the webhook books each seat's share
         row.save(update_fields=["stripe_session_id", "amount_paid_cents"])
-    checkout_visits.reach(request, offering, CheckoutCount.Part.PAYMENT)
+    checkout_visits.reach(request, offering, CheckoutCount.Part.PAYMENT, signups=rows)
     return redirect(checkout["url"])
 
 

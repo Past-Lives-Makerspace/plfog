@@ -396,20 +396,6 @@ def describe_paying():
         assert response["Location"] == checkout_session()["url"] and mock_checkout.call_count == 1
         assert _counts() == _parts(*TO_PAYMENT)
 
-    @patch(CHECKOUT, return_value=checkout_session())
-    def it_counts_nothing_more_for_a_second_sign_up_by_the_same_visitor(
-        mock_checkout: Any, client: Client, django_capture_on_commit_callbacks: Any
-    ):
-        offering = paid_class()
-        client.post(offering.register_path, _signup())
-        _pay(paid_event(mock_checkout), django_capture_on_commit_callbacks)
-        mock_checkout.return_value = checkout_session("cs_second")
-        client.post(offering.register_path, _signup(email="second@example.com"))
-        assert checkout_visits.METADATA_KEY not in mock_checkout.call_args.kwargs["metadata"]
-        _pay(paid_event(mock_checkout, payment_intent="pi_second"), django_capture_on_commit_callbacks)
-        assert offering.registrations.filter(status=Registration.Status.CONFIRMED).count() == 2
-        assert _counts() == _parts(*ALL_PARTS)
-
     @pytest.mark.parametrize("seats", [False, True])
     def it_counts_a_free_class_straight_through(client: Client, seats: bool):
         offering = paid_class(price_cents=0)
@@ -421,6 +407,101 @@ def describe_paying():
     def it_counts_a_code_that_pays_for_everything_straight_through(client: Client):
         DiscountCodeFactory(code="ALLOFIT", discount_pct=100, class_offering=None)
         client.post(paid_class().register_path, _signup(discount_code="ALLOFIT"))
+        assert _counts() == _parts(*ALL_PARTS)
+
+
+def describe_one_visitor_signing_up_again():
+    """A visit is one attempt: what starts another one, and what goes on with the same one."""
+
+    def _checkout(client: Client, offering: ClassOffering, number: int, **sent: str) -> dict[str, Any]:
+        """Take a sign-up to a payment page of its own; returns the event Stripe sends when it is paid."""
+        with patch(CHECKOUT, return_value=checkout_session(f"cs_{number}")) as mock_checkout:
+            client.post(offering.register_path, _signup(**sent))
+        return paid_event(mock_checkout, payment_intent=f"pi_{number}")
+
+    def _dates(offering: ClassOffering) -> ClassOffering:
+        return paid_class(slug="other-dates", class_record=offering.class_record)
+
+    def it_counts_a_sign_up_for_other_dates_after_cancelling_a_paid_one(
+        client: Client, django_capture_on_commit_callbacks: Any
+    ):
+        offering = paid_class()
+        _pay(_checkout(client, offering, 1), django_capture_on_commit_callbacks)
+        offering.registrations.get().cancel(reason="Plans changed")
+        _pay(_checkout(client, _dates(offering), 2), django_capture_on_commit_callbacks)
+        assert _counts() == _parts(*ALL_PARTS, times=2)
+
+    def it_counts_two_checkouts_on_two_dates_both_paid(client: Client, django_capture_on_commit_callbacks: Any):
+        offering = paid_class()
+        events = [_checkout(client, offering, 1), _checkout(client, _dates(offering), 2)]
+        assert _counts() == _parts(*TO_PAYMENT, times=2)
+        for event in events:
+            _pay(event, django_capture_on_commit_callbacks)
+        assert _counts() == _parts(*ALL_PARTS, times=2)
+
+    def it_counts_a_class_taken_again_on_the_day_it_is_taken_again(
+        client: Client, monkeypatch: pytest.MonkeyPatch, django_capture_on_commit_callbacks: Any
+    ):
+        offering = paid_class()
+        first = timezone.now()
+        _pay(_checkout(client, offering, 1), django_capture_on_commit_callbacks)
+        monkeypatch.setattr("django.utils.timezone.now", lambda: first + timedelta(days=3))
+        again = _dates(offering)
+        _report(client, again, "opened")
+        assert _counts() == _parts(*ALL_PARTS)  # opening the form alone starts nothing
+        _pay(_checkout(client, again, 2), django_capture_on_commit_callbacks)
+        for day in (first, first + timedelta(days=3)):
+            rows = CheckoutCount.objects.filter(day=timezone.localdate(day))
+            assert dict(rows.values_list("key", "count")) == _parts(*ALL_PARTS)
+
+    def it_counts_a_free_class_taken_again(client: Client):
+        offering = paid_class(price_cents=0)
+        client.post(offering.register_path, _signup())
+        client.post(offering.register_path, _signup(email="second@example.com"))
+        assert _counts() == _parts(*ALL_PARTS, times=2)
+
+    @pytest.mark.parametrize("by_browser", [False, True])
+    def it_starts_one_visit_however_often_next_is_refused(
+        client: Client, by_browser: bool, django_capture_on_commit_callbacks: Any
+    ):
+        offering = paid_class()
+        _pay(_checkout(client, offering, 1), django_capture_on_commit_callbacks)
+        again = _dates(offering)
+        for _ in range(2):
+            if by_browser:
+                _report(client, again, "next", "not_signed")
+            else:
+                client.post(again.register_path, _signup(liability_signature=""))
+        refused = {**_parts(*TO_NEXT, times=2), "payment": 1, "signed_up": 1, "not_signed": 2}
+        assert _counts() == refused
+        _pay(_checkout(client, again, 2), django_capture_on_commit_callbacks)
+        assert _counts() == {**_parts(*ALL_PARTS, times=2), "not_signed": 2}
+
+    def it_goes_on_with_an_unpaid_sign_up_resumed_at_another_price(
+        client: Client, django_capture_on_commit_callbacks: Any
+    ):
+        DiscountCodeFactory(code="HALF", discount_pct=50, class_offering=None)
+        offering = paid_class()
+        _checkout(client, offering, 1)
+        session = {**checkout_session("cs_1"), "status": "open", "payment_status": "unpaid", "amount_total": 4500}
+        with patch(RETRIEVE, return_value=session), patch("billing.stripe_utils.expire_checkout_session"):
+            event = _checkout(client, offering, 2, discount_code="HALF")
+        assert offering.registrations.count() == 1 and _counts() == _parts(*TO_PAYMENT)
+        _pay(event, django_capture_on_commit_callbacks)
+        assert _counts() == _parts(*ALL_PARTS)
+
+    def it_goes_on_with_a_group_order_started_again(client: Client, django_capture_on_commit_callbacks: Any):
+        seats_on()
+        offering = paid_class()
+        with patch(CHECKOUT, return_value=checkout_session("cs_1")):
+            client.post(offering.register_path, order("me", JORDAN))
+        with (
+            patch(CHECKOUT, return_value=checkout_session("cs_2")) as mock_checkout,
+            patch("billing.stripe_utils.expire_checkout_session"),
+        ):
+            client.post(offering.register_path, order("me", JORDAN, SAM))
+        assert _counts() == _parts(*TO_PAYMENT)
+        _pay(paid_event(mock_checkout), django_capture_on_commit_callbacks)
         assert _counts() == _parts(*ALL_PARTS)
 
 
@@ -454,6 +535,25 @@ def describe_when_counting_fails():
             response = client.post(offering.register_path, _signup())
         assert response["Location"] == checkout_session()["url"]
         assert checkout_visits.METADATA_KEY not in mock_checkout.call_args.kwargs["metadata"]
+
+    @patch(CHECKOUT, return_value=checkout_session())
+    def it_still_confirms_when_the_seats_cannot_be_read(
+        mock_checkout: Any, client: Client, django_capture_on_commit_callbacks: Any
+    ):
+        """A statement the database refuses, which would spoil the payment's transaction without a savepoint."""
+        offering = paid_class()
+        client.post(offering.register_path, _signup())
+
+        def refused_by_the_database(*args: Any, **kwargs: Any) -> Any:
+            return models.QuerySet(Registration).extra(where=["no_such_column = 1"])
+
+        event = paid_event(mock_checkout)
+        event["data"]["object"]["metadata"][checkout_visits.METADATA_KEY] = "2027-01-05"
+        broken = type("Broken", (), {"objects": type("M", (), {"filter": refused_by_the_database})()})
+        broken.Status = Registration.Status  # type: ignore[attr-defined]
+        with patch.object(checkout_visits, "Registration", broken):
+            _pay(event, django_capture_on_commit_callbacks)
+        assert offering.registrations.get().status == Registration.Status.CONFIRMED
 
     def it_answers_the_browser_all_the_same(client: Client):
         assert _report(client, paid_class(), "opened") == 204

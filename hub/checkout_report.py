@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 from dataclasses import dataclass
 from datetime import date
+from itertools import accumulate
 from typing import TYPE_CHECKING
 
 from django.http import HttpResponse
@@ -85,7 +86,13 @@ class CheckoutReport:
 
 
 def _totals(period: ReportPeriod) -> dict[str, int]:
-    return CheckoutCount.objects.totals(timezone.localdate(period.month_start), period.last_day)
+    """The period's totals, no part above the one before it.
+
+    A browser report crossing the sign-up it came with can count a part twice, and the sign-up is never
+    held up to prevent it. Everything the page, its CSV and its print page show reads these.
+    """
+    totals = CheckoutCount.objects.totals(timezone.localdate(period.month_start), period.last_day)
+    return totals | dict(zip(Part, accumulate((totals.get(part, 0) for part in Part), min), strict=True))
 
 
 def _points(number: int) -> str:
