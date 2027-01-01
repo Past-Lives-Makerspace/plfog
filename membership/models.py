@@ -3126,7 +3126,8 @@ class Member(HeroCropMixin):
         # member who just turned Former for removal from Discord (#898), and clears the
         # admins' teaching-application bell when a member leaves ACTIVE (#894 part 3), and
         # retires their open orientation times after commit (#1129). A suspension removes them from
-        # Discord at once, and a status change not made by the Airtable pull is pushed back (#1432).
+        # Discord at once while removals are on (#1943), and a status change not made by the
+        # Airtable pull is pushed back (#1432).
         # Every path that changes a member's status (the Airtable pull, an admin's edit)
         # saves through here. The photo's cut copy follows the photo and its crop box (#1814).
         delete_orphan_on_replace(self, "profile_photo")
@@ -3147,7 +3148,7 @@ class Member(HeroCropMixin):
         )
         moved_status = writes_status and (self._state.adding or self._loaded_status != self.status)
         # #1432: a suspension removes their linked Discord at once, whoever saved it (admin or pull).
-        kick_from_discord = moved_status and self.status == self.Status.SUSPENDED and bool(self.discord_user_id)
+        suspending = moved_status and self.status == self.Status.SUSPENDED and bool(self.discord_user_id)
         # #1432: a portal status change goes to Airtable (Status only), or the next pull reverts it.
         # The pull and the backfill mark what they save with ``_skip_airtable_sync``: Airtable already has it.
         push_status = (
@@ -3185,11 +3186,8 @@ class Member(HeroCropMixin):
             from core.tasks import enqueue_on_commit
 
             enqueue_on_commit(sync_member_mailchimp_tags, self.pk)
-        if kick_from_discord:
-            from core.tasks import enqueue_on_commit
-            from membership.discord_removal import kick_suspended_member
-
-            enqueue_on_commit(kick_suspended_member, self.pk)
+        if suspending:
+            self._enqueue_suspended_kick()
         if push_status:
             from airtable_sync.service import push_member_status
             from core.tasks import enqueue_on_commit
@@ -3212,6 +3210,18 @@ class Member(HeroCropMixin):
             member = self
             transaction.on_commit(lambda: orientations.retire_stale_orientor_hours(member=member), robust=True)
         self._sync_directory_if_renamed(kwargs.get("update_fields"))
+
+    def _enqueue_suspended_kick(self) -> None:
+        """Enqueue this just suspended member's removal from Discord, while removals are on (#1943).
+
+        The switch is asked here as well as in the task, so a suspension made while it is off queues
+        nothing that turning it on could still carry out.
+        """
+        from core.tasks import enqueue_on_commit
+        from membership.discord_removal import kick_suspended_member, removals_are_on
+
+        if removals_are_on():
+            enqueue_on_commit(kick_suspended_member, self.pk)
 
     #: The fields the Discord leadership directory post reads for a person (#1149): the name, the
     #: verified Discord id, the typed handle and the privacy settings that decide whether it shows.
@@ -11239,9 +11249,9 @@ class SuspendedKickRetryError(SuspendedKickError):
 class DiscordRemoval(models.Model):
     """One person queued to be warned by DM and then removed from the Discord server (#898).
 
-    A member who is suspended with Discord linked is removed at once, with no DM (#1432,
-    :meth:`DiscordRemovalQuerySet.remove_suspended`). A member who turns Former with Discord
-    linked is queued by :meth:`Member.save`. The
+    A member who is suspended with Discord linked is removed at once, with no DM, while the job
+    below is switched on (#1432, #1943, :func:`membership.discord_removal.kick_suspended_member`).
+    A member who turns Former with Discord linked is queued by :meth:`Member.save`. The
     ``process_discord_removals`` job sends the warning on ``warn_on`` and removes them once
     ``kick_after`` passes, unless they are active again by then, in which case the row closes.
     An admin can cancel an open row. Every step is an :class:`core.models.AutomationAction`.

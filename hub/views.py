@@ -11732,10 +11732,10 @@ def _handle_run_job(request: HttpRequest) -> HttpResponse:
     """Run one scheduled job now (Decision 1/4/7). Resolves the job from the registry — an unknown
     key errors with no dispatch — persists any unsaved toggle edits first, then runs the command
     with NO ``--force`` inside ``record_run``. A raising command becomes a FAILED run + an error
-    message, never a 500."""
+    message, never a 500. A job that refuses while switched off leaves no run and says so (#1943)."""
     from django.core.management import call_command
 
-    from core.scheduled_jobs import JOBS_BY_KEY, Trigger, record_run
+    from core.scheduled_jobs import JOBS_BY_KEY, JobSwitchedOffError, Trigger, record_run
 
     key = request.POST.get("run_job", "")
     redirect_url = reverse("hub_admin_automations")
@@ -11749,6 +11749,8 @@ def _handle_run_job(request: HttpRequest) -> HttpResponse:
         with record_run(job.key, trigger=Trigger.MANUAL, actor=request.user if request.user.is_authenticated else None):
             call_command(job.command)
         messages.success(request, f"Ran {job.name}.")
+    except JobSwitchedOffError as exc:
+        messages.warning(request, str(exc))
     except Exception as exc:  # noqa: BLE001 — surface any command failure as a message, never a 500
         messages.error(request, f"Ran {job.name} — failed: {exc}")
     return redirect(redirect_url)

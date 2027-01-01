@@ -23,7 +23,7 @@ AUTH="Authorization: Bot $DISCORD_BOT_TOKEN"
 
 Fog Bot's role has: create_invite, manage_channels, manage_messages, manage_roles, manage_webhooks, manage_events, send_polls, kick, ban, moderate_members (timeout), manage_guild. It holds no Administrator.
 
-The app itself kicks suspended members through this bot (`membership/discord_removal.py`, `kick_suspended_member`), so a kick here is the same power; it still needs the user's yes first (ground rule 2). A bot cannot self-grant: if a call returns 403 `Missing Permissions`, report which grant is missing instead of retrying.
+The app itself kicks suspended members through this bot (`membership/discord_removal.py`, `kick_suspended_member`) while Remove ex-members from Discord is on in Automations, so a kick here is the same power; it still needs the user's yes first (ground rule 2). A bot cannot self-grant: if a call returns 403 `Missing Permissions`, report which grant is missing instead of retrying.
 
 Role operations only work on roles BELOW Fog Bot's top role in the hierarchy.
 

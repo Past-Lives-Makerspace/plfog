@@ -6,11 +6,15 @@ membership ended is warned on the next pass and removed on the one after. Every 
 and re-checked against the status it was picked for, so two overlapping passes never DM or
 kick the same person twice; the status change and its action record commit together.
 
+While the job's switch is off the pass refuses, whoever started it: the schedule, Run now or the
+command by hand (#1943).
+
 Anywhere the bot token is blank, the pass returns before it touches a row, so
 a copied queue never moves forward without Discord hearing about it.
 
 A suspended member's row is never warned by this pass: :func:`kick_suspended_member` removes them
 as soon as the suspension commits, with no DM, and retries a temporary Discord error itself (#1432).
+It does so only while this job is switched on (:func:`removals_are_on`, #1943).
 """
 
 from __future__ import annotations
@@ -33,6 +37,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def removals_are_on() -> bool:
+    """Whether the portal may remove anyone from Discord: the job's switch on Automations (#1943)."""
+    from core.scheduled_jobs import is_enabled
+    from membership.models import DISCORD_REMOVAL_TASK_KEY
+
+    return is_enabled(DISCORD_REMOVAL_TASK_KEY)
+
+
 class RemovalPassError(Exception):
     """Raised after a pass in which a DM or a removal failed, so the run is marked failed."""
 
@@ -49,12 +61,16 @@ def process_removals(now: datetime | None = None) -> RemovalPassStats:
     """Send the warning DMs and removals that are due.
 
     Raises:
+        JobSwitchedOffError: The job's switch is off. Nobody is warned or removed.
         RemovalPassError: When any step failed. The failed steps are already recorded on the
             history page and the rest of the pass has run.
     """
     from core.models import SiteConfiguration
-    from membership.models import DiscordRemoval
+    from core.scheduled_jobs import JobSwitchedOffError
+    from membership.models import DISCORD_REMOVAL_TASK_KEY, DiscordRemoval
 
+    if not removals_are_on():
+        raise JobSwitchedOffError(DISCORD_REMOVAL_TASK_KEY)
     if bot_disabled("ex-member removal"):
         return RemovalPassStats(ran=False)
     server_id = SiteConfiguration.load().discord_server_id.strip()
@@ -97,9 +113,11 @@ def kick_suspended_member(member_id: int, removal_id: int | None = None) -> None
     """Remove a member who was just suspended from the Discord server, with no DM (#1432).
 
     Enqueued by :meth:`Member.save` once the suspension commits, so it never waits on the weekly
-    pass or its on switch. The first run opens the removal row; a retry passes ``removal_id`` and
-    acts on that row only while it is still Queued, so an admin's Cancel stops the retries. A
-    blank bot token or server id skips, as the pass does.
+    pass. It follows that job's switch (#1943): off when this runs, nobody is removed, and a retry
+    closes its row, so turning the switch on again does not bring the removal back. The first run
+    opens the removal row; a retry passes ``removal_id`` and acts on that row only while it is still
+    Queued, so an admin's Cancel stops the retries. A blank bot token or server id skips, as the
+    pass does.
 
     A temporary Discord error is tried again every :data:`SUSPENDED_KICK_RETRY` until
     :data:`SUSPENDED_KICK_GIVE_UP` after the row was opened, then the row ends as Removal failed.
@@ -114,6 +132,9 @@ def kick_suspended_member(member_id: int, removal_id: int | None = None) -> None
     from core.tasks import enqueue_at_on_commit
     from membership.models import DiscordRemoval, Member, SuspendedKickError, SuspendedKickRetryError
 
+    if not removals_are_on():
+        _close_waiting_kick(removal_id)
+        return
     if bot_disabled("suspended member removal"):
         return
     server_id = SiteConfiguration.load().discord_server_id.strip()
@@ -139,6 +160,21 @@ def kick_suspended_member(member_id: int, removal_id: int | None = None) -> None
         enqueue_at_on_commit(kick_suspended_member, now + SUSPENDED_KICK_RETRY, member_id, removal.pk)
         if removal_id is None:
             raise
+
+
+def _close_waiting_kick(removal_id: int | None) -> None:
+    """Close a suspended member's removal that was waiting for a retry when the switch went off.
+
+    ``None`` is a first try, which has opened no row yet.
+    """
+    from membership.models import DiscordRemoval
+
+    if removal_id is None:
+        return
+    with transaction.atomic():
+        row = _claim(removal_id, DiscordRemoval.Status.QUEUED)
+        if row is not None:
+            row.close("Removals from Discord were turned off before it was tried again.")
 
 
 def _claim(pk: int, status: str) -> DiscordRemoval | None:

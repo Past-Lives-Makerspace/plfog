@@ -1,0 +1,12 @@
+bump = "patch"
+audience = ["admins"]
+date = "2026-12-31"
+title = "One switch stops every removal from Discord"
+changes = [
+  "While Remove ex-members from Discord is off on the Automations page, suspending a member no longer removes them from Discord. They are still locked out of the portal.",
+  "Run now does nothing for it while the switch is off, and says so.",
+  "Turning the switch on later does not remove anyone you suspended while it was off.",
+  "The Cancel Membership window and the Status field mention Discord only while the switch is on.",
+]
+feature = "admin.manage-members"
+guidance = "none"

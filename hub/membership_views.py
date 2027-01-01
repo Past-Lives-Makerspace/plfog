@@ -36,6 +36,7 @@ from hub.membership_forms import (
 )
 from hub.view_as import fog_admin_required
 from membership import memberships
+from membership.discord_removal import removals_are_on
 from membership.memberships import EditClashError, MembershipError
 from membership.models import Member, MembershipPlan, OrientationError, PlanDeleteError
 
@@ -182,10 +183,12 @@ def _window(
     form: forms.Form,
     template: str,
     save: Callable[[], str | None],
+    **extra: object,
 ) -> HttpResponse:
     """One membership window: its form, or once a post saves, a refresh of the list behind it.
 
     ``save`` returns what to say, or None when it refused and put its reasons on the form itself.
+    ``extra`` is anything more the window's template reads.
 
     Opened by its address rather than from the list, there is no window to fill, so it goes to the list.
     """
@@ -205,7 +208,7 @@ def _window(
                     return response
     elif not wants_fragment(request):
         return redirect("hub_admin_memberships")
-    return render(request, template, {"member": member, "form": form, "action": request.path})
+    return render(request, template, {"member": member, "form": form, "action": request.path, **extra})
 
 
 def _member(pk: int) -> Member:
@@ -243,7 +246,8 @@ def hub_admin_membership_cancel(request: HttpRequest, pk: int) -> HttpResponse:
             return f"{member.staff_label}'s membership has ended."
         return f"{member.staff_label}'s last day is {_day(ends_on)}."
 
-    return _window(request, member, form, "hub/admin/_membership_cancel.html", save)
+    template = "hub/admin/_membership_cancel.html"
+    return _window(request, member, form, template, save, removes_from_discord=removals_are_on())
 
 
 @require_http_methods(["GET", "POST"])
