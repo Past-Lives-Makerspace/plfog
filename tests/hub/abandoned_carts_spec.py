@@ -223,6 +223,13 @@ def describe_coming_back():
         _bought_by(_paid(offering, _on(8), "sam@example.com"))
         assert _carts(admin) == [("Robin Vale", "$45", "Came back and paid")]
 
+    def it_does_not_for_one_bought_while_waiting_for_the_place_then_offered(admin: Client):
+        offering = paid_class()
+        cart = _cart(offering, _on(9))
+        Registration.objects.filter(pk=cart.pk).update(registered_at=_on(1), waitlist_notified_at=_on(8))
+        _paid(offering, _on(4))
+        assert _carts(admin) == [("Wren Ashdown", "$45", "Not back")]
+
     def it_counts_one_paid_in_another_tab_before_the_first_expired(admin: Client):
         offering = paid_class()
         _cart(offering, _on(3))

@@ -56,6 +56,11 @@ def _payer_keys(seat: Registration) -> list[tuple[str, int | str]]:
     return [email] if seat.payer_member_id is None else [email, ("member", seat.payer_member_id)]
 
 
+def _started(seat: Registration) -> datetime:
+    """When this try began: the sign-up, or for a place off the waitlist, when it was offered, not when they joined."""
+    return max(seat.registered_at, seat.waitlist_notified_at or seat.registered_at)
+
+
 def _last_paid(class_record_ids: Iterable[int], since: datetime) -> dict[tuple[int, str, int | str], datetime]:
     """When each payer last signed up for each of these classes, on any dates, from ``since``.
 
@@ -94,7 +99,7 @@ def carts_in(period: ReportPeriod) -> tuple[AbandonedCart, ...]:
         latest.setdefault((order[0].payer_email.lower(), order[0].class_offering.class_record_id), order)
     if not latest:
         return ()
-    paid = _last_paid({record_id for _, record_id in latest}, min(order[0].registered_at for order in latest.values()))
+    paid = _last_paid({record_id for _, record_id in latest}, min(_started(order[0]) for order in latest.values()))
     return tuple(
         AbandonedCart(
             person=order[0].payer_name,
@@ -103,7 +108,7 @@ def carts_in(period: ReportPeriod) -> tuple[AbandonedCart, ...]:
             when=cast("datetime", order[0].cancelled_at),
             unpaid_cents=sum(seat.amount_paid_cents - seat.released_credit_cents for seat in order),
             came_back=any(
-                (at := paid.get((record_id, *key))) is not None and at > order[0].registered_at
+                (at := paid.get((record_id, *key))) is not None and at > _started(order[0])
                 for key in _payer_keys(order[0])
             ),
         )
