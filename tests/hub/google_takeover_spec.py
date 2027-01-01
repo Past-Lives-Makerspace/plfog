@@ -432,6 +432,22 @@ def describe_saving_a_general_calendars_event():
         export = client.get(reverse("hub_calendar_export_ics")).content.decode()
         assert export.count("SUMMARY:Food Bank") == 1
 
+    def it_stays_off_when_the_feed_is_removed_and_added_again(
+        client, feeds, google, discord, manager, django_capture_on_commit_callbacks
+    ):
+        from hub.calendar_service import sync_calendar_feed
+
+        google.master = _item(_at(1, 9, 12))
+        _save(client, _row(feeds["public"], _at(1, 9, 12)), django_capture_on_commit_callbacks)
+        address = feeds["public"].ical_url.replace("@", "%40")
+        feeds["public"].delete()
+        again = CalendarFeed.objects.create(name="Public again", ical_url=address)
+        with patch("hub.calendar_service.fetch_ical", return_value=_ical(_vevent("20270109T120000"))):
+            sync_calendar_feed(again)
+        assert not CalendarEvent.objects.exists()
+        _row(again, _at(1, 9, 12))  # a row from before, which every reader leaves out
+        assert _titles(client, "Food Bank") == 1
+
     def it_announces_nothing(client, feeds, google, discord, manager, django_capture_on_commit_callbacks):
         config = SiteConfiguration.load()
         config.discord_calendar_posts_enabled, config.discord_calendar_channel_id = True, "chan"
@@ -449,6 +465,7 @@ def describe_saving_a_general_calendars_event():
     def it_keeps_the_council_meeting_on_home(client, feeds, google, manager, django_capture_on_commit_callbacks):
         row = _row(feeds["member"], _at(1, 7, 18), title="Council Meeting")
         _weekly(google)
+        GuildFactory(name="Council")  # a guild the title names as well: the Council comes first
         google.master["summary"] = "Council Meeting"
         for instance in google.instances:
             instance["summary"] = "Council Meeting"
@@ -550,7 +567,7 @@ def describe_one_uid_on_two_calendars():
         _user(client, "boss", capability=AdminCapability.Capability.EVENTS_APPROVER)
         google.master = _item(_at(1, 9, 12))
         _save(client, general, django_capture_on_commit_callbacks)
-        assert CommunityEvent.objects.get(import_source=f"feed:{feeds['public'].pk}").discord_event_id == "d1"
+        assert CommunityEvent.objects.get(import_source=f"google:{PUBLIC_CAL}").discord_event_id == "d1"
 
     def it_leaves_a_guilds_event_alone_when_the_general_one_is_edited(
         client, feeds, google, manager, django_capture_on_commit_callbacks
@@ -691,7 +708,7 @@ def describe_a_repeating_event():
         kept = GoogleCalendarError("backend error")
         with patch.object(google, "delete_event", side_effect=[kept, None]) as delete:
             with pytest.raises(GoogleCalendarError, match="Still on Google calendar .*: evt1_2: backend error"):
-                gt.finish_take_over.func("feed:1", UID, [], PUBLIC_CAL, ["evt1_2", "evt1_5"])
+                gt.finish_take_over.func("google:x", UID, [], PUBLIC_CAL, ["evt1_2", "evt1_5"])
         assert delete.call_count == 2
 
     def it_hands_discord_the_whole_series_when_it_can_hold_one(

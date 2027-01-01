@@ -14,6 +14,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, ClassVar
+from urllib.parse import unquote
 
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey
@@ -1747,6 +1748,16 @@ class CalendarFeed(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
+    @property
+    def google_calendar_id(self) -> str:
+        """The Google calendar this feed's address reads, or ``""`` for an address of any other kind.
+
+        Two feeds can read one calendar, and a feed removed and added again is a new row, so
+        this names the calendar where the feed's pk would not (#1953).
+        """
+        found = re.search(r"/calendar/ical/([^/]+)/", self.ical_url)
+        return unquote(found.group(1)) if found else ""
 
 
 class InviteManager(models.Manager["Invite"]):

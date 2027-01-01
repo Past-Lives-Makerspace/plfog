@@ -73,7 +73,7 @@ def describe_import_source_uid_uniqueness():
             CommunityEventFactory(import_source_uid="uid-1@google.com")
 
     def it_allows_one_uid_on_two_calendars(db):
-        for source in ("feed:1", "guild:1"):
+        for source in ("google:a@group", "guild:1"):
             CommunityEventFactory(import_source=source, import_source_uid="uid-1@google.com")
         assert CommunityEvent.objects.filter(import_source_uid="uid-1@google.com").count() == 2
 

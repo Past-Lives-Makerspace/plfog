@@ -12322,12 +12322,12 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         ),
     )
     import_source = models.CharField(
-        max_length=32,
+        max_length=300,
         blank=True,
         default="",
         db_default="",
         help_text=(
-            "Which calendar import_source_uid was edited on (CalendarEvent.origin, e.g. guild:13 or feed:2): one "
+            "Which calendar import_source_uid was edited on (CalendarEvent.origin, guild:<pk> or google:<calendar id>): one "
             "event per UID on a calendar, and only that calendar leaves the original out, because a UID on another "
             "calendar is another event (#1953). Blank for a seeded or app-authored row."
         ),
@@ -16479,12 +16479,15 @@ class CalendarEventQuerySet(models.QuerySet):
         """
         return self.exclude(source=CalendarEvent.Source.GUILD)
 
-    def from_origin(self, origin: str, uid: str) -> CalendarEventQuerySet:
-        """The rows of the event ``uid`` on the one calendar ``origin`` names (:attr:`CalendarEvent.origin`)."""
-        kind, _, pk = origin.partition(":")
+    def from_origin(self, origin: str, *uids: str) -> CalendarEventQuerySet:
+        """The rows of the events ``uids`` on the one calendar ``origin`` names (:attr:`CalendarEvent.origin`)."""
+        from core.models import CalendarFeed
+
+        kind, _, name = origin.partition(":")
         if kind == "guild":
-            return self.filter(source=CalendarEvent.Source.GUILD, guild_id=int(pk), uid=uid)
-        return self.filter(source=CalendarEvent.Source.GENERAL, feed_id=int(pk), uid=uid)
+            return self.filter(source=CalendarEvent.Source.GUILD, guild_id=int(name), uid__in=uids)
+        feeds = [feed.pk for feed in CalendarFeed.objects.all() if feed.google_calendar_id == name]
+        return self.filter(source=CalendarEvent.Source.GENERAL, feed__in=feeds, uid__in=uids)
 
 
 class CalendarEvent(models.Model):
@@ -16582,13 +16585,16 @@ class CalendarEvent(models.Model):
 
     @property
     def origin(self) -> str:
-        """The calendar this row came from, as ``CommunityEvent.import_source`` keeps it: ``guild:<pk>`` or ``feed:<pk>``.
+        """The calendar this row came from, as ``CommunityEvent.import_source`` keeps it: ``guild:<pk>``, or
+        ``google:<calendar id>`` for a general feed.
 
         A UID names an event only within its own calendar: whoever owns a calendar chooses the
         UIDs on it, and one event can sit on two calendars. So an event edited here is always
         named by both (#1953).
         """
-        return f"guild:{self.guild_id}" if self.source == self.Source.GUILD else f"feed:{self.feed_id}"
+        if self.source == self.Source.GUILD:
+            return f"guild:{self.guild_id}"
+        return f"google:{self.feed.google_calendar_id if self.feed is not None else ''}"
 
     @property
     def is_busy_only(self) -> bool:

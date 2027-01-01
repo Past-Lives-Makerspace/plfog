@@ -314,13 +314,14 @@ def draft_event(entry: CalendarEvent, original: Original) -> CommunityEvent:
     title = original.event.title
     guild = entry.guild if entry.source == CalendarEvent.Source.GUILD else None
     meeting = "meeting" in title.lower()
-    if guild is None and meeting:
+    council = guild is None and COUNCIL in title.lower()
+    if guild is None and meeting and not council:
         named = guild_for_title(title, Guild.objects.filter(is_active=True))
         guild = named if isinstance(named, Guild) else None
     kind = CommunityEvent.EventType.COMMUNITY
     if guild is not None and meeting:
         kind = CommunityEvent.EventType.GUILD_MEETING
-    elif guild is None and COUNCIL in title.lower():
+    elif council:
         kind = CommunityEvent.EventType.LEAD_MEETING
     return CommunityEvent(
         title=title,

@@ -9077,7 +9077,7 @@ def calendar_entry_edit(request: HttpRequest, pk: int) -> HttpResponse:
     from hub.google_takeover import AlreadyTakenOver, portal_event_for
     from membership.models import CalendarEvent
 
-    entry = CalendarEvent.objects.select_related("guild").filter(pk=pk).first()
+    entry = CalendarEvent.objects.select_related("guild", "feed").filter(pk=pk).first()
     if entry is None:
         # The daily refresh, or someone's save, replaced the row since the page with this link was drawn.
         messages.info(request, "That event has changed since. Open it again from the Calendar.")

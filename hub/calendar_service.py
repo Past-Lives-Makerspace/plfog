@@ -182,9 +182,12 @@ def our_feed_rows() -> Q:
     Council Meeting and the ICS export. The import skips them by the same rule.
     """
     ours = Q(uid__in=pushed_google_uids())
-    edited_here = CommunityEvent.objects.exclude(import_source="").values_list("import_source", "import_source_uid")
-    for origin, uid in edited_here:
-        ours |= Q(pk__in=CalendarEvent.objects.from_origin(origin, uid).values("pk"))
+    edited_here: dict[str, list[str]] = {}
+    rows = CommunityEvent.objects.exclude(import_source="").values_list("import_source", "import_source_uid")
+    for origin, uid in rows:
+        edited_here.setdefault(origin, []).append(uid)
+    for origin, uids in edited_here.items():
+        ours |= Q(pk__in=CalendarEvent.objects.from_origin(origin, *uids).values("pk"))
     return ours
 
 
