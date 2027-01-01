@@ -8826,7 +8826,7 @@ def guild_event_edit(request: HttpRequest, pk: int, event_pk: int | None = None)
             event.guild = guild
             if is_new:
                 event.created_by = request.user
-            event.save()
+            event.save_edit()
             event.add_gallery_images(form.gallery_files)
             # The form's flags are what the page told the editor a save would do: a new or
             # still-SCHEDULED event routes through schedule_or_go_live (a future publish_at
@@ -8977,7 +8977,7 @@ def _save_as_the_page_promised(
     user: User = request.user  # type: ignore[assignment]  # callers are @login_required
     if is_new:
         event.created_by = user
-    event.save()
+    event.save_edit()
     if form.saves_announce:
         event.schedule_or_go_live(actor=user, announce=form.announces)
     elif form.announced:

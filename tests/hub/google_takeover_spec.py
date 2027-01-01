@@ -82,6 +82,7 @@ class FakeGoogle:
         self.master: dict[str, Any] | None = None
         self.instances: list[dict[str, Any]] = []
         self.made: dict[str, dict[str, Any]] = {}
+        self.made_on: dict[str, str] = {}
         self.writes: list[tuple[str, str, str]] = []
         self.bodies: dict[str, dict[str, Any]] = {}
         self.emailed: set[str] = set()
@@ -118,8 +119,9 @@ class FakeEvents:
 
         return SimpleNamespace(execute=execute)
 
-    def list(self, *, iCalUID: str, **_: Any) -> Any:  # noqa: N803
-        held = [*([self.google.master] if self.google.master else []), *self.google.made.values()]
+    def list(self, *, calendarId: str, iCalUID: str, **_: Any) -> Any:  # noqa: N803
+        made = [item for event_id, item in self.google.made.items() if self.google.made_on[event_id] == calendarId]
+        held = [*([self.google.master] if self.google.master else []), *made]
         return self._read({"items": [item for item in held if item["iCalUID"] == iCalUID]})
 
     def instances(self, **_: Any) -> Any:
@@ -137,6 +139,7 @@ class FakeEvents:
                 raise HttpError(MagicMock(status=409, reason="duplicate"), b"{}")
             self.google.bodies[event_id] = body
             self.google.made[event_id] = {"iCalUID": f"{event_id}@google.com", **body, "id": event_id}
+            self.google.made_on[event_id] = calendarId
             if self.google.loses_answer:
                 self.google.loses_answer = False
                 raise OSError("timed out")
@@ -961,12 +964,44 @@ def describe_a_repeating_event():
         assert _post(client, series, **changes).status_code == 302
         other.refresh_from_db()
         assert (other.google_event_id, other.sync_state) == ("", CommunityEvent.SyncState.PENDING)
-        assert google.writes == [("delete", PUBLIC_CAL, "evt1_2"), ("patch", PUBLIC_CAL, "evt1")]
+        assert google.writes == [("patch", PUBLIC_CAL, "evt1"), ("delete", PUBLIC_CAL, "evt1_2")]
         if "starts_at" in changes:  # the series leaves that day to the event it became
             assert google.bodies["evt1"]["recurrence"][1].endswith("20270121T190000")
         call_command("retry_calendar_pushes")
         other.refresh_from_db()
         assert (google.writes[-1][0], other.sync_state) == ("insert", CommunityEvent.SyncState.SYNCED)
+
+    def it_loses_no_date_when_the_first_save_is_refused(
+        client, feeds, google, manager, django_capture_on_commit_callbacks
+    ):
+        _weekly(google)
+        google.instances[2]["summary"] = "Reworded"
+        row = _row(feeds["public"], _at(1, 7, 18))
+        new_times = {"starts_at": "2027-01-07T19:00", "ends_at": "2027-01-07T21:00"}
+        with patch.object(GoogleCalendarClient, "update_event", side_effect=GoogleCalendarError("backend error")):
+            response = _save(client, row, django_capture_on_commit_callbacks, **new_times)
+        assert gt.UNREACHABLE in response.content.decode()
+        assert google.writes == []
+        # Half done is saved: the new times are in, and the retry lets the date go.
+        with patch.object(GoogleCalendarClient, "delete_event", side_effect=GoogleCalendarError("backend error")):
+            assert _save(client, row, django_capture_on_commit_callbacks, **new_times).status_code == 302
+        series, other = CommunityEvent.objects.order_by("-rrule")
+        assert (series.sync_state, other.google_event_id) == (CommunityEvent.SyncState.FAILED, "evt1_2")
+        call_command("retry_calendar_pushes")
+        for event in (series, other):
+            event.refresh_from_db()
+        assert (series.sync_state, other.google_event_id) == (CommunityEvent.SyncState.SYNCED, "")
+
+    def it_leaves_a_changed_date_that_is_over_alone(client, google, split):
+        series, other = split
+        with patch("django.utils.timezone.now", return_value=_at(2, 10, 9)):
+            series.starts_at, series.ends_at = _at(1, 7, 19), _at(1, 7, 21)
+            series.save()
+            series.push_to_google()
+        other.refresh_from_db()
+        assert other.google_event_id == "evt1_2"
+        assert [write[0] for write in google.writes] == ["patch"]
+        assert not any("20270121" in line for line in google.bodies["evt1"]["recurrence"])
 
     def it_changes_nothing_while_google_will_not_let_the_date_go(client, google, split):
         series, other = split
@@ -977,7 +1012,7 @@ def describe_a_repeating_event():
         assert (series.sync_state, other.google_event_id) == (CommunityEvent.SyncState.FAILED, "evt1_2")
         google.writes_fail = 0
         call_command("retry_calendar_pushes")
-        assert [write[:1] + write[2:] for write in google.writes[:2]] == [("delete", "evt1_2"), ("patch", "evt1")]
+        assert [write[:1] + write[2:] for write in google.writes[:2]] == [("patch", "evt1"), ("delete", "evt1_2")]
 
     def it_refuses_new_times_when_a_changed_date_has_guests(client, google, split):
         series, _other = split
@@ -1183,6 +1218,17 @@ def describe_a_guilds_own_calendar():
         assert _save(client, row, django_capture_on_commit_callbacks, title="Again").status_code == 302
         assert [made["summary"] for made in google.made.values()] == ["Again"]
         assert CommunityEvent.objects.get().google_event_id == next(iter(google.made))
+
+    def it_follows_the_lost_copy_to_the_other_calendar(client, guild, feed, google, django_capture_on_commit_callbacks):
+        row = _row(None, _at(1, 9, 12), guild=guild, source="guild")
+        feed.return_value = _ical(_vevent("20270109T120000"))
+        google.loses_answer = True
+        _save(client, row, django_capture_on_commit_callbacks)
+        google.writes.clear()
+        _save(client, row, django_capture_on_commit_callbacks, google_calendar_target="public")
+        made = next(iter(google.made))
+        assert google.writes == [("patch", MEMBER_CAL, made), ("move", PUBLIC_CAL, made)]
+        assert CommunityEvent.objects.get().google_calendar_id == PUBLIC_CAL
 
     def it_reads_a_one_off_and_an_all_day_event(client, guild, feed):
         row = _row(None, _at(1, 9, 12), guild=guild, source="guild")

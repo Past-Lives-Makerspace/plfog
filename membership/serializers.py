@@ -153,6 +153,13 @@ class CommunityEventSerializer(serializers.ModelSerializer):
             data["event_type"] = CommunityEvent.EventType.COMMUNITY.value
         return super().to_internal_value(data)
 
+    def update(self, instance: CommunityEvent, validated_data: dict[str, Any]) -> CommunityEvent:
+        """Save the edit without putting old Google or Discord ids back (:meth:`CommunityEvent.save_edit`)."""
+        for name, value in validated_data.items():
+            setattr(instance, name, value)
+        instance.save_edit()
+        return instance
+
     def validate_google_calendar_target(self, target: str) -> str:
         """Refuse a change of calendar the event's Google copy cannot take, as the composer does (#1953)."""
         from core.integrations.google_calendar import audience_hold

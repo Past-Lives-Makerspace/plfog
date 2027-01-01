@@ -30,7 +30,9 @@ from typing import TYPE_CHECKING, Any
 
 from django.utils import timezone
 from google.oauth2 import service_account
+from google_auth_httplib2 import AuthorizedHttp
 from googleapiclient.discovery import build
+from googleapiclient.http import build_http
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -48,6 +50,9 @@ _EVENT_TIMEZONE = "America/Los_Angeles"
 _SYNC_ERROR_MAX = 500
 #: ``sendUpdates`` on every write: the portal tells members itself, and Google tells nobody.
 _NOBODY_EMAILED = "none"
+#: How long one call may take. A push holds its event's row while Google answers, and a request is killed at 30
+#: seconds, so not the library's 60.
+_TIMEOUT_SECONDS = 8
 #: How far ahead a series' dates are read, for the ones cancelled, changed or given guests on their own.
 DATES_HORIZON = timedelta(days=730)
 
@@ -103,7 +108,9 @@ class GoogleCalendarClient:
             return cls(service=None)
         try:
             credentials = service_account.Credentials.from_service_account_info(info, scopes=_SCOPES)
-            service = build("calendar", "v3", credentials=credentials, cache_discovery=False)
+            http = build_http()
+            http.timeout = _TIMEOUT_SECONDS
+            service = build("calendar", "v3", http=AuthorizedHttp(credentials, http=http), cache_discovery=False)
         except Exception as exc:  # credential/discovery failure → stay disabled, never raise
             logger.warning("Google Calendar client init failed: %s", exc)
             return cls(service=None)
@@ -269,7 +276,7 @@ def _display_name(user: User | None) -> str:
     return user.get_username()
 
 
-def _build_event_body(event: CommunityEvent, *, actor: User | None) -> dict[str, Any]:
+def _build_event_body(event: CommunityEvent, *, actor: User | None, releasing: bool = False) -> dict[str, Any]:
     """Build the Google event body from a :class:`CommunityEvent`.
 
     Attribution ("Added by <name> via FOG") is appended to the description. Events are
@@ -277,7 +284,8 @@ def _build_event_body(event: CommunityEvent, *, actor: User | None) -> dict[str,
     ``all_day`` field, so Google's all-day ``date`` form is reserved for a future field.
     A recurring event carries its ``ical_rrule()`` as a single ``RRULE`` line, and an
     ``EXDATE`` line for each skipped date (#1760), so Google leaves those dates out; a date
-    Google itself keeps as its own changed event is not one of them (#1953).
+    Google itself keeps as its own changed event is not one of them (#1953), unless it is being
+    released (``releasing``, :meth:`~membership.models.CommunityEvent.release_google_dates`).
     """
     who = _display_name(event.created_by or event.submitted_by or actor)
     # The plain text of the description: the composer stores editor HTML (#831).
@@ -295,7 +303,10 @@ def _build_event_body(event: CommunityEvent, *, actor: User | None) -> dict[str,
     }
     rrule = event.ical_rrule()
     if rrule:
-        body["recurrence"] = [f"RRULE:{rrule}", *event.exdate_lines(leave_out=event.dates_kept_on_google())]
+        body["recurrence"] = [
+            f"RRULE:{rrule}",
+            *event.exdate_lines(leave_out=event.dates_kept_on_google(over=True if releasing else None)),
+        ]
     return body
 
 
@@ -338,9 +349,10 @@ def push_community_event(event: CommunityEvent, *, actor: User | None = None) ->
         return False
 
     try:
-        if event.google_schedule and times_changed(event) and not event.release_google_dates():
-            raise GoogleCalendarError("Google would not let go of a date changed on its own.")
-        body = _build_event_body(event, actor=actor)
+        # New times would take the dates that are events of their own along, so those leave the series. Only
+        # once Google has the new times: a refusal before that must cost nothing.
+        releasing = bool(event.google_schedule) and times_changed(event)
+        body = _build_event_body(event, actor=actor, releasing=releasing)
         g = (
             _update_copy(client, event, target, body)
             if event.google_event_id
@@ -349,6 +361,8 @@ def push_community_event(event: CommunityEvent, *, actor: User | None = None) ->
         event.google_event_id = g["id"]
         event.google_ical_uid = g.get("iCalUID") or f"{g['id']}@google.com"
         event.google_calendar_id = target
+        if releasing and not event.release_google_dates():
+            raise GoogleCalendarHalfDone("Google would not let go of a date changed on its own.")
         if event.google_schedule:
             event.google_schedule = schedule_fingerprint(event, event.skipped_dates)
         _mark(event, CE.SyncState.SYNCED, "")
@@ -361,7 +375,30 @@ def push_community_event(event: CommunityEvent, *, actor: User | None = None) ->
 def _update_copy(
     client: GoogleCalendarClient, event: CommunityEvent, target: str, body: dict[str, Any]
 ) -> dict[str, Any]:
-    """Update the event's Google copy, moving it first or last when its target calendar changed.
+    """Update the event's Google copy, and move it when its target calendar changed (:func:`_update_and_move`).
+
+    A copy that is gone from its own calendar is made again, as a class date's is, unless a move
+    whose answer was lost took it to the other one; then it is wanted back here and moves.
+    """
+    changes = _changes(event, body)
+    if event.google_calendar_id not in ("", target):
+        return _update_and_move(client, event, target, body, changes)
+    try:
+        return client.update_event(target, event.google_event_id, changes)
+    except GoogleCalendarError as exc:
+        if not _is_gone(exc):
+            raise
+    elsewhere = _calendar_it_may_have_moved_to(event)
+    if not (elsewhere and _copy_on(client, elsewhere, event.google_event_id)):
+        return _make_copy(client, event, target, body)
+    event.google_calendar_id = elsewhere
+    return _update_and_move(client, event, target, body, changes)
+
+
+def _update_and_move(
+    client: GoogleCalendarClient, event: CommunityEvent, target: str, body: dict[str, Any], changes: dict[str, Any]
+) -> dict[str, Any]:
+    """Take the event's copy to ``target``, moving it first or last.
 
     The order keeps members-only words off the public calendar, where they would stay if the
     next call failed: an event going to the members calendar moves before it is updated, and
@@ -375,16 +412,6 @@ def _update_copy(
             lost, which :func:`_move_copy` finds on the next push.
     """
     from membership.models import CommunityEvent as CE
-
-    changes = _changes(event, body)
-    if event.google_calendar_id in ("", target):
-        try:
-            return client.update_event(target, event.google_event_id, changes)
-        except GoogleCalendarError as exc:
-            elsewhere = _calendar_it_may_have_moved_to(event)
-            if not (_is_gone(exc) and elsewhere and _copy_on(client, elsewhere, event.google_event_id)):
-                raise
-        event.google_calendar_id = elsewhere  # its move was never answered, and it is wanted back here
 
     updated = False
     if event.google_calendar_target == CE.GoogleCalendarTarget.PUBLIC:
@@ -421,6 +448,12 @@ def _make_copy(
         return client.insert_event(target, body)
     original = f"{event.import_source} {event.import_source_uid}"
     uid = f"plfog-{hashlib.sha256(original.encode()).hexdigest()[:40]}@pastlives.space"
+    elsewhere = _other_calendar(target)
+    stray = client.find_event(elsewhere, uid) if elsewhere else None
+    if stray is not None and stray.get("status") != "cancelled":
+        # Made on the other calendar by a save whose answer was lost, before the audience was changed.
+        event.google_event_id, event.google_calendar_id = stray["id"], elsewhere
+        return _update_copy(client, event, target, body)
     try:
         return client.insert_event(target, {**body, "iCalUID": uid})
     except GoogleCalendarError as exc:
@@ -433,14 +466,18 @@ def _make_copy(
 def _calendar_it_may_have_moved_to(event: CommunityEvent) -> str:
     """The makerspace's other calendar, when a push of this event failed: a move's answer may have been lost
     with it, which leaves the event there and the row naming the old one. ``""`` otherwise."""
-    from core.models import SiteConfiguration
     from membership.models import CommunityEvent as CE
 
-    if event.sync_state != CE.SyncState.FAILED:
-        return ""
+    return _other_calendar(event.google_calendar_id) if event.sync_state == CE.SyncState.FAILED else ""
+
+
+def _other_calendar(calendar_id: str) -> str:
+    """Of the makerspace's Member and Public calendars, the one that is not ``calendar_id``; ``""`` for none."""
+    from core.models import SiteConfiguration
+
     config = SiteConfiguration.load()
-    calendars = [config.member_google_calendar_id, config.public_google_calendar_id]
-    return next((calendar for calendar in calendars if calendar and calendar != event.google_calendar_id), "")
+    calendars = (config.member_google_calendar_id, config.public_google_calendar_id)
+    return next((other for other in calendars if other and other != calendar_id), "")
 
 
 def delete_event_copy(client: GoogleCalendarClient, event: CommunityEvent) -> None:

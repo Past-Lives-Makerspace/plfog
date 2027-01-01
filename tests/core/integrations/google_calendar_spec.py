@@ -355,6 +355,31 @@ def describe_push_community_event():
             assert calendars.text == {"oldid": "for members"}
             assert calendars.public_read == []
 
+        def it_keeps_the_copy_a_job_made_while_the_event_was_open_for_editing():
+            _enable_config()
+            event = CommunityEventFactory(title="before", sync_state=CommunityEvent.SyncState.PENDING)
+            open_in_the_composer = CommunityEvent.objects.get(pk=event.pk)
+            client = _fake_client()
+            with patch.object(gc.GoogleCalendarClient, "from_settings", return_value=client):
+                event.push_to_google()
+                open_in_the_composer.title = "after"
+                open_in_the_composer.save_edit()
+                open_in_the_composer.push_to_google()
+            client.insert_event.assert_called_once()
+            assert client.update_event.call_args.args[1] == "gid"
+            event.refresh_from_db()
+            assert (event.title, event.google_event_id) == ("after", "gid")
+
+        def it_makes_an_event_deleted_by_hand_on_its_own_calendar_again():
+            _enable_config()
+            event = CommunityEventFactory(
+                google_event_id="oldid", google_calendar_id=PUBLIC_CALENDAR_ID, sync_state="synced"
+            )
+            client = _fake_client(update_event=MagicMock(side_effect=gc.GoogleCalendarGone("deleted")))
+            with patch.object(gc.GoogleCalendarClient, "from_settings", return_value=client):
+                assert event.push_to_google() is True
+            assert (event.google_event_id, event.sync_state) == ("gid", "synced")
+
         def it_pushes_nothing_for_an_event_taken_down_or_deleted_meanwhile():
             event, calendars = _going("public")
             CommunityEvent.objects.filter(pk=event.pk).update(moderation_state="draft")
@@ -615,6 +640,7 @@ def describe_GoogleCalendarClient():
             assert client.enabled is True
             sa.Credentials.from_service_account_info.assert_called_once()
             assert build.call_args.kwargs["cache_discovery"] is False
+            assert build.call_args.kwargs["http"].http.timeout == 8
 
         def it_accepts_base64_encoded_creds(settings):
             settings.GOOGLE_CALENDAR_SYNC_ENABLED = True

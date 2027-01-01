@@ -12722,11 +12722,16 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         self.push_to_google(actor=actor)
         self.push_to_discord(actor=actor)
 
-    def dates_kept_on_google(self) -> frozenset[date_type]:
-        """The skipped dates Google still holds as changed dates of this very series, each its own event here (#1953)."""
+    def dates_kept_on_google(self, *, over: bool | None = None) -> frozenset[date_type]:
+        """The skipped dates Google still holds as changed dates of this very series, each its own event here (#1953).
+
+        ``over=True`` for only those whose event has ended.
+        """
         if self.pk is None or not self.google_event_id:
             return frozenset()
         kept = CommunityEvent.objects.filter(google_event_id=models.OuterRef("google_instance_id"))
+        if over:
+            kept = kept.filter(ends_at__lt=timezone.now())
         dates = self.skips.exclude(google_instance_id="").filter(models.Exists(kept))
         return frozenset(dates.values_list("date", flat=True))
 
@@ -12914,14 +12919,17 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         return False
 
     def events_kept_on_google(self) -> list[CommunityEvent]:
-        """The dates of this series that are events of their own here but still live inside it on Google (#1953)."""
+        """The dates of this series still to end that are events of their own here but live inside it on Google (#1953).
+
+        One that is over stays where it is: it is history there, and nothing would make it again.
+        """
         if self.pk is None or not self.google_event_id:
             return []
         held = self.skips.exclude(google_instance_id="").values("google_instance_id")
-        return list(CommunityEvent.objects.filter(google_event_id__in=held))
+        return list(CommunityEvent.objects.filter(google_event_id__in=held, ends_at__gte=timezone.now()))
 
     def release_google_dates(self, *, even_if_refused: bool = False) -> bool:
-        """Take :meth:`events_kept_on_google` out of the series, before it changes or goes and takes them with it.
+        """Take :meth:`events_kept_on_google` out of the series, whose new times or removal would take them with it.
 
         Each comes off Google and is left pending, so the retry job puts it back as an event by
         itself. One Google would not delete keeps its place, unless ``even_if_refused``: the
@@ -12961,6 +12969,21 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         "sync_error",
         "synced_at",
     )
+
+    def save_edit(self) -> None:
+        """Save an edit of an event someone had open, leaving its Google and Discord copies to the pushes.
+
+        The retry jobs may have made or moved a copy since the page or the API read the row; a
+        plain ``save()`` would put the old ids back over the new ones, and the next push would
+        make a second copy. The row's own are taken up afterwards.
+        """
+        if self._state.adding:
+            self.save()
+            return
+        copies = {*self._GOOGLE_COPY_FIELDS, *self._DISCORD_SYNC_RESET}
+        names = [field.name for field in self._meta.concrete_fields if not field.primary_key]
+        self.save(update_fields=[name for name in names if name not in copies])
+        self.refresh_from_db(fields=sorted(copies))
 
     def _lock_google_copy(self) -> CommunityEvent | None:
         """Lock the row until the transaction ends and take up its Google fields as they are now, so no push or
