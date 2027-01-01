@@ -229,6 +229,13 @@ def describe_render_states():
         assert html.count(f'action="{URL}"') == 2
 
 
+def describe_the_discord_removal_row():
+    def it_says_the_switch_covers_suspended_members_too(client: Client):
+        _superuser(client)
+        page = client.get(URL).content.decode()
+        assert "While this is on, suspending a member also removes them from the Discord" in page
+
+
 def describe_a_retired_job_key():
     """``send_pending_funding_results`` left the registry in October 2026; its history stays.
 

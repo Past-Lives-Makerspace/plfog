@@ -20,7 +20,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from core.member_lockout import lockout_message, lockout_reason
-from core.models import BiometricCredential, SiteConfiguration
+from core.models import BiometricCredential, ScheduledJobState, SiteConfiguration
 from membership.models import Member
 from membership.services.provisioning import provision_user_for_member
 from tests.membership.factories import MemberFactory
@@ -187,6 +187,18 @@ def describe_signing_in_by_code():
 
             assert response.status_code == 302
             assert response["Location"] == _locked_url("suspended")
+
+        @pytest.mark.parametrize("removals_on", [False, True])
+        def it_is_locked_out_whether_or_not_removals_from_discord_are_on(client, removals_on: bool):
+            ScheduledJobState.objects.set_enabled("process_discord_removals", removals_on)
+            user = _user_with_status("paused_linked", Member.Status.ACTIVE)
+            member = user.member
+            member.discord_user_id = "260"
+            member.status = Member.Status.SUSPENDED
+            member.save()
+            client.force_login(user)
+
+            assert client.get(reverse("hub_home"))["Location"] == _locked_url("suspended")
 
 
 @pytest.fixture()
@@ -732,12 +744,22 @@ def describe_a_guest_account():
 def describe_the_member_edit_page():
     """#1432: the edit page says which status and which role lock someone out."""
 
-    def it_says_suspended_locks_out_and_removes_from_discord_and_guest_locks_out(client):
+    @pytest.mark.parametrize(
+        ("removals_on", "says"),
+        [
+            (False, "Suspended locks them out of the member site."),
+            (True, "Suspended locks them out of the member site and removes them from Discord at once."),
+        ],
+        ids=["removals off", "removals on"],
+    )
+    def it_says_what_suspended_does_and_that_guest_locks_out(client, removals_on: bool, says: str):
+        ScheduledJobState.objects.set_enabled("process_discord_removals", removals_on)
         User.objects.create_superuser(username="edit_admin", email="edit_admin@x.com", password="p")
         client.login(username="edit_admin", password="p")
         member = MemberFactory()
 
         page = client.get(reverse("hub_admin_member_edit", args=[member.pk])).content.decode()
 
-        assert "Suspended locks them out of the member site and removes them from Discord at once." in page
+        assert says in page
+        assert ("removes them from Discord" in page) is removals_on
         assert "Guest locks them out of the member site." in page

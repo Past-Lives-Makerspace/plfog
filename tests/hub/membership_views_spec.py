@@ -17,10 +17,10 @@ from django.urls import reverse
 from django.utils import timezone
 
 from airtable_sync.membership_push import PlanInUseError
-from core.models import SiteActivity
+from core.models import ScheduledJobState, SiteActivity
 from membership import memberships
 from membership.memberships import Terms
-from membership.models import Member, MembershipPlan
+from membership.models import DISCORD_REMOVAL_TASK_KEY, Member, MembershipPlan
 from tests.membership.factories import MemberFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
@@ -445,12 +445,18 @@ def describe_the_windows():
         member = MemberFactory(full_legal_name="Alex Demo", membership_plan=plan)
         body = admin.get(_url("cancel", member), **HTMX).content.decode()
         assert "Alex Demo, Standard, $130 a month" in body
-        assert "loses portal access and Discord" in body
+        assert "loses portal access after this day" in body
+        assert "Discord" not in body
         assert f'value="{timezone.localdate():%Y-%m-%d}"' in body
         data = {"last_day": timezone.localdate().isoformat(), "reason": ""}
         assert "has ended" in _said(admin.post(_url("cancel", member), data, **HTMX))
         member.refresh_from_db()
         assert member.status == Member.Status.FORMER
+
+    def it_names_discord_in_cancel_only_while_removals_are_on(admin):
+        ScheduledJobState.objects.set_enabled(DISCORD_REMOVAL_TASK_KEY, True)
+        body = admin.get(_url("cancel", MemberFactory()), **HTMX).content.decode()
+        assert "loses portal access and Discord after this day" in body
 
     def it_cancels_for_later_and_undoes_it(admin):
         member = MemberFactory()

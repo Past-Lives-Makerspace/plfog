@@ -90,6 +90,7 @@ from membership.forms import (
     setup_location_field,
     tidy_name,
 )
+from membership.discord_removal import removals_are_on
 from membership.financials import LOCKED_MESSAGE
 from membership.markdown import sanitize_page_submission, sanitize_wiki_submission
 from membership.names import member_label, user_display_name, user_label, user_name_or_email, without_email
@@ -1471,11 +1472,14 @@ class MemberAdminEditForm(NameShownFieldMixin, forms.ModelForm):
         labels = {"name_shown_to_members": "Name other members see"}
         help_texts = {
             "name_shown_to_members": "Staff always see both names. With no preferred name, members see the legal name.",
-            "status": "Suspended locks them out of the member site and removes them from Discord at once.",
+            "status": "Suspended locks them out of the member site.",
         }
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
+        if removals_are_on():
+            status = self.fields["status"]
+            status.help_text = "Suspended locks them out of the member site and removes them from Discord at once."
         self._make_name_shown_optional(self.fields)
         if self.instance and self.instance.pk:
             self.fields["role"].initial = self._derive_initial_role(self.instance)

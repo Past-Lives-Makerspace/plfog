@@ -1,11 +1,11 @@
-{# The Cancel Membership window's body (#1894), loaded and re-rendered over htmx by hub.membership_views. It is its own confirm: it names what the person loses, and nothing happens until the red button. #}
+{# The Cancel Membership window's body (#1894), loaded and re-rendered over htmx by hub.membership_views. It is its own confirm: it names what the person loses, and nothing happens until the red button. Discord is named only while removals from it are on (#1943). #}
 <form hx-post="{{ action }}" hx-target="#membership-window-body" hx-swap="innerHTML" hx-disabled-elt="find [type=submit]" class="pl-memberships-form" data-membership-form="cancel">
   {% csrf_token %}
   <p class="pl-memberships-form__who">{{ member.staff_label }}, {{ member.terms_label }}</p>
   {% include "hub/admin/_membership_form_errors.html" %}
   <div class="pl-memberships-form__block">{% include "components/form_field.html" with field=form.last_day %}</div>
   <div class="pl-memberships-form__block">{% include "components/form_field.html" with field=form.reason %}</div>
-  <p class="pl-form-note">{{ member.greeting_name }} loses portal access and Discord after this day, or at once if it is today. Stop their payment outside the portal too.</p>
+  <p class="pl-form-note">{{ member.greeting_name }} loses portal access{% if removes_from_discord %} and Discord{% endif %} after this day, or at once if it is today. Stop their payment outside the portal too.</p>
   <div class="pl-modal__actions pl-memberships-form__actions">
     <button type="button" class="pl-btn pl-btn--secondary" @click="$dispatch('close-modal', 'membership-window')">Keep Membership</button>
     <button type="submit" class="pl-btn pl-btn--danger">Cancel Membership</button>

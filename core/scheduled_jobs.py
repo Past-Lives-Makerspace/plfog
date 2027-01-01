@@ -831,7 +831,8 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         name="Remove ex-members from Discord",
         description=(
             "Warns members whose membership ended by Discord DM, and removes them from the Discord "
-            "on the next run unless they are active again. Off by default."
+            "on the next run unless they are active again. While this is on, suspending a member also "
+            "removes them from the Discord, at once and with no DM. Off by default."
         ),
         command="process_discord_removals",
         schedule_label="Weekly",
