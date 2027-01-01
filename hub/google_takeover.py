@@ -32,8 +32,10 @@ from django.utils import timezone
 
 from core.html_sanitize import is_editor_html, sanitize_rich_html
 from core.integrations.google_calendar import (
+    DATES_HORIZON,
     DATES_STAY,
     GUESTS_STAY,
+    TIMES_STAY,
     GoogleCalendarClient,
     GoogleCalendarError,
     has_guests,
@@ -56,9 +58,6 @@ if TYPE_CHECKING:
     from django.http import HttpRequest
 
 logger = logging.getLogger(__name__)
-
-#: How far ahead a series' dates are read for the ones cancelled or changed on their own.
-DATES_HORIZON = timedelta(days=730)
 
 _HTML_TAG = re.compile(r"</?[a-z][^>]*>", re.IGNORECASE)
 
@@ -129,6 +128,11 @@ class Original:
         if self.changed:
             return DATES_STAY
         return GUESTS_STAY if self.guests else ""
+
+    @property
+    def schedule_hold(self) -> str:
+        """Why the composer must not change the times or the repeat (:func:`core.integrations.google_calendar.schedule_hold`)."""
+        return TIMES_STAY if self.calendar_id and any(item.guests for item in self.changed) else ""
 
 
 # --- Who gets an Edit button ----------------------------------------------------------------

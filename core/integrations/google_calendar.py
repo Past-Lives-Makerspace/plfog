@@ -25,8 +25,10 @@ import binascii
 import hashlib
 import json
 import logging
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
+from django.utils import timezone
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
@@ -46,6 +48,8 @@ _EVENT_TIMEZONE = "America/Los_Angeles"
 _SYNC_ERROR_MAX = 500
 #: ``sendUpdates`` on every write: the portal tells members itself, and Google tells nobody.
 _NOBODY_EMAILED = "none"
+#: How far ahead a series' dates are read, for the ones cancelled, changed or given guests on their own.
+DATES_HORIZON = timedelta(days=730)
 
 #: What a class date's Google event says for its place (#1512): classes have no location field.
 CLASS_LOCATION = "Past Lives Makerspace"
@@ -55,6 +59,10 @@ CLASS_DESCRIPTION_CUT = 500
 
 class GoogleCalendarError(Exception):
     """A Google Calendar API call failed (wrapped so callers can record ``sync_error``)."""
+
+
+class GoogleCalendarGone(GoogleCalendarError):
+    """The event was deleted on Google, which still answers for it, as cancelled."""
 
 
 class GoogleCalendarHalfDone(GoogleCalendarError):
@@ -121,12 +129,15 @@ class GoogleCalendarClient:
         nothing the portal knows, and a field left out of a patch stays as it is (#1953). A
         patch clears a field only when told null, so that is what a blank becomes here, and a
         timed start takes the place of an all day date the same way.
+
+        Raises:
+            GoogleCalendarGone: When the event was deleted: changing it would not bring it back.
         """
         changes = {key: value or None for key, value in body.items()}
         for key in ("start", "end"):
             if key in changes:
                 changes[key] = {"date": None, **body[key]}
-        return self._execute(
+        item = self._execute(
             self._service.events().patch(
                 calendarId=calendar_id,
                 eventId=event_id,
@@ -135,6 +146,9 @@ class GoogleCalendarClient:
                 supportsAttachments=True,
             )
         )
+        if item.get("status") == "cancelled":
+            raise GoogleCalendarGone("This event was deleted in Google Calendar.")
+        return item
 
     def move_event(self, calendar_id: str, event_id: str, destination: str) -> dict[str, Any]:
         """Move an event to another calendar with everything on it; return the event as it is there."""
@@ -287,8 +301,6 @@ def _build_event_body(event: CommunityEvent, *, actor: User | None) -> dict[str,
 
 def _mark(event: CommunityEvent | ClassSession, state: str, error: str) -> None:
     """Set the in-memory sync bookkeeping fields; the caller (the model method) saves."""
-    from django.utils import timezone
-
     from membership.models import CommunityEvent as CE
 
     event.sync_state = state
@@ -325,9 +337,15 @@ def push_community_event(event: CommunityEvent, *, actor: User | None = None) ->
         _mark(event, CE.SyncState.PENDING, GoogleCalendarConfig.NO_CALENDAR)
         return False
 
-    body = _build_event_body(event, actor=actor)
     try:
-        g = _update_copy(client, event, target, body) if event.google_event_id else client.insert_event(target, body)
+        if event.google_schedule and times_changed(event) and not event.release_google_dates():
+            raise GoogleCalendarError("Google would not let go of a date changed on its own.")
+        body = _build_event_body(event, actor=actor)
+        g = (
+            _update_copy(client, event, target, body)
+            if event.google_event_id
+            else _make_copy(client, event, target, body)
+        )
         event.google_event_id = g["id"]
         event.google_ical_uid = g.get("iCalUID") or f"{g['id']}@google.com"
         event.google_calendar_id = target
@@ -360,7 +378,13 @@ def _update_copy(
 
     changes = _changes(event, body)
     if event.google_calendar_id in ("", target):
-        return client.update_event(target, event.google_event_id, changes)
+        try:
+            return client.update_event(target, event.google_event_id, changes)
+        except GoogleCalendarError as exc:
+            elsewhere = _calendar_it_may_have_moved_to(event)
+            if not (_is_gone(exc) and elsewhere and _copy_on(client, elsewhere, event.google_event_id)):
+                raise
+        event.google_calendar_id = elsewhere  # its move was never answered, and it is wanted back here
 
     updated = False
     if event.google_calendar_target == CE.GoogleCalendarTarget.PUBLIC:
@@ -373,7 +397,7 @@ def _update_copy(
     try:
         moved = _move_copy(client, event, target)
         if moved is None:
-            return client.insert_event(target, body)
+            return _make_copy(client, event, target, body)
         event.google_event_id = moved["id"]
         event.google_ical_uid = moved.get("iCalUID") or event.google_ical_uid
         event.google_calendar_id = target
@@ -382,6 +406,53 @@ def _update_copy(
         if updated or event.google_calendar_id == target:
             raise GoogleCalendarHalfDone(str(exc)) from exc
         raise
+
+
+def _make_copy(
+    client: GoogleCalendarClient, event: CommunityEvent, target: str, body: dict[str, Any]
+) -> dict[str, Any]:
+    """Make the event on ``target``; one made from a calendar event (#1953) is made once however often it is asked for.
+
+    Its first save is undone when Google's answer is lost, and then no row names the copy Google
+    may have made. So it carries a UID that the original decides: a second try is refused (409)
+    and takes up the copy that is there, as a class date's does (:func:`_insert_session`).
+    """
+    if not event.import_source:
+        return client.insert_event(target, body)
+    original = f"{event.import_source} {event.import_source_uid}"
+    uid = f"plfog-{hashlib.sha256(original.encode()).hexdigest()[:40]}@pastlives.space"
+    try:
+        return client.insert_event(target, {**body, "iCalUID": uid})
+    except GoogleCalendarError as exc:
+        existing = client.find_event(target, uid) if _is_conflict(exc) else None
+        if existing is None:
+            raise
+    return client.update_event(target, existing["id"], {"recurrence": None, **body, "status": "confirmed"})
+
+
+def _calendar_it_may_have_moved_to(event: CommunityEvent) -> str:
+    """The makerspace's other calendar, when a push of this event failed: a move's answer may have been lost
+    with it, which leaves the event there and the row naming the old one. ``""`` otherwise."""
+    from core.models import SiteConfiguration
+    from membership.models import CommunityEvent as CE
+
+    if event.sync_state != CE.SyncState.FAILED:
+        return ""
+    config = SiteConfiguration.load()
+    calendars = [config.member_google_calendar_id, config.public_google_calendar_id]
+    return next((calendar for calendar in calendars if calendar and calendar != event.google_calendar_id), "")
+
+
+def delete_event_copy(client: GoogleCalendarClient, event: CommunityEvent) -> None:
+    """Delete an event's Google copy from the calendar it is on; one already gone counts, any other failure raises."""
+    try:
+        client.delete_event(event.google_calendar_id, event.google_event_id)
+    except GoogleCalendarError as exc:
+        if not _is_gone(exc):
+            raise
+        elsewhere = _calendar_it_may_have_moved_to(event)
+        if elsewhere:
+            delete_google_copy(client, elsewhere, event.google_event_id)
 
 
 def _move_copy(client: GoogleCalendarClient, event: CommunityEvent, target: str) -> dict[str, Any] | None:
@@ -426,16 +497,25 @@ def _changes(event: CommunityEvent, body: dict[str, Any]) -> dict[str, Any]:
 
 
 def schedule_fingerprint(event: CommunityEvent, skipped: Collection[date]) -> str:
-    """SHA-256 of when the event happens: its start, its end, its rule and the dates ``skipped``."""
-    when = [event.starts_at.timestamp(), event.ends_at.timestamp(), event.ical_rrule(), sorted(map(str, skipped))]
-    return hashlib.sha256(json.dumps(when).encode()).hexdigest()
+    """When the event happens, as two short hashes: its start, end and rule, then the dates ``skipped``."""
+    when = [event.starts_at.timestamp(), event.ends_at.timestamp(), event.ical_rrule()]
+    return ":".join(
+        hashlib.sha256(json.dumps(part).encode()).hexdigest()[:31] for part in (when, sorted(map(str, skipped)))
+    )
+
+
+def times_changed(event: CommunityEvent) -> bool:
+    """Whether a Google-made event's start, end or rule differ from what Google has; a skipped date does not count."""
+    return event.google_schedule.partition(":")[0] != schedule_fingerprint(event, ()).partition(":")[0]
 
 
 GUESTS_STAY = "People are invited to this event in Google Calendar, so its audience cannot be changed."
 DATES_STAY = "Some dates of this event were changed on their own in Google Calendar, so its audience cannot be changed."
-UNREADABLE = (
-    "Google Calendar could not be reached, so the audience cannot be changed right now. Try again in a few minutes."
+TIMES_STAY = (
+    "Some dates of this event were changed on their own in Google Calendar and have guests, "
+    "so its times and repeat cannot be changed here."
 )
+UNREADABLE = "Google Calendar could not be reached, so this cannot be changed right now. Try again in a few minutes."
 
 
 def has_guests(item: dict[str, Any]) -> bool:
@@ -462,9 +542,32 @@ def audience_hold(event: CommunityEvent) -> str:
         return ""
     try:
         item = client.get_event(event.google_calendar_id, event.google_event_id)
+        dates = (
+            client.list_instances(event.google_calendar_id, event.google_event_id, until=timezone.now() + DATES_HORIZON)
+            if item.get("recurrence")
+            else []
+        )
     except GoogleCalendarError as exc:
         return "" if _is_gone(exc) else UNREADABLE
-    return GUESTS_STAY if has_guests(item) else ""
+    return GUESTS_STAY if any(has_guests(found) for found in [item, *dates]) else ""
+
+
+def schedule_hold(event: CommunityEvent) -> str:
+    """Why a series' times and repeat must stay; ``""`` when they may change.
+
+    Changing them makes the dates that are events of their own here anew on Google
+    (:meth:`~membership.models.CommunityEvent.release_google_dates`), and a service account may
+    not invite anyone, so a date with guests would lose them.
+    """
+    kept = event.events_kept_on_google()
+    client = GoogleCalendarClient.from_settings() if kept else None
+    if client is None or not client.enabled:
+        return ""
+    try:
+        found = [_copy_on(client, one.google_calendar_id, one.google_event_id) for one in kept]
+    except GoogleCalendarError:
+        return UNREADABLE
+    return TIMES_STAY if any(item is not None and has_guests(item) for item in found) else ""
 
 
 def delete_google_copy(client: GoogleCalendarClient, calendar_id: str, event_id: str) -> None:
@@ -477,8 +580,8 @@ def delete_google_copy(client: GoogleCalendarClient, calendar_id: str, event_id:
 
 
 def _is_gone(exc: GoogleCalendarError) -> bool:
-    """True when the wrapped API error says the remote event no longer exists (404/410)."""
-    return _status_of(exc) in (404, 410)
+    """True when the wrapped API error says the remote event no longer exists (404/410), or it reads as cancelled."""
+    return isinstance(exc, GoogleCalendarGone) or _status_of(exc) in (404, 410)
 
 
 def _is_conflict(exc: GoogleCalendarError) -> bool:
@@ -501,7 +604,7 @@ def remove_community_event(event: CommunityEvent) -> None:
     client = GoogleCalendarClient.from_settings()
     if client.enabled and event.google_event_id and event.google_calendar_id:
         try:
-            client.delete_event(event.google_calendar_id, event.google_event_id)
+            delete_event_copy(client, event)
         except GoogleCalendarError:
             logger.warning("Google Calendar delete failed for event %s; leaving a stale remote event.", event.pk)
 

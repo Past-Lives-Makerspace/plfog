@@ -29,7 +29,14 @@ from hub import google_takeover as gt
 from hub.calendar_service import sync_discord_feed_events, sync_guild_calendar
 from hub.discord_calendar_posts import announce_new_events
 from hub.officer_home import next_council_meeting
-from membership.models import AdminCapability, CalendarEvent, CommunityEvent, Guild, Member
+from membership.models import (
+    AdminCapability,
+    CalendarEvent,
+    CommunityEvent,
+    EventUnpublishError,
+    Guild,
+    Member,
+)
 from membership.serializers import CommunityEventSerializer
 from tests.membership.factories import CommunityEventFactory, GuildFactory, MembershipPlanFactory
 
@@ -78,7 +85,7 @@ class FakeGoogle:
         self.writes: list[tuple[str, str, str]] = []
         self.bodies: dict[str, dict[str, Any]] = {}
         self.emailed: set[str] = set()
-        self.reads_fail = False
+        self.reads_fail = self.loses_answer = False
         self.writes_fail: int = 0  # the HTTP status every write answers with
 
     def client(self) -> GoogleCalendarClient:
@@ -111,8 +118,9 @@ class FakeEvents:
 
         return SimpleNamespace(execute=execute)
 
-    def list(self, **_: Any) -> Any:
-        return self._read({"items": [self.google.master] if self.google.master else []})
+    def list(self, *, iCalUID: str, **_: Any) -> Any:  # noqa: N803
+        held = [*([self.google.master] if self.google.master else []), *self.google.made.values()]
+        return self._read({"items": [item for item in held if item["iCalUID"] == iCalUID]})
 
     def instances(self, **_: Any) -> Any:
         return self._read({"items": self.google.instances})
@@ -124,8 +132,14 @@ class FakeEvents:
         event_id = f"new{len(self.google.writes)}"
 
         def answer() -> dict[str, Any]:
+            if "iCalUID" in body and any(made["iCalUID"] == body["iCalUID"] for made in self.google.made.values()):
+                self.google.writes.pop()
+                raise HttpError(MagicMock(status=409, reason="duplicate"), b"{}")
             self.google.bodies[event_id] = body
-            self.google.made[event_id] = {**body, "id": event_id, "iCalUID": f"{event_id}@google.com"}
+            self.google.made[event_id] = {"iCalUID": f"{event_id}@google.com", **body, "id": event_id}
+            if self.google.loses_answer:
+                self.google.loses_answer = False
+                raise OSError("timed out")
             return self.google.made[event_id]
 
         return self._write("insert", calendarId, event_id, sendUpdates, answer)
@@ -646,7 +660,8 @@ def describe_what_only_google_knows():
         event.starts_at = _at(1, 9, 9)
         event.save()
         event.push_to_google()
-        assert google.master["start"] == _when(_at(1, 9, 9))
+        assert set(google.master["start"]) == {"dateTime", "timeZone"}
+        assert datetime.fromisoformat(google.master["start"]["dateTime"]) == _at(1, 9, 9)
 
 
 def describe_changing_the_audience():
@@ -723,6 +738,14 @@ def describe_changing_the_audience():
         _save(client, row, django_capture_on_commit_callbacks)
         for event in CommunityEvent.objects.all():
             assert gc.audience_hold(event) == gc.DATES_STAY
+
+    def it_sees_the_guests_of_a_single_date(client, feeds, google, manager, django_capture_on_commit_callbacks):
+        _weekly(google)
+        _save(client, _row(feeds["public"], _at(1, 7, 18)), django_capture_on_commit_callbacks)
+        event = CommunityEvent.objects.get()
+        assert gc.audience_hold(event) == ""
+        google.instances[4]["attendees"] = EXTRAS["attendees"]
+        assert gc.audience_hold(event) == gc.GUESTS_STAY
 
     def it_lets_an_event_gone_from_google_or_a_sync_that_is_off_change(google):
         event = CommunityEventFactory(google_event_id="evt1", google_calendar_id=PUBLIC_CAL)
@@ -917,6 +940,101 @@ def describe_a_repeating_event():
         _save(client, _row(feeds["public"], _at(1, 7, 18)), django_capture_on_commit_callbacks)
         assert CommunityEvent.objects.get().skipped_dates == {date(2027, 1, 28)}
 
+    @pytest.fixture
+    def split(client, feeds, google, manager, django_capture_on_commit_callbacks):
+        """A series taken over with one date reworded in Google: ``(series, that date)``."""
+        _weekly(google)
+        google.instances[2]["summary"] = "Reworded"
+        _save(client, _row(feeds["public"], _at(1, 7, 18)), django_capture_on_commit_callbacks)
+        google.writes.clear()
+        return CommunityEvent.objects.get(import_source_uid=UID), CommunityEvent.objects.get(title="Reworded")
+
+    def _post(client, event, **changes):
+        edit = reverse("hub_event_edit", args=[event.pk])
+        return client.post(edit, _payload(client.get(edit).context["form"], **changes))
+
+    @pytest.mark.parametrize(
+        "changes", [{"repeat": "none"}, {"starts_at": "2027-01-07T19:00", "ends_at": "2027-01-07T21:00"}]
+    )
+    def it_makes_a_changed_date_anew_when_the_series_times_change(client, google, split, changes):
+        series, other = split
+        assert _post(client, series, **changes).status_code == 302
+        other.refresh_from_db()
+        assert (other.google_event_id, other.sync_state) == ("", CommunityEvent.SyncState.PENDING)
+        assert google.writes == [("delete", PUBLIC_CAL, "evt1_2"), ("patch", PUBLIC_CAL, "evt1")]
+        if "starts_at" in changes:  # the series leaves that day to the event it became
+            assert google.bodies["evt1"]["recurrence"][1].endswith("20270121T190000")
+        call_command("retry_calendar_pushes")
+        other.refresh_from_db()
+        assert (google.writes[-1][0], other.sync_state) == ("insert", CommunityEvent.SyncState.SYNCED)
+
+    def it_changes_nothing_while_google_will_not_let_the_date_go(client, google, split):
+        series, other = split
+        google.writes_fail = 503
+        _post(client, series, starts_at="2027-01-07T19:00", ends_at="2027-01-07T21:00")
+        for event in (series, other):
+            event.refresh_from_db()
+        assert (series.sync_state, other.google_event_id) == (CommunityEvent.SyncState.FAILED, "evt1_2")
+        google.writes_fail = 0
+        call_command("retry_calendar_pushes")
+        assert [write[:1] + write[2:] for write in google.writes[:2]] == [("delete", "evt1_2"), ("patch", "evt1")]
+
+    def it_refuses_new_times_when_a_changed_date_has_guests(client, google, split):
+        series, _other = split
+        google.instances[2]["attendees"] = EXTRAS["attendees"]
+        refused = _post(client, series, starts_at="2027-01-07T19:00", ends_at="2027-01-07T21:00")
+        assert refused.context["form"].errors["starts_at"] == [gc.TIMES_STAY]
+        api = CommunityEventSerializer(
+            series, data={"starts_at": _at(1, 7, 19), "ends_at": _at(1, 7, 21)}, partial=True
+        )
+        assert not api.is_valid()
+        assert api.errors["starts_at"] == [gc.TIMES_STAY]
+        google.reads_fail = True
+        refused = _post(client, series, repeat="none")
+        assert refused.context["form"].errors["starts_at"] == [gc.UNREADABLE]
+        google.reads_fail = False
+        assert _post(client, series, title="Renamed").status_code == 302
+        api = CommunityEventSerializer(series, data={"ends_at": series.ends_at}, partial=True)
+        assert api.is_valid()
+
+    def it_refuses_new_times_on_the_first_save_too(client, feeds, google, manager, django_capture_on_commit_callbacks):
+        _weekly(google)
+        google.instances[2] |= {"summary": "Reworded", "attendees": EXTRAS["attendees"]}
+        row = _row(feeds["public"], _at(1, 7, 18))
+        response = _save(client, row, django_capture_on_commit_callbacks, repeat="none")
+        assert response.context["form"].errors["starts_at"] == [gc.TIMES_STAY]
+        assert not CommunityEvent.objects.exists()
+
+    def it_keeps_one_copy_of_a_changed_date_when_unpublishing_is_refused(google, manager, split):
+        series, other = split
+        google.writes_fail = 503
+        with pytest.raises(EventUnpublishError, match="Google Calendar"):
+            series.unpublish(actor=manager)
+        for event in (series, other):
+            event.refresh_from_db()
+        assert series.is_published
+        assert (series.sync_state, other.google_event_id) == (CommunityEvent.SyncState.FAILED, "evt1_2")
+        google.writes_fail = 0
+        call_command("retry_calendar_pushes")
+        assert [write[0] for write in google.writes] == ["patch"]
+
+    def it_deletes_the_series_even_when_google_is_down(google, split):
+        series, other = split
+        google.writes_fail = 503
+        assert series.delete_or_end() is False
+        other.refresh_from_db()
+        assert (other.google_event_id, other.sync_state) == ("", CommunityEvent.SyncState.PENDING)
+
+    def it_leaves_a_changed_date_off_the_skipped_dates_to_restore(google, manager, split):
+        series, other = split
+        assert date(2027, 1, 21) not in {row.on for row in series.skip_card_dates()}
+        assert series.restore_date(date(2027, 1, 21), by=manager) is False
+        assert series.events_kept_on_google() == [other]
+        other.delete_or_end()
+        series = CommunityEvent.objects.get(pk=series.pk)
+        assert date(2027, 1, 21) in {row.on for row in series.skip_card_dates() if row.skipped}
+        assert series.restore_date(date(2027, 1, 21), by=manager) is True
+
     @pytest.mark.parametrize("unpublish", [False, True])
     def it_puts_a_changed_date_back_by_itself_when_its_series_goes(
         client, feeds, google, manager, django_capture_on_commit_callbacks, unpublish
@@ -1055,6 +1173,16 @@ def describe_a_guilds_own_calendar():
         page = client.get(reverse("hub_guild_calendar_events", args=[guild.pk]))
         days = [timezone.localdate(entry.start_dt) for entry in page.context["month_events"]]
         assert days == [date(2027, 1, 7), date(2027, 1, 22), date(2027, 1, 28)]
+
+    def it_makes_one_copy_when_googles_answer_is_lost(client, guild, feed, google, django_capture_on_commit_callbacks):
+        row = _row(None, _at(1, 9, 12), guild=guild, source="guild")
+        feed.return_value = _ical(_vevent("20270109T120000"))
+        google.loses_answer = True
+        assert gt.UNREACHABLE in _save(client, row, django_capture_on_commit_callbacks).content.decode()
+        assert not CommunityEvent.objects.exists()
+        assert _save(client, row, django_capture_on_commit_callbacks, title="Again").status_code == 302
+        assert [made["summary"] for made in google.made.values()] == ["Again"]
+        assert CommunityEvent.objects.get().google_event_id == next(iter(google.made))
 
     def it_reads_a_one_off_and_an_all_day_event(client, guild, feed):
         row = _row(None, _at(1, 9, 12), guild=guild, source="guild")

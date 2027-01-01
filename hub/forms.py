@@ -4632,6 +4632,11 @@ class _RepeatFieldsMixin:
         return list(errors.get(name, [])) if errors else []
 
 
+def _schedule_of(starts_at: datetime | None, ends_at: datetime | None, rrule: str) -> tuple[Any, ...]:
+    """An event's times and repeat to compare, to the minute the composer's inputs hold."""
+    return (*(at and at.replace(second=0, microsecond=0) for at in (starts_at, ends_at)), rrule)
+
+
 class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
     """Add/edit a FOG-native community event.
 
@@ -4669,8 +4674,9 @@ class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
     ``from_google`` is the composer over an event made in Google Calendar (#1953,
     :mod:`hub.google_takeover`): the instance is unsaved but the event is live, so it reads as
     an announced one, with no announce time and nothing that would announce it. ``audience_hold``
-    is then why its audience must stay, if it must; a saved event is asked for its own
-    (:func:`core.integrations.google_calendar.audience_hold`) when the answer changes.
+    and ``schedule_hold`` are then why its audience, or its times and repeat, must stay, if they
+    must; a saved event is asked for its own (:func:`core.integrations.google_calendar.audience_hold`
+    and ``schedule_hold``) when the answer changes.
     """
 
     instance: CommunityEvent
@@ -4757,11 +4763,12 @@ class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
         can_publish_quietly: bool = False,
         from_google: bool = False,
         audience_hold: str = "",
+        schedule_hold: str = "",
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
         self.from_google: bool = from_google
-        self._audience_hold = audience_hold
+        self._audience_hold, self._schedule_hold = audience_hold, schedule_hold
         for name in ("starts_at", "ends_at", "publish_at"):
             cast(forms.DateTimeField, self.fields[name]).input_formats = ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"]
         self.fields["publish_at"].label = "Announce at"
@@ -4996,7 +5003,7 @@ class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
         if starts and ends and ends <= starts:
             self.add_error("ends_at", "End time must be after the start.")
         if starts:
-            self._clean_repeat(cleaned, starts)
+            self._clean_times(cleaned, starts)
         event_type = self.resolved_event_type()
         # Set both: ``construct_instance`` drives the field when it is on the form, and the
         # instance carries the answer when it is not (it raises on a cleaned_data key whose
@@ -5031,6 +5038,20 @@ class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
             except forms.ValidationError as exc:
                 self.add_error(None, exc.messages[0])
         return cleaned
+
+    def _clean_times(self, cleaned: dict[str, Any], starts: datetime) -> None:
+        """The repeat (:meth:`_clean_repeat`), then refuse new times for a series whose dates with guests could not
+        come along (#1953)."""
+        from core.integrations.google_calendar import schedule_hold
+
+        event = self.instance
+        before = _schedule_of(event.starts_at, event.ends_at, event.rrule)
+        self._clean_repeat(cleaned, starts)
+        if _schedule_of(cleaned.get("starts_at"), cleaned.get("ends_at"), event.rrule) == before:
+            return
+        hold = self._schedule_hold or schedule_hold(event)
+        if hold:
+            self.add_error("starts_at", hold)
 
     def _repeat_local_start(self) -> datetime | None:
         if self.is_bound:

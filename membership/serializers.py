@@ -184,6 +184,14 @@ class CommunityEventSerializer(serializers.ModelSerializer):
         ends_at = attrs.get("ends_at")
         if starts_at and ends_at and ends_at <= starts_at:
             raise serializers.ValidationError({"ends_at": "ends_at must be after starts_at."})
+        if instance is not None and any(
+            name in attrs and attrs[name] != getattr(instance, name) for name in ("starts_at", "ends_at", "recurrence")
+        ):
+            from core.integrations.google_calendar import schedule_hold
+
+            hold = schedule_hold(instance)
+            if hold:
+                raise serializers.ValidationError({"starts_at": hold})
         return attrs
 
 

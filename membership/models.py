@@ -12639,10 +12639,12 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
 
         today = timezone.localdate()
         frm = max(today, timezone.localdate(self.starts_at))
-        skipped = self.skipped_dates
+        own_events = self.dates_kept_on_google()  # a changed date is an event of its own, not one to restore
+        skipped = self.skipped_dates - own_events
         rows = [
             SkipCardDate(start=start, skipped=timezone.localdate(start) in skipped)
             for start in next_starts(self.rrule, timezone.localtime(self.starts_at), frm, self.SKIP_CARD_DATES)
+            if timezone.localdate(start) not in own_events
         ]
         listed = {row.on for row in rows}
         rows += [
@@ -12699,8 +12701,11 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         """Bring a skipped date back on every surface, then re-push the event (#1760). Silent, like a skip.
 
         Returns:
-            True when ``on`` was skipped and is restored; False when it was not skipped.
+            True when ``on`` was skipped and is restored; False when it was not skipped, or is an
+            event of its own now (:meth:`dates_kept_on_google`), which a restore would double.
         """
+        if on in self.dates_kept_on_google():
+            return False
         deleted, _ = self.skips.filter(date=on).delete()
         self._forget_skips()
         if deleted:
@@ -12882,6 +12887,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
             return today
         return today - timedelta(days=1)
 
+    @transaction.atomic
     def delete_or_end(self) -> bool:
         """What Delete does, from every path (the guild Events tab, Manage Events, Discord's cancel).
 
@@ -12893,7 +12899,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         Returns:
             True when the series was ended and kept; False when the event was removed.
         """
-        self._release_google_dates()
+        self._lock_google_copy()
         if self.delete_ends_series:
             self.series_ends_on = self.delete_ends_on()
             self.save(update_fields=["series_ends_on", "updated_at"])
@@ -12901,26 +12907,72 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
                 self.push_to_google()
                 self.push_to_discord()
             return True
+        self.release_google_dates(even_if_refused=True)
         self.remove_from_google()  # needs the stored ids, so before the row goes
         self.remove_from_discord()
         self.delete()
         return False
 
-    def _release_google_dates(self) -> None:
-        """Let go of the dates that are events of their own here but live inside this series on Google (#1953).
-
-        Ending or removing the series there takes them with it. Each comes off Google first and is
-        left pending, so the retry job puts it back as an event by itself.
-        """
+    def events_kept_on_google(self) -> list[CommunityEvent]:
+        """The dates of this series that are events of their own here but still live inside it on Google (#1953)."""
+        if self.pk is None or not self.google_event_id:
+            return []
         held = self.skips.exclude(google_instance_id="").values("google_instance_id")
-        for event in CommunityEvent.objects.filter(google_event_id__in=held):
-            event.remove_from_google()
+        return list(CommunityEvent.objects.filter(google_event_id__in=held))
+
+    def release_google_dates(self, *, even_if_refused: bool = False) -> bool:
+        """Take :meth:`events_kept_on_google` out of the series, before it changes or goes and takes them with it.
+
+        Each comes off Google and is left pending, so the retry job puts it back as an event by
+        itself. One Google would not delete keeps its place, unless ``even_if_refused``: the
+        series is being deleted, and nothing will name that copy afterwards either way.
+
+        Returns:
+            True when none is left inside the series.
+        """
+        from core.integrations.google_calendar import GoogleCalendarClient, GoogleCalendarError, delete_event_copy
+
+        client = GoogleCalendarClient.from_settings()
+        released = True
+        for event in self.events_kept_on_google():
+            try:
+                if client.enabled:
+                    delete_event_copy(client, event)
+            except GoogleCalendarError as exc:
+                logger.warning("Google kept the changed date %s of event %s: %s", event.pk, self.pk, exc)
+                if not even_if_refused:
+                    released = False
+                    continue
             for field, blank in self._GOOGLE_SYNC_RESET.items():
                 setattr(event, field, blank)
             event.google_schedule = ""
             if event.is_published:
                 event.sync_state = self.SyncState.PENDING
             event.save(update_fields=[*self._GOOGLE_SYNC_RESET, "google_schedule", "updated_at"])
+        return released
+
+    #: What a push writes on the row, and what the next one must read from it rather than from memory.
+    _GOOGLE_COPY_FIELDS: tuple[str, ...] = (
+        "google_event_id",
+        "google_calendar_id",
+        "google_ical_uid",
+        "google_schedule",
+        "sync_state",
+        "sync_error",
+        "synced_at",
+    )
+
+    def _lock_google_copy(self) -> CommunityEvent | None:
+        """Lock the row until the transaction ends and take up its Google fields as they are now, so no push or
+        delete acts on a copy another one has just moved. Returns the row as stored, or None when it is gone."""
+        stored = CommunityEvent.objects.select_for_update().filter(pk=self.pk).first()
+        if stored is not None:
+            self._take_google_copy(stored)
+        return stored
+
+    def _take_google_copy(self, other: CommunityEvent) -> None:
+        for field in self._GOOGLE_COPY_FIELDS:
+            setattr(self, field, getattr(other, field))
 
     @property
     def status_label(self) -> str:
@@ -13740,17 +13792,16 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
             True when nothing of this event is on Google any more; False after recording
             ``FAILED`` and the reason on the Google sync fields.
         """
-        from core.integrations.google_calendar import GoogleCalendarClient, GoogleCalendarError, _is_gone
+        from core.integrations.google_calendar import GoogleCalendarClient, GoogleCalendarError, delete_event_copy
 
         client = GoogleCalendarClient.from_settings()
         if client.enabled and self.google_event_id and self.google_calendar_id:
             try:
-                client.delete_event(self.google_calendar_id, self.google_event_id)
+                delete_event_copy(client, self)
             except GoogleCalendarError as exc:
-                if not _is_gone(exc):
-                    self.sync_state = self.SyncState.FAILED
-                    self.sync_error = f"Could not remove it from Google Calendar: {exc}"
-                    return False
+                self.sync_state = self.SyncState.FAILED
+                self.sync_error = f"Could not remove it from Google Calendar: {exc}"
+                return False
         return True
 
     def _remove_discord_copy_strictly(self) -> bool:
@@ -13796,8 +13847,29 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         """
         if self.moderation_state != self.ModerationState.PUBLISHED:
             raise InvalidEventTransition(f"Cannot unpublish an event in state '{self.moderation_state}'.")
-        self._release_google_dates()
-        google_gone = self._remove_google_copy_strictly()
+        refused = self._take_down()
+        if refused:
+            raise EventUnpublishError(
+                f"The event is still published: it could not be removed from {refused}. "
+                "Fix the connection and try again, or use Retry sync."
+            )
+        logger.info("Event %s unpublished by user %s", self.pk, actor.pk)
+
+    @transaction.atomic
+    def _take_down(self) -> str:
+        """:meth:`unpublish`'s work, with the row locked so no push puts a copy back meanwhile.
+
+        Returns:
+            The services that refused, or ``""`` once the event is a draft. Returned rather than
+            raised: what was removed and what was not must be saved either way.
+        """
+        self._lock_google_copy()
+        if self.release_google_dates():
+            google_gone = self._remove_google_copy_strictly()
+        else:
+            google_gone = False
+            self.sync_state = self.SyncState.FAILED
+            self.sync_error = "Could not remove one of its dates from Google Calendar."
         discord_gone = self._remove_discord_copy_strictly()
         if not (google_gone and discord_gone):
             if google_gone:
@@ -13808,17 +13880,14 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
             refused = " and ".join(
                 name for name, gone in (("Google Calendar", google_gone), ("Discord", discord_gone)) if not gone
             )
-            raise EventUnpublishError(
-                f"The event is still published: it could not be removed from {refused}. "
-                "Fix the connection and try again, or use Retry sync."
-            )
+            return refused
         self.strip_discord_announcement_buttons()
         for field, blank in self._SYNC_RESET.items():
             setattr(self, field, blank)
         self.publish_at = None
         self.moderation_state = self.ModerationState.DRAFT
         self.save(update_fields=[*self._SYNC_RESET, "publish_at", "moderation_state", "updated_at"])
-        logger.info("Event %s unpublished by user %s", self.pk, actor.pk)
+        return ""
 
     def _reset_sync_side(self, reset: dict[str, Any], state_field: str) -> None:
         """Blank one side's ids after its copy was removed from under a still-live event, and
@@ -13835,22 +13904,24 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         Best-effort: the service records ``PENDING``/``FAILED`` instead of raising, so a
         Google outage never rolls back the FOG save. Lazy-imports the service to keep the
         ``membership → core`` layering clean (like :meth:`announce`).
+
+        What goes out is the row as it is stored, read under a lock held until Google answers:
+        a retry job and a save at once, or two saves, push one after the other, and neither
+        sends words or moves a calendar the other has since changed. An event that is no longer
+        published, or is gone, is not pushed.
+
+        Returns:
+            Whether Google holds any of the change (:func:`core.integrations.google_calendar.push_community_event`).
         """
         from core.integrations.google_calendar import push_community_event
 
-        took = push_community_event(self, actor=actor)
-        self.save(
-            update_fields=[
-                "google_event_id",
-                "google_calendar_id",
-                "google_ical_uid",
-                "google_schedule",
-                "sync_state",
-                "sync_error",
-                "synced_at",
-                "updated_at",
-            ]
-        )
+        with transaction.atomic():
+            stored = self._lock_google_copy()
+            if stored is None or not stored.is_published:
+                return False
+            took = push_community_event(stored, actor=actor)
+            stored.save(update_fields=[*self._GOOGLE_COPY_FIELDS, "updated_at"])
+        self._take_google_copy(stored)
         return took
 
     def remove_from_google(self) -> None:
