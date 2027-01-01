@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>#1952 mockup · Reserve a Location</title>
+<!--
+  #1952 mockup (static; not served by Django). Real stylesheets and class names, so the build can lift the markup.
+  Views: ?view=hold · event · taken · warn · calendar · access     Theme: ?theme=light   Phone: ?phone=1   Shot: ?shot=1
+  First <style> is NEW product CSS; the second is mockup only. People and bookings are invented.
+-->
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;700&family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../static/css/hub.css">
+<link rel="stylesheet" href="../static/css/components.css">
+<link rel="stylesheet" href="../static/css/calendar.css">
+<link rel="stylesheet" href="../static/css/locations.css">
+<link rel="stylesheet" href="../static/css/space-open.css">
+<style>
+/* NEW PRODUCT CSS */
+.pl-reserve { max-width: 720px; }
+.pl-reserve__card { padding: 1.5rem; margin-top: 1.5rem; }
+.pl-reserve__card .pl-form-group > input[type="text"], .pl-reserve__card .pl-form-group > select { max-width: 520px; }
+.pl-reserve__when { display: flex; flex-wrap: wrap; gap: 1rem; }
+.pl-reserve__when > .pl-form-group { flex: 0 1 11rem; min-width: 9rem; }
+.pl-reserve__open { margin: 1rem 0 1.5rem; }
+.pl-clash { margin: 1.5rem 0 0; padding: 1rem 1.25rem; border: 1px solid; border-radius: 10px; }
+.pl-clash--taken { border-color: rgba(239, 68, 68, 0.55); background: rgba(239, 68, 68, 0.1); }
+.pl-clash--open { border-color: rgba(251, 191, 36, 0.55); background: rgba(251, 191, 36, 0.1); }
+.pl-clash__title { margin: 0; font-weight: 700; color: var(--hub-text); }
+.pl-clash__list { margin: 0.75rem 0 0; padding: 0; list-style: none; }
+.pl-clash__list strong { display: block; color: var(--hub-text); }
+.pl-clash__list span { color: var(--hub-text-muted); font-size: 0.875rem; }
+.pl-clash__next { margin: 0.75rem 0 0; color: var(--hub-text); font-size: 0.9375rem; }
+.pl-reserve__actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.5rem; }
+.pl-loc-access__people { margin-top: 1.5rem; }
+.pl-loc-access__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem; }
+.pl-loc-access__head h3 { margin: 0; font-size: 1rem; }
+.pl-loc-access__table { width: 100%; }
+.pl-loc-access__table th:last-child, .pl-loc-access__table td:last-child { width: 4.5rem; text-align: right; }
+  .pl-reserve__when input, .pl-reserve__when select { height: 2.5rem; box-sizing: border-box; }
+@media (max-width: 640px) {
+  .pl-locations-admin__main { min-width: 8rem; }
+  .pl-loc-access__table, .pl-loc-access__table tbody { display: block; }
+  .pl-loc-access__table thead { display: none; }
+  .pl-loc-access__table tr { display: grid !important; grid-template-columns: 1fr auto; align-items: center; padding: 0.75rem 1rem !important; }
+  .pl-loc-access__table td { display: block !important; width: auto !important; padding: 0 !important; }
+  .pl-loc-access__table td:nth-child(2) { grid-row: 2; }
+  .pl-loc-access__table td:last-child { grid-column: 2; grid-row: 1 / 3; }
+  .pl-reserve__actions > * { flex: 1 1 100%; min-height: 48px; }
+  .pl-reserve__when { gap: 0 1rem; }
+  .pl-reserve__when > .pl-form-group { flex: 1 1 8rem; min-width: 0; }
+  .pl-reserve__when > .pl-form-group:first-child { flex-basis: 100%; }
+}
+</style>
+<style>
+/* mockup only */
+.v { display: none; }
+.mock-switcher { position: fixed; right: 1rem; bottom: 1rem; z-index: 900; display: flex; gap: .75rem; padding: .5rem .75rem; border-radius: 8px; background: var(--hub-elevated); border: 1px solid var(--hub-border); font-size: .8rem; }
+.mock-switcher a { color: var(--hub-link); }
+html.mock-shot .mock-switcher { display: none; }
+html.mock-phone .hub-sidebar { display: none; }
+html.mock-phone .hub-main-wrapper { margin-left: 0 !important; }
+</style>
+<script>
+var p = new URLSearchParams(location.search), d = document.documentElement, view = p.get('view') || 'hold';
+if (p.get('theme') === 'light') { d.setAttribute('data-theme', 'light'); d.classList.remove('dark'); }
+if (p.get('shot')) d.classList.add('mock-shot');
+if (p.get('phone')) d.classList.add('mock-phone');
+document.addEventListener('DOMContentLoaded', function () {
+  document.querySelectorAll('.v').forEach(function (e) { if (e.dataset.v.split(' ').includes(view)) e.style.display = e.dataset.d || 'block'; });
+  if (view === 'event') document.querySelector('[value=public]').checked = true;
+  if (view === 'taken' || view === 'warn') document.getElementById('loc').value = 'Common Area (shared)';
+});
+</script>
+</head>
+<body>
+<nav class="mock-switcher"><a href="?view=hold">Hold</a><a href="?view=event">Event</a><a href="?view=taken">Taken</a><a href="?view=warn">Warning</a><a href="?view=calendar">Calendar</a><a href="?view=access">Access</a></nav>
+<aside class="hub-sidebar"><nav class="hub-sidebar__nav">
+  <a class="hub-sidebar__link" href="#">Home</a><hr class="hub-sidebar__divider">
+  <a class="hub-sidebar__link hub-sidebar__link--active" href="#">Calendar</a><a class="hub-sidebar__link" href="#">Class Catalog</a><a class="hub-sidebar__link" href="#">Member Directory</a><a class="hub-sidebar__link" href="#">Orientations</a><a class="hub-sidebar__link" href="#">Reservations</a>
+</nav></aside>
+<div class="hub-main-wrapper"><main class="hub-content" id="main-content">
+
+<div class="v" data-v="hold event taken warn"><div class="pl-reserve">
+  <h1 class="hub-page-title">Reserve a Location</h1>
+  <p class="hub-text-muted">Hold a room for your guild. Nobody else can book it for that time unless you leave it open to others.</p>
+
+  <div class="v pl-clash pl-clash--taken" data-v="taken" role="alert">
+    <p class="pl-clash__title">Common Area is already taken then.</p>
+    <ul class="pl-clash__list"><li><strong>Garden Guild Planning Night</strong><span>Wed, Jan 13, 7:00 PM to 9:00 PM · Closed to others</span></li></ul>
+    <p class="pl-clash__next">Pick another time or location.</p>
+  </div>
+  <div class="v pl-clash pl-clash--open" data-v="warn" role="status">
+    <p class="pl-clash__title">Something else is in the Common Area then.</p>
+    <ul class="pl-clash__list"><li><strong>Small Business Coworking</strong><span>Wed, Jan 13, 5:00 PM to 7:00 PM · Open to others</span></li></ul>
+    <p class="pl-clash__next">You can still reserve it. You would share the space from 6:00 PM to 7:00 PM.</p>
+  </div>
+
+  <form class="hub-form" onsubmit="return false">
+  <div class="hub-card pl-reserve__card">
+    <div class="pl-form-group"><label class="pl-form-label" for="loc">Location</label>
+      <select id="loc"><optgroup label="Visual Arts/Gallery Guild"><option>Visual Arts</option><option>Gallery</option><option>Front Studio</option></optgroup><optgroup label="Shared"><option>Common Area (shared)</option></optgroup></select></div>
+    <div class="pl-reserve__when">
+      <div class="pl-form-group"><label class="pl-form-label" for="dt">Date</label><input id="dt" type="date" value="2027-01-13"></div>
+      <div class="pl-form-group"><label class="pl-form-label" for="st">Start time</label><select id="st"><option>6:00 PM</option></select></div>
+      <div class="pl-form-group"><label class="pl-form-label" for="en">End time</label><select id="en"><option>9:00 PM</option></select></div>
+    </div>
+    <div class="pl-form-group"><label class="pl-form-label" for="pu">What is it for?</label><input id="pu" type="text" value="Visual Arts Guild Meeting"><p class="pl-field-hint">Members see this on the Calendar.</p></div>
+    <div class="pl-toggle-row pl-reserve__open"><div class="pl-toggle-info"><div class="pl-toggle-label">Space is still open to others while this takes place</div><div class="pl-toggle-desc">Off means you have the room to yourselves.</div></div><label class="pl-toggle"><input type="checkbox"><span class="pl-toggle__slider"></span></label></div>
+    <div class="pl-form-group"><span class="pl-form-label" id="ev">Is this an event?</span>
+      <div class="pl-radio-group" role="radiogroup" aria-labelledby="ev">
+        <label class="pl-radio-option"><input type="radio" name="e" value="hold" checked><span class="pl-radio-option__label">No, just hold the space<span class="pl-radio-option__hint">Shows as reserved on the portal Calendar. Nobody is notified.</span></span></label>
+        <label class="pl-radio-option"><input type="radio" name="e" value="member"><span class="pl-radio-option__label">Yes, a members event<span class="pl-radio-option__hint">Announced, and added to the members Google calendar.</span></span></label>
+        <label class="pl-radio-option"><input type="radio" name="e" value="public"><span class="pl-radio-option__label">Yes, a public event<span class="pl-radio-option__hint">Announced, and added to the public Google calendar.</span></span></label>
+      </div></div>
+    <div class="v pl-form-group" data-v="event"><label class="pl-form-label" for="de">Description</label><textarea id="de" rows="4">Bring work in progress. We will plan the spring gallery show together.</textarea><p class="pl-field-hint">Optional. You can add photos and reminders on the event afterward.</p></div>
+  </div>
+  <div class="pl-reserve__actions">
+    <button class="v pl-btn pl-btn--primary" data-v="hold taken" data-d="inline-flex">Reserve</button>
+    <button class="v pl-btn pl-btn--primary" data-v="event" data-d="inline-flex">Reserve and Announce</button>
+    <button class="v pl-btn pl-btn--primary" data-v="warn" data-d="inline-flex">Reserve Anyway</button>
+    <a class="pl-btn pl-btn--secondary" href="#">Cancel</a>
+  </div></form>
+</div></div>
+
+<div class="v" data-v="calendar">
+  <div class="hub-page-header" style="display:flex;align-items:center;gap:.625rem;flex-wrap:wrap"><h1 class="hub-page-title">Calendar</h1>
+    <div style="margin-left:auto;display:flex;gap:.625rem;flex-wrap:wrap"><a class="hub-btn" href="#">Reserve a Location</a><a class="hub-btn hub-btn--primary" href="#">+ Add event</a></div></div>
+  <div class="pl-calendar-page" style="margin-top:1.5rem">
+  <div class="pl-calendar-nav"><span class="pl-calendar-nav__label">Jan 11 to Jan 17, 2027</span></div>
+  <div class="pl-calendar-grid pl-calendar-grid--week" id="wk"></div>
+  <div class="pl-calendar-list" style="margin-top:1.5rem">
+    <div class="pl-calendar-list__item" style="--event-color:#c77dff"><div class="pl-calendar-list__time"><span class="pl-calendar-list__time-day">Wed, Jan 13</span><span class="pl-calendar-list__time-hour">6:00 PM – 9:00 PM</span></div>
+      <div class="pl-calendar-list__body"><div class="pl-calendar-list__title">Reserved: Visual Arts Guild Meeting</div>
+      <div class="pl-calendar-list__location"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg> Visual Arts</div>
+      <div class="pl-calendar-list__guild" style="color:#c77dff">Visual Arts/Gallery Guild · Reservation</div>
+      <div class="pl-calendar-list__manage"><div class="pl-calendar-list__manage-actions"><a class="hub-btn hub-btn--sm" href="#">Edit</a><button class="pl-btn pl-btn--danger pl-btn--sm">Cancel Reservation</button></div></div></div></div>
+    <div class="pl-calendar-list__item" style="--event-color:#3fb98a"><div class="pl-calendar-list__time"><span class="pl-calendar-list__time-day">Thu, Jan 14</span><span class="pl-calendar-list__time-hour">5:00 PM – 8:00 PM</span></div>
+      <div class="pl-calendar-list__body"><div class="pl-calendar-list__title">Open Studio Night</div><div class="pl-calendar-list__guild" style="color:#3fb98a">Garden Guild · Event</div></div></div>
+  </div></div>
+  <script>
+  (function(){var c={2:[['6pm','Reserved: Visual Arts Guild Meeting','#c77dff'],['6pm','Intro to Printing','#3d8bd4']],3:[['5pm','Open Studio Night','#3fb98a']],5:[['11am','Work Party','#3fb98a']]},h='';
+  ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].forEach(function(n,i){h+='<div class="pl-calendar-grid__day"><div class="pl-calendar-grid__day-header"><span class="pl-calendar-grid__day-name">'+n+'</span><span class="pl-calendar-grid__day-num">'+(11+i)+'</span></div><div class="pl-calendar-grid__day-chips">'+(c[i]||[]).map(function(x){return '<button class="pl-calendar-grid__chip" style="--chip-color:'+x[2]+'"><span class="pl-calendar-grid__chip-time">'+x[0]+'</span><span class="pl-calendar-grid__chip-title">'+x[1]+'</span></button>'}).join('')+'</div></div>'});document.getElementById('wk').innerHTML=h})();
+  </script>
+</div>
+
+<div class="v" data-v="access"><div class="pl-locations-admin">
+  <h1 class="hub-page-title">Locations</h1>
+  <p class="hub-text-muted pl-locations-admin__lead">Who can reserve rooms, and which rooms everyone shares.</p>
+  <div class="hub-card pl-locations-admin__card">
+    <h2 class="hub-detail-label">Who Can Reserve</h2>
+    <div class="pl-toggle-row"><div class="pl-toggle-info"><div class="pl-toggle-label">All guild leads and staff can reserve shared locations</div><div class="pl-toggle-desc">They can always reserve their own guild's locations, even with this off.</div></div><label class="pl-toggle"><input type="checkbox" checked><span class="pl-toggle__slider"></span></label></div>
+    <div class="pl-loc-access__people"><div class="pl-loc-access__head"><h3>People With Access</h3><button class="hub-btn hub-btn--sm">+ Add a Person</button></div>
+    <table class="pl-members-table pl-loc-access__table"><thead><tr><th>Name</th><th>Can reserve</th><th>Actions</th></tr></thead><tbody id="ppl"></tbody></table></div>
+  </div>
+  <div class="hub-card pl-locations-admin__card"><h2 class="hub-detail-label">All Locations</h2><ul class="pl-locations-admin__list" id="locs"></ul></div>
+  <script>
+  document.getElementById('ppl').innerHTML=[['Robin Sample','Shared locations'],['Alex Example','Shared locations'],['Jordan Placeholder','Every location (full control)']].map(function(r){return '<tr><td>'+r[0]+'</td><td>'+r[1]+'</td><td><button class="pl-row-menu__trigger" aria-label="Actions for '+r[0]+'"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button></td></tr>'}).join('');
+  document.getElementById('locs').innerHTML=[['CNC Area','No guild · Admins and full control only',0],['Common Area','Events Guild',1],['Gallery','Visual Arts/Gallery Guild',0],['Visual Arts','Visual Arts/Gallery Guild',0]].map(function(r){return '<li class="pl-locations-admin__row"><div class="pl-locations-admin__main"><div class="pl-locations-admin__name">'+r[0]+'</div><div class="pl-locations-admin__meta">'+r[1]+'</div></div>'+(r[2]?'<span class="hub-pill hub-pill--info">Shared</span>':'')+'<a class="hub-btn hub-btn--sm" href="#">Edit</a></li>'}).join('');
+  </script>
+</div></div>
+</main></div>
+</body></html>
