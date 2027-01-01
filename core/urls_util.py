@@ -12,7 +12,14 @@ def book_absolute_url(path: str) -> str:
     the public home of what was ``classes.emails._absolute_url``, so other apps
     (e.g. billing's refund engine) don't reach into a private cross-app helper;
     ``classes.emails`` delegates here.
+
+    A members-only path (``MEMBER_ONLY_PATH_PREFIXES``: the teach and admin class pages,
+    settings, billing...) 404s on the classes host, so it is built on the members host
+    instead. Staff alerts linked their admin and teach pages through here and sent every
+    reader to "page not found" until this rule existed.
     """
+    if path.startswith(tuple(getattr(settings, "MEMBER_ONLY_PATH_PREFIXES", ()))):
+        return member_absolute_url(path)
     base = getattr(settings, "BOOK_BASE_URL", "https://classes.pastlives.space").rstrip("/")
     return f"{base}{path}"
 
