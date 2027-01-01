@@ -8,9 +8,11 @@ part in Collected and Refunded. Names are factory strings no changelog could con
 from __future__ import annotations
 
 import csv
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from decimal import Decimal
 from io import StringIO
+from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import User
@@ -44,6 +46,14 @@ pytestmark = pytest.mark.django_db
 
 _PAYMENTS = "/billing/admin/dashboard/?tab=payments"
 _CSV = "/billing/admin/payments/export/csv/"
+
+
+@pytest.fixture(autouse=True)
+def _mid_month() -> Iterator[None]:
+    """The pages open on the current month, so a sale seeded days ago needs a day well inside one (#1949)."""
+    moment = timezone.make_aware(datetime(2026, 11, 18, 12))
+    with patch("django.utils.timezone.now", return_value=moment):
+        yield
 
 
 def _days_ago(days: int) -> datetime:
