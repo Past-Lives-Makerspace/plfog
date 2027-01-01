@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -21,6 +22,7 @@ from django.conf import settings as django_settings
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
+from django.db import connection
 from django.urls import reverse
 
 # Playwright's *sync* API drives an asyncio event loop (via greenlet) on the
@@ -61,6 +63,35 @@ def _e2e_settings(settings):
     settings.SESSION_COOKIE_DOMAIN = None
     settings.CSRF_COOKIE_DOMAIN = None
     settings.PUBLIC_HOSTS = ["book.pastlives.space"]
+
+
+def _connections() -> set[int]:
+    """The process ids of every other connection to the test database."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"
+        )
+        return {pid for (pid,) in cursor.fetchall()}
+
+
+@pytest.fixture(autouse=True)
+def _server_finishes_first(transactional_db):
+    """Let the live server finish what the browser asked for last before the database is flushed.
+
+    A browser can close with a request still running. Its query then meets the flush's TRUNCATE, and
+    PostgreSQL ends one of them as a deadlock, which failed whole merge runs (#1949). Each request opens
+    its own connection and closes it when done, so one that was not there when the spec began is a request
+    still running. This asks for the database first, so it is torn down before the flush; five seconds is
+    its limit, never its wait.
+    """
+    if connection.vendor != "postgresql":
+        yield
+        return
+    standing = _connections()
+    yield
+    deadline = time.monotonic() + 5
+    while _connections() - standing and time.monotonic() < deadline:
+        time.sleep(0.05)
 
 
 @pytest.fixture
