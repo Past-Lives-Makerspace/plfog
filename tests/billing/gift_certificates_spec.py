@@ -430,6 +430,12 @@ def describe_the_public_page():
         assert "No account needed." in body
         assert 'class="cp-topbar__link cp-topbar__link--current" aria-current="page">Gift Certificates' in body
 
+    def it_says_the_code_works_at_class_checkout_or_on_my_tab(client: Client):
+        # #1589: a gift code pays first at class checkout, so the page names both ways (QC 12-21).
+        _selling()
+        body = client.get("/classes/gift-certificates/").content.decode()
+        assert "the code when they book a class, or add it to My Tab after a free sign up." in body
+
     def it_prefills_a_signed_in_members_details(client: Client):
         _selling()
         member = _member_client(client, "prefill_buyer")

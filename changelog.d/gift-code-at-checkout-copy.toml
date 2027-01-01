@@ -1,0 +1,6 @@
+bump = "patch"
+date = "2026-12-21"
+title = "The gift certificate page says where the code works"
+changes = [
+  "The gift certificate page now says the code can be used when booking a class, or added to My Tab after a free sign up.",
+]
