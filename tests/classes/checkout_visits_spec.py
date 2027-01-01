@@ -106,8 +106,9 @@ def describe_the_stored_rows():
                 return 0
             return real(self, **kwargs)
 
+        class_record_id = paid_class().class_record_id
         with patch.object(models.QuerySet, "update", misses_once):
-            CheckoutCount.objects.add(date(2027, 1, 5), [Part.OPENED], paid_class().class_record_id)
+            CheckoutCount.objects.add(date(2027, 1, 5), [Part.OPENED], class_record_id)
         assert _counts() == {"opened": 5}
 
 
