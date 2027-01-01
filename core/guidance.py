@@ -1414,6 +1414,7 @@ _GUIDANCE_LIST = (
             "Open Checkout from Admin Tools. The sentence at the top says where most people leave.",
             "How Far People Get lists each part of the sign-up form in order: how many people reached it and how many left there.",
             "What Stopped Them lists why pressing Next did not go through, most often first.",
+            "Abandoned Carts lists who reached the payment page and did not pay, the amount, and whether they came back and paid.",
             "Pick a month, or press Dates for any range. Download CSV and Print / Save as PDF keep the same numbers.",
         ),
     ),

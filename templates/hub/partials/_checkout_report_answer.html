@@ -1,0 +1,3 @@
+{# The Checkout report's one plain sentence (#1937), or what a period with carts and no counted visit says instead (#1951). Expects page. #}
+<p class="pl-checkout-answer__headline">{% if page.is_counted %}{{ page.answer.headline }}{% else %}No visits were counted {{ page.period.when_label }}.{% endif %}</p>
+<p class="pl-checkout-answer__detail">{% if page.is_counted %}{{ page.answer.detail }}{% else %}The abandoned carts come from the sign-ups people started.{% endif %}</p>

@@ -1,0 +1,27 @@
+{% comment %}
+The Checkout report week by week (#1951): two bars a week, placed by hub.checkout_report, and on a phone the same
+figures as a table. Expects page and, on the print sheet, print. On screen each week is a tab stop with tooltip data.
+{% endcomment %}
+{% with chart=page.weeks %}
+<svg class="pl-checkout-weeks" viewBox="0 0 1040 210" role="group" aria-label="Opened the checkout page and signed up, by week">
+    <line class="pl-checkout-weeks__base" x1="20" x2="1040" y1="170" y2="170"/>
+    {% for week in chart.weeks %}
+    <g class="pl-checkout-weeks__week" role="img" aria-label="{{ week.title }}: {{ week.opened }} opened, {{ week.signed_up }} signed up"{% if not print %} tabindex="0" data-tip-value="{{ week.opened }} opened" data-tip-name="{{ week.title }}" data-tip-more="{{ week.signed_up }} signed up"{% endif %}>
+        {% for bar in week.bars %}
+        <rect class="pl-checkout-weeks__bar pl-report--{{ bar.slot }}" x="{{ bar.x }}" y="{{ bar.y }}" width="{{ chart.bar_width }}" height="{{ bar.height }}" rx="4"/>
+        {% if chart.shows_values %}<text class="pl-checkout-weeks__value" x="{{ bar.label_x }}" y="{{ bar.label_y }}">{{ bar.value }}</text>{% endif %}
+        {% endfor %}
+        {% if week.label %}<text x="{{ week.label_x }}" y="194">{{ week.label }}</text>{% endif %}
+    </g>
+    {% endfor %}
+</svg>
+<table class="pl-report-rank pl-checkout-weeks-table" data-checkout-report-table="weeks">
+    <thead><tr><th scope="col">Week of</th><th scope="col" class="pl-report-rank__num">Opened</th><th scope="col" class="pl-report-rank__num">Signed up</th></tr></thead>
+    <tbody>
+        {% for week in chart.weeks %}
+        <tr><td class="pl-report-rank__name">{{ week.name }}</td><td class="pl-report-rank__num">{{ week.opened }}</td><td class="pl-report-rank__num">{{ week.signed_up }}</td></tr>
+        {% endfor %}
+    </tbody>
+</table>
+<ul class="pl-report-steps__key"><li class="pl-report--1"><i></i>Opened the checkout page</li><li class="pl-report--3"><i></i>Signed up</li></ul>
+{% endwith %}

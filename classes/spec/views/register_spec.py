@@ -286,12 +286,13 @@ def describe_register_success_view():
 
 
 def describe_register_cancelled_view():
-    def it_deletes_the_pending_registration_when_token_provided(paid_offering, client):
+    def it_cancels_the_pending_registration_when_token_provided(paid_offering, client):
         registration = RegistrationFactory(class_offering=paid_offering, status=Registration.Status.PENDING)
         url = reverse("classes:register_cancelled", kwargs=paid_offering.register_kwargs)
         response = client.get(f"{url}?reg={registration.self_serve_token}")
         assert response.status_code == 200
-        assert not Registration.objects.filter(pk=registration.pk).exists()
+        registration.refresh_from_db()
+        assert registration.status == Registration.Status.CANCELLED
 
     def it_keeps_confirmed_registrations_intact(paid_offering, client):
         registration = RegistrationFactory(class_offering=paid_offering, status=Registration.Status.CONFIRMED)

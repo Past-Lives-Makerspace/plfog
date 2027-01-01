@@ -2,8 +2,9 @@
 
 A visit is one visitor's attempt at one sign-up for a class, all its dates together, and counts each part
 once. The visitor's own session remembers, per class, the day the visit opened the form, the furthest part
-it reached and the sign-ups it took to payment; what is stored for good is a total per day
-(:class:`classes.models.CheckoutCount`), which names nobody. The rules:
+it reached and the sign-ups it took to payment; what is stored for good is a total per day, for every class
+together (:class:`classes.models.CheckoutCount`) and for each one (:class:`classes.models.ClassCheckoutCount`),
+which names nobody. The rules:
 
 - Every part of a visit counts on the day the visit opened, so a month's numbers never rise down the list.
 - Reaching a part counts the parts before it that this visit had not reached.
@@ -33,7 +34,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from classes.models import CheckoutCount, ClassOffering, Registration
+from classes.models import WENT_BACK_CANCEL_REASON, CheckoutCount, ClassOffering, Registration
 
 if TYPE_CHECKING:
     from django.forms import BaseForm
@@ -99,12 +100,13 @@ class _Visit(NamedTuple):
         """Whether a Next pressed for ``offering`` belongs to another attempt.
 
         It does once a sign-up of this visit was ever confirmed, whatever became of it since, or has a Checkout
-        on other dates, which can still be paid. The same unpaid sign-up resumed, or an order started again on
-        the same dates, goes on with this one.
+        on other dates, which can still be paid: one the buyer went back from is closed. The same unpaid
+        sign-up resumed, or an order started again on the same dates, goes on with this one.
         """
         if not self.signups:
             return False
-        elsewhere = ~Q(class_offering=offering) & ~Q(stripe_session_id="")
+        went_back = Q(cancellation_reason=WENT_BACK_CANCEL_REASON)
+        elsewhere = ~Q(class_offering=offering) & ~Q(stripe_session_id="") & ~went_back
         made = Registration.objects.filter(pk__in=self.signups)
         return made.filter(Q(confirmed_at__isnull=False) | elsewhere).exists()
 
@@ -149,7 +151,8 @@ def reach(
     reached = PARTS[visit.steps_done : PARTS.index(part) + 1]
     given = set(reasons)
     made = tuple(dict.fromkeys([*visit.signups, *(signup.pk for signup in signups)]))
-    CheckoutCount.objects.add(visit.day, [*reached, *(reason for reason in Reason if reason in given)])
+    keys = [*reached, *(reason for reason in Reason if reason in given)]
+    CheckoutCount.objects.add(visit.day, keys, offering.class_record_id)
     after = visit._replace(part=part if reached else visit.part, signups=made)
     if after != visit:
         _keep(request, offering, after)
@@ -235,9 +238,10 @@ def count_paid(registration: Registration, session: Mapping[str, Any]) -> None:
         seats = Registration.objects.filter(stripe_session_id=session["id"], status=Registration.Status.CONFIRMED)
         is_first = not seats.exclude(pk=registration.pk).exists()
     if is_first:
-        transaction.on_commit(lambda: _count_signed_up(day))
+        class_record_id = registration.class_offering.class_record_id
+        transaction.on_commit(lambda: _count_signed_up(day, class_record_id))
 
 
 @_never_raises
-def _count_signed_up(day: str) -> None:
-    CheckoutCount.objects.add(date.fromisoformat(day), [Part.SIGNED_UP])
+def _count_signed_up(day: str, class_record_id: int) -> None:
+    CheckoutCount.objects.add(date.fromisoformat(day), [Part.SIGNED_UP], class_record_id)

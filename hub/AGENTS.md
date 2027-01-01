@@ -61,7 +61,7 @@ Rules:
 | `fine_views.py`, `fine_forms.py` | fines (#1676): the form, its live amount and history fragments, the fine's page and photo, and each move, Pay and work instead of paying included, and the violation register (`hub_violation_register`, a card on Admin Tools); rules in `billing/fines.py`. Fine Member in the member Actions menu opens the form, a plain link and never Pick a Guild |
 | `feedback_views.py` | admin Feedback inbox |
 | `thread_views.py` | edit and delete a thread message |
-| `checkout_report.py`, `checkout_views.py` | the Checkout report (#1937): how far people get in the class sign-up form, its CSV and print page; what counts is `classes/checkout_visits.py` |
+| `checkout_report.py`, `abandoned_carts.py`, `checkout_views.py` | the Checkout report (#1937): how far people get in the class sign-up form, its CSV and print page; what counts is `classes/checkout_visits.py`. `abandoned_carts.py` (#1951): who reached the payment page and did not pay, read from the cancelled sign-ups |
 | `growth.py`, `growth_views.py`, `usage_views.py` | Growth and Usage dashboards |
 | `door_code.py`, `door_code_views.py` | Door Code read model and Change save |
 | `leadership_views.py`, `location_views.py`, `notification_views.py`, `notification_forms.py` | Leadership Directory, Locations, notification copy admin |

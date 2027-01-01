@@ -1,0 +1,15 @@
+{# The Checkout report by class (#1951), the most opened first. Expects page. #}
+<table class="pl-checkout-table" data-checkout-report-table="classes">
+    <thead><tr><th scope="col">Class</th><th scope="col" class="pl-checkout-table__num">Opened</th><th scope="col" class="pl-checkout-table__num">Signed up</th><th scope="col" class="pl-checkout-table__num">Abandoned carts</th><th scope="col" class="pl-checkout-table__num">Finished</th></tr></thead>
+    <tbody>
+        {% for row in page.classes %}
+        <tr>
+            <td data-label="Class"><strong>{{ row.title }}</strong></td>
+            <td data-label="Opened" class="pl-checkout-table__num">{{ row.opened_label }}</td>
+            <td data-label="Signed up" class="pl-checkout-table__num">{{ row.signed_up_label }}</td>
+            <td data-label="Abandoned carts" class="pl-checkout-table__num">{{ row.abandoned }}</td>
+            <td data-label="Finished" class="pl-checkout-table__num">{{ row.finished_label }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>

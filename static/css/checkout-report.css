@@ -1,19 +1,42 @@
-/* The Checkout page (#1937) and its print sheet, over reports.css: the sentence that answers the question
-   before any number does, the note under the lists, and three tiles where the standard has four. */
+/* The Checkout page (#1937, #1951), over reports.css: the sentence that answers the question before any number
+   does, the tables of abandoned carts and classes, the week chart and the note under it all. Its print sheet
+   adds checkout-report-print.css. */
 .pl-checkout-answer { padding: 1.25rem 1.5rem; }
 .pl-checkout-answer p { margin: 0; }
 .pl-checkout-answer .pl-checkout-answer__headline { margin-bottom: 0.35rem; font-family: var(--font-heading); font-weight: 700; font-size: 1.35rem; line-height: 1.35; color: var(--hub-text); }
 .pl-checkout-answer__detail { font-size: 0.9375rem; color: var(--hub-text-muted); }
 .pl-checkout-note { margin: 0; font-size: 0.8125rem; color: var(--hub-text-muted); }
+
+/* ---- Abandoned Carts and By Class ---- */
+.pl-checkout-table { width: 100%; margin-top: 1rem; border-collapse: collapse; font-size: 0.9375rem; }
+.pl-checkout-table th { padding: 0.5rem 0.75rem 0.5rem 0; border-bottom: 1px solid var(--hub-border); text-align: left; font-size: 0.8125rem; font-weight: 500; color: var(--hub-text-muted); }
+.pl-checkout-table td { padding: 0.75rem 0.75rem 0.75rem 0; border-bottom: 1px solid var(--hub-border); color: var(--hub-text); overflow-wrap: anywhere; }
+.pl-checkout-table tr:last-child td { border-bottom: 0; }
+.pl-checkout-table .pl-checkout-table__num { text-align: right; font-variant-numeric: tabular-nums; }
+.pl-checkout-table .pl-checkout-table__num:last-child { padding-right: 0; }
+.pl-checkout-table .pl-checkout-table__num + th:not(.pl-checkout-table__num), .pl-checkout-table .pl-checkout-table__num + td:not(.pl-checkout-table__num) { padding-left: 2rem; }
+.pl-checkout-more { margin-top: 1rem; padding: 0; border: 0; background: none; font: inherit; font-size: 0.8125rem; color: var(--hub-link); cursor: pointer; }
+
+/* ---- Week by Week ---- */
+.pl-checkout-weeks { display: block; width: 100%; height: auto; margin-top: 1.25rem; }
+.pl-checkout-weeks text { fill: var(--hub-text-muted); font-family: var(--font-body); font-size: 14px; text-anchor: middle; }
+.pl-checkout-weeks .pl-checkout-weeks__value { fill: var(--hub-text); font-weight: 700; }
+.pl-checkout-weeks__base { stroke: var(--hub-border-strong); }
+.pl-checkout-weeks__bar { fill: var(--pl-c); }
+.pl-checkout-weeks__week { outline: none; }
+.pl-checkout-weeks__week:hover .pl-checkout-weeks__bar, .pl-checkout-weeks__week:focus-visible .pl-checkout-weeks__bar { filter: brightness(1.15); }
+.pl-checkout-weeks-table { display: none; }
+
 @media (max-width: 639px) {
     .pl-checkout-answer { padding: 1.25rem; }
     .pl-checkout-answer .pl-checkout-answer__headline { font-size: 1.2rem; }
-    .pl-report-tile:last-child { grid-column: 1 / -1; }
+    .pl-report-tile:only-child { grid-column: 1 / -1; }
+    .pl-checkout-table thead { display: none; }
+    .pl-checkout-table tr { display: block; padding: 0.75rem 0; border-bottom: 1px solid var(--hub-border); }
+    .pl-checkout-table tr:last-child { border-bottom: 0; }
+    .pl-checkout-table td, .pl-checkout-table .pl-checkout-table__num + td:not(.pl-checkout-table__num) { display: flex; justify-content: space-between; gap: 1rem; padding: 0.2rem 0; border: 0; text-align: right; }
+    .pl-checkout-table td::before { content: attr(data-label); flex: none; color: var(--hub-text-muted); }
+    .pl-checkout-more { min-height: 44px; margin-top: 0.5rem; }
+    .pl-checkout-weeks { display: none; }
+    .pl-checkout-weeks-table { display: table; }
 }
-
-/* The Letter sheet */
-.pl-report-sheet .pl-checkout-answer { padding: 0; }
-.pl-report-sheet .pl-checkout-answer .pl-checkout-answer__headline { margin-bottom: 0.04in; font-size: 14pt; }
-.pl-report-sheet .pl-checkout-answer__detail { font-size: 9.5pt; }
-.pl-report-sheet .pl-report-tiles { grid-template-columns: repeat(3, 1fr); }
-.pl-report-sheet .pl-report-sheet__foot span:last-child { flex: none; }

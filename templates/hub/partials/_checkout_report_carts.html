@@ -1,0 +1,15 @@
+{# The Checkout report's abandoned carts (#1951), newest first; on screen the older ones wait behind Show all. Expects page and, on the print sheet, print. #}
+<table class="pl-checkout-table" data-checkout-report-table="carts">
+    <thead><tr><th scope="col">Person</th><th scope="col">Class</th><th scope="col">When</th><th scope="col" class="pl-checkout-table__num">Unpaid</th><th scope="col">Since then</th></tr></thead>
+    <tbody>
+        {% for cart in page.carts.carts %}
+        <tr{% if not print and forloop.counter > page.carts.newest %} hidden :hidden="!all"{% endif %} data-checkout-cart>
+            <td data-label="Person"><strong>{{ cart.person }}</strong></td>
+            <td data-label="Class">{{ cart.class_title }}</td>
+            <td data-label="When">{{ cart.when|date:"M j, g:i A" }}</td>
+            <td data-label="Unpaid" class="pl-checkout-table__num">{{ cart.unpaid_label }}</td>
+            <td data-label="Since then">{{ cart.since_label }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
