@@ -1247,8 +1247,7 @@ def _viewing_as_admin(request: HttpRequest) -> bool:
 def _require_admin(request: HttpRequest) -> HttpResponse | None:
     """Return a 403 response if the user is not viewing as an admin, else None.
 
-    Mirrors the inline ``view_as.is_admin`` gate used by the directory/admin surfaces,
-    so the gate and the template's ``events_can_manage`` flag stay in lock-step.
+    Mirrors the inline ``view_as.is_admin`` gate used by the directory/admin surfaces.
     """
     if not _viewing_as_admin(request):
         return HttpResponse("Forbidden", status=403)
@@ -9866,8 +9865,9 @@ def _private_no_store(response: HttpResponse) -> HttpResponse:
 def community_calendar(request: HttpRequest) -> HttpResponse:
     """Community Calendar page — a Calendar grid tab + an Events list/authoring tab.
 
-    The Events tab is a member-readable upcoming-events list; admins additionally get
-    ``+ Add`` / Edit / Delete controls (gated by ``events_can_manage``).
+    The Events tab is a member-readable upcoming-events list; an admin or a Calendar
+    Administrator additionally gets ``+ Add`` / Edit / Delete controls (``events_can_manage``,
+    :func:`can_administer_events`, the gate those controls' own views ask).
     """
     from django.core.paginator import Paginator
 
@@ -9882,20 +9882,19 @@ def community_calendar(request: HttpRequest) -> HttpResponse:
     # defaults to visible without a seeded enabled-list.
     cal_ctx["events_url"] = reverse("hub_community_calendar_events")
 
-    view_as = getattr(request, "view_as", None)
-    is_admin = bool(view_as is not None and view_as.is_admin)
+    can_manage = can_administer_events(request)
     # The Events tab lists exactly what the grid shows — every feed / general / class
     # event plus every published community event — not just the FOG-native ones (that
     # was the "missing events" bug). Paginated with the hub's standard Paginator.
     events_paginator = Paginator(upcoming_calendar_events(), CALENDAR_PAGE_SIZE)
     cal_ctx["events_page_obj"] = events_paginator.get_page(request.GET.get("events_page", 1))
-    cal_ctx["events_can_manage"] = is_admin
-    # Admin-only: site-wide events parked in SCHEDULED are invisible on the public list and
-    # aren't in my_proposals (admin direct-creates set created_by, not submitted_by), so an
-    # admin could never find them to edit/cancel — surface them in their own section.
+    cal_ctx["events_can_manage"] = can_manage
+    # Managers only: site-wide events parked in SCHEDULED are invisible on the public list and
+    # aren't in my_proposals (a direct create sets created_by, not submitted_by), so a
+    # manager could never find them to edit/cancel — surface them in their own section.
     cal_ctx["scheduled_events"] = (
         CommunityEvent.objects.scheduled().site_wide().select_related("guild").order_by("publish_at")
-        if is_admin
+        if can_manage
         else CommunityEvent.objects.none()
     )
 

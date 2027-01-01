@@ -1,0 +1,9 @@
+bump = "patch"
+audience = ["admins"]
+date = "2027-01-01"
+feature = "calendar.events"
+title = "Calendar Administrators see Edit and Delete on the Events tab"
+changes = [
+  "On the Calendar's Events tab, a Calendar Administrator now gets Edit and Delete on each event made in the portal, the same as an admin.",
+  "The events still waiting for their announcement date are listed there for Calendar Administrators too.",
+]
