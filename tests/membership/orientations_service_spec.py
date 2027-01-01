@@ -950,7 +950,7 @@ def describe_equipment_owned_orientations_service():
         assert "Big Laser" in member_email.subject
         assert "[missing:" not in member_email.body
         assert "{{" not in member_email.body
-        assert f"/equipment/{slot.orientation_type.equipment.slug}/" in member_email.body
+        assert f"/reservations/{slot.orientation_type.equipment.slug}/" in member_email.body
 
     def it_cancels_an_equipment_slot_with_the_full_fan_out():
         slot = _equipment_slot()

@@ -211,7 +211,7 @@ def book_client():
 BLOCKED_BOOK_PATHS = [
     "/home/",
     "/leadership/",
-    "/equipment/",
+    "/reservations/",
     "/spaces/",
     "/help/",
     "/calendar/",
@@ -262,7 +262,7 @@ def describe_the_book_surface():
         assert FORMER_COPY in page.content.decode()
         assert _signed_in_user_id(book_client) == str(user.pk)
 
-    @pytest.mark.parametrize("path", ["/home/", "/equipment/", "/o/authorize/"])
+    @pytest.mark.parametrize("path", ["/home/", "/reservations/", "/o/authorize/"])
     def it_leaves_an_active_member_alone(book_client, path):
         user = _user_with_status("book_active", Member.Status.ACTIVE)
         book_client.force_login(user)

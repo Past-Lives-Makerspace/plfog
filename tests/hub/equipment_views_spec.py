@@ -1391,7 +1391,8 @@ def describe_equipment_orientation_surface():
             response = client.post(reverse("hub_orientation_book", args=[slot.pk]))
             assert response.status_code == 302
             assert (
-                response["Location"] == f"/equipment/{equipment.slug}/?type={orientation_type.pk}#equipment-orientation"
+                response["Location"]
+                == f"/reservations/{equipment.slug}/?type={orientation_type.pk}#equipment-orientation"
             )
 
         def it_keeps_the_guild_redirect_for_guild_slots(client: Client):

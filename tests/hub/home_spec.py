@@ -558,7 +558,7 @@ def describe_equipment_owned_upcoming_cards():
         assert response.status_code == 200
         content = response.content.decode()
         assert "Big Laser orientation" in content
-        assert f"/equipment/{booking.orientation_type.equipment.slug}/" in content
+        assert f"/reservations/{booking.orientation_type.equipment.slug}/" in content
         assert "Woodshop orientation" in content
         assert f"/guilds/{guild.slug}/" in content
 

@@ -609,164 +609,168 @@ urlpatterns = [
         name="hub_space_request_review_decision",
     ),
     # Equipment directory (equipment-reservations spec §6 — PR 1). /add/ must stay above <slug>/.
-    path("equipment/", equipment_views.hub_equipment_index, name="hub_equipment_index"),
-    path("equipment/add/", equipment_views.hub_equipment_add, name="hub_equipment_add"),
-    path("equipment/bookings/", equipment_views.hub_equipment_bookings, name="hub_equipment_bookings"),
+    path("reservations/", equipment_views.hub_equipment_index, name="hub_equipment_index"),
+    path("reservations/add/", equipment_views.hub_equipment_add, name="hub_equipment_add"),
+    path("reservations/bookings/", equipment_views.hub_equipment_bookings, name="hub_equipment_bookings"),
     path(
-        "equipment/calendar/events/",
+        "reservations/calendar/events/",
         equipment_views.hub_equipment_calendar_events,
         name="hub_equipment_calendar_events",
     ),
-    path("equipment/<slug:slug>/", equipment_views.hub_equipment_detail, name="hub_equipment_detail"),
-    path("equipment/<slug:slug>/manage/", equipment_views.hub_equipment_manage, name="hub_equipment_manage"),
+    path("reservations/<slug:slug>/", equipment_views.hub_equipment_detail, name="hub_equipment_detail"),
+    path("reservations/<slug:slug>/manage/", equipment_views.hub_equipment_manage, name="hub_equipment_manage"),
     # The equipment QR sheet (#631): under the slug, so no fixed /equipment/<word>/ route is added.
-    path("equipment/<slug:slug>/flyer/", equipment_views.hub_equipment_flyer, name="hub_equipment_flyer"),
-    path("equipment/<slug:slug>/qr.<str:fmt>/", equipment_views.hub_equipment_qr, name="hub_equipment_qr"),
+    path("reservations/<slug:slug>/flyer/", equipment_views.hub_equipment_flyer, name="hub_equipment_flyer"),
+    path("reservations/<slug:slug>/qr.<str:fmt>/", equipment_views.hub_equipment_qr, name="hub_equipment_qr"),
     path(
-        "equipment/<slug:slug>/manage/details/",
+        "reservations/<slug:slug>/manage/details/",
         equipment_views.hub_equipment_details_save,
         name="hub_equipment_details_save",
     ),
     path(
-        "equipment/<slug:slug>/manage/photo/delete/",
+        "reservations/<slug:slug>/manage/photo/delete/",
         equipment_views.hub_equipment_photo_delete,
         name="hub_equipment_photo_delete",
     ),
     path(
-        "equipment/<slug:slug>/manage/staff/add/",
+        "reservations/<slug:slug>/manage/staff/add/",
         equipment_views.hub_equipment_staff_add,
         name="hub_equipment_staff_add",
     ),
     path(
-        "equipment/<slug:slug>/manage/staff/<int:pk>/remove/",
+        "reservations/<slug:slug>/manage/staff/<int:pk>/remove/",
         equipment_views.hub_equipment_staff_remove,
         name="hub_equipment_staff_remove",
     ),
     # Who Can Reserve (#1952): the setting, and the approved members behind its middle choice.
     path(
-        "equipment/<slug:slug>/manage/access/",
+        "reservations/<slug:slug>/manage/access/",
         equipment_access_views.hub_equipment_access_save,
         name="hub_equipment_access_save",
     ),
     path(
-        "equipment/<slug:slug>/manage/access/members/add/",
+        "reservations/<slug:slug>/manage/access/members/add/",
         equipment_access_views.hub_equipment_reserver_add,
         name="hub_equipment_reserver_add",
     ),
     path(
-        "equipment/<slug:slug>/manage/access/members/<int:member_pk>/remove/",
+        "reservations/<slug:slug>/manage/access/members/<int:member_pk>/remove/",
         equipment_access_views.hub_equipment_reserver_remove,
         name="hub_equipment_reserver_remove",
     ),
     # Equipment-owned orientations: type formset, one-off slots, slot cancel (manage tab).
     path(
-        "equipment/<slug:slug>/manage/orientation/types/save/",
+        "reservations/<slug:slug>/manage/orientation/types/save/",
         equipment_views.hub_equipment_orientation_types_save,
         name="hub_equipment_orientation_types_save",
     ),
     path(
-        "equipment/<slug:slug>/manage/orientation/hours/form/",
+        "reservations/<slug:slug>/manage/orientation/hours/form/",
         equipment_views.hub_equipment_orientation_hours_form,
         name="hub_equipment_orientation_hours_form",
     ),
     path(
-        "equipment/<slug:slug>/manage/orientation/hours/save/",
+        "reservations/<slug:slug>/manage/orientation/hours/save/",
         equipment_views.hub_equipment_orientation_hours_save,
         name="hub_equipment_orientation_hours_save",
     ),
     # The old Days Off modal's equipment twin (#767): redirects to My Hours since #1300.
     path(
-        "equipment/<slug:slug>/manage/orientation/days-off/",
+        "reservations/<slug:slug>/manage/orientation/days-off/",
         day_off_views.old_days_off,
         name="hub_equipment_orientation_days_off",
     ),
     path(
-        "equipment/<slug:slug>/manage/orientation/days-off/preview/",
+        "reservations/<slug:slug>/manage/orientation/days-off/preview/",
         day_off_views.old_days_off,
         name="hub_equipment_orientation_day_off_preview",
     ),
     path(
-        "equipment/<slug:slug>/manage/orientation/days-off/save/",
+        "reservations/<slug:slug>/manage/orientation/days-off/save/",
         day_off_views.old_days_off,
         name="hub_equipment_orientation_day_off_save",
     ),
     path(
-        "equipment/<slug:slug>/manage/orientation/days-off/<int:day_off_pk>/delete/",
+        "reservations/<slug:slug>/manage/orientation/days-off/<int:day_off_pk>/delete/",
         day_off_views.old_days_off,
         name="hub_equipment_orientation_day_off_delete",
     ),
     path(
-        "equipment/<slug:slug>/manage/blocks/add/",
+        "reservations/<slug:slug>/manage/blocks/add/",
         equipment_views.hub_equipment_block_add,
         name="hub_equipment_block_add",
     ),
     path(
-        "equipment/<slug:slug>/manage/blocks/<int:pk>/remove/",
+        "reservations/<slug:slug>/manage/blocks/<int:pk>/remove/",
         equipment_views.hub_equipment_block_remove,
         name="hub_equipment_block_remove",
     ),
     path(
-        "equipment/<slug:slug>/reservations/<int:pk>/end-early/",
+        "reservations/<slug:slug>/reservations/<int:pk>/end-early/",
         equipment_views.hub_equipment_reservation_end_early,
         name="hub_equipment_reservation_end_early",
     ),
     # Sessions (#1096): Start and Stop on the member's own reservation, the page the session QR opens, its downloads.
     path(
-        "equipment/<slug:slug>/reservations/<int:pk>/session/start/",
+        "reservations/<slug:slug>/reservations/<int:pk>/session/start/",
         equipment_session_views.hub_equipment_session_start,
         name="hub_equipment_session_start",
     ),
     path(
-        "equipment/<slug:slug>/reservations/<int:pk>/session/stop/",
+        "reservations/<slug:slug>/reservations/<int:pk>/session/stop/",
         equipment_session_views.hub_equipment_session_stop,
         name="hub_equipment_session_stop",
     ),
-    path("equipment/<slug:slug>/session/", equipment_session_views.hub_equipment_session, name="hub_equipment_session"),
     path(
-        "equipment/<slug:slug>/session-qr.<str:fmt>/",
+        "reservations/<slug:slug>/session/", equipment_session_views.hub_equipment_session, name="hub_equipment_session"
+    ),
+    path(
+        "reservations/<slug:slug>/session-qr.<str:fmt>/",
         equipment_session_views.hub_equipment_session_qr,
         name="hub_equipment_session_qr",
     ),
     path(
-        "equipment/<slug:slug>/manage/credit/add/",
+        "reservations/<slug:slug>/manage/credit/add/",
         equipment_views.hub_equipment_credit_add,
         name="hub_equipment_credit_add",
     ),
     path(
-        "equipment/<slug:slug>/manage/credit/<int:member_pk>/take-back/",
+        "reservations/<slug:slug>/manage/credit/<int:member_pk>/take-back/",
         equipment_views.hub_equipment_credit_take_back,
         name="hub_equipment_credit_take_back",
     ),
     path(
-        "equipment/<slug:slug>/manage/orientation/slots/add/",
+        "reservations/<slug:slug>/manage/orientation/slots/add/",
         equipment_views.hub_equipment_orientation_slot_add,
         name="hub_equipment_orientation_slot_add",
     ),
     path(
-        "equipment/<slug:slug>/manage/orientation/slots/<int:pk>/cancel/",
+        "reservations/<slug:slug>/manage/orientation/slots/<int:pk>/cancel/",
         equipment_views.hub_equipment_orientation_slot_cancel,
         name="hub_equipment_orientation_slot_cancel",
     ),
     # Reservations (PR 2): the HTMX schedule partial, instant booking, cancels, hours.
-    path("equipment/<slug:slug>/schedule/", equipment_views.hub_equipment_schedule, name="hub_equipment_schedule"),
-    path("equipment/<slug:slug>/reserve/", equipment_views.hub_equipment_reserve, name="hub_equipment_reserve"),
-    path("equipment/<slug:slug>/agree/", equipment_views.hub_equipment_agree, name="hub_equipment_agree"),
+    path("reservations/<slug:slug>/schedule/", equipment_views.hub_equipment_schedule, name="hub_equipment_schedule"),
+    path("reservations/<slug:slug>/reserve/", equipment_views.hub_equipment_reserve, name="hub_equipment_reserve"),
+    path("reservations/<slug:slug>/agree/", equipment_views.hub_equipment_agree, name="hub_equipment_agree"),
     path(
-        "equipment/<slug:slug>/orientation/request-custom/",
+        "reservations/<slug:slug>/orientation/request-custom/",
         equipment_views.hub_equipment_orientation_request_custom,
         name="hub_equipment_orientation_request_custom",
     ),
     path(
-        "equipment/<slug:slug>/reservations/<int:pk>/cancel/",
+        "reservations/<slug:slug>/reservations/<int:pk>/cancel/",
         equipment_views.hub_equipment_reservation_cancel,
         name="hub_equipment_reservation_cancel",
     ),
     # Priced reservations (#749): Pay now and the Stripe Checkout landings, under the slug like the rest.
     path(
-        "equipment/<slug:slug>/reservations/<int:pk>/pay/",
+        "reservations/<slug:slug>/reservations/<int:pk>/pay/",
         equipment_views.hub_equipment_reservation_pay,
         name="hub_equipment_reservation_pay",
     ),
+    # Stripe's return pages stay under /equipment/ (the page moved to /reservations/): the installed Android app keeps
+    # links out of itself by this path (core/app_links.py, LinkTarget.java), and a Checkout already open returns here.
     path(
         "equipment/<slug:slug>/checkout/<str:token>/",
         equipment_views.hub_equipment_checkout_return,
@@ -778,30 +782,33 @@ urlpatterns = [
         name="hub_equipment_checkout_cancelled",
     ),
     path(
-        "equipment/<slug:slug>/reservations/<int:pk>/approve/",
+        "reservations/<slug:slug>/reservations/<int:pk>/approve/",
         equipment_views.hub_equipment_reservation_approve,
         name="hub_equipment_reservation_approve",
     ),
     path(
-        "equipment/<slug:slug>/reservations/<int:pk>/decline/",
+        "reservations/<slug:slug>/reservations/<int:pk>/decline/",
         equipment_views.hub_equipment_reservation_decline,
         name="hub_equipment_reservation_decline",
     ),
     path(
-        "equipment/reservations/<int:pk>/messages/",
+        "reservations/reservations/<int:pk>/messages/",
         equipment_views.hub_equipment_reservation_messages,
         name="hub_equipment_reservation_messages",
     ),
     path(
-        "equipment/reservations/<int:pk>/messages/send/",
+        "reservations/reservations/<int:pk>/messages/send/",
         equipment_views.hub_equipment_reservation_message,
         name="hub_equipment_reservation_message",
     ),
     path(
-        "equipment/<slug:slug>/manage/hours/",
+        "reservations/<slug:slug>/manage/hours/",
         equipment_views.hub_equipment_hours_save,
         name="hub_equipment_hours_save",
     ),
+    # Reservations used to live at /equipment/: printed QR sheets, emails, Discord posts and wiki links still say so.
+    path("equipment/", equipment_views.equipment_old_address, name="hub_equipment_old_index"),
+    path("equipment/<path:rest>", equipment_views.equipment_old_address, name="hub_equipment_old_address"),
     # Help — how the app works: intro, guides, parking, who-to-contact, FAQ, code of conduct, resources.
     # --- Member wiki (spec A §3). The fixed ``p/`` segment means there are no catch-all
     # routes here at all, so unlike /help/ nothing has to stay last.

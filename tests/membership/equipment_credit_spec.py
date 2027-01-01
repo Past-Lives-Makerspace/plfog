@@ -199,7 +199,7 @@ def describe_grant_credit():
             "It applies the next time you book there." in email.body
         )
         assert "Their note: Storage cabinet." in email.body
-        assert f"/equipment/{router.slug}/" in email.body
+        assert f"/reservations/{router.slug}/" in email.body
         html = email.alternatives[0][0]
         assert "Book a Time</a>" in html
         bell = Notification.objects.get(user=member.user, trigger="equipment.credit_granted")

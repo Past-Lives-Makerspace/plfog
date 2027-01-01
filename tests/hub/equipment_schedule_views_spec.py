@@ -90,7 +90,7 @@ def describe_equipment_feature_gate():
         _disable()
         response = client.get(reverse("hub_member_directory"))
         assert response.status_code == 200
-        assert b'href="/equipment/"' not in response.content
+        assert b'href="/reservations/"' not in response.content
 
     def it_keeps_every_equipment_view_reachable_when_hidden(client: Client):
         """#405 made the switch cosmetic: it owns the sidebar, not the routes.

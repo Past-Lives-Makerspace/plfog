@@ -375,7 +375,7 @@ def describe_events():
     def it_links_the_member_and_managers_to_their_pages_with_the_thread_open():
         equipment, _a, _b = _tool("ev_urls")
         reservation = _reservation(equipment, _member("ev_urls_bk"))
-        assert reservation.member_messages_url == f"/equipment/?view=bookings&messages=res-{reservation.pk}"
+        assert reservation.member_messages_url == f"/reservations/?view=bookings&messages=res-{reservation.pk}"
         assert reservation.staff_messages_url == (
-            f"/equipment/{equipment.slug}/manage/?tab=reservations&messages=res-{reservation.pk}"
+            f"/reservations/{equipment.slug}/manage/?tab=reservations&messages=res-{reservation.pk}"
         )

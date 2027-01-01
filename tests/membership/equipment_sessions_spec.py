@@ -396,7 +396,7 @@ def describe_which_button_shows():
 def describe_the_session_qr():
     def it_encodes_one_stable_url_per_item_never_a_reservation():
         item = _kiln(slug="quillfern-laser")
-        assert item.session_qr_url.endswith("/equipment/quillfern-laser/session/")
+        assert item.session_qr_url.endswith("/reservations/quillfern-laser/session/")
         assert item.session_qr_svg().startswith("<svg")
         assert item.session_qr_png_bytes().startswith(b"\x89PNG")
 

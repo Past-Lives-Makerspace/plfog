@@ -173,7 +173,7 @@ def describe_credit_given():
         )
         assert _lines(route) == [
             "Credit given: 2 hrs on the ShopBot CNC to Robin · Sprocket · "
-            "[Link](<https://members.pastlives.space/equipment/shopbot-cnc/manage/?tab=reservations>)"
+            "[Link](<https://members.pastlives.space/reservations/shopbot-cnc/manage/?tab=reservations>)"
         ]
 
     def it_logs_credit_for_unused_time_once(queued_posts: list[int]):

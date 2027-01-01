@@ -1,6 +1,6 @@
 """BDD specs for the equipment and orientation QR sheets (#631).
 
-An equipment sheet at ``/equipment/<slug>/flyer/`` and an orientation sheet at
+An equipment sheet at ``/reservations/<slug>/flyer/`` and an orientation sheet at
 ``/orientations/types/<pk>/flyer/``, each with SVG and PNG QR downloads, open only to the
 people who run that tool or orientation; everyone else gets 403 on all three. A retired
 tool or a turned off type is refused with the reason. The QRs encode URLs that survive a
@@ -184,7 +184,7 @@ def describe_equipment_sheet_content():
     def it_encodes_the_equipment_page_and_names_it_where_it_is(client: Client):
         equipment = _tool(location_note="Back corner of the qrsheet shop", description="Cuts curves in qrsheet stock.")
         _equipment_staffer(client, "eq_content", equipment)
-        target = f"{BASE}/equipment/{equipment.slug}/"
+        target = f"{BASE}/reservations/{equipment.slug}/"
         assert equipment.qr_url == target
         body = client.get(_equipment_urls(equipment)[0]).content.decode()
         assert 'data-qr-sheet="equipment"' in body
@@ -198,7 +198,7 @@ def describe_equipment_sheet_content():
     def it_serves_the_same_qr_as_svg_and_png(client: Client):
         equipment = _tool()
         _equipment_staffer(client, "eq_dl", equipment)
-        target = f"{BASE}/equipment/{equipment.slug}/"
+        target = f"{BASE}/reservations/{equipment.slug}/"
         _, svg_url, png_url = _equipment_urls(equipment)
         svg = client.get(svg_url)
         assert svg["Content-Type"] == "image/svg+xml"
