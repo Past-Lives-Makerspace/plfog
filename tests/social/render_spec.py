@@ -1,4 +1,6 @@
-"""social.render.slides: a class's two slides drawn from the approved December template (Morlock, 2026-12-05).
+"""social.render.slides and catalog: the monthly catalog's pages and the drawing kit they share.
+
+The class's own framed slides were retired 2026-12-19 (tests/social/lean_class_posts_spec.py).
 
 Pictures are compared by the rules they follow (sizes, line counts, where things land), not pixel for pixel:
 the approved look was checked by eye against the December slides when the template was made.
@@ -20,41 +22,12 @@ from social.render.catalog import (
     cover,
     cover_layout,
 )
-from social.render.slides import MEASURE, SS, ClassSlides, back, book_lines, front, taught_by
+from social.render.slides import SS, book_lines
 
 WIDE = Image.new("RGB", (1600, 900), (40, 120, 200))
 
 
-def _class(**fields: object) -> ClassSlides:
-    base: dict[str, object] = {
-        "title": "Make a Cup!",
-        "photo": WIDE,
-        "when": "Wed Dec 16 · 6 to 7:30 PM",
-        "who": "Quillon Marbeck",
-        "price": "$60",
-        "about": "Hand-build a slab cup and turn it into a mug or a tumbler.",
-        "date_lines": ["Wed Dec 16 · 6 to 7:30 PM"],
-    }
-    return ClassSlides(**(base | fields))  # type: ignore[arg-type]
-
-
-def describe_front():
-    def it_draws_a_1080_by_1350_slide():
-        image = front(_class())
-        assert (image.size, image.mode) == ((1080, 1350), "RGB")
-
-    def it_sets_a_short_title_on_one_line_at_42px_and_a_long_one_on_two_at_34px():
-        assert slides._title_layout("Make a Cup!")[:2] == (42, 1.35)
-        size, _, lines = slides._title_layout("Beginning or Intermediate Glass Beadmaking")
-        assert (size, len(lines)) == (34, 2)
-        font = slides._title_font(34)
-        assert all(slides._width(line, font, 0.14 * 34 * SS) <= MEASURE * SS for line in lines)
-
-    def it_steps_a_middling_title_down_before_it_wraps():
-        size, _, lines = slides._title_layout("Start Your Zoo: Make an Animal 101")
-        assert len(lines) == 1 or size == 34
-        assert size < 42
-
+def describe_photo_cover():
     def it_fills_the_window_from_the_photos_focus():
         tall = Image.new("RGB", (400, 1200))
         tall.paste((255, 0, 0), (0, 0, 400, 400))  # red top, black bottom
@@ -74,28 +47,6 @@ def describe_wrapping():
     def it_leaves_one_line_alone():
         font = slides._text_font(25)
         assert slides._balanced("Wed Dec 16", font, 0, 600 * SS) == ["Wed Dec 16"]
-
-
-def describe_back():
-    def it_draws_the_note_on_the_dust_cover():
-        image = back(_class())
-        assert image.size == (1080, 1350)
-        # the cream note covers the middle of the slide, the kraft shows at the edges
-        assert sum(image.getpixel((540, 675))) > sum(image.getpixel((20, 675)))
-
-    def it_shrinks_a_long_description_to_keep_the_note_on_the_slide():
-        long = " ".join(["A sentence about making a thing by hand in the shop."] * 40)
-        blocks = slides._note_blocks(_class(about=long), 20)
-        assert blocks[1].font.size == 20 * SS
-        image = back(_class(about=long))
-        assert image.size == (1080, 1350)
-
-
-def describe_back_extras():
-    def it_labels_the_dates_and_leaves_the_price_line_blank_when_there_is_none():
-        blocks = slides._note_blocks(_class(date_label="Choose one", price=""), 25)
-        assert ["CHOOSE ONE"] in [block.lines for block in blocks]
-        assert back(_class(date_label="Choose one", price="")).size == (1080, 1350)
 
 
 def describe_catalog():
@@ -201,7 +152,7 @@ def describe_booking_line():
         settings.BOOK_BASE_URL = "https://book.example.test/"
         assert book_lines()[0] == "Book at book.example.test"
 
-    def it_is_what_the_class_back_and_the_catalog_page_both_draw(monkeypatch):
+    def it_is_what_the_catalog_page_draws(monkeypatch):
         drawn: list[str] = []
 
         def spy() -> tuple[str, str]:
@@ -209,29 +160,8 @@ def describe_booking_line():
             return ("Book at x", "y")
 
         monkeypatch.setattr(slides, "book_lines", spy)
-        back(_class())
         carousel("December", [CatalogClass("Class 1", "Glass Guild", "Dec 1", WIDE, (50.0, 50.0), "Wed", "Q", "($60)")])
-        assert len(drawn) == 2
-
-
-def describe_instructor_line():
-    """The front names the instructor the way the back does (QC, 2026-12-11: "2-session class · ... / Class with
-    Erin Horgan Corrales" said "class" twice under a title that already says "with Erin")."""
-
-    def it_reads_taught_by():
-        assert taught_by("Erin Horgan Corrales") == "Taught by Erin Horgan Corrales"
-
-    def it_is_the_line_both_slides_draw(monkeypatch):
-        asked: list[str] = []
-
-        def spy(who: str) -> str:
-            asked.append(who)
-            return f"Taught by {who}"
-
-        monkeypatch.setattr(slides, "taught_by", spy)
-        front(_class())
-        back(_class())
-        assert asked == ["Quillon Marbeck", "Quillon Marbeck"]
+        assert len(drawn) == 1
 
 
 def describe_title_numerals():
@@ -256,60 +186,3 @@ def describe_title_numerals():
         from social.render import catalog
 
         assert catalog._title_font is slides._title_font
-
-
-def describe_front_facts_fit():
-    """QC, 2026-12-11: #19's facts ran to four lines and "($250)" sat on the gold arrow."""
-
-    def it_drops_the_kind_of_class_when_the_dates_line_would_wrap():
-        long_when = "2-day class · Jan 9 to 10 or 23 to 24 · 9 AM to 12 PM"
-        assert slides._fact_lines(_class(when=long_when, who="Alex Wendt", price="$250")) == [
-            "Jan 9 to 10 or 23 to 24 · 9 AM to 12 PM",
-            "Taught by Alex Wendt",
-            "($250)",
-        ]
-
-    def it_keeps_a_dates_line_that_fits_whole():
-        when = "4-session class · Mar 2 to 11 · 6 to 9 PM"
-        assert slides._fact_lines(_class(when=when))[0] == when
-
-    def it_keeps_the_facts_clear_of_the_arrow():
-        image = front(_class(when="2-day class · Jan 9 to 10 or 23 to 24 · 9 AM to 12 PM", price="$250"))
-        assert image.size == (1080, 1350)
-
-    def it_refuses_facts_that_cannot_fit_in_three_lines():
-        endless = "Mon Jan 4, 11, 18, 25 and Feb 1, 8, 15, 22 and Mar 1, 8, 15, 22, 29 or Tue Jan 5, 12, 19, 26"
-        with pytest.raises(slides.SlideDoesNotFit):
-            front(_class(when=f"{endless} · {endless} · 6 to 9 PM"))
-
-    def it_refuses_ink_that_reaches_the_arrow(monkeypatch):
-        monkeypatch.setattr(slides, "ARROW_TOP", slides.FACTS_TOP + 40)
-        with pytest.raises(slides.SlideDoesNotFit):
-            front(_class())
-
-
-def describe_note_widows():
-    """QC, 2026-12-11: #27 and #38's backs ended their description on "up." alone on the last line."""
-
-    def _widowed() -> str:
-        font = slides._text_font(25)
-        inner = (slides.NOTE_W - 2 * slides.NOTE_PAD[1]) * SS
-        for n in range(4, 80):
-            text = " ".join(["Roll sushi with friends"] * n) + " and get it picked up."
-            if len(slides._lines(text, font, 0, inner)[-1].split()) == 1:
-                return text
-        raise AssertionError("no widowed text found")
-
-    def it_never_leaves_one_word_alone_on_the_last_line():
-        about = slides._note_blocks(_class(about=_widowed()), 25)[1]
-        assert len(about.lines[-1].split()) >= 2
-
-    def it_leaves_a_text_with_no_widow_wrapped_as_before():
-        font = slides._text_font(25)
-        inner = (slides.NOTE_W - 2 * slides.NOTE_PAD[1]) * SS
-        text = next(
-            t
-            for t in (" ".join(["Hand-build a slab cup"] * n) for n in range(3, 40))
-            if len(slides._lines(t, font, 0, inner)) > 1 and len(slides._lines(t, font, 0, inner)[-1].split()) > 1
-        )
-        assert slides._note_blocks(_class(about=text), 25)[1].lines == slides._lines(text, font, 0, inner)

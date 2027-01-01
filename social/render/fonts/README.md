@@ -1,6 +1,6 @@
 # Slide fonts
 
-All are SIL Open Font License 1.1 (the `-OFL.txt` beside each); none declares a Reserved Font Name.
+All are SIL Open Font License 1.1 (the `-OFL.txt` beside each). Only Lato declares a Reserved Font Name.
 
 - `BaskervvilleSC-Variable.ttf`: the upstream Baskervville SC, kept as it came.
 - `BaskervvilleSC-Lining-Variable.ttf`: the same font with its digits 0-9 mapped to its lining figures
@@ -28,3 +28,7 @@ for record in f["name"].names:
 f.save("BaskervvilleSC-Lining-Variable.ttf")
 PY
 ```
+
+- `Lato-Regular.ttf`, `Lato-Bold.ttf`, `Lato-Italic.ttf`: Lato 2.015, unmodified (its OFL reserves the name "Lato", so
+  these files are never altered). The class post cover's CLASS label, teacher and dates lines
+  (`social.render.class_cover`, ported from plm org/marketing/channels/instagram/posts-2027-01).
