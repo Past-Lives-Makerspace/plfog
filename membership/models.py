@@ -16474,6 +16474,19 @@ class Location(models.Model):
             return f"{self.name} ({self.guild.name})"
         return self.name
 
+    def move_room_to_its_guild(self) -> Equipment | None:
+        """Give the item that reserves this whole location its guild (#1952): a room belongs to its Location's guild.
+
+        Returns:
+            The room when it changed hands, or None when there is no room or it was with that guild already.
+        """
+        room = self.equipment.filter(reserves_location=True).first()
+        if room is None or room.guild_id == self.guild_id:
+            return None
+        room.guild = self.guild
+        room.save(update_fields=["guild"])
+        return room
+
 
 # ---------------------------------------------------------------------------
 # CalendarEvent
