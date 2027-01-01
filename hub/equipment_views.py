@@ -12,6 +12,7 @@ import logging
 from collections.abc import Sequence
 from datetime import date, datetime, time, timedelta
 from typing import Any, cast
+from urllib.parse import quote
 
 from django.conf import settings
 from django.contrib import messages
@@ -19,7 +20,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.core.paginator import Paginator
 from django.db.models import Prefetch, Q
-from django.http import Http404, HttpRequest, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponsePermanentRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -686,6 +687,19 @@ def reservation_cards(
         }
         for equipment in equipment_list
     ]
+
+
+def equipment_old_address(request: HttpRequest, rest: str = "") -> HttpResponse:
+    """An address under ``/equipment/``, moved for good to the same one under ``/reservations/``.
+
+    The query string goes along. A POST (a form loaded before the move, sent after it) goes on as a 308, which
+    keeps the method and the body; a 301 would turn it into an empty GET.
+    """
+    query = request.META.get("QUERY_STRING", "")
+    target = f"{reverse('hub_equipment_index')}{quote(rest)}"
+    return HttpResponsePermanentRedirect(
+        target + (f"?{query}" if query else ""), preserve_request=request.method == "POST"
+    )
 
 
 @login_required

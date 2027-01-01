@@ -79,6 +79,7 @@ _PREFIXES = {
     "spaces/": "spaces",
     "orientation/": "orientations",
     "orientations/": "orientations",
+    "reservations/": "equipment",
     "equipment/": "equipment",
     "wiki/": "wiki",
     "tab/": "my_tab",

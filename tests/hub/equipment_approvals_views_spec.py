@@ -339,7 +339,7 @@ def describe_approve_and_decline_endpoints():
         reservation = _request(equipment)
         response = _approve(client, reservation)
         assert response.status_code == 302
-        assert response["Location"].endswith(f"/equipment/{equipment.slug}/manage/?tab=reservations")
+        assert response["Location"].endswith(f"/reservations/{equipment.slug}/manage/?tab=reservations")
         assert _messages(response) == ["Approved. Juniper has been emailed."]
         reservation.refresh_from_db()
         assert reservation.status == EquipmentReservation.Status.CONFIRMED
@@ -348,8 +348,8 @@ def describe_approve_and_decline_endpoints():
         equipment = _tool()
         _manage_login(client, equipment)
         reservation = _request(equipment)
-        response = _approve(client, reservation, next="/equipment/?view=bookings&show=needs_approval")
-        assert response["Location"] == "/equipment/?view=bookings&show=needs_approval"
+        response = _approve(client, reservation, next="/reservations/?view=bookings&show=needs_approval")
+        assert response["Location"] == "/reservations/?view=bookings&show=needs_approval"
 
     def it_refuses_a_row_that_is_not_waiting_with_a_friendly_message(client: Client):
         equipment = _tool()
@@ -420,7 +420,7 @@ def describe_approve_and_decline_endpoints():
 
 def describe_the_bookings_tab():
     def _tab(client: Client, **params: str) -> str:
-        response = client.get("/equipment/", {"view": "bookings", **params})
+        response = client.get("/reservations/", {"view": "bookings", **params})
         assert response.status_code == 200
         return response.content.decode()
 
@@ -557,9 +557,9 @@ def describe_the_bookings_tab():
         waiting = _request(equipment)
         response = client.post(
             reverse("hub_equipment_reservation_approve", args=[equipment.slug, waiting.pk]),
-            {"next": "/equipment/?view=bookings"},
+            {"next": "/reservations/?view=bookings"},
         )
-        assert response["Location"] == "/equipment/?view=bookings"
+        assert response["Location"] == "/reservations/?view=bookings"
         waiting.refresh_from_db()
         assert waiting.status == EquipmentReservation.Status.CONFIRMED
         assert 'data-reservation-status="confirmed"' in _row(_tab(client), waiting)

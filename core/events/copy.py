@@ -2463,7 +2463,7 @@ _CURATED: dict[str, EventCopy] = {
             "member_name": "Robin Vale",
             "equipment_name": "CNC Router",
             "reservation_when": "Saturday, September 12, 2:00 PM to 4:00 PM",
-            "equipment_url": "https://pastlives.example/equipment/cnc-router/",
+            "equipment_url": "https://pastlives.example/reservations/cnc-router/",
             "cancellation_policy": "Cancel at least 24 hours ahead. Cancelling later costs a $15.00 late fee.",
             "approval_line": "Sami Lee approved your reservation. ",
         },
@@ -2507,7 +2507,7 @@ _CURATED: dict[str, EventCopy] = {
             "member_name": "Robin Vale",
             "equipment_name": "CNC Router",
             "reservation_when": "Tuesday, October 20, 10:00 AM to 12:00 PM",
-            "equipment_url": "https://pastlives.example/equipment/cnc-router/",
+            "equipment_url": "https://pastlives.example/reservations/cnc-router/",
         },
         channels={
             Channel.IN_APP: ChannelCopy(
@@ -2557,9 +2557,9 @@ _CURATED: dict[str, EventCopy] = {
             "member_name": "Robin Vale",
             "equipment_name": "CNC Router",
             "reservation_when": "Tuesday, October 20, 10:00 AM to 12:00 PM",
-            "equipment_url": "https://pastlives.example/equipment/cnc-router/",
+            "equipment_url": "https://pastlives.example/reservations/cnc-router/",
             "purpose_line": "Purpose: Sign blanks. ",
-            "manage_url": "https://pastlives.example/equipment/cnc-router/manage/?tab=reservations",
+            "manage_url": "https://pastlives.example/reservations/cnc-router/manage/?tab=reservations",
         },
         channels={
             Channel.IN_APP: ChannelCopy(
@@ -2601,7 +2601,7 @@ _CURATED: dict[str, EventCopy] = {
             "equipment_name": "CNC Router",
             "reservation_when": "Tuesday, October 20, 10:00 AM to 12:00 PM",
             "message_body": "Which bit are you using? The 1/4 inch downcut is out for sharpening.",
-            "reservation_url": "https://pastlives.example/equipment/?view=bookings&messages=res-12",
+            "reservation_url": "https://pastlives.example/reservations/?view=bookings&messages=res-12",
         },
         channels={
             Channel.IN_APP: ChannelCopy(
@@ -2637,7 +2637,7 @@ _CURATED: dict[str, EventCopy] = {
             "equipment_name": "CNC Router",
             "reservation_when": "Tuesday, October 20, 10:00 AM to 12:00 PM",
             "message_body": "I'm cutting 3/4 inch plywood sign blanks. Is the downcut bit OK for that?",
-            "reservation_url": "https://pastlives.example/equipment/cnc-router/manage/?tab=reservations&messages=res-12",
+            "reservation_url": "https://pastlives.example/reservations/cnc-router/manage/?tab=reservations&messages=res-12",
         },
         channels={
             Channel.IN_APP: ChannelCopy(
@@ -2685,7 +2685,7 @@ _CURATED: dict[str, EventCopy] = {
             "member_name": "Robin Vale",
             "equipment_name": "CNC Router",
             "reservation_when": "Tuesday, October 20, 10:00 AM to 12:00 PM",
-            "equipment_url": "https://pastlives.example/equipment/cnc-router/",
+            "equipment_url": "https://pastlives.example/reservations/cnc-router/",
             "manager_name": "Sami Lee",
             "decline_reason": "The spindle is out for repair that week.",
             "refund_line": "Your $50.00 has been refunded to your card. It can take 5 to 10 days to show. ",
@@ -2728,7 +2728,7 @@ _CURATED: dict[str, EventCopy] = {
             "manager_name": "Sami Lee",
             "credit_hours": "2 hours",
             "equipment_name": "CNC Router",
-            "equipment_url": "https://pastlives.example/equipment/cnc-router/",
+            "equipment_url": "https://pastlives.example/reservations/cnc-router/",
             "note_line": "Their note: For the shop storage cabinet.",
         },
         channels={
@@ -2776,7 +2776,7 @@ _CURATED: dict[str, EventCopy] = {
             "equipment_name": "CNC Router",
             "reservation_when": "Saturday, September 12, 2:00 PM to 4:00 PM",
             "cancel_reason": "The router is down for repair. Back Tuesday.",
-            "equipment_url": "https://pastlives.example/equipment/cnc-router/",
+            "equipment_url": "https://pastlives.example/reservations/cnc-router/",
             "refund_line": "Your $50.00 has been refunded to your card. It can take 5 to 10 days to show. ",
         },
         channels={
@@ -2816,7 +2816,7 @@ _CURATED: dict[str, EventCopy] = {
             "member_name": "Robin Vale",
             "equipment_name": "CNC Router",
             "reservation_when": "Saturday, September 12, 2:00 PM to 4:00 PM",
-            "equipment_url": "https://pastlives.example/equipment/cnc-router/",
+            "equipment_url": "https://pastlives.example/reservations/cnc-router/",
         },
         channels={
             Channel.IN_APP: ChannelCopy(
@@ -2864,7 +2864,7 @@ _CURATED: dict[str, EventCopy] = {
             "member_name": "Robin Vale",
             "equipment_name": "CNC Router",
             "reservation_when": "Saturday, September 12, 2:00 PM to 4:00 PM",
-            "equipment_url": "https://pastlives.example/equipment/cnc-router/",
+            "equipment_url": "https://pastlives.example/reservations/cnc-router/",
             "late_fee_line": (
                 "A $15.00 late cancellation fee applies to this cancellation. "
                 "Pay it at https://pastlives.example/late-fees/12/ and you'll get a receipt once it's paid."
@@ -3636,7 +3636,7 @@ _CURATED: dict[str, EventCopy] = {
             "fee_amount": "$15.00",
             "fee_item": "CNC Router reservation, Sat Sep 12",
             "fee_url": "https://pastlives.example/late-fees/12/",
-            "owner_url": "https://pastlives.example/equipment/cnc-router/",
+            "owner_url": "https://pastlives.example/reservations/cnc-router/",
         },
         channels={
             Channel.IN_APP: ChannelCopy(

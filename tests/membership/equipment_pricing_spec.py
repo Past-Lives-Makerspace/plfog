@@ -267,8 +267,8 @@ def describe_reservation_money():
             context = row.refund_receipt_context()
             assert context["item_title"] == f"{row.equipment.name} reservation"
             assert context["member"] == row.member
-            assert context["in_app_url"] == f"/equipment/{row.equipment.slug}/"
-            assert context["manage_url"].endswith(f"/equipment/{row.equipment.slug}/")
+            assert context["in_app_url"] == f"/reservations/{row.equipment.slug}/"
+            assert context["manage_url"].endswith(f"/reservations/{row.equipment.slug}/")
             row.on_fully_refunded("", None)  # nothing to do, and nothing raises
             assert row.status == EquipmentReservation.Status.CONFIRMED
 

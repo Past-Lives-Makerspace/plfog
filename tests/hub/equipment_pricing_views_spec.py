@@ -629,8 +629,8 @@ def describe_cancelling_an_unpaid_hold():
     def it_lands_on_the_bookings_tab_with_a_next(mock_retrieve, client: Client):
         member = _login(client, "tabcanceller")
         hold = _hold(_hourly(), member)
-        response = _cancel(client, hold, next="/equipment/?view=bookings")
-        assert response["Location"] == "/equipment/?view=bookings"
+        response = _cancel(client, hold, next="/reservations/?view=bookings")
+        assert response["Location"] == "/reservations/?view=bookings"
         assert _messages(response) == ["We couldn't check your payment just now. Try again in a minute."]
 
 
@@ -726,7 +726,7 @@ def describe_refund_wording():
         failed = _paid(equipment, member, hour=15)
         url = reverse("hub_equipment_reservation_cancel", args=[equipment.slug, failed.pk])
         with _refund_refused():
-            response = client.post(url, {"next": "/equipment/?view=bookings"})
+            response = client.post(url, {"next": "/reservations/?view=bookings"})
         assert _messages(response) == ["Reservation cancelled. Your $50.00 refund is being processed."]
 
 

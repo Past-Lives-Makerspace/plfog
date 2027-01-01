@@ -36,8 +36,8 @@ from tests.membership.factories import (
 
 pytestmark = pytest.mark.django_db
 
-PAGE = "/equipment/"
-EVENTS = "/equipment/calendar/events/"
+PAGE = "/reservations/"
+EVENTS = "/reservations/calendar/events/"
 
 
 def _login(client: Client, username: str) -> User:
@@ -153,7 +153,7 @@ def describe_the_events_partial():
         item = EquipmentFactory(name="Table saw")
         reservation = _reserve(item)
         content = client.get(EVENTS).content.decode()
-        url = f"/equipment/{item.slug}/?day={timezone.localdate(reservation.starts_at).isoformat()}"
+        url = f"/reservations/{item.slug}/?day={timezone.localdate(reservation.starts_at).isoformat()}"
         link = re.search(rf'<a href="{re.escape(url)}"[^>]*>', content)
         assert link is not None
         assert "target=" not in link.group(0)
@@ -229,13 +229,13 @@ def describe_the_items_page_day():
         item = EquipmentFactory(name="Day item", max_advance_days=60)
         day = timezone.localdate() + timedelta(days=10)
         EquipmentHoursFactory(equipment=item, weekday=day.weekday())
-        response = client.get(f"/equipment/{item.slug}/?day={day.isoformat()}")
+        response = client.get(f"/reservations/{item.slug}/?day={day.isoformat()}")
         assert response.context["selected_day"] == day
         assert response.context["week_offset"] == 1
 
     def it_keeps_todays_week_for_no_day_or_a_past_one(client: Client):
         _login(client, "rc_no_day")
         item = EquipmentFactory(name="No day item")
-        assert client.get(f"/equipment/{item.slug}/").context["week_offset"] == 0
+        assert client.get(f"/reservations/{item.slug}/").context["week_offset"] == 0
         past = timezone.localdate() - timedelta(days=9)
-        assert client.get(f"/equipment/{item.slug}/?day={past.isoformat()}").context["week_offset"] == 0
+        assert client.get(f"/reservations/{item.slug}/?day={past.isoformat()}").context["week_offset"] == 0

@@ -92,7 +92,7 @@ def describe_the_messages_fragment():
     def it_shows_the_member_their_thread_and_a_box_to_the_managers(client: Client):
         _manager, reservation = _world()
         _login(client, reservation.member)
-        content = client.get(_fragment_url(reservation, "/equipment/?view=bookings"), **HX).content.decode()
+        content = client.get(_fragment_url(reservation, "/reservations/?view=bookings"), **HX).content.decode()
         assert f'data-reservation-thread="{reservation.pk}"' in content
         assert "Zzbandsaw Prime" in content
         assert "Zzsign blanks" in content
@@ -100,7 +100,7 @@ def describe_the_messages_fragment():
         assert "Write to the managers" in content
         assert "The managers of the Zzbandsaw Prime get a notification." in content
         assert _send_url(reservation) in content
-        assert 'name="next" value="/equipment/?view=bookings"' in content
+        assert 'name="next" value="/reservations/?view=bookings"' in content
         assert "Robin Valewright" not in content  # the member's own view names nobody
 
     def it_shows_a_manager_the_members_name_and_who_hears_them(client: Client):
@@ -178,10 +178,10 @@ def describe_sending():
         _login(client, reservation.member)
         response = client.post(
             _send_url(reservation),
-            {"body": "Zzis the fence set?", "photos": [_photo()], "next": "/equipment/?view=bookings"},
+            {"body": "Zzis the fence set?", "photos": [_photo()], "next": "/reservations/?view=bookings"},
         )
         assert response.status_code == 302
-        assert response["Location"] == f"/equipment/?view=bookings&messages=res-{reservation.pk}"
+        assert response["Location"] == f"/reservations/?view=bookings&messages=res-{reservation.pk}"
         assert _messages(response) == ["Sent. The managers of the Zzbandsaw Prime were notified."]
         message = reservation.messages.get()
         assert message.photos.count() == 1

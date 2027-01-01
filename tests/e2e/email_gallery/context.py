@@ -356,7 +356,7 @@ def staff_digest_updates_context(data: SampleData) -> dict[str, Any]:
             event_key="equipment.reservation_made",
             title="New reservation on CNC Router",
             body="Robin Vale reserved CNC Router for Saturday, September 12, 2:00 PM to 4:00 PM.",
-            url="/equipment/cnc-router/",
+            url="/reservations/cnc-router/",
             period="reservation:1:made",
         ),
     ]

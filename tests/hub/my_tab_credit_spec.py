@@ -103,7 +103,7 @@ def describe_the_credit_section():
 
         assert '<span class="pl-credit-hours__value">2 hrs</span>' in body
         assert "ShopBot CNC · Wood Shop Guild" in body
-        assert 'href="/equipment/shopbot-cnc/"' in body
+        assert 'href="/reservations/shopbot-cnc/"' in body
         assert "Hours work on that machine only" in body
 
     def it_tells_the_history_in_plain_words(client: Client):

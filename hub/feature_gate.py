@@ -5,7 +5,7 @@ feature is in the Admins and chosen people state, this middleware refuses those 
 surface, to anyone ``core.features.visitor_has`` says no to. It acts in no other state, so On,
 Coming soon and Hidden keep every page open by its link, exactly as before.
 
-Every surface, because several owned paths (``/spaces/``, ``/equipment/``, ``/orientations/``)
+Every surface, because several owned paths (``/spaces/``, ``/reservations/``, ``/orientations/``)
 also resolve on the public classes host. The one exception is the class catalog on that host
 (:data:`OPEN_ON_PUBLIC_HOST`): the public booking site is not the portal's Classes entry, and the
 catalog feature's description promises it is untouched.

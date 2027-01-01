@@ -101,7 +101,7 @@ def _schedule(client: Client, item: Equipment) -> str:
 
 
 def _bookings(client: Client) -> str:
-    return client.get("/equipment/", {"view": "bookings"}).content.decode()
+    return client.get("/reservations/", {"view": "bookings"}).content.decode()
 
 
 def _toast(response: Any) -> dict[str, str]:
@@ -359,7 +359,7 @@ def describe_the_bookings_tab():
         content = _bookings(client)
         assert "data-session-start" in content
         assert 'data-guidance-target="reservations.start-session"' in content
-        next_url = "/equipment/?view=bookings"
+        next_url = "/reservations/?view=bookings"
         response = client.post(_start_url(booking), {"next": next_url})
         assert response.status_code == 302
         assert response.url == next_url
@@ -374,7 +374,7 @@ def describe_the_bookings_tab():
         assert "data-session-stop" in content
         assert f"reservation-session-stop-{booking.pk}" in content
         assert f'data-session-times="{booking.pk}"' in content
-        response = client.post(_stop_url(booking), {"next": "/equipment/?view=bookings"})
+        response = client.post(_stop_url(booking), {"next": "/reservations/?view=bookings"})
         [message] = _messages(response)
         assert message.endswith(" of credit added.")
 
@@ -404,7 +404,7 @@ def describe_the_bookings_tab():
             ends_at=ended,
             session_started_at=ended - timedelta(hours=2),
         )
-        content = client.get("/equipment/", {"view": "bookings", "show": "past"}).content.decode()
+        content = client.get("/reservations/", {"view": "bookings", "show": "past"}).content.decode()
         row = content.split(f'data-session-times="{booking.pk}">', 1)[1].split("</span>", 1)[0]
         assert row.startswith("Session ") and " to " in row
         assert row.endswith(timezone.localtime(ended).strftime("%-I:%M %p"))
@@ -610,7 +610,7 @@ def describe_fix_round():
         item = _laser(early_end_credit=True)
         booking = _in_progress(item, _login(client, "ashendearly"))
         url = reverse("hub_equipment_reservation_end_early", args=[item.slug, booking.pk])
-        response = client.post(url, {"next": "/equipment/?view=bookings"})
+        response = client.post(url, {"next": "/reservations/?view=bookings"})
         assert _messages(response) == ["Sessions are on for this equipment. Use Stop Session instead."]
         assert not Credit.objects.exists()
 

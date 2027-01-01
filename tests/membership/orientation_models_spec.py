@@ -661,14 +661,14 @@ def describe_equipment_owned_types():
             assert guild_type.owner_name == "Woodshop"
             assert equipment_type.owner_name == "CNC Router"
             assert guild_type.owner_page_path() == f"/guilds/{guild.slug}/"
-            assert equipment_type.owner_page_path() == f"/equipment/{equipment.slug}/"
+            assert equipment_type.owner_page_path() == f"/reservations/{equipment.slug}/"
             assert (
                 guild_type.orientation_anchor_path()
                 == f"/guilds/{guild.slug}/?tab=orientations&type={guild_type.pk}#guild-orientation"
             )
             assert (
                 equipment_type.orientation_anchor_path()
-                == f"/equipment/{equipment.slug}/?type={equipment_type.pk}#equipment-orientation"
+                == f"/reservations/{equipment.slug}/?type={equipment_type.pk}#equipment-orientation"
             )
             assert str(equipment_type) == "CNC Router — Operator Basics"
 
@@ -785,8 +785,8 @@ def describe_equipment_owned_types():
             booking = OrientationBookingFactory(slot=slot)
             context = booking.refund_receipt_context()
             assert context["item_title"] == "CNC Router orientation: Operator Basics"
-            assert context["in_app_url"] == f"/equipment/{equipment.slug}/"
-            assert context["manage_url"].endswith(f"/equipment/{equipment.slug}/")
+            assert context["in_app_url"] == f"/reservations/{equipment.slug}/"
+            assert context["manage_url"].endswith(f"/reservations/{equipment.slug}/")
 
     def it_protects_equipment_that_owns_a_type():
         from django.db.models.deletion import ProtectedError
