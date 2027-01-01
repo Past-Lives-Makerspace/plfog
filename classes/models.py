@@ -10948,7 +10948,7 @@ class CheckoutCount(models.Model):
     class Part(models.TextChoices):
         """The parts of a sign-up, in order."""
 
-        OPENED = "opened", "Opened the form"
+        OPENED = "opened", "Opened the checkout page"
         DETAILS = "details", "Your details"
         QUESTIONS = "questions", "Questions"
         WAIVER = "waiver", "Waiver"

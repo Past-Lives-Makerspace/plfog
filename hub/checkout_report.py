@@ -55,7 +55,7 @@ Reason = CheckoutCount.Reason
 
 #: How the sentence at the top says where people leave.
 LEAVE_PHRASES: dict[str, str] = {
-    Part.OPENED.label: "right after opening the form",
+    Part.OPENED.label: "right after opening the checkout page",
     Part.DETAILS.label: "at Your Details",
     Part.QUESTIONS.label: "at the Questions",
     Part.WAIVER.label: "at the Waiver",
@@ -181,7 +181,7 @@ class CheckoutReport:
 
     @property
     def finished(self) -> int:
-        """The percent of the people who opened the form who signed up."""
+        """The percent of the people who opened the checkout page who signed up."""
         return percent(self.signed_up, self.opened)
 
 
@@ -224,7 +224,7 @@ def _tiles(now: dict[str, int], before: dict[str, int], versus: str) -> tuple[Ti
     opened_before, signed_up_before = before.get(Part.OPENED, 0), before.get(Part.SIGNED_UP, 0)
     finished, finished_before = percent(signed_up, opened), percent(signed_up_before, opened_before)
     return (
-        Tile("opened", "1", "form", "Opened the form", f"{opened:,}", delta(opened, opened_before, versus)),
+        Tile("opened", "1", "form", "Opened the checkout page", f"{opened:,}", delta(opened, opened_before, versus)),
         Tile("signed_up", "3", "check", "Signed up", f"{signed_up:,}", delta(signed_up, signed_up_before, versus)),
         Tile(
             "finished",
@@ -242,7 +242,7 @@ def _answer(rows: tuple[Step, ...]) -> Answer:
     """Where most people leave, in one plain sentence."""
     worst = [step for step in rows if step.is_worst]
     if not worst:
-        return Answer("Everyone who opened the form signed up.", "Nobody left part way through.")
+        return Answer("Everyone who opened the checkout page signed up.", "Nobody left part way through.")
     left = sum(step.left for step in rows)
     people = f"{left:,} people" if left != 1 else "1 person"
     if len(worst) > 1:
