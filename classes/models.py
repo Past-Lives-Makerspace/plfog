@@ -2813,7 +2813,7 @@ class ClassOffering(HeroCropMixin, models.Model):
         oldest with a date to book. The run moves there and takes the class's title, the fresh class's
         address redirects to it, and a survivor titled with old dates is renamed to its base title. The
         fold sends nothing itself: this publish's own Google Calendar task reads the new title, each
-        other renamed live run is queued as a title edit queues it, and the class's posts are refreshed.
+        other renamed live run is queued as a title edit queues it.
         """
         written = update_fields is None or "status" in update_fields
         if not (written and old.status != self.Status.PUBLISHED and self.status == self.Status.PUBLISHED):
@@ -2841,7 +2841,6 @@ class ClassOffering(HeroCropMixin, models.Model):
 
         from classes.tasks import sync_class_google_events
         from core.tasks import enqueue_on_commit
-        from social.tasks import refresh_class_posts
 
         renamed_live = (
             type(self)
@@ -2851,7 +2850,6 @@ class ClassOffering(HeroCropMixin, models.Model):
         )
         for run_id in renamed_live:
             enqueue_on_commit(sync_class_google_events, run_id)
-        enqueue_on_commit(refresh_class_posts, target_id)
 
     def _refresh_class_state(self, old: "ClassOffering | None") -> None:
         """Recompute the class's state when this save published, cancelled, archived or moved the run (#1260)."""

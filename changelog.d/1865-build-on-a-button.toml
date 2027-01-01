@@ -1,7 +1,6 @@
 bump = "minor"
 audience = ["admins"]
-feature = "social.newsletter"
-target = "social.build-newsletter"
+feature = "social.team"
 guidance = "shots"
 date = "2026-12-23"
 title = "Build the class newsletter and catalog when you want them"

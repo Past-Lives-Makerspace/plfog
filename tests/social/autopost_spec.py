@@ -797,8 +797,8 @@ def describe_a_full_class():
         assert line.startswith(f"post {post.pk}: published")
 
 
-def describe_redraw_after_publishing():
-    """Once a run lets a post go, its slides are redrawn, since a refresh was refused while it held it (#1551)."""
+def describe_letting_a_post_go():
+    """A post a run lets go, fails or marks missed queues no redraw: the portal draws no slides (#1946)."""
 
     @pytest.fixture
     def queued(monkeypatch) -> list[tuple[str, list[object]]]:
@@ -808,26 +808,27 @@ def describe_redraw_after_publishing():
         monkeypatch.setattr(core_tasks, "_enqueue", lambda task, args, kwargs: seen.append((task.name, args)))
         return seen
 
-    def it_queues_a_redraw_when_a_publish_fails(fake, queued, django_capture_on_commit_callbacks):
+    def it_queues_nothing_when_a_publish_fails(fake, queued, django_capture_on_commit_callbacks):
         post = _post()
         fake.refuse["single"] = meta.MetaError("The aspect ratio is not supported.", transient=False)
         with django_capture_on_commit_callbacks(execute=True):
             _run(_at(DAY, 11))
         assert _fresh(post).publish_status == P.FAILED
-        assert [(name.rsplit(".", 1)[-1], args) for name, args in queued] == [("redraw_post", [post.pk])]
+        assert queued == []
 
-    def it_queues_a_redraw_when_a_publish_is_let_go(fake, queued, django_capture_on_commit_callbacks):
-        post = _post()
+    def it_queues_nothing_when_a_publish_is_let_go(fake, queued, django_capture_on_commit_callbacks):
+        _post()
         fake.refuse["single"] = meta.MetaError("Please retry your request later.", transient=True)
         with django_capture_on_commit_callbacks(execute=True):
             _run(_at(DAY, 11))
-        assert [(name.rsplit(".", 1)[-1], args) for name, args in queued] == [("redraw_post", [post.pk])]
+        assert queued == []
 
-    def it_queues_a_redraw_when_a_post_is_missed(fake, queued, django_capture_on_commit_callbacks):
+    def it_queues_nothing_when_a_post_is_missed(fake, queued, django_capture_on_commit_callbacks):
         post = _post()
         with django_capture_on_commit_callbacks(execute=True):
             _run(_at(DAY, 14))
-        assert [(name.rsplit(".", 1)[-1], args) for name, args in queued] == [("redraw_post", [post.pk])]
+        assert _fresh(post).publish_status == P.MISSED
+        assert queued == []
 
 
 def describe_a_class_with_no_public_run():

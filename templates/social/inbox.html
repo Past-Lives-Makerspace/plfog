@@ -20,7 +20,7 @@ with Move to Inbox.
 Change Requests above the list are scheduled posts whose submitter asked for a change or a delete (#1841),
 each opening the post page to approve or decline it.
 
-Context: change_requests (PostCards), cards (each {card, caption_form, boost_form, suggested_day, build}: an automatic post arrives with its planned day and boost filled in, anything else blank), declined, declined_count, today, tab, tabs, instagram_handle.
+Context: change_requests (PostCards), cards (each {card, caption_form, boost_form, suggested_day}: an automatic post arrives with its planned day and boost filled in, anything else blank), declined, declined_count, today, tab, tabs, instagram_handle.
 {% endcomment %}
 <div class="hub-card">
     {% include "social/partials/_top.html" with description="What members sent in, newest first. Schedule a post for a day and it moves to the Content Calendar." new_key="social.team" %}
@@ -68,12 +68,6 @@ Context: change_requests (PostCards), cards (each {card, caption_form, boost_for
                 · {{ submission.created_at|date:"M j, g:i A" }}
             </p>
             {% if submission.render_error %}<p class="pl-social-late" data-social-render-error>{{ submission.render_error }}</p>{% endif %}
-            {% if item.build %}
-            <div class="pl-social-build" data-social-build-card>
-                {% include "social/partials/_build_status.html" with build=item.build %}
-                {% include "social/partials/_build_button.html" with build=item.build return_to=request.path %}
-            </div>
-            {% endif %}
             {% if item.card.not_posting %}<p class="pl-social-late" data-social-not-posting>{{ item.card.not_posting }}</p>{% endif %}
 
             {% if declined %}

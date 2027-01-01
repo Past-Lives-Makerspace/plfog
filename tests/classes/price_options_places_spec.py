@@ -25,7 +25,7 @@ from classes.factories import DiscountCodeFactory, InstructorFactory, UserFactor
 from classes.forms import GiftClassForm, RegistrationMoveForm
 from classes.models import ClassOffering, Registration, RegistrationRestoreCharge
 from classes.views import _claim_email_needs_places
-from social.class_posts import listed_price
+from social.class_post_rules import listed_price
 from tests.classes.price_options import expired_claim, instructor_of, options_class, signup
 from tests.classes.seat_orders import paid_class
 from tests.membership.factories import MemberFactory

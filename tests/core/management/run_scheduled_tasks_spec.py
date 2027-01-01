@@ -293,14 +293,14 @@ def describe_a_job_that_killed_the_last_tick():
 
     def it_runs_after_every_other_job():
         usual = _usual_order()
-        _unfinished("refresh_class_posts")
+        _unfinished("clearsessions")
         called = _tasks_called(hour=13, minute=15)
-        assert called == [key for key in usual if key != "refresh_class_posts"] + ["refresh_class_posts"]
+        assert called == [key for key in usual if key != "clearsessions"] + ["clearsessions"]
 
     def it_gives_the_oldest_try_the_first_turn_when_two_never_finished():
-        for key, minute in (("refresh_class_posts", 1), ("check_eventbrite_listings", 16), ("refresh_class_posts", 31)):
+        for key, minute in (("clearsessions", 1), ("check_eventbrite_listings", 16), ("clearsessions", 31)):
             _unfinished(key, minute)
-        assert _tasks_called(hour=13, minute=45)[-2:] == ["check_eventbrite_listings", "refresh_class_posts"]
+        assert _tasks_called(hour=13, minute=45)[-2:] == ["check_eventbrite_listings", "clearsessions"]
 
     @pytest.mark.parametrize(
         ("killer", "follower"),
@@ -315,7 +315,7 @@ def describe_a_job_that_killed_the_last_tick():
 
     def it_keeps_the_list_order_for_an_earlier_hour_a_run_now_or_a_run_that_ended():
         usual = _usual_order()
-        _unfinished("refresh_class_posts", started_at=THURSDAY_1300 - timedelta(minutes=5))
+        _unfinished("clearsessions", started_at=THURSDAY_1300 - timedelta(minutes=5))
         _unfinished("check_eventbrite_listings", trigger="manual")
         ScheduledTaskRunFactory(
             task_key="sync_discord_roles",

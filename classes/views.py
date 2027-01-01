@@ -5557,26 +5557,6 @@ def class_qr_discount(request: HttpRequest, pk: int) -> HttpResponse:
     )
 
 
-def class_instagram_download(request: HttpRequest, pk: int, fmt: str) -> HttpResponse:
-    """Download a class as an Instagram story (1080x1920) or post (1080x1350) PNG (#1254).
-
-    The same gates as the flyer and the QR (:func:`_marketing_gate`); ``?code=`` draws the
-    Discount QR version (#1452). Drawn on request from the class as it is now; nothing stored.
-    """
-    from classes.instagram import InstagramFormat, filename, render_png
-
-    if fmt not in InstagramFormat.values:
-        raise Http404
-    offering = get_object_or_404(ClassOffering.objects.select_related("category"), pk=pk)
-    code, refusal = _marketing_gate(request, offering)
-    if refusal is not None:
-        return refusal
-    frame = InstagramFormat(fmt)
-    resp = HttpResponse(render_png(offering, frame, code=code), content_type="image/png")
-    resp["Content-Disposition"] = f'attachment; filename="{filename(offering, frame, code=code)}"'
-    return resp
-
-
 def class_flyer(request: HttpRequest, pk: int) -> HttpResponse:
     """Print-optimized one-page flyer for a class (instructor/admin → Print → Save as PDF).
 

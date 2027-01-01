@@ -44,7 +44,7 @@ from hub.view_as import (
     social_manager_required,
     social_post_access_required,
 )
-from social import instagram_limits, meta, month_builds, uploads
+from social import instagram_limits, meta, uploads
 from social.cards import cards_for
 from social.class_calendar import tiles_between as class_calendar_tiles
 from social.content_calendar import WEEKDAY_HEADERS, Month
@@ -62,7 +62,6 @@ from social.schedule import post_times, rules
 from social.models import (
     Asset,
     ChangeRequestStatusError,
-    MonthBuild,
     SocialSettings,
     Submission,
     SubmissionChange,
@@ -130,7 +129,6 @@ def inbox(request: HttpRequest) -> HttpResponse:
                     "caption_form": CaptionForm.for_submission(card.submission, prefix=f"caption-{card.submission.pk}"),
                     "boost_form": BoostForm.for_submission(card.submission),
                     "suggested_day": card.submission.suggested_day,
-                    "build": None if declined else month_builds.status_of_post(card.submission),
                 }
                 for card in cards
             ],
@@ -330,7 +328,6 @@ def post(request: HttpRequest, pk: int) -> HttpResponse:
             "submission": submission,
             "can_zip": 1 < len(card.slides) and total_bytes <= uploads.MAX_ZIP_BYTES,
             "can_manage": manager,
-            "build": month_builds.status_of_post(submission) if manager else None,
             "boost_form": (
                 BoostForm.for_submission(submission)
                 if manager and submission.status != Submission.Status.DECLINED
@@ -561,19 +558,18 @@ def _layout_popup(request: HttpRequest) -> tuple[bool, str, bool]:
 def layout(request: HttpRequest, pk: int) -> HttpResponse:
     """Edit Layout (Morlock, 2026-12-05): pick the class's best square photo and drag its square.
 
-    The choice belongs to the class, so its post, its monthly catalog page and its flier all follow.
-    Saving redraws this post at once and queues the rest; a post already on Instagram is not offered.
+    The choice is saved on the class (``ClassRecord.set_square_photo``); the portal draws no slides from it any
+    more (#1946). A post already on Instagram is not offered.
 
     From the Content Calendar it opens inside the post popup (``?popup=1``, and ``popup`` on the form,
     with ``return`` naming the calendar page): a mistake shows in the popup, and a save answers with the
-    post's popup, redrawn, so the calendar never goes away. From an Inbox card (#1551) it opens in the same
+    post's popup, so the calendar never goes away. From an Inbox card (#1551) it opens in the same
     popup with ``done=return``, and a save answers 204 with ``X-Social-Go`` naming the Inbox, which the
-    popup's script loads, toast and redrawn card included. On its
+    popup's script loads, toast included. On its
     own page it works with toasts.
     """
     from classes.models import ClassImage
-    from social import class_posts
-    from social.render import slides
+    from social import class_post_rules
 
     submission = get_object_or_404(
         Submission.objects.complete().filter(
@@ -606,9 +602,8 @@ def layout(request: HttpRequest, pk: int) -> HttpResponse:
             except ValueError as problem:
                 error = str(problem)
             else:
-                class_posts.redraw_for_square(record.pk, submission.post_key)
                 if not popup or done_returns:
-                    messages.success(request, "Layout saved. The slides are redrawn.")
+                    messages.success(request, "Layout saved.")
                 if done_returns:
                     # The popup's script sends the browser there; a redirect would be followed by the background
                     # request itself, which would show the toast to nobody.
@@ -625,9 +620,11 @@ def layout(request: HttpRequest, pk: int) -> HttpResponse:
         for n, image in enumerate(gallery, start=1)
     ]
     # The framed slide beside the cropper reads as the real one: its dates, instructor and price lines.
-    post = class_posts.post_for(submission)
+    post = class_post_rules.post_for(submission)
     slide_facts = (
-        [class_posts.when_line(post.runs), slides.taught_by(post.who), f"({post.cost})"] if post is not None else []
+        [class_post_rules.when_line(post.runs), class_post_rules.taught_by(post.who), f"({post.cost})"]
+        if post is not None
+        else []
     )
     slide_title = post.title if post is not None else record.title
     box = record.square_box
@@ -741,164 +738,3 @@ def decline_change(request: HttpRequest, pk: int) -> HttpResponse:
     else:
         messages.success(request, "Change declined. The post stays as it was.")
     return _back(request, here)
-
-
-# -- The Newsletter tab ---------------------------------------------------------------------------------
-
-
-def _newsletter_month(request: HttpRequest) -> datetime.date:
-    """``?month=2027-01``, else the month the next newsletter is for: next month once this one's is sent."""
-    from social.models import Newsletter
-
-    raw = request.GET.get("month", "")
-    try:
-        year, month = (int(part) for part in raw.split("-"))
-        return datetime.date(year, month, 1)
-    except ValueError:
-        this = timezone.localdate().replace(day=1)
-        sent = Newsletter.objects.filter(month=this, status=Newsletter.Status.SENT).exists()
-        return (this + datetime.timedelta(days=32)).replace(day=1) if sent else this
-
-
-@social_manager_required
-def newsletter(request: HttpRequest) -> HttpResponse:
-    """The Newsletter tab (Morlock, 2026-12-05): the month's class newsletter as it will arrive, drawn from the
-    month's classes; Send Me a Test, then Send to the List once a test of this exact version went out. Build draws
-    it, or the month's Instagram catalog, in the background (#1865)."""
-    from social.models import Newsletter
-
-    month = _newsletter_month(request)
-    letter, _ = Newsletter.objects.get_or_create(month=month)
-    months = [
-        (month - datetime.timedelta(days=1)).replace(day=1),
-        month,
-        (month + datetime.timedelta(days=32)).replace(day=1),
-    ]
-    classes = month_builds.MonthClasses(month)
-    catalog = month_builds.catalog_post(month)
-    build = month_builds.newsletter_status(letter, classes)
-    catalog_build = month_builds.catalog_status(catalog, classes)
-    return render(
-        request,
-        "social/newsletter.html",
-        {
-            **social_tabs(request, "newsletter"),
-            "letter": letter,
-            "months": months,
-            "build": build,
-            "catalog": catalog,
-            "catalog_build": catalog_build,
-            "building": build.build.is_building or catalog_build.build.is_building,
-        },
-    )
-
-
-def _to_newsletter(letter: Any) -> HttpResponse:
-    return redirect(f"{reverse('social:newsletter')}?month={letter.month:%Y-%m}")
-
-
-@require_POST
-@social_manager_required
-def build_month(request: HttpRequest, kind: str, year: int, month: int) -> HttpResponse:
-    """Queue a build of the month's newsletter or catalog (#1865). A full month takes longer to draw than a request
-    may last, so the page shows it building, then how it went."""
-    from social.models import Newsletter
-
-    first = _month_or_404(year, month)
-    if kind not in MonthBuild.Kind.values:
-        raise Http404("Only a newsletter or a catalog is built.")
-    label = f"{first:%B} {MonthBuild.Kind(kind).label.lower()}"
-    if MonthBuild.request(kind, first):
-        messages.success(request, f"Building the {label}. It takes a minute or two.")
-    elif kind == MonthBuild.Kind.NEWSLETTER and Newsletter.is_being_sent(first):
-        messages.error(request, f"The {label} is being sent, so it can't be rebuilt.")
-    else:
-        messages.info(request, f"The {label} is already being built.")
-    return _back(request, f"{reverse('social:newsletter')}?month={first:%Y-%m}")
-
-
-def _month_or_404(year: int, month: int) -> datetime.date:
-    """The first of the month a URL names; 404 for one that is not a month."""
-    try:
-        return datetime.date(year, month, 1)
-    except ValueError as error:
-        raise Http404("No such month.") from error
-
-
-@social_manager_required
-def build_progress(request: HttpRequest, year: int, month: int) -> HttpResponse:
-    """What the Newsletter tab asks while the month is building: an empty answer until neither build is left,
-    then one that tells htmx to reload the page."""
-    builds = MonthBuild.objects.filter(month=_month_or_404(year, month))
-    response = HttpResponse(status=204)
-    if not any(build.is_building for build in builds):
-        response["HX-Refresh"] = "true"
-    return response
-
-
-def _wait_for_build(request: HttpRequest, letter: Any) -> bool:
-    """True, with a message, while ``letter`` is being rebuilt: what is on the page is about to be replaced."""
-    build = MonthBuild.objects.filter(kind=MonthBuild.Kind.NEWSLETTER, month=letter.month).first()
-    if build is None or not build.is_building:
-        return False
-    messages.error(request, "This newsletter is being rebuilt. Wait for it to finish, then look it over.")
-    return True
-
-
-@require_POST
-@social_manager_required
-def newsletter_test(request: HttpRequest, pk: int) -> HttpResponse:
-    """Send this version to the person asking, through Mailchimp, so they read it on their own phone."""
-    from social.models import Newsletter
-    from social.newsletter import NewsletterError, send_test
-
-    letter = get_object_or_404(Newsletter, pk=pk)
-    if _wait_for_build(request, letter):
-        return _to_newsletter(letter)
-    member = _member(request)
-    try:
-        send_test(letter, member)
-    except NewsletterError as exc:
-        messages.error(request, str(exc))
-    else:
-        address = member.user.email if member.user is not None else "you"
-        messages.success(
-            request, f"Test sent to {address}. Read it on your phone, in dark mode too, before you send it."
-        )
-    return _to_newsletter(letter)
-
-
-@require_POST
-@social_manager_required
-def newsletter_send(request: HttpRequest, pk: int) -> HttpResponse:
-    """Send the tested version to the whole Mailchimp list. Refused unless a test of exactly it went out."""
-    from social.models import Newsletter
-    from social.newsletter import NewsletterError, send
-
-    letter = get_object_or_404(Newsletter, pk=pk)
-    if _wait_for_build(request, letter):
-        return _to_newsletter(letter)
-    try:
-        send(letter, _member(request))
-    except NewsletterError as exc:
-        messages.error(request, str(exc))
-    else:
-        messages.success(request, f"The {letter.month:%B} newsletter is on its way to the list.")
-    return _to_newsletter(letter)
-
-
-@require_POST
-@social_manager_required
-def newsletter_check(request: HttpRequest, pk: int) -> HttpResponse:
-    """Ask Mailchimp whether a newsletter left Sending went out (#1867)."""
-    from social.models import Newsletter
-    from social.newsletter import NewsletterError, check
-
-    letter = get_object_or_404(Newsletter, pk=pk)
-    try:
-        check(letter)
-    except NewsletterError as exc:
-        messages.error(request, str(exc))
-    else:
-        messages.success(request, f"Mailchimp has it. The {letter.month:%B} newsletter is marked sent.")
-    return _to_newsletter(letter)

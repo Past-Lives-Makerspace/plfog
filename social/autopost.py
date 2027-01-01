@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Any
 from django.conf import settings
 from django.utils import timezone
 
-from social import class_posts, instagram_sync, meta, uploads
+from social import class_post_rules, instagram_sync, meta, uploads
 from social.models import Asset, LostPublishClaim, SocialSettings, Submission
 
 if TYPE_CHECKING:
@@ -150,25 +150,15 @@ def _hold_back(submission: Submission, now: datetime.datetime, due: datetime.dat
             return _record_elsewhere(submission, found) or "moved since"
         if not submission.mark_missed():
             return "moved since"
-        _queue_redraw(submission)
         return "missed, post by hand"
-    if untried and submission.pk in class_posts.no_public_run_ids([submission]):
+    if untried and submission.pk in class_post_rules.no_public_run_ids([submission]):
         # Its class was cancelled, unpublished or made private since it was scheduled (#1570 review).
         return "class has no public dates, not posting"
-    if untried and submission.pk in class_posts.full_post_ids([submission]):
+    if untried and submission.pk in class_post_rules.full_post_ids([submission]):
         # Every run it advertises is full (#1551 AC10): not claimed, so the next run looks again and posts it if
         # a seat opens before its time; past its time it goes missed like any other.
         return "class is full, not posting"
     return ""
-
-
-def _queue_redraw(submission: Submission) -> None:
-    """Redraw the post once this run lets it go (#1551): a refresh that came while it was being published was
-    refused, so its files may be stale, and its next attempt (a fresh one) is built from its files."""
-    from core.tasks import enqueue_on_commit
-    from social.tasks import redraw_post
-
-    enqueue_on_commit(redraw_post, submission.pk)
 
 
 def _let_go(submission: Submission, line: str) -> str:
@@ -177,7 +167,6 @@ def _let_go(submission: Submission, line: str) -> str:
         submission.release_publishing()
     except LostPublishClaim:
         return "another run took it over"
-    _queue_redraw(submission)
     return line
 
 
@@ -187,7 +176,6 @@ def _fail(submission: Submission, reason: str) -> str:
         submission.mark_publish_failed(reason)
     except LostPublishClaim:
         return "another run took it over"
-    _queue_redraw(submission)
     return f"failed: {reason}"
 
 

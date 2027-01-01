@@ -116,11 +116,6 @@ def describe_emails():
 
 
 def describe_other_surfaces():
-    def it_prints_the_class_page_on_the_instagram_image(run, class_url):
-        from classes.instagram import instagram_copy
-
-        assert instagram_copy(run).address == class_url.split("://", 1)[-1].rstrip("/")
-
     def it_sends_the_member_tour_to_the_class_page_not_the_runs_old_address(run):
         from core.tours import _demo_class_slug
 

@@ -4,16 +4,16 @@ PLM's content library for its social accounts, under `/social-media/`. Members s
 
 ## What it owns
 
-- `models.py`: `Submission` (a post; soft deleted via `deleted_at`, `objects` hides deleted, `all_objects` does not), `Asset` (one file at its carousel `position`), `SubmissionChange` (a member's edit awaiting approval), `SocialSettings` (monthly boost budget), `Newsletter` (a month's class newsletter), `MonthBuild` (the last build of a month's newsletter or catalog).
+- `models.py`: `Submission` (a post; soft deleted via `deleted_at`, `objects` hides deleted, `all_objects` does not), `Asset` (one file at its carousel `position`), `SubmissionChange` (a member's edit awaiting approval), `SocialSettings` (monthly boost budget, whether the portal posts to Instagram itself).
 - `instagram_limits.py`: Instagram's limits. Change a limit here and nowhere else; messages tell members what to change.
 - `uploads.py`: the private bucket. Presigned POST (size and type in the policy), `confirm` HEADs the object, `view_urls` (15 minute signed GET), `publish_url` (one hour, for Meta), `write_zip` (Download All, up to `MAX_ZIP_BYTES`).
-- `autopost.py` + `meta.py`: auto posting. `class_posts.py`, `schedule.py`, `signals.py`, `tasks.py`: class posts. `render/`: slides, catalog and newsletter pictures. `newsletter.py`, `month_builds.py`, `content_calendar.py`, `class_calendar.py`, `cards.py` (`PostCard`), `tabs.py`.
+- `autopost.py` + `meta.py`: auto posting. `class_post_rules.py`, `schedule.py`: the rules class posts answer to. `tasks.py`: retired no-op tasks only (#1946). `content_calendar.py`, `class_calendar.py`, `cards.py` (`PostCard`), `tabs.py`.
 - Views: `views.py` (submit, `start`, `confirm`, `edit_mine`, `delete_mine`) and `team_views.py` (every other URL in `social/urls.py`).
-- Commands: `publish_scheduled_posts` and `refresh_class_posts` (jobs in `core/scheduled_jobs.py`), `refile_class_posts` (dry run unless `--apply`), `import_planned_posts`.
+- Commands: `publish_scheduled_posts` (a job in `core/scheduled_jobs.py`), `import_planned_posts`.
 
 ## Who sees what
 
-Tabs (`social_tabs`, `{% tab_picker %}` in `templates/social/partials/_top.html`; one tab means no row): Submit a Post (active members, admins); Inbox, Newsletter, Settings (managers, admins); Content Calendar and Class Calendar (members read only, the team); Archive (the team, Archive Viewers). Gates in `hub.view_as`: `social_submit_access_required`, `social_manager_required`, `social_archive_access_required`, `social_calendar_access_required`, `social_post_access_required`, all passing admins by the actual role. Capabilities: `SOCIAL_MEDIA_MANAGER`, `SOCIAL_ARCHIVE_VIEWER`. An account with no member record gets a 403.
+Tabs (`social_tabs`, `{% tab_picker %}` in `templates/social/partials/_top.html`; one tab means no row): Submit a Post (active members, admins); Inbox, Settings (managers, admins); Content Calendar and Class Calendar (members read only, the team); Archive (the team, Archive Viewers). Gates in `hub.view_as`: `social_submit_access_required`, `social_manager_required`, `social_archive_access_required`, `social_calendar_access_required`, `social_post_access_required`, all passing admins by the actual role. Capabilities: `SOCIAL_MEDIA_MANAGER`, `SOCIAL_ARCHIVE_VIEWER`. An account with no member record gets a 403.
 
 - **Boosts** (`boost_budget_cents`, `boost_starts_on`, `boost_ends_on`) are the team's alone: no member-facing page renders a boost field, value or badge (`describe_what_a_member_never_sees`).
 - `social:download`: members for calendar posts, Archive Viewers for posted ones, the team for all; Inbox and Declined files stay the team's.
@@ -33,25 +33,12 @@ Tabs (`social_tabs`, `{% tab_picker %}` in `templates/social/partials/_top.html`
 
 ## Class posts
 
-- `class_posts.periods`: a series run is posted monthly (key `month:YYYY-MM`); single-day runs every 14 days while a date is ahead (`schedule.repeat_post_days`, from the class's first date ever), key `every14:<post day>`.
-- **Never a second copy.** `class_record` + `plan_key` are unique among live posts, declined included (`social_sub_class_key`). `file_post` leaves a posted, declined or imported post alone.
-- **A deleted post stays deleted.** `deleted_by_submitter` marks a member's own delete; `_deleted_by_instructor` keeps `file_post` from filing it again even when the class's dates give it a new key (`deleted_run_ids`, the runs only that post stood for). The portal's own take downs leave the mark off, so those come back with the class.
-- **An edited caption stays** (#1866). `caption_edited` is set when a person changes the caption (`Submission._save_copy`), and a redraw then leaves the words alone, catalogs included. The @handle gate holds without the rewrite: an edit that drops a handle from a scheduled class post is refused, and one left short by a new instructor goes back to the Inbox.
-- **A full class never auto posts** (`class_posts.full_post_ids`; card says why via `PostCard.not_posting`).
-- A failed, missed or let-go post queues `tasks.redraw_post`. The daily `refresh_class_posts` job queues `tasks.refresh_all_class_posts`, which rolls 14-day posts forward; it draws on the task worker, never in the cron, and fails with a summary when a class broke (#1865).
-- A class save redraws that class's posts only (`tasks.refresh_class_posts`), never a newsletter or catalog.
-- **A guild can opt out** (#1868): with `Guild.makes_class_posts` off (Guild Settings, Basic Information), `file_post` files no new post for a class under its own Class Types. Posts already filed, the catalog and the newsletter are unaffected.
-
-## Newsletter and catalog builds (#1865)
-
-- Built only when someone presses Build on the Newsletter tab, a catalog's Inbox card or its post page: `MonthBuild.request` queues `tasks.build_month`, one month and one kind each. Never draw a month in a web request (a full one outlasts gunicorn's 30 seconds), on a save or in the cron.
-- `month_builds.build` saves how it went (`built_at`, `error`) and still raises, so the Webmasters are alerted. A build unfinished after `MonthBuild.LOST_AFTER` counts as lost and can be asked for again.
-- `MonthClasses.fingerprint` hashes what the pictures print about the month's classes; pages compare it to say classes changed. Something new printed on a newsletter or catalog goes in the fingerprint too.
-- The page warns about a stale one and never blocks posting or sending it. A test or a send is refused only while the newsletter is being rebuilt.
-
-## The newsletter
-
-- **The list gets one copy** (#1867). `newsletter.send` marks it Sending under a row lock before Mailchimp is asked for anything. Without a clear yes it reads the campaign's status there: out means Sent, a refusal still in draft means Draft, anything else stays Sending until Check with Mailchimp (`newsletter.check`) settles it. A new campaign is made only when Mailchimp says the old one was deleted; no answer is never read as "not sent".
+- **The portal draws no posts** (#1946): no slides, catalog, newsletter or Instagram image is drawn, and no save, signal, job or task files a post. Posts are made by hand and come in through Submit a Post. Class posts drawn before then stay as they were, and posted ones stay in the Archive.
+- A class post's key names which of its class's runs it stands for (`class_post_rules.periods`): a series run monthly (`month:YYYY-MM`), single-day runs every 14 days (`every14:<post day>`). `class_record` + `plan_key` are unique among live posts (`social_sub_class_key`).
+- **A deleted post remembers its runs.** `deleted_by_submitter` marks a member's own delete, and `deleted_run_ids` keeps the runs only that post stood for (`class_post_rules.runs_only_in`).
+- **The @handle gate** (`class_post_rules.handle_problems`): `Submission.schedule` refuses a class post whose instructor has no Instagram handle on file or whose caption leaves one out, and an edit that drops a handle from a scheduled one is refused. Never weaken it.
+- **A full class never auto posts** (`class_post_rules.full_post_ids`; card says why via `PostCard.not_posting`), nor one with no public run left on its dates (`no_public_run_ids`).
+- Edit Layout saves a class's best square photo (`ClassRecord.set_square_photo`); nothing is redrawn from it.
 
 ## Traps
 

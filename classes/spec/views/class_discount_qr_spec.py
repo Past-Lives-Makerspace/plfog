@@ -1,17 +1,15 @@
 """BDD specs for Share & Print's Discount QR (#1452).
 
-Picking a code switches the class's QR, link, downloads, flyer and Instagram pictures to versions
+Picking a code switches the class's QR, link, downloads and flyer to versions
 that carry it; the link lands on the class page, whose Register links hand the code to Register.
 """
 
 from __future__ import annotations
 
 from datetime import timedelta
-from io import BytesIO
 import pytest
 from django.urls import reverse
 from django.utils import timezone
-from PIL import Image
 
 from classes.factories import (
     CategoryFactory,
@@ -20,7 +18,6 @@ from classes.factories import (
     DiscountCodeFactory,
     InstructorFactory,
 )
-from classes.instagram import LAYOUTS, InstagramFormat, instagram_copy, render_png
 from classes.models import ClassOffering
 from membership.qr import qr_svg
 
@@ -33,8 +30,6 @@ CODE_ARTIFACTS = [
     pytest.param(lambda pk: reverse("classes:class_flyer", args=[pk]), id="flyer"),
     pytest.param(lambda pk: reverse("classes:class_qr", args=[pk, "svg"]), id="qr-svg"),
     pytest.param(lambda pk: reverse("classes:class_qr", args=[pk, "png"]), id="qr-png"),
-    pytest.param(lambda pk: reverse("classes:class_instagram", args=[pk, "story"]), id="instagram-story"),
-    pytest.param(lambda pk: reverse("classes:class_instagram", args=[pk, "post"]), id="instagram-post"),
     pytest.param(lambda pk: reverse("classes:class_qr_discount", args=[pk]), id="picker-swap"),
 ]
 
@@ -120,7 +115,7 @@ def describe_the_picker():
 
 
 def describe_the_card_with_a_code_picked():
-    def it_switches_the_qr_link_downloads_flyer_and_pictures(editor, paid_offering, class_code):
+    def it_switches_the_qr_link_downloads_and_flyer(editor, paid_offering, class_code):
         body = _card(editor, paid_offering, "lathe10")
         link = f"{paid_offering.qr_url}?discount_code=LATHE10"
         assert f'value="{link}"' in body
@@ -129,8 +124,6 @@ def describe_the_card_with_a_code_picked():
             ("classes:class_qr", ["svg"]),
             ("classes:class_qr", ["png"]),
             ("classes:class_flyer", []),
-            ("classes:class_instagram", ["story"]),
-            ("classes:class_instagram", ["post"]),
         ):
             assert reverse(name, args=[paid_offering.pk, *args]) + "?code=LATHE10" in body
         assert '<option value="LATHE10" selected>' in body
@@ -150,11 +143,6 @@ def describe_code_downloads():
         png = editor.get(reverse("classes:class_qr", args=[paid_offering.pk, "png"]), {"code": "LATHE10"})
         assert png["Content-Disposition"] == 'attachment; filename="lathe-night-LATHE10-qr.png"'
         assert png.content.startswith(b"\x89PNG")
-
-    def it_names_the_instagram_picture_for_the_code(editor, paid_offering, instructor_code):
-        resp = editor.get(reverse("classes:class_instagram", args=[paid_offering.pk, "post"]), {"code": "TEACH15"})
-        assert resp.status_code == 200
-        assert resp["Content-Disposition"] == 'attachment; filename="lathe-night-TEACH15-instagram-post.png"'
 
     def it_prints_the_code_and_its_discount_on_the_flyer(editor, paid_offering, class_code):
         body = editor.get(reverse("classes:class_flyer", args=[paid_offering.pk]), {"code": "LATHE10"}).content.decode()
@@ -192,26 +180,6 @@ def describe_code_downloads():
         resp = client.get(url(paid_offering.pk), {"code": "LATHE10"})
         assert resp.status_code == 403
         assert resp.content.decode() == paid_offering.marketing_locked_reason
-
-
-def describe_instagram_copy():
-    def it_names_the_code_and_the_link_its_qr_encodes(paid_offering, instructor_code):
-        copy = instagram_copy(paid_offering, instructor_code)
-        assert copy.promo == "Use code TEACH15 for $15.00 off"
-        assert copy.qr_link == paid_offering.share_link(instructor_code)
-
-    def it_carries_no_promo_without_a_code(paid_offering):
-        copy = instagram_copy(paid_offering)
-        assert copy.promo == ""
-        assert copy.qr_link == ""
-
-    @pytest.mark.parametrize("fmt", list(InstagramFormat))
-    def it_draws_a_different_picture_for_a_code(paid_offering, class_code, fmt):
-        plain = render_png(paid_offering, fmt)
-        coded = render_png(paid_offering, fmt, code=class_code)
-        assert coded != plain
-        with Image.open(BytesIO(coded)) as image:
-            assert image.size == LAYOUTS[fmt].size
 
 
 def describe_the_member_side():

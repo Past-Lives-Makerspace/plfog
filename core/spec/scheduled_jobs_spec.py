@@ -82,7 +82,6 @@ _DISPATCHER_DAILY = {
     "prune_task_results",
     "clearsessions",
     "check_eventbrite_listings",
-    "refresh_class_posts",
 }
 _DISPATCHER_WEEKLY = {"post_weekly_calendar_digest", "post_weekly_classes_digest"}
 
@@ -90,7 +89,6 @@ _DISPATCHER_WEEKLY = {"post_weekly_calendar_digest", "post_weekly_classes_digest
 _D, _W, _M = Cadence.DAILY, Cadence.WEEKLY, Cadence.MONTHLY
 _EXCLUDED = {
     "run_membership_dates": (Cadence.WEEKLY, Cadence.MONTHLY),
-    "refresh_class_posts": (_W, _M),
     "take_cycle_snapshot": (_W,),
     "send_daily_reminders": (_W, _M),
     "bill_tabs": (_W, _M),

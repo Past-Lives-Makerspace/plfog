@@ -2,7 +2,7 @@
 {% comment %}
 Edit Layout's form (Morlock, 2026-12-05), shared by the full page (social/post_layout.html) and the Content
 Calendar popup (social/post_layout_popup.html). In the popup, static/js/social_calendar.js sends it in the
-background (data-social-popup-form) and shows what comes back, the redrawn post, in the same popup; opened
+background (data-social-popup-form) and shows what comes back, the post, in the same popup; opened
 from an Inbox card (done_returns) the save lands back on the Inbox page instead.
 {% endcomment %}
 <form method="post" action="{{ form_action }}" class="pl-social-crop" data-square-layout data-square-script="{% static 'js/square_cropper.js' %}"{% if popup %} data-social-popup-form{% endif %}>

@@ -119,8 +119,8 @@ def describe_an_automation_run_its_process_lost():
     """A ``ScheduledTaskRun`` left RUNNING past its job's timeout is marked failed and alerted (#1647)."""
 
     def it_marks_a_run_past_its_jobs_timeout_failed_and_alerts():
-        timeout = JOBS_BY_KEY["refresh_class_posts"].timeout
-        run = _run("refresh_class_posts", started_minutes_ago=timeout / timedelta(minutes=1) + 5)
+        timeout = JOBS_BY_KEY["clearsessions"].timeout
+        run = _run("clearsessions", started_minutes_ago=timeout / timedelta(minutes=1) + 5)
 
         with patch("core.scheduled_jobs.alert_webmasters") as alert:
             call_command("check_task_queue")
@@ -133,8 +133,8 @@ def describe_an_automation_run_its_process_lost():
         assert alerted == run and isinstance(error, RunLostError)
 
     def it_alerts_once_per_job_naming_its_newest_lost_run():
-        _run("refresh_class_posts", started_minutes_ago=300)
-        newest = _run("refresh_class_posts", started_minutes_ago=200)
+        _run("clearsessions", started_minutes_ago=300)
+        newest = _run("clearsessions", started_minutes_ago=200)
 
         with patch("core.scheduled_jobs.alert_webmasters") as alert:
             call_command("check_task_queue")
@@ -143,7 +143,7 @@ def describe_an_automation_run_its_process_lost():
         assert not ScheduledTaskRun.objects.filter(status=ScheduledTaskRun.Status.RUNNING).exists()
 
     def it_leaves_a_run_within_its_timeout_running():
-        run = _run("refresh_class_posts", started_minutes_ago=30)
+        run = _run("clearsessions", started_minutes_ago=30)
 
         with patch("core.scheduled_jobs.alert_webmasters") as alert:
             call_command("check_task_queue")
@@ -167,9 +167,9 @@ def describe_an_automation_run_its_process_lost():
 
         from core import scheduled_jobs
 
-        slow = dataclasses.replace(JOBS_BY_KEY["refresh_class_posts"], timeout=timedelta(hours=3))
-        monkeypatch.setitem(scheduled_jobs.JOBS_BY_KEY, "refresh_class_posts", slow)
-        run = _run("refresh_class_posts", started_minutes_ago=120)
+        slow = dataclasses.replace(JOBS_BY_KEY["clearsessions"], timeout=timedelta(hours=3))
+        monkeypatch.setitem(scheduled_jobs.JOBS_BY_KEY, "clearsessions", slow)
+        run = _run("clearsessions", started_minutes_ago=120)
 
         with patch("core.scheduled_jobs.alert_webmasters"):
             assert fail_overdue_runs(timezone.now()) == []

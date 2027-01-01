@@ -663,7 +663,8 @@ def describe_publishing_a_duplicate():
         assert ClassSitemap(CLASSES).items().count() == pages
         from social.tasks import refresh_class_posts
 
-        assert any(c.args == (refresh_class_posts, source.class_record_id) for c in enqueue.call_args_list)
+        # The portal draws no class posts any more (#1946), so the fold queues no redraw of them.
+        assert not any(c.args and c.args[0] is refresh_class_posts for c in enqueue.call_args_list)
         response = _get(client, f"/classes/{copy_slug}/")
         assert (response.status_code, response["Location"]) == (301, source.class_record.public_path)
 

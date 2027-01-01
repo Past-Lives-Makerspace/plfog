@@ -1,7 +1,6 @@
 bump = "patch"
 audience = ["admins"]
-feature = "social.newsletter"
-target = "social.newsletter-check"
+feature = "social.team"
 guidance = "shots"
 date = "2026-12-23"
 title = "The class newsletter checks with Mailchimp before it says it was sent"

@@ -50,27 +50,11 @@ def _tag(value: str) -> str:
 
 
 def _newsletter_name(campaign: str) -> str:
-    """The monthly catalog email by its month, with who sent it when the portal sent it."""
+    """The monthly catalog email by its month ("dec-catalog"), any other newsletter by its tag."""
     match = _CATALOG.match(campaign)
     if match is None or match["month"] not in _MONTHS:
         return CHANNEL_NAMES["newsletter"] + (f" ({campaign})" if campaign else "")
-    month = _MONTHS[match["month"]]
-    name = f"{calendar.month_name[month]} class catalog email"
-    from social.models import Newsletter
-
-    sent = (
-        Newsletter.objects.filter(month__month=month, sent_at__isnull=False)
-        .select_related("sent_by")
-        .order_by("-month")
-        .first()
-    )
-    if sent is None or sent.sent_at is None:
-        return name
-    from django.utils import timezone
-
-    day = timezone.localtime(sent.sent_at)
-    sender = f" by {sent.sent_by.activity_log_name}" if sent.sent_by else ""
-    return f"{name} (sent {day:%b} {day.day}{sender})"
+    return f"{calendar.month_name[_MONTHS[match['month']]]} class catalog email"
 
 
 def _campaign_words(campaign: str) -> str:
@@ -236,14 +220,9 @@ def credit_newsletter_click(registration: Registration, client: MailchimpClient 
 
 
 def _campaign_tag(click: EmailClick) -> str:
-    """The tag the clicked email's own links carry: a monthly catalog is ``dec-catalog``, anything else its title."""
+    """The tag for the clicked email: its title, or ``email`` when it has none."""
     from django.utils.text import slugify
 
-    from social.models import Newsletter
-
-    sent = Newsletter.objects.filter(mailchimp_campaign_id=click.campaign_id).first() if click.campaign_id else None
-    if sent is not None:
-        return f"{calendar.month_abbr[sent.month.month].lower()}-catalog"
     return slugify(click.title)[:100] or "email"
 
 
