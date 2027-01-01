@@ -552,7 +552,7 @@ def describe_member_tour_resolvers():
 def describe__tour_payload():
     def it_keeps_a_plain_highlight_step_backward_compatible():
         member = _member("pl-plain")
-        payload = _tour_payload(TOURS["member-welcome"], member, autostart=False)
+        payload = _tour_payload(_get("/", member), TOURS["member-welcome"], member, autostart=False)
         first = payload["steps"][0]
         assert first["navigate"] is None
         assert first["tab_set"] is None
@@ -564,7 +564,7 @@ def describe__tour_payload():
 
     def it_resolves_navigate_to_a_relative_href_and_carries_page_path_forward():
         member = _member("pl-nav")
-        steps = _tour_payload(TOURS["member-welcome"], member, autostart=True)["steps"]
+        steps = _tour_payload(_get("/", member), TOURS["member-welcome"], member, autostart=True)["steps"]
         catalog = next(s for s in steps if s["target"] == '[data-help-key="catalog.filter"]')
         assert catalog["navigate"] == reverse("classes:public_list")
         assert catalog["page_path"] == reverse("classes:public_list")
@@ -574,7 +574,7 @@ def describe__tour_payload():
 
     def it_folds_a_static_query_into_the_navigate_href():
         admin = _member("pl-q", fog_role=Member.FogRole.ADMIN)
-        steps = _tour_payload(TOURS["admin"], admin, autostart=False)["steps"]
+        steps = _tour_payload(_get("/", admin), TOURS["admin"], admin, autostart=False)["steps"]
         refunds = next(s for s in steps if s["target"] == '[data-help-key="admin.refunds"]')
         assert refunds["navigate"] == reverse("billing_admin_dashboard") + "?tab=payments"
         recon = next(s for s in steps if s["target"] == '[data-help-key="admin.reconciliation"]')
@@ -585,13 +585,13 @@ def describe__tour_payload():
 
         member = _member("pl-cq")
         offering = ClassOfferingFactory(instructor=member)
-        steps = _tour_payload(TOURS["instructor"], member, autostart=False)["steps"]
+        steps = _tour_payload(_get("/", member), TOURS["instructor"], member, autostart=False)["steps"]
         compose = next(s for s in steps if s["target"] == '[data-help-key="announcements.compose"]')
         assert compose["navigate"] == reverse("hub_compose") + f"?audience=class%3A{offering.pk}&lock=1"
 
     def it_serializes_tab_set_as_a_list():
         lead = _lead("pl-tab")
-        steps = _tour_payload(TOURS["guild-lead"], lead, autostart=False)["steps"]
+        steps = _tour_payload(_get("/", lead), TOURS["guild-lead"], lead, autostart=False)["steps"]
         staff = next(s for s in steps if s["target"] == '[data-help-key="guild.manage-staff"]')
         assert staff["tab_set"] == ["section", "staff"]
         assert staff["navigate"] is None
@@ -599,7 +599,7 @@ def describe__tour_payload():
     def it_points_the_orientations_step_at_the_settings_tab_link_without_a_flip():
         # Orientations left Guild Settings for their own page (#672): no section to flip to.
         lead = _lead("pl-orient-link")
-        steps = _tour_payload(TOURS["guild-lead"], lead, autostart=False)["steps"]
+        steps = _tour_payload(_get("/", lead), TOURS["guild-lead"], lead, autostart=False)["steps"]
         orient = next(s for s in steps if s["target"] == '[data-help-key="guild.run-orientations"]')
         assert orient["tab_set"] is None
         assert orient["navigate"] is None
@@ -619,7 +619,9 @@ def describe__tour_payload():
         # An instructor who owns no class: the roster, waitlist, and compose stops
         # (each with a class resolver) drop; create + submit survive.
         member = _member("pl-drop")
-        targets = [s["target"] for s in _tour_payload(TOURS["instructor"], member, autostart=False)["steps"]]
+        targets = [
+            s["target"] for s in _tour_payload(_get("/", member), TOURS["instructor"], member, autostart=False)["steps"]
+        ]
         assert '[data-help-key="teach.roster-table"]' not in targets
         assert '[data-help-key="teach.roster-waitlist"]' not in targets
         assert '[data-help-key="announcements.compose"]' not in targets
@@ -635,7 +637,7 @@ def describe__tour_payload():
             steps=(TourStep(target=None, title="X", body="x", navigate="https://book.example.com/classes/"),),
         )
         with pytest.raises(ValueError, match="cross-origin"):
-            _tour_payload(bad, member, autostart=False)
+            _tour_payload(_get("/", member), bad, member, autostart=False)
 
 
 def describe_the_instructor_tour_sample_class_with_a_co_teacher():

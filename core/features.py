@@ -240,6 +240,11 @@ class FeatureView:
     def is_hidden(self) -> bool:
         return self.state == FeatureState.HIDDEN
 
+    @property
+    def is_refused(self) -> bool:
+        """Whether the feature's own pages refuse this visitor: only Admins and chosen people closes pages."""
+        return self.site_state == FeatureState.CHOSEN and not self.is_on
+
 
 def is_on(key: str) -> bool:
     """Whether ``key``'s feature is fully on, site wide.

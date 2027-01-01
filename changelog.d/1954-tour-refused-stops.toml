@@ -1,0 +1,6 @@
+bump = "patch"
+date = "2027-01-01"
+title = "The 2 minute tour only stops where you can go"
+changes = [
+  "Guided tours now leave out any page you do not have access to and carry on with the next stop.",
+]

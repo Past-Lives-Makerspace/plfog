@@ -21,6 +21,7 @@ from django.utils import timezone
 from playwright.sync_api import expect
 
 from core.models import TourState
+from tests.features import for_chosen_people
 from tests.membership.factories import GuildFactory, MembershipPlanFactory
 
 
@@ -154,6 +155,24 @@ def describe_member_welcome_tour():
         page.wait_for_url("**/home/**", timeout=10000)
         popover.wait_for(state="visible", timeout=10000)
         expect(popover).to_contain_text("Your Get Started List")  # step index 1, back on home
+
+    def it_walks_past_a_page_the_member_is_refused(live_server, page, login_via_code):
+        # Spaces for Admins and chosen people (#1954): Next on voting goes straight to the orientation
+        # stop, and Previous comes back, with no stop on the page that refuses them.
+        _seed_member_world()
+        for_chosen_people("spaces")
+        login_via_code("tour-refused@example.com")
+        page.goto(f"{live_server.url}{reverse('hub_guild_voting')}?tour=member-welcome&step=6")
+        popover = page.locator(".driver-popover.pl-tour")
+        expect(popover).to_contain_text("Guild Voting")
+
+        popover.locator(".driver-popover-next-btn").click()
+        page.wait_for_url("**/guilds/fiber-arts-guild/**", timeout=10000)
+        expect(popover).to_contain_text("Book an Orientation")
+
+        popover.locator(".driver-popover-prev-btn").click()
+        page.wait_for_url("**/guilds/voting/**", timeout=10000)
+        expect(popover).to_contain_text("Guild Voting")
 
 
 def _start_mid_tour(live_server, page, login_via_code, email: str):
