@@ -284,7 +284,7 @@ def visitor_context(booking: TourBooking, **extra: Any) -> dict[str, Any]:
     unnamed = booking.is_request or booking.is_shared_request
     return {
         "booking": booking,
-        "greeting_name": booking.visitor_first_name,
+        "greeting_name": _cased(booking.visitor_first_name),
         "when": when_label(booking.starts_at),
         "address": TOUR_ADDRESS,
         "guide_name": "" if unnamed else guide_first_name(booking.guide),
@@ -948,9 +948,14 @@ def follow_up_signer(booking: TourBooking, sender: Member | None) -> tuple[str, 
     return person.display_name, person.primary_email
 
 
+def _cased(name: str) -> str:
+    """A word booked all lowercase ("bob") is capitalised; one with its own capitals ("deAndre") stays as typed."""
+    return " ".join(word[0].upper() + word[1:] if word.islower() else word for word in name.split())
+
+
 def follow_up_subject(booking: TourBooking) -> str:
-    """``Tour Follow Up - <visitor full name>`` (Morlock)."""
-    return f"Tour Follow Up - {booking.visitor_name.strip()}"
+    """``Tour Follow Up - <visitor full name>`` (Morlock), a lowercase booking capitalised."""
+    return f"Tour Follow Up - {_cased(booking.visitor_name)}"
 
 
 def follow_up_recipients(booking: TourBooking) -> list[str]:
@@ -966,7 +971,7 @@ def follow_up_context(booking: TourBooking, sender: Member | None) -> dict[str, 
     """What the Tour Follow Up email renders against: only the greeting and the sign-off change."""
     signer_name, signer_email = follow_up_signer(booking, sender)
     return {
-        "greeting_name": booking.visitor_first_name,
+        "greeting_name": _cased(booking.visitor_first_name),
         "signer_name": signer_name,
         "signer_email": signer_email,
         "newsletter_url": NEWSLETTER_URL,
