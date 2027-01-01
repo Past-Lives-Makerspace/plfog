@@ -414,3 +414,20 @@ def describe_class_reminder_notification():
             occurrence.fire()
 
         assert Notification.objects.filter(trigger="class_reminder", user=member_user).exists()
+
+    def it_states_the_class_time_in_pacific_time_in_the_subject(db):
+        # 2:30 PM Pacific on Jan 2, 2027 is 22:30 UTC; the subject once printed the UTC clock.
+        from zoneinfo import ZoneInfo
+
+        from classes.emails import build_class_reminder_occurrence
+        from core.events.registry import Channel
+
+        start = timezone.datetime(2027, 1, 2, 14, 30, tzinfo=ZoneInfo("America/Los_Angeles"))
+        offering = ClassOfferingFactory(status=ClassOffering.Status.PUBLISHED, title="Making Connections")
+        session = ClassSessionFactory(class_offering=offering, starts_at=start, ends_at=start + timedelta(hours=2))
+        registration = RegistrationFactory(class_offering=offering, status=Registration.Status.CONFIRMED)
+        session.refresh_from_db()
+
+        occurrence = build_class_reminder_occurrence(registration, session, hours_before=24)
+
+        assert occurrence.messages[Channel.EMAIL].title == "Reminder: Making Connections — Sat Jan 2 at 2:30 PM"
