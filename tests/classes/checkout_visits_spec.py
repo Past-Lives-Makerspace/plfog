@@ -13,8 +13,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from django.core.cache import cache
-from django.db import DatabaseError, models
+from django.db import DatabaseError, connection, models
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -234,6 +235,14 @@ def describe_the_address_that_receives_the_counts():
             assert _report(client, offering, "details") == 204
         assert client.session[views._SESSION_REGISTRATION_KEY] == [41]
         assert client.session[checkout_visits.SESSION_KEY][str(offering.class_record_id)]["part"] == "details"
+
+    @pytest.mark.postgres_only
+    def it_locks_the_session_row_while_it_reads_and_saves_it(client: Client):
+        offering = paid_class()
+        _report(client, offering, "opened")
+        with CaptureQueriesContext(connection) as queries:
+            _report(client, offering, "details")
+        assert [q["sql"] for q in queries if "django_session" in q["sql"] and "FOR UPDATE" in q["sql"]]
 
 
 def describe_pressing_next():

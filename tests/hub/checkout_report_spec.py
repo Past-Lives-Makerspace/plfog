@@ -139,7 +139,10 @@ def describe_the_page():
     @pytest.mark.parametrize("url", [PAGE, PRINT])
     def it_shows_the_empty_state_for_a_period_with_nothing_counted(admin: Client, counted: None, url: str):
         body = _body(admin, url + "?month=2026-12")
-        assert "data-checkout-report-empty" in body and "No visits to the sign-up form were counted in December 2026." in body
+        assert (
+            "data-checkout-report-empty" in body
+            and "No visits to the sign-up form were counted in December 2026." in body
+        )
         assert "data-checkout-report-totals" not in body and "Counting began January 31, 2027." in body
 
     def it_is_ready_before_anything_is_counted(admin: Client):
