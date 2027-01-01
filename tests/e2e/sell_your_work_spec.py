@@ -241,8 +241,11 @@ def describe_sell_your_work():
         admin = _sign_in(login_via_code, ADMIN_EMAIL, "Tobiah Fernsby", fog_role=Member.FogRole.ADMIN)
         give_financials(admin.user)  # Reconciliation is a holder of Financials' (#1892)
         page.set_viewport_size(DESKTOP)
+        # The dashboard opens on this month; a sale four days back falls before it on the 1st to the 4th.
+        today = timezone.localdate()
+        days = f"start={today - timedelta(days=7)}&end={today}"
 
-        page.goto(f"{live_server.url}{reverse('billing_admin_dashboard')}?tab=payments&source=piece")
+        page.goto(f"{live_server.url}{reverse('billing_admin_dashboard')}?tab=payments&source=piece&{days}")
         final = page.locator("[data-payments-final]")
         final.first.wait_for()
         assert final.count() == 2
@@ -250,7 +253,7 @@ def describe_sell_your_work():
         assert page.get_by_role("link", name="Ember Glaze Teapot").count() == 2
         _capture(page, "payments")
 
-        page.goto(f"{live_server.url}{reverse('billing_admin_dashboard')}?tab=reconciliation")
+        page.goto(f"{live_server.url}{reverse('billing_admin_dashboard')}?tab=reconciliation&{days}")
         page.get_by_text("Artists", exact=True).first.wait_for()
         artists = page.locator('[data-recon-group="artist"]')
         artists.locator("[data-recon-count]").click()
