@@ -18,7 +18,13 @@ from django.utils import timezone
 
 from billing.models import BillingSettings, Credit, GiftCertificate
 from classes.factories import CategoryFactory, ClassOfferingFactory, ClassSessionFactory, InstructorFactory, UserFactory
-from classes.models import EXPIRED_HOLD_CANCEL_REASON, ClassOffering, CmsActivity, Registration
+from classes.models import (
+    EXPIRED_HOLD_CANCEL_REASON,
+    WENT_BACK_CANCEL_REASON,
+    ClassOffering,
+    CmsActivity,
+    Registration,
+)
 from classes.webhook_handlers import apply_paid_class_session, handle_checkout_session_completed
 from membership.models import AdminCapability, Member
 from tests.classes.seat_orders import JORDAN, order, seats_on
@@ -318,7 +324,7 @@ def describe_back_from_stripe():
 
         client.get(cancel_url.split("testserver")[1])
 
-        assert not Registration.objects.filter(class_offering=offering).exists()
+        assert Registration.objects.get(class_offering=offering).cancellation_reason == WENT_BACK_CANCEL_REASON
         mock_expire.assert_called_once_with(session_id="cs_back")
 
     @patch(_EXPIRE)
@@ -333,7 +339,8 @@ def describe_back_from_stripe():
 
         client.get(cancel_url.split("testserver")[1])
 
-        assert not Registration.objects.filter(class_offering=offering).exists()
+        seats = Registration.objects.filter(class_offering=offering)
+        assert [seat.cancellation_reason for seat in seats] == [WENT_BACK_CANCEL_REASON] * 2
         mock_expire.assert_called_once_with(session_id="cs_back_order")
 
     @patch(_EXPIRE)
@@ -347,15 +354,16 @@ def describe_back_from_stripe():
         mock_checkout.return_value = {"id": "cs_gone", "url": "https://checkout.stripe.com/gone"}
         client.post(offering.register_path, data=_member_post(0, use_credit=""))
         registration = Registration.objects.get(class_offering=offering)
-        client.get(mock_checkout.call_args.kwargs["cancel_url"].split("testserver")[1])
+        registration_pk = registration.pk
+        registration.delete()  # by an admin, by hand
         mail.outbox.clear()
 
-        outcome = apply_paid_class_session(registration.pk, _paid(mock_checkout, "cs_gone", "pi_gone"))
+        outcome = apply_paid_class_session(registration_pk, _paid(mock_checkout, "cs_gone", "pi_gone"))
 
         assert outcome == "orphaned"
         [alert] = _alerts("Payment needs a decision:")
         assert alert.to == ["admin@example.com"]
-        assert f"signup #{registration.pk}, which no longer exists" in alert.body
+        assert f"signup #{registration_pk}, which no longer exists" in alert.body
         assert "$60.00" in alert.body
         assert "https://dashboard.stripe.com/payments/pi_gone" in alert.body
         assert "gone-class" in alert.body

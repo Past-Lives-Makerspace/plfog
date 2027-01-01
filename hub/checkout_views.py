@@ -50,7 +50,7 @@ def hub_admin_checkout(request: HttpRequest) -> HttpResponse:
 
 @login_required
 def hub_admin_checkout_csv(request: HttpRequest) -> HttpResponse:
-    """The page's two lists as a CSV, for the same period."""
+    """The page's lists as a CSV, for the same period."""
     refused = _require_admin(request)
     if refused is not None:
         return refused
@@ -60,7 +60,7 @@ def hub_admin_checkout_csv(request: HttpRequest) -> HttpResponse:
 
 @login_required
 def hub_admin_checkout_print(request: HttpRequest) -> HttpResponse:
-    """The page as one Letter sheet with no site navigation, for the same period."""
+    """The page as a Letter sheet with no site navigation, for the same period."""
     refused = _require_admin(request)
     if refused is not None:
         return refused

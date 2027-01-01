@@ -27,13 +27,18 @@ hub.checkout_report.checkout_report answers for this page, the CSV and the print
     {% if page.is_empty %}
     {% include "hub/partials/_checkout_report_empty.html" %}
     {% else %}
-    <div class="hub-card pl-checkout-answer" data-checkout-answer>
-        <p class="pl-checkout-answer__headline">{{ page.answer.headline }}</p>
-        <p class="pl-checkout-answer__detail">{{ page.answer.detail }}</p>
-    </div>
+    <div class="hub-card pl-checkout-answer" data-checkout-answer>{% include "hub/partials/_checkout_report_answer.html" %}</div>
 
     {% include "components/report/tiles.html" %}
 
+    <section class="hub-card pl-report-card pl-report-card--6" x-data="{ all: false }" data-checkout-report-card="carts" data-guidance-target="checkout.abandoned-carts">
+        <h2 class="pl-report-card__title">Abandoned Carts</h2>
+        <p class="pl-report-card__sub">{{ page.carts.sub }}</p>
+        {% if page.carts.carts %}{% include "hub/partials/_checkout_report_carts.html" %}{% endif %}
+        {% if page.carts.has_more %}<button type="button" class="pl-checkout-more" @click="all = true" :hidden="all" data-checkout-show-all>Show all {{ page.carts.carts|length }}</button>{% endif %}
+    </section>
+
+    {% if page.is_counted %}
     <div class="pl-report-grid">
         <section class="hub-card pl-report-card pl-report-card--{{ page.steps.slot }}" data-checkout-report-card="steps">
             <h2 class="pl-report-card__title">{{ page.steps.title }}</h2>
@@ -42,6 +47,21 @@ hub.checkout_report.checkout_report answers for this page, the CSV and the print
         </section>
         {% include "components/report/rank_card.html" with rank=page.reasons %}
     </div>
+    {% endif %}
+
+    <section class="hub-card pl-report-card pl-report-card--4" data-checkout-report-card="classes">
+        <h2 class="pl-report-card__title">By Class</h2>
+        <p class="pl-report-card__sub">{% if page.classes %}Which classes people open and which they finish.{% else %}These visits were counted before the page counted by class.{% endif %}</p>
+        {% if page.classes %}{% include "hub/partials/_checkout_report_classes.html" %}{% endif %}
+    </section>
+
+    {% if page.is_counted %}
+    <section class="hub-card pl-report-card" data-checkout-report-card="weeks">
+        <h2 class="pl-report-card__title">Week by Week</h2>
+        <p class="pl-report-card__sub">Is it getting better?</p>
+        {% include "hub/partials/_checkout_report_weeks.html" %}
+    </section>
+    {% endif %}
     {% endif %}
     {% endif %}
 

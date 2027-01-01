@@ -2,5 +2,5 @@
 <div class="{% if not print %}hub-card {% endif %}pl-report-empty" data-checkout-report-empty>
     <span class="pl-report-empty__icon"><svg class="pl-report-ico" aria-hidden="true"><use href="#rep-i-form"/></svg></span>
     <h2 class="pl-report-empty__title">Nothing Counted {{ page.period.when_label }}</h2>
-    <p>No visits to the sign-up form were counted {{ page.period.when_label }}.{% if not print %} Try another month or a wider range of dates.{% endif %}</p>
+    <p>No visits to the sign-up form were counted {{ page.period.when_label }}, and nobody left a cart.{% if not print %} Try another month or a wider range of dates.{% endif %}</p>
 </div>

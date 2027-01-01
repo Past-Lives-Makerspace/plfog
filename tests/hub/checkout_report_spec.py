@@ -93,12 +93,13 @@ def describe_the_page():
         assert "More people leave at the Waiver than anywhere else." in body
         assert "40 of the 110 people who did not finish stopped there." in body
 
-    def it_compares_three_tiles_with_the_month_before(admin: Client, counted: None):
+    def it_compares_four_tiles_with_the_month_before(admin: Client, counted: None):
         tiles = [(tile.label, tile.value_label + tile.unit, tile.delta.text) for tile in _page(admin).tiles]
         assert tiles == [
             ("Opened the checkout page", "200", "▲ 18 (+10%) vs January"),
             ("Signed up", "90", "▲ 12 vs January"),
             ("Finished", "45%", "▲ 2 points vs January"),
+            ("Abandoned carts", "0$0 unpaid", "Nothing in January to compare"),
         ]
 
     def it_lists_each_part_with_who_reached_it_and_who_left(admin: Client, counted: None):
@@ -141,7 +142,7 @@ def describe_the_page():
         body = _body(admin, url + "?month=2026-12")
         assert (
             "data-checkout-report-empty" in body
-            and "No visits to the sign-up form were counted in December 2026." in body
+            and "No visits to the sign-up form were counted in December 2026, and nobody left a cart." in body
         )
         assert "data-checkout-report-totals" not in body and "Counting began January 31, 2027." in body
 
@@ -157,7 +158,7 @@ def describe_the_page():
 
         form = report_form(QueryDict(), date(2027, 1, 31))
         assert form.is_valid()
-        with django_assert_num_queries(2):
+        with django_assert_num_queries(6):
             checkout_report(form)
 
 
@@ -180,7 +181,7 @@ def describe_a_part_counted_twice():
             (3, 0),
         ]
         assert report.steps.foot == ("Signed up", "3")
-        assert [tile.value_label for tile in report.tiles] == ["5", "3", "60"]
+        assert [tile.value_label for tile in report.tiles] == ["5", "3", "60", "0"]
         assert report.tiles[2].delta.text == "▼ 40 points vs January"
 
     def it_shows_the_same_in_the_csv_and_in_print(admin: Client):
@@ -264,6 +265,17 @@ def describe_the_csv():
             ["Discount code not valid", "Questions", "6"],
             ["Email missing or mistyped", "Your details", "4"],
             ["Class filled up", "Pressed Next", "1"],
+            [],
+            ["Abandoned cart", "Class", "When", "Unpaid", "Since then"],
+            ["0 abandoned", "", "", "0.00", ""],
+            [],
+            ["Class", "Opened", "Signed up", "Abandoned carts", "Finished"],
+            [],
+            ["Week of", "Opened the checkout page", "Signed up"],
+            ["2027-02-01", "199", "89"],
+            ["2027-02-08", "0", "0"],
+            ["2027-02-15", "0", "0"],
+            ["2027-02-22", "1", "1"],
         ]
 
     @pytest.mark.parametrize("url", [CSV, PRINT])

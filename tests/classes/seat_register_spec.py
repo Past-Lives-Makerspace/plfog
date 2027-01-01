@@ -545,7 +545,7 @@ def describe_backing_out_of_stripe():
         lead = _rows(offering)[0]
         cancelled = reverse("classes:register_cancelled", kwargs=offering.register_kwargs)
         assert client.get(f"{cancelled}?order={lead.pk}").status_code == 200
-        assert not _rows(offering)
+        assert [row.status for row in _rows(offering)] == [Registration.Status.CANCELLED] * 3
 
     def it_lets_nobody_else_cancel_the_order(client: Any):
         seats_on()
@@ -558,7 +558,7 @@ def describe_backing_out_of_stripe():
 
         Client().get(f"{cancelled}?order={lead.pk}")
         Client().get(f"{cancelled}?order=nope")
-        assert len(_rows(offering)) == 2
+        assert [row.status for row in _rows(offering)] == [Registration.Status.PENDING] * 2
 
     def it_leaves_a_seat_that_never_reached_stripe(client: Any):
         seats_on()
@@ -569,7 +569,7 @@ def describe_backing_out_of_stripe():
         Registration.objects.filter(pk=lead.pk).update(stripe_session_id="")
         cancelled = reverse("classes:register_cancelled", kwargs=offering.register_kwargs)
         client.get(f"{cancelled}?order={lead.pk}")
-        assert len(_rows(offering)) == 2
+        assert [row.status for row in _rows(offering)] == [Registration.Status.PENDING] * 2
 
 
 def describe_manage_features():
