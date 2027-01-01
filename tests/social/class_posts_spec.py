@@ -390,6 +390,28 @@ def describe_the_catalog_edge_cases():
         assert class_posts.catalog_entries(month.year, month.month) == []
         assert class_posts.file_catalog(month.year, month.month) == "nothing to do"
 
+    def it_lists_a_run_that_runs_into_the_month_while_its_sign_up_is_still_open():
+        # Morlock 2026-12-23, "put beadmaking in": the Dec 27 + Jan 3 Beadmaking run belongs in January's email
+        # too. A run already under way (its sign up closed) never shows in a later month, where it can't be booked.
+        month = _month()
+        before = month - datetime.timedelta(days=4)
+        straddles = _publish(before, "Glass Beadmaking")
+        ClassSessionFactory(
+            class_offering=straddles, starts_at=_at(month.replace(day=3), 18), ends_at=_at(month.replace(day=3), 20)
+        )
+        yesterday = timezone.localdate() - datetime.timedelta(days=1)
+        under_way = _publish(yesterday, "Make a Lil Guy!")
+        ClassSessionFactory(
+            class_offering=under_way, starts_at=_at(month.replace(day=8), 18), ends_at=_at(month.replace(day=8), 20)
+        )
+
+        assert [post.title for post, _g, _l in class_posts.catalog_entries(month.year, month.month)] == [
+            "Glass Beadmaking"
+        ]
+        assert [post.title for post, _g, _l in class_posts.catalog_entries(before.year, before.month)] == [
+            "Glass Beadmaking"
+        ]
+
     def it_drops_a_page_when_a_class_leaves(bucket):
         month = _month()
         _publish(month.replace(day=5), "Make a Cup!")

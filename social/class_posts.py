@@ -459,6 +459,29 @@ def class_post(record: ClassRecord, year: int, month: int) -> ClassPost | None:
     return _build(record, rows) if rows else None
 
 
+def _listed_in(row: RunRow, year: int, month: int, now: datetime.datetime) -> bool:
+    """Whether the catalog for ``year``/``month`` lists this run: it starts that month, or it has a date that
+    month and can still be signed up for (Morlock, 2026-12-23: the Dec 27 + Jan 3 Beadmaking run belongs in
+    January's email too). A run already under way never shows in a later month, where nobody can join it."""
+    first, offering, sessions = row
+    if (first.year, first.month) == (year, month):
+        return True
+    if not any((d.year, d.month) == (year, month) for d in (timezone.localtime(s.starts_at) for s in sessions)):
+        return False
+    # ClassOffering.registration_closes_at, worked from the sessions already fetched (no query per run).
+    cutoff = offering.registration_cutoff_hours
+    closes = sessions[0].starts_at - datetime.timedelta(hours=cutoff or 0)
+    return closes > now
+
+
+def catalog_post(record: ClassRecord, year: int, month: int) -> ClassPost | None:
+    """The month's catalog and newsletter entry for ``record``: like :func:`class_post`, plus every run that runs
+    into the month while its sign up is still open; ``None`` when it has none."""
+    now = timezone.now()
+    rows = [row for row in _runs_of(record) if _listed_in(row, year, month, now)]
+    return _build(record, rows) if rows else None
+
+
 # -- Cadence: which posts a class gets (#1551) -------------------------------------------------------
 
 
@@ -1033,7 +1056,8 @@ def guild_label(offering: object) -> str:
 
 
 def catalog_entries(year: int, month: int) -> list[tuple[ClassPost, str, object]]:
-    """Every class with a public run starting in the month, each with its guild, in order of first date."""
+    """Every class with a public run in the month (:func:`catalog_post`), each with its guild, in order of first
+    date."""
     from classes.models import ClassOffering, ClassRecord
 
     record_ids = (
@@ -1047,7 +1071,7 @@ def catalog_entries(year: int, month: int) -> list[tuple[ClassPost, str, object]
     )
     entries = []
     for record in ClassRecord.objects.filter(pk__in=record_ids).select_related("square_photo"):
-        post = class_post(record, year, month)
+        post = catalog_post(record, year, month)
         if post is None:
             continue
         entries.append((post, guild_label(post.lead), post.lead))
