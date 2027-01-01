@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.models import User
@@ -232,14 +233,11 @@ def describe_the_guild_switcher():
 
 def describe_the_period():
     def it_defaults_to_the_last_7_days_and_names_the_guild(client: Client, jordan: Member):
-        html = _home(client)
-        today = timezone.localdate()
-        start = today - timedelta(days=6)
+        # A day whose last 7 days stay in one year: across New Year the first date carries its year too (#1949).
+        with patch("django.utils.timezone.now", return_value=timezone.make_aware(datetime(2026, 11, 18, 12))):
+            html = _home(client)
         assert _heading(html) == "Woodworking Guild · Last 7 Days"
-        assert (
-            _dates(html)
-            == f"{start:%b} {start.day} to {today:%b} {today.day}, {today.year} · compared with the 7 days before"
-        )
+        assert _dates(html) == "Nov 12 to Nov 18, 2026 · compared with the 7 days before"
         assert 'aria-current="true"' in html.split('data-officer-period-chip="7"', 1)[0].rsplit("<a ", 1)[1]
         assert 'aria-current="true"' not in html.split('data-officer-period-chip="30"', 1)[0].rsplit("<a ", 1)[1]
 
