@@ -19,9 +19,10 @@ from playwright.sync_api import expect
 from classes.factories import ClassOfferingFactory, ClassSessionFactory
 from classes.models import ClassOffering
 from membership.models import AdminCapability, Member
-from social import class_posts, uploads
-from social.models import SocialSettings, Submission
+from social import class_post_rules, uploads
+from social.models import Submission
 from tests.membership.factories import MembershipPlanFactory
+from tests.social.class_runs import class_post
 from tests.social.factories import make_post
 
 EMAIL = "social-remove@example.com"
@@ -89,16 +90,14 @@ def describe_edit_layout_from_the_inbox():
         ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
         offering.refresh_from_db()
         offering.class_record.set_square_photo(None, 0, 0, 4)
-        SocialSettings.turn_cadence_on()  # filing by the cadence is on, as once the refile has run (#1551)
-        class_posts.file_class_post(offering.class_record_id, day.year, day.month)
-        post = Submission.objects.get(plan_kind=Submission.PlanKind.SINGLE)
+        [period] = class_post_rules.periods(offering.class_record)
+        post = class_post(offering, period.key)
 
         page.goto(f"{live_server.url}{reverse('social:inbox')}")
         page.locator(f'[data-social-item="{post.pk}"] [data-social-edit-layout]').click()
         dialog = page.locator("dialog[data-social-dialog]")
         expect(dialog.locator("[data-square-layout]")).to_be_visible()
-        # The popup was opened on the Inbox, so the URL already matches: wait for the navigation itself. The
-        # save redraws the slides first, which can take seconds on a slow runner.
+        # The popup was opened on the Inbox, so the URL already matches: wait for the navigation itself.
         with page.expect_navigation(url=f"{live_server.url}{reverse('social:inbox')}", timeout=30_000):
             dialog.get_by_role("button", name="Save Layout").click()
         expect(page.locator(".plt-toast")).to_contain_text("Layout saved.")

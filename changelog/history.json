@@ -1225,7 +1225,7 @@
     "audiences": [
       "admins"
     ],
-    "feature": "social.newsletter",
+    "feature": "social.team",
     "guidance": "shots",
     "shots": [
       {
@@ -3444,7 +3444,6 @@
     ],
     "feature": "classes.teach",
     "guidance": "shots",
-    "target": "classes.instagram",
     "shots": [
       {
         "caption": "Open your live class and find the Share & Print card. Press Share.",

@@ -416,8 +416,6 @@ class SharePrintLinks:
     svg_url: str
     png_url: str
     flyer_url: str
-    instagram_story_url: str
-    instagram_post_url: str
 
 
 @register.simple_tag
@@ -439,8 +437,6 @@ def share_print_links(offering: ClassOffering, code: DiscountCode | None = None)
         svg_url=reverse("classes:class_qr", args=[offering.pk, "svg"]) + query,
         png_url=reverse("classes:class_qr", args=[offering.pk, "png"]) + query,
         flyer_url=reverse("classes:class_flyer", args=[offering.pk]) + query,
-        instagram_story_url=reverse("classes:class_instagram", args=[offering.pk, "story"]) + query,
-        instagram_post_url=reverse("classes:class_instagram", args=[offering.pk, "post"]) + query,
     )
 
 

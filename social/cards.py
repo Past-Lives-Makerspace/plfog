@@ -93,7 +93,7 @@ def cards_for(submissions: Iterable[Submission]) -> list[PostCard]:
     (:meth:`SubmissionQuerySet.for_cards`). While the private bucket is not set the cards still
     draw, with no pictures.
     """
-    from social.class_posts import full_post_ids
+    from social.class_post_rules import full_post_ids
 
     submissions = list(submissions)
     assets = [asset for submission in submissions for asset in submission.assets.all()]

@@ -1,7 +1,7 @@
 """End-to-end: Share & Print's Discount QR picker (#1452).
 
 Picking a code swaps the whole card through htmx (``classes:class_qr_discount``), so the QR's
-link, both downloads, the flyer and the Instagram pictures all carry ``?code=``; No discount puts
+link, both downloads and the flyer all carry ``?code=``; No discount puts
 the plain card back. The select has no ``name`` (the card sits inside the composer's form), and
 ``hx-vals`` reads its value by id, which only a real browser proves. Run with ``pytest -m e2e``.
 """
@@ -72,9 +72,6 @@ def describe_the_discount_qr_picker():
         page.select_option(PICKER, "LATHE10")
         expect(page.locator(LINK)).to_have_value(f"{offering.qr_url}?discount_code=LATHE10")
         expect(page.locator(FLYER)).to_have_attribute("href", f"{flyer}?code=LATHE10")
-        expect(page.locator("[data-share-image]").first).to_have_attribute(
-            "data-share-image", f"{reverse('classes:class_instagram', args=[offering.pk, 'story'])}?code=LATHE10"
-        )
         expect(page.locator(PICKER)).to_have_value("LATHE10")
 
         page.select_option(PICKER, "")

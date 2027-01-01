@@ -432,23 +432,6 @@ SCHEDULED_JOBS: list[ScheduledJob] = [
         cadence=Cadence.ALWAYS,
     ),
     ScheduledJob(
-        key="refresh_class_posts",
-        name="Class posts refresh",
-        description=(
-            "Queues a background task that redraws every class's Instagram posts and files the next 14-day post of "
-            "a class run on single days. Never touches a posted, publishing or declined post. Newsletters and "
-            "catalogs are built from the Newsletter tab instead. A class that can't be drawn shows as a failed "
-            "background task, not here."
-        ),
-        command="refresh_class_posts",
-        schedule_label="Daily ~6 AM",
-        cadence=Cadence.DAILY,
-        excluded_cadences=_excluding(
-            (Cadence.WEEKLY, Cadence.MONTHLY),
-            "It files each class's next 14-day post as its day comes, so a week or a month apart would skip posts.",
-        ),
-    ),
-    ScheduledJob(
         key="check_eventbrite_listings",
         name="Eventbrite listing check",
         description=(
@@ -890,7 +873,7 @@ def retry_order(since: datetime) -> list[ScheduledJob]:
 
     A run still RUNNING from an earlier tick means its process died in that job (an out of memory kill), and
     every job listed after it never started. In list order each retry would die in the same place, which is how
-    the daily jobs after ``refresh_class_posts`` missed two mornings (#1865). Several such jobs go oldest try
+    the daily jobs after the class posts refresh missed two mornings (#1865). Several such jobs go oldest try
     first, so each gets a turn. A job that must follow one of them (``ScheduledJob.after``) stays behind it.
     """
     from core.models import ScheduledTaskRun

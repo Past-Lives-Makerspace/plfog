@@ -2,7 +2,7 @@
  *
  * Mounts Cropper.js on the chosen class photo, locked to a square, and writes the square to the
  * hidden [data-square-x], [data-square-y] and [data-square-size] inputs in the photo's own pixels,
- * which is what ClassRecord.set_square_photo checks and social.class_posts cuts. Cropper's preview
+ * which is what ClassRecord.set_square_photo checks. Cropper's preview
  * shows the square in [data-square-preview], the slide's window.
  *
  * Choosing another photo ([data-square-photo] radios) swaps the image and starts the square over:

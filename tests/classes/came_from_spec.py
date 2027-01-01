@@ -8,16 +8,13 @@ from typing import cast
 import pytest
 from django.core import mail
 from django.urls import reverse
-from django.utils import timezone
 
 from classes import marketing
 from classes.emails import emit_instructor_new_registration, send_admin_registration_notification
 from classes.factories import ClassOfferingFactory, InstructorFactory, RegistrationFactory, UserFactory
 from classes.models import ClassOffering, Registration, RegistrationAnswer, RegistrationQuestion
 from core.integrations.mailchimp import EmailClick
-from social.models import Newsletter
 from membership.models import Member
-from tests.membership.factories import MemberFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -43,19 +40,6 @@ def describe_came_from():
     def it_names_the_monthly_catalog_email_by_its_month(db):
         reg = _reg(came_from_source="newsletter", came_from_medium="email", came_from_campaign="dec-catalog")
         assert marketing.came_from(reg) == "December class catalog email"
-
-    def it_says_who_sent_the_catalog_and_when_when_the_portal_sent_it(db):
-        sender = MemberFactory(preferred_name="Morlock")
-        sent = timezone.make_aware(datetime.datetime(2026, 12, 5, 11, 0))
-        Newsletter.objects.create(month=datetime.date(2026, 12, 1), sent_at=sent, sent_by=sender)
-        reg = _reg(came_from_source="newsletter", came_from_campaign="dec-catalog")
-        assert marketing.came_from(reg) == "December class catalog email (sent Dec 5 by Morlock)"
-
-    def it_names_a_catalog_the_portal_sent_with_no_sender_on_file(db):
-        sent = timezone.make_aware(datetime.datetime(2026, 12, 5, 11, 0))
-        Newsletter.objects.create(month=datetime.date(2026, 12, 1), sent_at=sent)
-        reg = _reg(came_from_source="newsletter", came_from_campaign="dec-catalog")
-        assert marketing.came_from(reg) == "December class catalog email (sent Dec 5)"
 
     def it_names_another_newsletter_by_its_tag(db):
         reg = _reg(came_from_source="newsletter", came_from_campaign="holiday-hours")
@@ -287,18 +271,16 @@ def _click(
 def describe_credit_newsletter_click():
     """Morlock, 2026-12-15: "add the people who clicked through the newsletter beforehand to the newsletter category"."""
 
-    def it_credits_a_click_in_the_week_before_as_that_months_catalog(db):
-        sent = timezone.make_aware(datetime.datetime(2026, 12, 5, 11, 0))
-        Newsletter.objects.create(month=datetime.date(2026, 12, 1), sent_at=sent, mailchimp_campaign_id="mc-dec")
+    def it_credits_a_click_in_the_week_before_as_that_email(db):
         reg = _reg()
         assert marketing.credit_newsletter_click(reg, _Clicks(_click(reg, 2))) is True
         reg.refresh_from_db()
         assert (reg.came_from_source, reg.came_from_medium, reg.came_from_campaign) == (
             "newsletter",
             "email",
-            "dec-catalog",
+            "december-catalog",
         )
-        assert marketing.came_from(reg) == "December class catalog email (sent Dec 5)"
+        assert marketing.came_from(reg) == "Past Lives newsletter (december-catalog)"
         assert marketing.came_from_tally(reg) == (1, 14800)
 
     def it_names_any_other_email_by_its_title(db):

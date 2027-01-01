@@ -406,7 +406,7 @@ class Submission(models.Model):
         blank=True,
         help_text=(
             "For a class post its member deleted or asked to delete: the class runs only it stood for, so it is "
-            "known again when their dates move (social.class_posts.runs_only_in)."
+            "known again when their dates move (social.class_post_rules.runs_only_in)."
         ),
     )
 
@@ -477,8 +477,8 @@ class Submission(models.Model):
         """Hide the submission and keep it, so a delete can be undone.
 
         Args:
-            by_submitter: The member it belongs to asked for this, so a class post is never filed again
-                (``social.class_posts.file_post``). The portal's own take downs leave it off.
+            by_submitter: The member it belongs to asked for this: the class runs only it stood for are kept
+                (:meth:`remember_runs`). The portal's own take downs leave it off.
         """
         if by_submitter:
             self.remember_runs()
@@ -489,7 +489,7 @@ class Submission(models.Model):
     def remember_runs(self) -> None:
         """Add the class runs only this post stands for to ``deleted_run_ids``. Done when a delete is asked for
         and again when it happens, so a date that moved while the ask waited is still known."""
-        from social.class_posts import runs_only_in
+        from social.class_post_rules import runs_only_in
 
         self.deleted_run_ids = sorted({*self.deleted_run_ids, *runs_only_in(self)})
         self.save(update_fields=["deleted_run_ids"])
@@ -539,11 +539,11 @@ class Submission(models.Model):
             )
 
     def instructor_handle_problems(self) -> list[str]:
-        """What keeps this class post off the calendar (``social.class_posts.handle_problems``), read from its saved
+        """What keeps this class post off the calendar (``social.class_post_rules.handle_problems``), read from its saved
         caption; empty for any other post."""
         if self.plan_kind != Submission.PlanKind.SINGLE or self.class_offering is None:
             return []
-        from social.class_posts import handle_problems
+        from social.class_post_rules import handle_problems
 
         caption = Submission.objects.filter(pk=self.pk).values_list("caption", flat=True).get()
         return handle_problems(self.class_offering, caption)
@@ -1555,24 +1555,13 @@ class SocialSettings(models.Model):
     cadence_live_since = models.DateTimeField(
         null=True,
         blank=True,
-        help_text=(
-            "When refile_class_posts --apply first ran (#1551). Until then refreshes file no new class posts and "
-            "take none down; they only redraw the ones already filed."
-        ),
+        help_text="When the one-off refile of class posts first ran (#1551), kept as a record.",
     )
     auto_publish = models.BooleanField(
         default=False,
         help_text=(
             "Whether the portal posts scheduled posts to Instagram itself. Off: posts go out from Meta Business "
             "Suite, and the portal is the calendar and the submission inbox (Morlock, 2026-12-19)."
-        ),
-    )
-    auto_generate = models.BooleanField(
-        default=True,
-        help_text=(
-            "Whether the portal draws and files class posts, catalogs and newsletters by itself when a class "
-            "changes. Off: nothing is drawn in the background; Rebuild Now on the Newsletter tab still works "
-            '(Morlock, 2026-12-23: "PLease pause that feature").'
         ),
     )
     updated_at = models.DateTimeField(auto_now=True, help_text="When a setting last changed.")
@@ -1599,191 +1588,12 @@ class SocialSettings(models.Model):
         return settings
 
     @classmethod
-    def generating_is_on(cls) -> bool:
-        """True unless the team paused drawing posts in the background; read without making the row."""
-        return not cls.objects.filter(pk=1, auto_generate=False).exists()
-
-    @classmethod
     def publishing_is_on(cls) -> bool:
         """True when the portal may post to Instagram itself; read without making the row."""
         return cls.objects.filter(pk=1, auto_publish=True).exists()
-
-    @classmethod
-    def cadence_is_live(cls) -> bool:
-        """True once the one-off refile has been applied (``cadence_live_since``); read without making the row."""
-        return cls.objects.filter(pk=1, cadence_live_since__isnull=False).exists()
-
-    @classmethod
-    def turn_cadence_on(cls) -> None:
-        """Record that the refile was applied, once: the first time stays."""
-        cls.current()
-        cls.objects.filter(pk=1, cadence_live_since__isnull=True).update(cadence_live_since=timezone.now())
 
     def set_monthly_boost_budget(self, cents: int, *, by: Member) -> None:
         """Change the monthly boost budget, recording who did it."""
         self.monthly_boost_budget_cents = cents
         self.updated_by = by
         self.save(update_fields=["monthly_boost_budget_cents", "updated_by", "updated_at"])
-
-
-class Newsletter(models.Model):
-    """A month's class newsletter: built from the month's classes as pictures, tested, then sent (Morlock, 2026-12-05).
-
-    ``social.newsletter.build`` draws it when someone presses Build (:class:`MonthBuild`), until it is sent. It
-    reaches Mailchimp only when someone on the team asks: a test first, to their own inbox, and Send to
-    the list only once a test has gone out of exactly what would be sent (``html`` is compared by
-    ``tested_hash``). The December 2026 send that went out unread in Gmail's dark mode is why.
-    """
-
-    class Status(models.TextChoices):
-        DRAFT = "draft", "Draft"
-        SENDING = "sending", "Sending"
-        SENT = "sent", "Sent"
-
-    month = models.DateField(unique=True, help_text="The first day of the month the newsletter is for.")
-    status = models.CharField(
-        max_length=8,
-        choices=Status.choices,
-        default=Status.DRAFT,
-        db_default=Status.DRAFT,
-        help_text=(
-            "Draft until someone presses Send to the List; Sending until Mailchimp confirms it (#1867); Sent after. "
-            "Only a draft is redrawn, tested or sent."
-        ),
-    )
-    html = models.TextField(blank=True, default="", db_default="", help_text="The email as built, its pictures by URL.")
-    built_at = models.DateTimeField(null=True, blank=True, help_text="When it was last drawn from the month's classes.")
-    class_count = models.PositiveIntegerField(default=0, db_default=0, help_text="How many classes it shows.")
-    mailchimp_campaign_id = models.CharField(
-        max_length=32,
-        blank=True,
-        default="",
-        db_default="",
-        help_text="The Mailchimp draft holding it, once one exists.",
-    )
-    tested_hash = models.CharField(
-        max_length=64, blank=True, default="", db_default="", help_text="A fingerprint of the html last sent as a test."
-    )
-    tested_at = models.DateTimeField(null=True, blank=True, help_text="When the last test was sent.")
-    tested_by = models.ForeignKey(
-        "membership.Member",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="+",
-        help_text="Who sent the last test, to their own inbox.",
-    )
-    sent_at = models.DateTimeField(null=True, blank=True, help_text="When Send to the List was pressed.")
-    sent_by = models.ForeignKey(
-        "membership.Member",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="+",
-        help_text="Who pressed Send to the List.",
-    )
-
-    class Meta:
-        ordering = ["-month"]
-
-    def __str__(self) -> str:
-        return f"{self.month:%B %Y} class newsletter ({self.get_status_display()})"
-
-    @classmethod
-    def is_being_sent(cls, month: datetime.date) -> bool:
-        """Whether Mailchimp has yet to confirm a send of ``month``'s newsletter (#1867)."""
-        return cls.objects.filter(month=month, status=cls.Status.SENDING).exists()
-
-    @property
-    def html_hash(self) -> str:
-        import hashlib
-
-        return hashlib.sha256(self.html.encode()).hexdigest()
-
-    @property
-    def tested_as_built(self) -> bool:
-        """A test went out of exactly this html: the one condition for Send to the list."""
-        return bool(self.html) and self.tested_hash == self.html_hash
-
-
-class MonthBuild(models.Model):
-    """The last build of one month's newsletter or Instagram catalog: asked for, finished, and what it was drawn
-    from (#1865).
-
-    Someone on the team presses Build; :meth:`request` queues ``social.tasks.build_month``, and
-    ``social.month_builds.build`` draws the month and saves here how it went. ``fingerprint`` is what the month's
-    classes said when it was drawn, so the page can say they have changed since.
-    """
-
-    #: How long a build may stay unfinished before it counts as lost (the worker was stopped mid build), so Build
-    #: can be pressed again. A full month draws in about a minute, plus whatever waits ahead of it in the queue.
-    LOST_AFTER = datetime.timedelta(hours=1)
-
-    class Kind(models.TextChoices):
-        NEWSLETTER = "newsletter", "Newsletter"
-        CATALOG = "catalog", "Catalog"
-
-    kind = models.CharField(max_length=12, choices=Kind.choices, help_text="Which of the month's two builds this is.")
-    month = models.DateField(help_text="The first day of the month it covers.")
-    requested_at = models.DateTimeField(null=True, blank=True, help_text="When someone last pressed Build.")
-    finished_at = models.DateTimeField(null=True, blank=True, help_text="When a build last ended, drawn or not.")
-    built_at = models.DateTimeField(null=True, blank=True, help_text="When it was last drawn.")
-    fingerprint = models.CharField(
-        max_length=64, blank=True, default="", help_text="What the month's classes said when it was last drawn."
-    )
-    error = models.TextField(
-        blank=True, default="", help_text="Why the last build drew nothing, for the team; blank when it drew."
-    )
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=["kind", "month"], name="social_month_build_once")]
-
-    def __str__(self) -> str:
-        return f"{self.month:%B %Y} {self.get_kind_display().lower()} build"
-
-    @property
-    def is_unfinished(self) -> bool:
-        """Asked for, and no build has ended since."""
-        return self.requested_at is not None and (self.finished_at is None or self.finished_at < self.requested_at)
-
-    @property
-    def is_building(self) -> bool:
-        """Waiting for the worker or being drawn now."""
-        return self.is_unfinished and not self.is_lost
-
-    @property
-    def is_lost(self) -> bool:
-        """Asked for over :attr:`LOST_AFTER` ago and never finished."""
-        return (
-            self.is_unfinished
-            and self.requested_at is not None
-            and self.requested_at < timezone.now() - self.LOST_AFTER
-        )
-
-    @classmethod
-    def request(cls, kind: str, month: datetime.date) -> bool:
-        """Queue a build of ``month``'s ``kind``; False, and nothing queued, while one is already building or the
-        newsletter it would redraw is being sent (#1867)."""
-        from core.tasks import enqueue_in_transaction
-        from social.tasks import build_month
-
-        if kind == cls.Kind.NEWSLETTER and Newsletter.is_being_sent(month):
-            return False
-        with transaction.atomic():
-            cls.objects.get_or_create(kind=kind, month=month)
-            build = cls.objects.select_for_update().get(kind=kind, month=month)
-            if build.is_building:
-                return False
-            build.requested_at = timezone.now()
-            build.save(update_fields=["requested_at"])
-            enqueue_in_transaction(build_month, kind, month.year, month.month)
-        return True
-
-    def finish(self, *, error: str = "", fingerprint: str = "") -> None:
-        """Save how a build ended: drawn from the classes ``fingerprint`` stands for, or not drawn and why."""
-        self.finished_at, self.error = timezone.now(), error
-        fields = ["finished_at", "error"]
-        if fingerprint:
-            self.built_at, self.fingerprint = self.finished_at, fingerprint
-            fields += ["built_at", "fingerprint"]
-        self.save(update_fields=fields)

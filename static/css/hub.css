@@ -4981,12 +4981,6 @@ mark { background: color-mix(in srgb, var(--color-tuscan-yellow) 30%, transparen
     margin: 0;
 }
 
-/* Inside the Android app the Instagram Share sends the class link; this line says so (#1254). */
-.pl-qr-share__note {
-    font-size: 0.8125rem;
-    margin: 0.75rem 0 0;
-}
-
 /* Share & Print's Discount QR picker (#1452), under the class card's QR. */
 .pl-qr-discount__field {
     margin-bottom: 1rem;

@@ -1,14 +1,13 @@
 """A class's best square photo and Edit Layout (Morlock, 2026-12-05).
 
-The class keeps which photo and the square cut from it (ClassRecord.set_square_photo); its post, its
-catalog page and its flier use that square (social.class_posts); the team sets it from a class post on
-the Content Calendar (social.team_views.layout). Factory photos are 4 × 4 pixels, so squares are small.
+The class keeps which photo and the square cut from it (ClassRecord.set_square_photo); the team sets it
+from a class post on the Content Calendar (social.team_views.layout). The portal draws nothing from it
+any more (#1946). Factory photos are 4 × 4 pixels, so squares are small.
 Names are factory strings no changelog could contain (STANDARDS.md section 8).
 """
 
 from __future__ import annotations
 
-import dataclasses
 import datetime
 import io
 from typing import Any
@@ -23,9 +22,10 @@ from PIL import Image
 from classes.factories import ClassImageFactory, ClassOfferingFactory, ClassSessionFactory
 from classes.models import ClassImage, ClassOffering, oriented_size
 from membership.models import AdminCapability, Member
-from social import class_posts
+from social import class_post_rules
 from social.models import Submission
 from tests.membership.factories import MemberFactory
+from tests.social.class_runs import class_post
 from tests.social.conftest import signed_in
 
 pytestmark = pytest.mark.django_db
@@ -69,6 +69,13 @@ def _published(day: datetime.date, **fields: Any) -> ClassOffering:
     ClassOffering.objects.filter(pk=offering.pk).update(status=ClassOffering.Status.PUBLISHED)
     offering.refresh_from_db()
     return offering
+
+
+def _filed() -> Submission:
+    """A class post of a published class, under the key its date gives it, as the portal used to file one."""
+    offering = _published(_day())
+    [period] = class_post_rules.periods(offering.class_record)
+    return class_post(offering, period.key)
 
 
 def _photo(width: int, height: int, color: str = "green") -> SimpleUploadedFile:
@@ -120,91 +127,10 @@ def describe_the_class_choice():
             oriented_size(offering.image)
 
 
-def describe_the_post_photo():
-    def it_cuts_the_post_photo_to_the_square_and_ignores_one_that_no_longer_fits():
-        offering = _published(_day())
-        record = offering.class_record
-        record.set_square_photo(None, 1, 1, 2)
-        post = class_posts.class_post(record, _day().year, _day().month)
-        assert post is not None and post.square == (1, 1, 2)
-        assert post.photo().size == (2, 2)
-        record.square_crop_size = 9
-        post = class_posts.class_post(record, _day().year, _day().month)
-        assert post is not None and post.photo().size == (4, 4)
-
-    def it_keeps_a_large_photo_no_bigger_than_any_picture_needs():
-        # A month's newsletter and catalog hold every class's photo at once (2026-12-10, out of memory).
-        offering = _published(_day())
-        image = ClassImageFactory(class_offering=offering, image=_photo(1600, 1067))
-        offering.class_record.set_square_photo(image, 0, 0, 1067)
-        post = class_posts.class_post(offering.class_record, _day().year, _day().month)
-        assert post is not None and post.photo().size == (class_posts.PHOTO_SHORT_SIDE,) * 2
-        post = dataclasses.replace(post, square=None)
-        assert post.photo().size == (1248, class_posts.PHOTO_SHORT_SIDE)
-
-    def it_cuts_the_same_square_from_a_banner_decoded_at_half_its_size():
-        buffer = io.BytesIO()
-        two_tone = Image.new("RGB", (2400, 1800), "red")
-        two_tone.paste((0, 0, 255), (1200, 0, 2400, 1800))
-        two_tone.save(buffer, format="JPEG")
-        banner = SimpleUploadedFile("pebblecrest.jpg", buffer.getvalue(), content_type="image/jpeg")
-        offering = _published(_day(), image=banner)
-        offering.class_record.set_square_photo(None, 700, 0, 1700)
-        post = class_posts.class_post(offering.class_record, _day().year, _day().month)
-        assert post is not None
-        cut = post.photo()
-        assert cut.size == (class_posts.PHOTO_SHORT_SIDE,) * 2
-        # The square starts 500px left of the seam: 500 of its 1700px (245 of 832) are red, the rest blue.
-        assert cut.getpixel((40, 400))[0] > 200 and cut.getpixel((40, 400))[2] < 60
-        assert cut.getpixel((600, 400))[2] > 200 and cut.getpixel((600, 400))[0] < 60
-        assert cut.getpixel((236, 400))[2] < 60 and cut.getpixel((254, 400))[2] > 200
-
-    def it_never_decodes_a_small_square_below_the_bound():
-        offering = _published(_day(), image=_photo(2400, 1800))
-        offering.class_record.set_square_photo(None, 0, 0, 700)
-        post = class_posts.class_post(offering.class_record, _day().year, _day().month)
-        assert post is not None and post.photo().size == (700, 700)
-
-    def it_takes_the_photo_from_the_gallery_or_the_newest_banner():
-        offering = _published(_day())
-        record = offering.class_record
-        image = ClassImageFactory(class_offering=offering, image=_photo(10, 6))
-        record.set_square_photo(image, 2, 0, 6)
-        post = class_posts.class_post(record, _day().year, _day().month)
-        assert post is not None and post.photo_field == record.square_photo.image and post.photo().size == (6, 6)
-        record.set_square_photo(None, 0, 0, 2)
-        post = class_posts.class_post(record, _day().year, _day().month)
-        assert post is not None and post.photo_field == record.square_banner_run().image
-
-    def it_falls_back_to_the_lead_run_when_no_run_has_a_banner_any_more():
-        offering = _published(_day())
-        record = offering.class_record
-        record.set_square_photo(None, 0, 0, 2)
-        ClassOffering.objects.filter(pk=offering.pk).update(image="")
-        lead = ClassOffering.objects.get(pk=offering.pk)
-        record.refresh_from_db()
-        assert class_posts._square_source(record, lead) == (lead.image, None)
-
-    def it_redraws_the_post_now_and_queues_the_rest(bucket, monkeypatch, django_capture_on_commit_callbacks):
-        from social import tasks
-
-        offering = _published(_day())
-        refreshed: list[int] = []
-        monkeypatch.setattr(tasks, "_refresh_class", refreshed.append)
-        [key] = class_posts.keys_for(offering.class_record_id)
-        with django_capture_on_commit_callbacks(execute=True):
-            outcome = class_posts.redraw_for_square(offering.class_record_id, key)
-        assert outcome == "filed"
-        assert refreshed == [offering.class_record_id]
-        assert not Submission.objects.filter(plan_kind=Submission.PlanKind.CATALOG).exists()  # built on a button
-
-
 def describe_edit_layout():
     @pytest.fixture
     def post(bucket) -> Submission:
-        offering = _published(_day())
-        class_posts.file_class_post(offering.class_record_id, _day().year, _day().month)
-        return Submission.objects.get(plan_kind=Submission.PlanKind.SINGLE)
+        return _filed()
 
     def it_offers_edit_layout_on_a_class_post_to_the_team_only(client, post):
         here = reverse("social:post", kwargs={"pk": post.pk})
@@ -247,7 +173,7 @@ def describe_edit_layout():
         client = signed_in(MemberFactory(full_legal_name="Pellam Quarrystone"))
         assert client.get(reverse("social:layout", kwargs={"pk": post.pk})).status_code == 403
 
-    def it_saves_the_square_redraws_and_goes_back_to_the_post(client, post):
+    def it_saves_the_square_and_goes_back_to_the_post(client, post):
         image = ClassImageFactory(class_offering=post.class_offering)
         client = signed_in(_manager())
         url = reverse("social:layout", kwargs={"pk": post.pk})
@@ -287,9 +213,7 @@ def describe_edit_layout():
 def describe_edit_layout_in_the_calendar_popup():
     @pytest.fixture
     def post(bucket) -> Submission:
-        offering = _published(_day())
-        class_posts.file_class_post(offering.class_record_id, _day().year, _day().month)
-        return Submission.objects.get(plan_kind=Submission.PlanKind.SINGLE)
+        return _filed()
 
     CALENDAR = "/social-media/calendar/?month=2030-01"
 
@@ -339,9 +263,7 @@ def describe_edit_layout_from_the_inbox():
 
     @pytest.fixture
     def post(bucket) -> Submission:
-        offering = _published(_day())
-        class_posts.file_class_post(offering.class_record_id, _day().year, _day().month)
-        return Submission.objects.get(plan_kind=Submission.PlanKind.SINGLE)
+        return _filed()
 
     def it_puts_edit_layout_on_a_class_posts_card_and_the_popup_on_the_page(post):
         from tests.social.factories import make_post

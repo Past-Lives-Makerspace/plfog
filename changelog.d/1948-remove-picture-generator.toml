@@ -1,0 +1,11 @@
+bump = "minor"
+audience = ["admins"]
+feature = "social.team"
+date = "2026-12-31"
+title = "The portal no longer draws class posts, catalogs or newsletters"
+changes = [
+  "Saving a class, a session or a photo no longer draws or files an Instagram post, and no daily job draws one either. Posts are made by hand and sent in through Submit a Post.",
+  "The Newsletter tab, its Build buttons and the Send to the List button are gone.",
+  "A class page's Share & Print card no longer offers the Story and Post pictures.",
+  "Posts already in the Inbox, on the Content Calendar or in the Archive stay as they are.",
+]
