@@ -28,7 +28,7 @@ from core.guidance import GUIDANCE, covers, url_for
 from core.whats_new import TABS
 from membership.models import AdminCapability, Member
 from tests.features import turn_on
-from tests.membership.factories import GuildFactory, MembershipPlanFactory
+from tests.membership.factories import EquipmentFactory, GuildFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -91,6 +91,7 @@ def admin_lead(client: Client) -> Member:
     GuildFactory(guild_lead=member, show_cubbies_tab=True)
     GuildFactory(slug=settings.KILN_GUILD_SLUG, name="Ceramics Guild")  # guild.kiln-tickets lives on its page
     ClassOfferingFactory(instructor=member)
+    EquipmentFactory()  # reservations.who-can-reserve lives on an item's manage page
     client.login(username="lead", password="pass")
     return member
 

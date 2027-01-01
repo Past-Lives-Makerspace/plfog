@@ -130,6 +130,7 @@ PAGE_NAMES = {
     "hub_event_review_queue": "Events Awaiting Review",
     "hub_compose": "Email Members",
     "hub_equipment_index": "Reservations",
+    "hub_equipment_manage": "Reservations › Manage",
     "hub_guild_detail": "Guild Page",
     "hub_guild_edit": "Guild Settings",
     "hub_guild_orientations": "Guild Settings › Orientations",
@@ -162,6 +163,7 @@ PAGE_NAMES = {
 
 #: What the tab a ``query`` value opens is called on its page.
 TAB_NAMES = {
+    "access": "Who Can Reserve",
     "account": "Account",
     "admin": "Admin",
     "announcements": "Email Members",
@@ -249,6 +251,21 @@ def _kiln_guild_slug(member: Member) -> dict[str, Any]:
     from django.conf import settings
 
     return {"slug": settings.KILN_GUILD_SLUG}
+
+
+def _managed_item_slug(member: Member) -> dict[str, Any]:
+    """An item ``member`` manages, a room or space first: where Who Can Reserve (#1952) opens.
+
+    Raises ``ValueError`` when they manage none, so the entry is left out.
+    """
+    from membership.models import Equipment
+
+    items = list(Equipment.objects.active().select_related("guild").order_by("name"))
+    managed = member.manageable_equipment_ids(items)
+    mine = sorted((item for item in items if item.pk in managed), key=lambda item: item.kind == Equipment.Kind.TOOL)
+    if not mine:
+        raise ValueError(f"Member {member.pk} manages no item")
+    return {"slug": mine[0].slug}
 
 
 def _a_taught_class(member: Member) -> dict[str, Any]:
@@ -813,6 +830,24 @@ _GUIDANCE_LIST = (
             "schedule",
         ),
         summary="Reserve a piece of guild equipment for a time.",
+    ),
+    # Rooms and who can reserve them (#1952): the item manage page's Who Can Reserve tab.
+    Guidance(
+        key="reservations.who-can-reserve",
+        audiences=("guild-staff", "equipment-managers", "admins"),
+        title="Who Can Reserve",
+        keywords=("room", "space", "location", "access", "approved members", "common area", "permission"),
+        summary="Choose who can reserve a room, space or tool you manage.",
+        url_name="hub_equipment_manage",
+        url_kwargs=_managed_item_slug,
+        query={"tab": "access"},
+        steps=(
+            "Open a room, space or tool you manage from Reservations, press Manage, then the Who Can Reserve tab.",
+            "Pick its own guild's lead and staff, all guild leads and staff and approved members, or every member. Press Save.",
+            "For a room that is a whole Location, turn on Reserves the whole location on the Details tab.",
+            "The guild picked in Site Settings, and admins, add and remove approved members under that setting.",
+        ),
+        target="reservations.who-can-reserve",
     ),
     # Sessions (#1096): Start and Stop on a machine reservation. The Bookings tab carries the member's button.
     Guidance(

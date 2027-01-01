@@ -27,6 +27,7 @@ from django.views.decorators.http import require_POST
 
 from hub.calendar_pages import calendar_nav_params, reservations_calendar_context
 from hub.forms import (
+    ApprovedReserverAddForm,
     EquipmentAgreementForm,
     EquipmentBlockForm,
     EquipmentCreditForm,
@@ -40,6 +41,7 @@ from hub.forms import (
     SpaceUseFields,
     EquipmentOrientationTypeFormSet,
     EquipmentReservationForm,
+    EquipmentReserveAccessForm,
     EquipmentSettingsForm,
     EquipmentStaffAddForm,
     OrientationCustomRequestForm,
@@ -76,7 +78,14 @@ from membership.models import (
     duration_label,
     money_display,
 )
-from membership.permissions import can_create_equipment, can_manage_equipment, creatable_equipment_kinds
+from membership.permissions import (
+    can_approve_reservers,
+    can_create_equipment,
+    can_manage_equipment,
+    can_reserve_equipment,
+    creatable_equipment_kinds,
+    reservable_equipment_ids,
+)
 
 logger = logging.getLogger("hub")
 
@@ -330,6 +339,7 @@ def _schedule_context(
     equipment: Equipment,
     member: Member | None,
     *,
+    may_reserve: bool,
     week_offset: int = 0,
     selected_day: date | None = None,
     manages: bool = False,
@@ -384,7 +394,8 @@ def _schedule_context(
     from membership.late_cancel import booking_sentence, cancel_sentence, policy_for_equipment
 
     policy = policy_for_equipment(equipment)
-    blockers = equipment.booking_blockers(member)
+    # Who Can Reserve (#1952), as the request reads it: a preview as someone it leaves out gets no form either.
+    blockers = equipment.booking_blockers(member) if may_reserve else [equipment.who_can_reserve_line]
     my_reservations: list[EquipmentReservation] = []
     unpaid_late_fee = unpaid_fine = None
     # A manager of this equipment never pays a late fee on it (#633), so no fee copy shows them. Role based,
@@ -438,7 +449,7 @@ def _schedule_context(
         "can_book": not blockers and bool(starts),
         "blockers": blockers,
         # The agree prompt sits where Book a Time would (#734); free when no agreement is set.
-        "awaits_agreement": equipment.awaits_agreement_from(member),
+        "awaits_agreement": may_reserve and equipment.awaits_agreement_from(member),
         "has_hours": bool(active_weekdays),
         # The timeline's legend line renders only where an orientation could ever show.
         "has_orientations": equipment.owned_orientation_types.active().exists(),
@@ -599,7 +610,9 @@ def _attach_season_holds(equipment_list: Sequence[Equipment], *, now: datetime) 
         equipment.season_holds = by_equipment[equipment.pk]
 
 
-def reservation_cards(member: Member | None, queryset: EquipmentQuerySet) -> list[dict[str, Any]]:
+def reservation_cards(
+    member: Member | None, queryset: EquipmentQuerySet, *, request: HttpRequest | None = None
+) -> list[dict[str, Any]]:
     """The card dicts ``hub/partials/equipment_cards.html`` renders: the one definition of a card (#502).
 
     The Reservations page and the guild page's Reservations tab both build their grid here,
@@ -614,6 +627,8 @@ def reservation_cards(member: Member | None, queryset: EquipmentQuerySet) -> lis
         member: The viewer, or ``None`` for an unlinked account (every card then reads
             "Membership inactive").
         queryset: The items to show, in display order.
+        request: The page's request, so Who Can Reserve (#1952) honors ``view_as``; without it the member's
+            own roles answer.
 
     Returns:
         One ``{"equipment", "access_state", "availability"}`` dict per item.
@@ -650,6 +665,12 @@ def reservation_cards(member: Member | None, queryset: EquipmentQuerySet) -> lis
         if member is not None and any(equipment.has_usage_agreement for equipment in equipment_list)
         else set()
     )
+    # Who Can Reserve (#1952): one read for the grid, and none while every item is open to every member.
+    reservable: set[int] = set()
+    if request is not None:
+        reservable = reservable_equipment_ids(request, equipment_list)
+    elif member is not None:
+        reservable = member.reservable_equipment_ids(equipment_list)
     return [
         {
             "equipment": equipment,
@@ -659,6 +680,7 @@ def reservation_cards(member: Member | None, queryset: EquipmentQuerySet) -> lis
                 has_unpaid_fee=has_unpaid_fee,
                 fined_guild_ids=fined_guild_ids,
                 accepted_agreements=accepted_agreements,
+                may_reserve=equipment.pk in reservable,
             ),
             "availability": equipment.availability_line(),
         }
@@ -695,7 +717,7 @@ def hub_equipment_index(request: HttpRequest) -> HttpResponse:
         filtered = filtered.filter(kind=kind_filter)
     if query:
         filtered = filtered.filter(name__icontains=query)
-    cards = reservation_cards(member, filtered)
+    cards = reservation_cards(member, filtered, request=request)
     return render(
         request,
         "hub/equipment_index.html",
@@ -890,13 +912,22 @@ def hub_equipment_detail(request: HttpRequest, slug: str) -> HttpResponse:
         raise Http404("This equipment has been retired.")
     member = _get_member(request)
     day = _parse_day(request.GET.get("day", ""))
-    schedule = _schedule_context(equipment, member, week_offset=_strip_week_of(day), selected_day=day, manages=manages)
+    may_reserve = can_reserve_equipment(request, equipment)
+    schedule = _schedule_context(
+        equipment,
+        member,
+        week_offset=_strip_week_of(day),
+        selected_day=day,
+        manages=manages,
+        may_reserve=may_reserve,
+    )
     # The schedule builder already looked the fee up once; the banner state reads the same answer.
     fined = schedule["unpaid_fine"]
     access_state = equipment.access_state(
         member,
         has_unpaid_fee=schedule["unpaid_late_fee"] is not None,
         fined_guild_ids=set() if fined is None else {fined.guild_id},
+        may_reserve=may_reserve,
     )
     # One row per unlocking orientation (#656): its live booking, Book link or paused note, way by way (#747).
     orientation_unlock_ways = (
@@ -1005,7 +1036,14 @@ def _render_schedule(
     """Render the HTMX-swapped schedule partial for the current member."""
     member = _get_member(request)
     manages = can_manage_equipment(request, equipment)
-    context = _schedule_context(equipment, member, week_offset=week_offset, selected_day=selected_day, manages=manages)
+    context = _schedule_context(
+        equipment,
+        member,
+        week_offset=week_offset,
+        selected_day=selected_day,
+        manages=manages,
+        may_reserve=can_reserve_equipment(request, equipment),
+    )
     return render(request, "hub/partials/equipment_schedule.html", context)
 
 
@@ -1048,6 +1086,11 @@ def hub_equipment_reserve(request: HttpRequest, slug: str) -> HttpResponse:
         return HttpResponse("Forbidden", status=403)
     week_offset = _parse_week_value(request.POST.get("week", "0"))
     selected_day = _parse_day(request.POST.get("day", ""))
+    if not can_reserve_equipment(request, equipment):
+        # Who Can Reserve (#1952), for a preview; the engine refuses the member's own crafted POST the same way.
+        response = _render_schedule(request, equipment, week_offset=week_offset, selected_day=selected_day)
+        trigger_toast(response, equipment.who_can_reserve_line, "error")
+        return response
     form = EquipmentReservationForm(request.POST)
     if not form.is_valid():
         response = _render_schedule(request, equipment, week_offset=week_offset, selected_day=selected_day)
@@ -1517,6 +1560,35 @@ def _manage_late_fees(equipment: Equipment) -> list[tuple[Any, Any]]:
     return [(fee, LateFeeWaiveForm(fee=fee)) for fee in fees]
 
 
+def _access_tab_context(
+    request: HttpRequest,
+    equipment: Equipment,
+    *,
+    access_form: EquipmentReserveAccessForm | None,
+    approve_form: ApprovedReserverAddForm | None,
+) -> dict[str, Any]:
+    """The Who Can Reserve tab (#1952): the three choices, and Approved Members for whoever may change that list.
+
+    The member picker reads every active member, so it is built only for that card.
+    """
+    approves = can_approve_reservers(request, equipment)
+    return {
+        "access_form": access_form
+        if access_form is not None
+        else EquipmentReserveAccessForm(instance=equipment, lists_approved=approves),
+        "approves_reservers": approves,
+        "approved_reservers": list(
+            AdminCapability.objects.filter(capability=AdminCapability.Capability.RESERVE_LOCATIONS).select_related(
+                "member", "granted_by__member"
+            )
+        )
+        if approves
+        else [],
+        "approve_form": (approve_form if approve_form is not None else ApprovedReserverAddForm()) if approves else None,
+        "approve_form_open": approve_form is not None,
+    }
+
+
 def _render_manage(
     request: HttpRequest,
     equipment: Equipment,
@@ -1530,6 +1602,8 @@ def _render_manage(
     slot_add_form: EquipmentOrientationSlotForm | None = None,
     block_form: EquipmentBlockForm | None = None,
     credit_form: EquipmentCreditForm | None = None,
+    access_form: EquipmentReserveAccessForm | None = None,
+    approve_form: ApprovedReserverAddForm | None = None,
     active_tab: str = "details",
     agreement_member_count: int | None = None,
 ) -> HttpResponse:
@@ -1559,6 +1633,7 @@ def _render_manage(
         {
             **_get_hub_context(request),
             **orientation_ctx,
+            **_access_tab_context(request, equipment, access_form=access_form, approve_form=approve_form),
             "equipment": equipment,
             "agreement_member_count": agreement_member_count,
             "form": form if form is not None else EquipmentForm(instance=equipment, **_form_scope(request, equipment)),
@@ -1942,13 +2017,13 @@ def hub_equipment_reservation_message(request: HttpRequest, pk: int) -> HttpResp
 
 @login_required
 def hub_equipment_manage(request: HttpRequest, slug: str) -> HttpResponse:
-    """The manage panel — Details, Staff, Hours & Limits, and Reservations tabs."""
+    """The manage panel — Details, Staff, Who Can Reserve, Hours & Limits, Reservations and Orientation tabs."""
     equipment = get_object_or_404(_equipment_queryset(), slug=slug)
     forbidden = _require_can_manage(request, equipment)
     if forbidden is not None:
         return forbidden
     active_tab = request.GET.get("tab", "details")
-    if active_tab not in {"details", "staff", "hours", "reservations", "orientation"}:
+    if active_tab not in {"details", "staff", "access", "hours", "reservations", "orientation"}:
         active_tab = "details"
     return _render_manage(request, equipment, active_tab=active_tab)
 

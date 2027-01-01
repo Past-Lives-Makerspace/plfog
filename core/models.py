@@ -836,6 +836,18 @@ class SiteConfiguration(models.Model):
             "Kiln Tickets, and guest accounts stay locked out of the member site."
         ),
     )
+    reservation_approver_guild = models.ForeignKey(
+        "membership.Guild",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        verbose_name="Guild that approves members for reservations",
+        help_text=(
+            "This guild's lead and staff choose the approved members who can reserve shared rooms. "
+            "Blank leaves it to admins."
+        ),
+    )
     suspended_member_signin_message = models.TextField(
         blank=True,
         default="Your membership is paused right now, so this account cannot sign in to the member site.",

@@ -23,7 +23,7 @@ from core.help_registry import HELP_KEYS, KEY_PATTERN
 from core.tours import TOURS
 from plfog.changelog import AUDIENCES
 from membership.models import AdminCapability, Member
-from tests.membership.factories import GuildFactory, GuildMembershipFactory, MemberFactory
+from tests.membership.factories import EquipmentFactory, GuildFactory, GuildMembershipFactory, MemberFactory
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -126,6 +126,7 @@ def describe_url_for():
     def it_resolves_every_url_that_needs_a_member():
         # An admin who leads a guild can open every registered page, Manage Classes included.
         member = _lead(fog_role=Member.FogRole.ADMIN)
+        EquipmentFactory()  # Who Can Reserve (#1952) opens on an item they manage
         for guidance in GUIDANCE.values():
             if guidance.url_kwargs is not None:
                 assert url_for(guidance.key, member).startswith("/"), guidance.key
@@ -145,6 +146,19 @@ def describe_url_for():
             # classes_review_access_required answers them with a 403, so Open it must not render.
             with pytest.raises(ValueError, match="cannot open Manage Classes"):
                 url_for("classes.review", _lead())
+
+    def describe_who_can_reserve():
+        def it_opens_a_room_they_manage_before_a_tool():
+            lead = _lead()
+            guild = lead.staffed_guilds.get()
+            EquipmentFactory(name="Anvil", guild=guild)
+            EquipmentFactory(name="Studio", guild=guild, kind="room")
+            assert url_for("reservations.who-can-reserve", lead) == "/equipment/studio/manage/?tab=access"
+
+        def it_hides_it_from_a_member_who_manages_nothing():
+            EquipmentFactory()
+            with pytest.raises(ValueError, match="manages no item"):
+                url_for("reservations.who-can-reserve", _member())
 
     def it_lands_on_the_tab_the_entry_names():
         assert url_for("guild.cubbies", _lead()) == "/guilds/led-guild/?tab=cubbies"

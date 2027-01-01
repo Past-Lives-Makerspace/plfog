@@ -36,13 +36,18 @@ display on an x-show element (FRONTEND rule 12).
     {% endif %}
     {% include "components/form_field.html" with field=form.description %}
     {% include "components/form_field.html" with field=form.area %}
+    {# Rooms (#1952): this item is the whole Location. The toggle draws no errors of its own, so the refusal sits under it. #}
+    <div class="pl-equip-whole-location" data-whole-location data-guidance-target="reservations.whole-location">
+      {% include "components/form_field.html" with field=form.reserves_location %}
+      {% for error in form.reserves_location.errors %}<p class="pl-field-error" role="alert">{{ error }}</p>{% endfor %}
+    </div>
     {% include "components/form_field.html" with field=form.location_note %}
 
     <section class="pl-equip-ways" aria-labelledby="ways-title" data-ways-editor
              x-data="plEquipWays({{ form.ways_count }})" @click="onClick($event)" @change="onChange($event)">
       <h3 class="hub-detail-label pl-equip-ways__title" id="ways-title">Ways to Qualify</h3>
-      <p class="pl-equip-ways__intro" x-show="count > 0"{% if not form.ways_count %} x-cloak{% endif %}>A member can reserve {{ form.ways_subject }} once they finish every orientation in any one way. Leave this empty and no orientation is needed.</p>
-      <p class="pl-equip-ways__intro" x-show="count === 0"{% if form.ways_count %} x-cloak{% endif %} data-ways-empty>No orientation is needed. Any active member can reserve {{ form.ways_subject }}. {% if form.has_orientations_to_pick %}Add a way to require one.{% else %}Create its orientation with + New Orientation.{% endif %}</p>
+      <p class="pl-equip-ways__intro" x-show="count > 0"{% if not form.ways_count %} x-cloak{% endif %}>A member{% if form.instance.who_can_reserve != 'everyone' %} who can reserve {{ form.ways_subject }} may book it{% else %} can reserve {{ form.ways_subject }}{% endif %} once they finish every orientation in any one way. Leave this empty and no orientation is needed.</p>
+      <p class="pl-equip-ways__intro" x-show="count === 0"{% if form.ways_count %} x-cloak{% endif %} data-ways-empty>No orientation is needed.{% if form.instance.who_can_reserve == 'everyone' %} Any active member can reserve {{ form.ways_subject }}.{% endif %} {% if form.has_orientations_to_pick %}Add a way to require one.{% else %}Create its orientation with + New Orientation.{% endif %}</p>
       {% if form.ways_formset.non_form_errors %}
       <ul class="pl-field-errors" data-ways-errors>
         {% for error in form.ways_formset.non_form_errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}

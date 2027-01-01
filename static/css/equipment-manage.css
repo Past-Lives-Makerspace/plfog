@@ -1,6 +1,18 @@
 /* The equipment Manage page (hub/equipment_manage.html), additions since #731.
    Its older rules (.pl-equip-hours-row, .pl-equip-days, .pl-equip-save-row) stay in hub.css. */
 
+/* The page title with its What's New button beside it (#1952). */
+.pl-equip-manage__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.625rem;
+    margin-bottom: 1rem;
+}
+.pl-equip-manage__head .hub-page-title {
+    margin: 0;
+}
+
 /* One card on the Hours & Limits and Reservations tabs, with the page's standard gap below it. */
 .pl-equip-panel {
     padding: 1.5rem;
@@ -348,4 +360,81 @@
     margin: 0.25rem 0 0.75rem;
     font-size: 0.875rem;
     color: var(--hub-text-muted);
+}
+
+/* Reserves the whole location (#1952), on the add form and Details: the switch under Location, its refusal under that. */
+.pl-equip-whole-location {
+    margin: 0.75rem 0 1.25rem;
+}
+.pl-equip-whole-location .pl-field-error {
+    margin-top: 0.5rem;
+}
+
+/* The Who Can Reserve tab (#1952): two cards at a readable width, each ending in its own action. */
+.pl-equip-access {
+    max-width: 720px;
+}
+.pl-equip-access .pl-equip-panel__title {
+    margin-bottom: 1rem;
+}
+.pl-equip-access__actions {
+    margin-top: 1.5rem;
+}
+.pl-equip-access .pl-radio-group + .pl-field-error {
+    margin-top: 0.75rem;
+}
+.pl-equip-access__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+}
+.pl-equip-access__title {
+    margin: 0;
+}
+.pl-equip-access__empty {
+    margin-top: 1rem;
+    color: var(--hub-text);
+}
+.pl-equip-access__table {
+    margin-top: 1rem;
+}
+.pl-equip-access__table th:last-child,
+.pl-equip-access__table td:last-child {
+    width: 4.5rem;
+    text-align: right;
+}
+/* The house table turns its rows into cards here; this one keeps the menu beside the name. */
+@media (max-width: 768px) {
+    .pl-equip-access__table,
+    .pl-equip-access__table tbody {
+        display: block;
+    }
+    .pl-equip-access__table tr {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        align-items: center;
+        padding: 0.75rem 1rem;
+    }
+    .pl-equip-access__table td,
+    .pl-equip-access__table td:last-child {
+        width: auto;
+        padding: 0;
+        overflow-wrap: anywhere;
+    }
+    .pl-equip-access__table td:nth-child(2) {
+        grid-row: 2;
+    }
+    .pl-equip-access__table td:last-child {
+        grid-column: 2;
+        grid-row: 1 / 3;
+    }
+}
+@media (max-width: 640px) {
+    .pl-equip-access__actions .pl-btn {
+        width: 100%;
+        min-height: 48px;
+    }
 }

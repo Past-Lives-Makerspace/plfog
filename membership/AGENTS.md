@@ -79,6 +79,7 @@ An `AdminCapability` both **routes** notifications to its holder and **grants** 
 | `REFUNDS` | nothing | Stripe refunds (`refund_authority_required`) |
 | `EQUIPMENT` (Equipment Administrator) | only the fallback for equipment with no managers or guild leadership | create and manage all equipment |
 | `SPACE_MANAGER` | nothing | create rooms and spaces; manages only what they add |
+| `RESERVE_LOCATIONS` (#1952) | nothing | reserve items set to guild staff and approved members; also given and removed by the guild Site Settings names (`permissions.can_approve_reservers`) |
 | `EVENT_CREATOR` | nothing | the event composer; every event is review-first (`permissions.event_create_mode`) |
 | `WEBMASTER` | `automation.failed` (once per job per Pacific day) | nothing |
 | `COUNCIL_SECRETARY` | nothing | the Council Reminders page (`council_secretary_required`) |
@@ -124,6 +125,8 @@ An `AdminCapability` both **routes** notifications to its holder and **grants** 
 
 ## Equipment reservations
 
+- **Who Can Reserve (#1952).** `Equipment.who_can_reserve` is read by one rule, `Equipment.reservable_ids`, which `Member.reservable_equipment_ids` answers by role (`booking_blockers`, so every booking road) and `permissions.reservable_equipment_ids` by request (`view_as`). Whoever manages an item may always reserve it. It never touches a booking or hold already made.
+- **Rooms (#1952).** A room is an item with `reserves_location` on: a Room or Space under its Location's own guild, one per Location (`Equipment.whole_location_problem`, `uq_equipment_whole_location`).
 - `EquipmentReservation.objects.holding()` (counts pending approval and payment) for availability; `confirmed()` for "in use right now".
 - `Equipment.charge_cents_for` is the one price engine, `checkout_amount_cents` the one amount check; `reserve()` re-runs it under its lock. `membership/equipment.py`: `start_reservation_checkout` holds `PENDING_PAYMENT`; `finalize_paid_reservation` is the one money-in-hand transition; an unpaid hold is deleted, never cancelled. `refund_if_paid` refunds in full on decline and cancel, except a started paid season (`keeps_payment_on_cancel`).
 - **Credit.** Hours credit lives in `billing.Credit` (`Credit.objects.balance_for`) and is never money. A paid booking takes hours, then dollar credit (`equipment.quote_booking`), then the card; `_locked_quote` refuses with `CREDIT_CHANGED_MESSAGE` when balances moved. A reservation is never refunded all as credit.

@@ -1936,6 +1936,11 @@ class MemberCapabilitiesForm(forms.Form):
         label=AdminCapability.Capability.SPACE_MANAGER.label,
         help_text=AdminCapability.DESCRIPTIONS[AdminCapability.Capability.SPACE_MANAGER],
     )
+    cap_reserve_locations = forms.BooleanField(
+        required=False,
+        label=AdminCapability.Capability.RESERVE_LOCATIONS.label,
+        help_text=AdminCapability.DESCRIPTIONS[AdminCapability.Capability.RESERVE_LOCATIONS],
+    )
     cap_event_creator = forms.BooleanField(
         required=False,
         label=AdminCapability.Capability.EVENT_CREATOR.label,
@@ -1984,6 +1989,7 @@ class MemberCapabilitiesForm(forms.Form):
         "cap_refunds": AdminCapability.Capability.REFUNDS,
         "cap_equipment": AdminCapability.Capability.EQUIPMENT,
         "cap_space_manager": AdminCapability.Capability.SPACE_MANAGER,
+        "cap_reserve_locations": AdminCapability.Capability.RESERVE_LOCATIONS,
         "cap_event_creator": AdminCapability.Capability.EVENT_CREATOR,
         "cap_webmaster": AdminCapability.Capability.WEBMASTER,
         "cap_tour_guide": AdminCapability.Capability.TOUR_GUIDE,
@@ -2106,6 +2112,7 @@ class SiteSettingsForm(_OwnFieldErrorsOnly):
             "former_member_signin_message",
             "guest_member_signin_message",
             "kiln_tickets_open",
+            "reservation_approver_guild",
             "suspended_member_signin_message",
             "sync_classes_enabled",
             "classes_calendar_color",
@@ -2152,6 +2159,15 @@ class SiteSettingsForm(_OwnFieldErrorsOnly):
             "public_google_calendar_id": forms.TextInput(attrs={"placeholder": "abc123@group.calendar.google.com"}),
             "discord_info_links_content": forms.Textarea(attrs={"rows": 14}),
         }
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # A guild hidden since it was picked stays choosable, or every later save of the page would be refused.
+        approver = cast(forms.ModelChoiceField, self.fields["reservation_approver_guild"])
+        approver.queryset = Guild.objects.filter(
+            Q(is_active=True) | Q(pk=self.instance.reservation_approver_guild_id)
+        ).order_by("name")
+        approver.empty_label = "No guild (admins only)"
 
     def save(self, commit: bool = True) -> SiteConfiguration:
         """Write only this form's columns, as ``_SiteConfigurationSliceForm`` does.
@@ -8689,6 +8705,7 @@ class EquipmentForm(forms.ModelForm):
             "photo",
             "description",
             "area",
+            "reserves_location",
             "location_note",
             "usage_agreement_url",
             "usage_agreement_text",
@@ -8823,6 +8840,11 @@ class EquipmentForm(forms.ModelForm):
         setup_location_field(
             self, hint="The area it sits in. A reservation shows the area in use on its guild page. Optional."
         )
+        self.fields[
+            "reserves_location"
+        ].help_text = (
+            "For a room or space that is the whole Location. Each Location has one, under the Location's own guild."
+        )
         # The usage agreement (#734): either, both or neither; any change asks every member again.
         agreement_link = self.fields["usage_agreement_url"]
         agreement_link.label = "Usage agreement link"
@@ -8872,6 +8894,13 @@ class EquipmentForm(forms.ModelForm):
         ways.equipment_pk = self.instance.pk
         if self.creates_orientation_type:
             self._refuse_duplicate_new_type_name()
+        # A kind or guild refused on its own field has its error already; don't judge the location by a missing value.
+        if cleaned.get("reserves_location") and {"area", "kind", "guild"} <= cleaned.keys():
+            problem = Equipment.whole_location_problem(
+                area=cleaned["area"], kind=cleaned["kind"], guild=cleaned["guild"], exclude_pk=self.instance.pk
+            )
+            if problem:
+                self.add_error("reserves_location", problem)
         return cleaned
 
     def _refuse_duplicate_new_type_name(self) -> None:
@@ -9773,6 +9802,68 @@ class EquipmentStaffAddForm(forms.Form):
         if self._equipment is not None and self._equipment.staff_memberships.filter(member=member).exists():
             raise forms.ValidationError("They already manage this equipment.")
         return member
+
+
+class EquipmentReserveAccessForm(forms.ModelForm):
+    """The manage page's Who Can Reserve card (#1952): one of the three :class:`Equipment.ReserveAccess` choices.
+
+    ``lists_approved`` says whether the viewer gets the Approved Members card, which the middle choice's hint
+    points at.
+    """
+
+    class Meta:
+        model = Equipment
+        fields = ["who_can_reserve"]
+        widgets = {"who_can_reserve": forms.RadioSelect}
+
+    def __init__(self, *args: Any, lists_approved: bool = False, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        access = Equipment.ReserveAccess
+        cast(forms.ChoiceField, self.fields["who_can_reserve"]).choices = [
+            (access.OWNING_GUILD, self.instance.owning_guild_label),
+            (access.APPROVED, access.APPROVED.label),
+            (access.EVERYONE, access.EVERYONE.label),
+        ]
+        self.choice_hints: dict[str, str] = {
+            access.OWNING_GUILD: "Other members see it and its schedule, but can't reserve it.",
+            access.APPROVED: (
+                "Approved members are the people listed below."
+                if lists_approved
+                else "Approved members are the people who hold the Can reserve locations permission."
+            ),
+            access.EVERYONE: "Any active member can reserve it.",
+        }
+
+
+class ApprovedReserverAddForm(forms.Form):
+    """+ Add a Member on the Approved Members card (#1952): gives one member "Can reserve locations", nothing else.
+
+    The house member picker (``inquiryMemberPicker``) over the active members who do not hold it yet.
+    """
+
+    MEMBER_LIST_ID = "approved-reserver-members"
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        from hub.cubby_forms import member_picker_field
+
+        # Its own ids: the Staff tab's add form on the same page already has an id_member.
+        kwargs.setdefault("auto_id", "id_reserver_%s")
+        super().__init__(*args, **kwargs)
+        self.fields["member"] = member_picker_field(self.MEMBER_LIST_ID)
+        labels = member_picker_labels(
+            Member.objects.active()
+            .without_hidden()
+            .exclude(admin_capabilities__capability=AdminCapability.Capability.RESERVE_LOCATIONS)
+            .order_by("full_legal_name", "pk")
+        )
+        self.member_options = [(label, f"Member #{member.pk}") for label, member in labels.items()]
+        self._members_by_label = member_picker_lookup(labels)
+
+    def clean_member(self) -> Member:
+        picked = self._members_by_label.get(member_picker_key(self.cleaned_data["member"]))
+        if picked is None:
+            raise forms.ValidationError("Pick a member from the list.")
+        return picked
 
 
 # --- Member wiki (spec A, PR A3) -------------------------------------------------------

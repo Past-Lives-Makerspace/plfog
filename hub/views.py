@@ -1041,7 +1041,9 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
     from hub.equipment_views import _equipment_queryset, reservation_cards
 
     guild_reservation_cards = (
-        reservation_cards(member, _equipment_queryset().on_guild_page(guild)) if member is not None else []
+        reservation_cards(member, _equipment_queryset().on_guild_page(guild), request=request)
+        if member is not None
+        else []
     )
 
     # The Cubbies tab (#977): while the guild has it on, for a linked Member (the Reservations
