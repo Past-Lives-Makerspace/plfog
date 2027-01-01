@@ -4652,7 +4652,9 @@ class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
 
     ``from_google`` is the composer over an event made in Google Calendar (#1953,
     :mod:`hub.google_takeover`): the instance is unsaved but the event is live, so it reads as
-    an announced one, with no announce time and nothing that would announce it.
+    an announced one, with no announce time and nothing that would announce it. ``audience_hold``
+    is then why its audience must stay, if it must; a saved event is asked for its own
+    (:func:`core.integrations.google_calendar.audience_hold`) when the answer changes.
     """
 
     instance: CommunityEvent
@@ -4738,10 +4740,12 @@ class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
         review_first: bool = False,
         can_publish_quietly: bool = False,
         from_google: bool = False,
+        audience_hold: str = "",
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
         self.from_google: bool = from_google
+        self._audience_hold = audience_hold
         for name in ("starts_at", "ends_at", "publish_at"):
             cast(forms.DateTimeField, self.fields[name]).input_formats = ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"]
         self.fields["publish_at"].label = "Announce at"
@@ -4912,8 +4916,16 @@ class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
             )
 
     def clean_google_calendar_target(self) -> str:
-        """Coerce a blank/omitted picker value to the default PUBLIC calendar."""
-        return self.cleaned_data.get("google_calendar_target") or CommunityEvent.GoogleCalendarTarget.PUBLIC
+        """Coerce a blank/omitted picker value to the default PUBLIC calendar, and refuse a change the event's
+        Google copy cannot take."""
+        from core.integrations.google_calendar import audience_hold
+
+        target = self.cleaned_data.get("google_calendar_target") or CommunityEvent.GoogleCalendarTarget.PUBLIC
+        if target != self.instance.google_calendar_target:
+            hold = self._audience_hold or audience_hold(self.instance)
+            if hold:
+                raise forms.ValidationError(hold)
+        return target
 
     def clean_description(self) -> str:
         return clean_rich_body(self.cleaned_data["description"])

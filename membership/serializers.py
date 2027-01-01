@@ -153,6 +153,16 @@ class CommunityEventSerializer(serializers.ModelSerializer):
             data["event_type"] = CommunityEvent.EventType.COMMUNITY.value
         return super().to_internal_value(data)
 
+    def validate_google_calendar_target(self, target: str) -> str:
+        """Refuse a change of calendar the event's Google copy cannot take, as the composer does (#1953)."""
+        from core.integrations.google_calendar import audience_hold
+
+        if self.instance is not None and target != self.instance.google_calendar_target:
+            hold = audience_hold(self.instance)
+            if hold:
+                raise serializers.ValidationError(hold)
+        return target
+
     def validate(self, attrs: dict) -> dict:
         instance = self.instance
         event_type = attrs.get("event_type", instance.event_type if instance else CommunityEvent.EventType.COMMUNITY)

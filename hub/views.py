@@ -9118,7 +9118,7 @@ def _google_event_composer(request: HttpRequest, entry: CalendarEvent) -> HttpRe
         form = _google_event_form(request, event, guild, refusal) if request.method == "POST" else None
     else:
         event = draft_event(entry, original)
-        form = _google_event_form(request, event, guild)
+        form = _google_event_form(request, event, guild, audience_hold=original.audience_hold)
         if request.method == "POST" and form.is_valid():
             event = form.save(commit=False)
             form.apply_hero_crop_to_instance(event)
@@ -9127,7 +9127,7 @@ def _google_event_composer(request: HttpRequest, entry: CalendarEvent) -> HttpRe
             except OriginalUnavailable as exc:
                 # Rolled back: the page goes back to an event with no row of its own.
                 event = draft_event(entry, original)
-                form = _google_event_form(request, event, guild, str(exc))
+                form = _google_event_form(request, event, guild, str(exc), audience_hold=original.audience_hold)
             else:
                 event.add_gallery_images(form.gallery_files)
                 messages.success(request, "Event saved.")
@@ -9151,14 +9151,16 @@ def _google_event_composer(request: HttpRequest, entry: CalendarEvent) -> HttpRe
 
 
 def _google_event_form(
-    request: HttpRequest, event: CommunityEvent, guild: Guild | None, refusal: str = ""
+    request: HttpRequest, event: CommunityEvent, guild: Guild | None, refusal: str = "", *, audience_hold: str = ""
 ) -> CommunityEventForm:
     """The composer's form over a Google-made ``event``, holding what was posted; ``refusal`` is why it was not saved."""
     scope: dict[str, Any] = (
         {"guild": guild} if guild is not None else {"guild_choices": _event_guild_choices(request, event)}
     )
     posted = (request.POST, request.FILES) if request.method == "POST" else ()
-    form = CommunityEventForm(*posted, instance=event, can_choose_audience=True, from_google=True, **scope)
+    form = CommunityEventForm(
+        *posted, instance=event, can_choose_audience=True, from_google=True, audience_hold=audience_hold, **scope
+    )
     if refusal:
         form.add_error(None, refusal)
     return form

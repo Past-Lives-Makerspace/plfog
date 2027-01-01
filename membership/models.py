@@ -9,7 +9,7 @@ import mimetypes
 import re
 import secrets
 from collections import Counter, defaultdict
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date as date_type
 from datetime import datetime as datetime_type
@@ -12209,6 +12209,17 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
             "daily iCal read re-imports it."
         ),
     )
+    google_schedule = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_default="",
+        help_text=(
+            "For an event made in Google Calendar (#1953): a fingerprint of the times and dates Google has, so a "
+            "save that does not change them leaves them, and the replies guests gave for one date, alone. Blank "
+            "for an event made here."
+        ),
+    )
     sync_state = models.CharField(
         max_length=12,
         choices=SyncState.choices,
@@ -12634,10 +12645,20 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         self._push_skipped_dates(actor=by)
         return new
 
-    def record_skips(self, dates: Iterable[date_type], *, by: User | None) -> None:
-        """Write the skipped dates and nothing else: :meth:`skip_dates` is the one that pushes the change."""
+    def record_skips(
+        self, dates: Iterable[date_type], *, by: User | None, google_ids: Mapping[date_type, str] | None = None
+    ) -> None:
+        """Write the skipped dates and nothing else: :meth:`skip_dates` is the one that pushes the change.
+
+        ``google_ids`` names the ones Google holds as changed dates (``google_instance_id``, #1953).
+        """
+        ids = google_ids or {}
         CommunityEventSkip.objects.bulk_create(
-            [CommunityEventSkip(event=self, date=on, skipped_by=by) for on in dates], ignore_conflicts=True
+            [
+                CommunityEventSkip(event=self, date=on, skipped_by=by, google_instance_id=ids.get(on, ""))
+                for on in dates
+            ],
+            ignore_conflicts=True,
         )
         self._forget_skips()
 
@@ -12663,7 +12684,22 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         self.push_to_google(actor=actor)
         self.push_to_discord(actor=actor)
 
-    def exdate_lines(self) -> list[str]:
+    def dates_kept_on_google(self) -> frozenset[date_type]:
+        """The skipped dates Google still holds as changed dates of this very series, each its own event here (#1953)."""
+        if self.pk is None or not self.google_event_id:
+            return frozenset()
+        kept = CommunityEvent.objects.filter(google_event_id=models.OuterRef("google_instance_id"))
+        dates = self.skips.exclude(google_instance_id="").filter(models.Exists(kept))
+        return frozenset(dates.values_list("date", flat=True))
+
+    @property
+    def is_date_of_google_series(self) -> bool:
+        """Whether this event's Google copy is one changed date of a series there (#1953), not an event by itself."""
+        return bool(self.google_event_id) and (
+            CommunityEventSkip.objects.filter(google_instance_id=self.google_event_id).exists()
+        )
+
+    def exdate_lines(self, *, leave_out: Collection[date_type] = ()) -> list[str]:
         """One iCal ``EXDATE`` line per skipped date, at the series' local start time with its zone named.
 
         The same form as ``DTSTART`` (:func:`membership.ical.ical_local_time`), so a subscribed
@@ -12671,7 +12707,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         """
         from membership.ical import ical_local_time
 
-        return [ical_local_time("EXDATE", self._start_on(on)) for on in sorted(self.skipped_dates)]
+        return [ical_local_time("EXDATE", self._start_on(on)) for on in sorted(self.skipped_dates - set(leave_out))]
 
     def _series_starts(self, frm: date_type, to: date_type) -> list[datetime_type]:
         """Start datetimes of every date the series falls on within ``[frm, to]``, skipped or not.
@@ -12824,6 +12860,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         Returns:
             True when the series was ended and kept; False when the event was removed.
         """
+        self._release_google_dates()
         if self.delete_ends_series:
             self.series_ends_on = self.delete_ends_on()
             self.save(update_fields=["series_ends_on", "updated_at"])
@@ -12835,6 +12872,22 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         self.remove_from_discord()
         self.delete()
         return False
+
+    def _release_google_dates(self) -> None:
+        """Let go of the dates that are events of their own here but live inside this series on Google (#1953).
+
+        Ending or removing the series there takes them with it. Each comes off Google first and is
+        left pending, so the retry job puts it back as an event by itself.
+        """
+        held = self.skips.exclude(google_instance_id="").values("google_instance_id")
+        for event in CommunityEvent.objects.filter(google_event_id__in=held):
+            event.remove_from_google()
+            for field, blank in self._GOOGLE_SYNC_RESET.items():
+                setattr(event, field, blank)
+            event.google_schedule = ""
+            if event.is_published:
+                event.sync_state = self.SyncState.PENDING
+            event.save(update_fields=[*self._GOOGLE_SYNC_RESET, "google_schedule", "updated_at"])
 
     @property
     def status_label(self) -> str:
@@ -13621,7 +13674,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         copy.discord_announce_channel_id = ""
         copy.discord_announce_message_id = ""
         copy.announcement_held = False
-        copy.import_source = copy.import_source_uid = ""
+        copy.import_source = copy.import_source_uid = copy.google_schedule = ""
         if self.photo:
             photo_name = os.path.basename(self.photo.name or "")
             with self.photo.open("rb") as source:
@@ -13710,6 +13763,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         """
         if self.moderation_state != self.ModerationState.PUBLISHED:
             raise InvalidEventTransition(f"Cannot unpublish an event in state '{self.moderation_state}'.")
+        self._release_google_dates()
         google_gone = self._remove_google_copy_strictly()
         discord_gone = self._remove_discord_copy_strictly()
         if not (google_gone and discord_gone):
@@ -13757,6 +13811,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
                 "google_event_id",
                 "google_calendar_id",
                 "google_ical_uid",
+                "google_schedule",
                 "sync_state",
                 "sync_error",
                 "synced_at",
@@ -14540,6 +14595,16 @@ class CommunityEventSkip(models.Model):
         help_text="Who skipped this date, from the event composer.",
     )
     created_at = models.DateTimeField(auto_now_add=True, help_text="When the date was skipped.")
+    google_instance_id = models.CharField(
+        max_length=1024,
+        blank=True,
+        default="",
+        db_default="",
+        help_text=(
+            "For a date that was changed on its own in Google Calendar (#1953): Google's id for it. The event here "
+            "with that google_event_id is the date now, and the series leaves Google's copy of it alone."
+        ),
+    )
 
     class Meta:
         ordering = ["date"]

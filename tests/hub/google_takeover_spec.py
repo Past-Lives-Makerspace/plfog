@@ -7,17 +7,21 @@ each calendar holds after the save, and after the next sync.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from django.contrib.auth.models import User
+from django.core.management import call_command
 from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from googleapiclient.errors import HttpError
 
+from core.integrations import google_calendar as gc
 from core.integrations.discord_events import DiscordEventsError, DiscordScheduledEventsClient
 from core.integrations.google_calendar import GoogleCalendarClient, GoogleCalendarError
 from core.models import CalendarFeed, EventDelivery, SiteConfiguration
@@ -26,7 +30,8 @@ from hub.calendar_service import sync_discord_feed_events, sync_guild_calendar
 from hub.discord_calendar_posts import announce_new_events
 from hub.officer_home import next_council_meeting
 from membership.models import AdminCapability, CalendarEvent, CommunityEvent, Guild, Member
-from tests.membership.factories import GuildFactory, MembershipPlanFactory
+from membership.serializers import CommunityEventSerializer
+from tests.membership.factories import CommunityEventFactory, GuildFactory, MembershipPlanFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -59,43 +64,98 @@ def _item(begins: datetime, *, hours: int = 2, **fields: Any) -> dict[str, Any]:
     } | fields
 
 
-class FakeGoogle(GoogleCalendarClient):
-    """The makerspace's Google calendars: what they hold, and every write they were sent."""
+class FakeGoogle:
+    """The Google Calendar API itself (the client's ``service``): what the calendars hold, and every write.
+
+    A patch behaves as Google documents one: a field left out stays, null clears, an object is
+    merged and a list replaced. ``events.update`` is not here, so using it fails.
+    """
 
     def __init__(self) -> None:
-        super().__init__(service=object())
         self.master: dict[str, Any] | None = None
         self.instances: list[dict[str, Any]] = []
+        self.made: dict[str, dict[str, Any]] = {}
         self.writes: list[tuple[str, str, str]] = []
         self.bodies: dict[str, dict[str, Any]] = {}
-        self.reads_fail = self.writes_fail = False
+        self.emailed: set[str] = set()
+        self.reads_fail = False
+        self.writes_fail: int = 0  # the HTTP status every write answers with
 
-    def find_master(self, calendar_id: str, ical_uid: str) -> dict[str, Any] | None:
-        if self.reads_fail:
-            raise GoogleCalendarError("timed out")
-        return self.master
+    def client(self) -> GoogleCalendarClient:
+        return GoogleCalendarClient(service=self)
 
-    def list_instances(self, calendar_id: str, event_id: str, *, until: datetime) -> list[dict[str, Any]]:
-        return self.instances
+    def events(self) -> FakeEvents:
+        return FakeEvents(self)
 
-    def _write(self, verb: str, calendar_id: str, event_id: str) -> None:
-        if self.writes_fail:
-            raise GoogleCalendarError("backend error")
-        self.writes.append((verb, calendar_id, event_id))
+    def held(self, event_id: str) -> dict[str, Any]:
+        """The stored event of this id, wherever it is."""
+        stored = {item["id"]: item for item in [*self.instances, *([self.master] if self.master else [])]}
+        return {**self.made, **stored}[event_id]
 
-    def insert_event(self, calendar_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        event_id = f"new{len(self.writes)}"
-        self._write("insert", calendar_id, event_id)
-        self.bodies[event_id] = body
-        return {"id": event_id, "iCalUID": f"{event_id}@google.com"}
 
-    def update_event(self, calendar_id: str, event_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        self._write("update", calendar_id, event_id)
-        self.bodies[event_id] = body
-        return {"id": event_id, "iCalUID": f"{event_id}@google.com"}
+class FakeEvents:
+    def __init__(self, google: FakeGoogle) -> None:
+        self.google = google
 
-    def delete_event(self, calendar_id: str, event_id: str) -> None:
-        self._write("delete", calendar_id, event_id)
+    def _read(self, answer: Any) -> Any:
+        broken = OSError("timed out") if self.google.reads_fail else None
+        return SimpleNamespace(execute=MagicMock(return_value=answer, side_effect=broken))
+
+    def _write(self, verb: str, calendar_id: str, event_id: str, send_updates: str, answer: Any) -> Any:
+        def execute() -> Any:
+            if self.google.writes_fail:
+                raise HttpError(MagicMock(status=self.google.writes_fail, reason="no"), b"{}")
+            self.google.writes.append((verb, calendar_id, event_id))
+            self.google.emailed.add(send_updates)
+            return answer()
+
+        return SimpleNamespace(execute=execute)
+
+    def list(self, **_: Any) -> Any:
+        return self._read({"items": [self.google.master] if self.google.master else []})
+
+    def instances(self, **_: Any) -> Any:
+        return self._read({"items": self.google.instances})
+
+    def get(self, *, calendarId: str, eventId: str) -> Any:  # noqa: N803 - Google's own names
+        return self._read(self.google.held(eventId))
+
+    def insert(self, *, calendarId: str, body: dict[str, Any], sendUpdates: str) -> Any:  # noqa: N803
+        event_id = f"new{len(self.google.writes)}"
+
+        def answer() -> dict[str, Any]:
+            self.google.bodies[event_id] = body
+            self.google.made[event_id] = {**body, "id": event_id, "iCalUID": f"{event_id}@google.com"}
+            return self.google.made[event_id]
+
+        return self._write("insert", calendarId, event_id, sendUpdates, answer)
+
+    def patch(
+        self,
+        *,
+        calendarId: str,  # noqa: N803
+        eventId: str,  # noqa: N803
+        body: dict[str, Any],
+        sendUpdates: str,  # noqa: N803
+        supportsAttachments: bool,  # noqa: N803
+    ) -> Any:
+        def answer() -> dict[str, Any]:
+            self.google.bodies[eventId] = body
+            held = self.google.held(eventId)
+            for key, value in body.items():
+                merged = {**held.get(key, {}), **value} if isinstance(value, dict) else value
+                held[key] = {k: v for k, v in merged.items() if v is not None} if isinstance(merged, dict) else merged
+                if value is None:
+                    del held[key]
+            return held
+
+        return self._write("patch", calendarId, eventId, sendUpdates, answer)
+
+    def move(self, *, calendarId: str, eventId: str, destination: str, sendUpdates: str) -> Any:  # noqa: N803
+        return self._write("move", destination, eventId, sendUpdates, lambda: self.google.held(eventId))
+
+    def delete(self, *, calendarId: str, eventId: str, sendUpdates: str) -> Any:  # noqa: N803
+        return self._write("delete", calendarId, eventId, sendUpdates, lambda: "")
 
 
 class FakeDiscord(DiscordScheduledEventsClient):
@@ -133,8 +193,9 @@ def clock():
 @pytest.fixture
 def google():
     fake = FakeGoogle()
-    with patch.object(GoogleCalendarClient, "from_settings", return_value=fake):
+    with patch.object(GoogleCalendarClient, "from_settings", return_value=fake.client()):
         yield fake
+    assert fake.emailed <= {"none"}  # whatever a spec did, no guest was emailed
 
 
 @pytest.fixture
@@ -407,7 +468,7 @@ def describe_saving_a_general_calendars_event():
         )
         assert response.status_code == 302
         event = CommunityEvent.objects.get()
-        assert google.writes == [("update", PUBLIC_CAL, "evt1")]
+        assert google.writes == [("patch", PUBLIC_CAL, "evt1")]
         assert google.bodies["evt1"]["summary"] == "Food Bank Day"
         assert (event.google_event_id, event.google_ical_uid, event.created_by) == ("evt1", UID, manager)
         assert event.event_type == TYPE.COMMUNITY
@@ -488,7 +549,7 @@ def describe_saving_a_general_calendars_event():
     ):
         row = _row(feeds["public"], _at(1, 9, 12), discord_event_id="d1")
         google.master = _item(_at(1, 9, 12))
-        google.writes_fail = True
+        google.writes_fail = 503
         response = _save(client, row, django_capture_on_commit_callbacks, title="Food Bank Day")
         page = response.content.decode()
         assert gt.UNREACHABLE in page
@@ -507,29 +568,151 @@ def describe_saving_a_general_calendars_event():
         assert google.writes == []
 
 
-def describe_sending_it_to_the_other_calendar():
-    """Google keeps an id per calendar, so a changed audience makes the event anew there and deletes the original."""
+#: What the portal knows nothing of, on a Google event.
+EXTRAS: dict[str, Any] = {
+    "attendees": [
+        {"email": "calendar@example.com", "organizer": True, "self": True, "responseStatus": "accepted"},
+        {"email": "guest@example.com", "responseStatus": "accepted"},
+        {"email": "other@example.com", "responseStatus": "declined"},
+    ],
+    "attachments": [{"fileUrl": "https://drive.example.com/agenda", "title": "Agenda"}],
+    "conferenceData": {"conferenceId": "abc-defg-hij"},
+    "reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": 30}]},
+    "colorId": "5",
+    "visibility": "public",
+    "guestsCanModify": True,
+    "guestsCanSeeOtherGuests": False,
+}
 
-    def it_makes_the_new_one_before_it_deletes_the_original(
+
+def _extras(item: dict[str, Any]) -> dict[str, Any]:
+    return {key: item.get(key) for key in EXTRAS}
+
+
+def describe_what_only_google_knows():
+    """Guests and their replies, attachments, the video call and the rest outlast every save here."""
+
+    def it_survives_the_first_save_a_later_one_and_a_retry(
         client, feeds, google, manager, django_capture_on_commit_callbacks
     ):
+        google.master = _item(_at(1, 9, 12), **EXTRAS)
+        _save(client, _row(feeds["public"], _at(1, 9, 12)), django_capture_on_commit_callbacks, title="First")
+        assert (google.master["summary"], _extras(google.master)) == ("First", EXTRAS)
+
+        event = CommunityEvent.objects.get()
+        edit = reverse("hub_event_edit", args=[event.pk])
+        later = _payload(client.get(edit).context["form"], title="Second", starts_at="2027-01-09T13:00")
+        google.writes_fail = 503
+        assert client.post(edit, later).status_code == 302
+        event.refresh_from_db()
+        assert event.sync_state == CommunityEvent.SyncState.FAILED
+        google.writes_fail = 0
+        call_command("retry_calendar_pushes")
+        assert (google.master["summary"], _extras(google.master)) == ("Second", EXTRAS)
+        assert datetime.fromisoformat(google.master["start"]["dateTime"]) == _at(1, 9, 13)
+        assert [write[0] for write in google.writes] == ["patch", "patch"]
+        assert google.emailed == {"none"}
+
+    def it_still_clears_what_the_portal_does_keep(client, feeds, google, manager, django_capture_on_commit_callbacks):
+        _weekly(google)
+        google.master |= EXTRAS
+        row = _row(feeds["public"], _at(1, 7, 18))
+        _save(client, row, django_capture_on_commit_callbacks, location="", repeat="none")
+        assert "location" not in google.master
+        assert "recurrence" not in google.master
+        assert _extras(google.master) == EXTRAS
+
+    def it_leaves_a_schedule_nobody_changed_out_of_the_save(
+        client, feeds, google, manager, django_capture_on_commit_callbacks
+    ):
+        # Rewriting a series' schedule could cost the replies guests gave for one date of it.
+        _weekly(google, without=(1,))
+        _save(client, _row(feeds["public"], _at(1, 7, 18)), django_capture_on_commit_callbacks, title="Renamed")
+        assert set(google.bodies["evt1"]) == {"summary", "location", "description"}
+        event = CommunityEvent.objects.get()
+        event.skip_dates(date(2027, 1, 28), date(2027, 1, 28), by=manager)
+        assert [line[-15:] for line in google.bodies["evt1"]["recurrence"][1:]] == [
+            "20270114T180000",
+            "20270128T180000",
+        ]
+
+    def it_turns_an_all_day_event_into_a_timed_one_only_when_its_times_change(
+        client, feeds, google, manager, django_capture_on_commit_callbacks
+    ):
+        google.master = _item(_at(1, 9, 0), start={"date": "2027-01-09"}, end={"date": "2027-01-10"})
+        _save(client, _row(feeds["public"], _at(1, 9, 0)), django_capture_on_commit_callbacks)
+        assert google.master["start"] == {"date": "2027-01-09"}
+        event = CommunityEvent.objects.get()
+        event.starts_at = _at(1, 9, 9)
+        event.save()
+        event.push_to_google()
+        assert google.master["start"] == _when(_at(1, 9, 9))
+
+
+def describe_changing_the_audience():
+    """The audience is the calendar an event is on, so a change moves it: the same event, all of it."""
+
+    def it_moves_the_event_with_everything_on_it(client, feeds, google, manager, django_capture_on_commit_callbacks):
+        extras = EXTRAS | {"attendees": [{"email": "room@example.com", "resource": True}]}
+        google.master = _item(_at(1, 9, 12), **extras)
         row = _row(feeds["public"], _at(1, 9, 12))
-        google.master = _item(_at(1, 9, 12))
         _save(client, row, django_capture_on_commit_callbacks, google_calendar_target="member")
-        assert google.writes == [("insert", MEMBER_CAL, "new0"), ("delete", PUBLIC_CAL, "evt1")]
-        assert CommunityEvent.objects.get().google_event_id == "new0"
+        assert google.writes == [("patch", PUBLIC_CAL, "evt1"), ("move", MEMBER_CAL, "evt1")]
+        assert _extras(google.master) == extras
+        event = CommunityEvent.objects.get()
+        assert (event.google_event_id, event.google_calendar_id) == ("evt1", MEMBER_CAL)
         assert _titles(client, "Food Bank") == 1
 
-    def it_leaves_the_original_alone_when_google_refuses(
+    def it_writes_nothing_when_google_refuses(client, feeds, google, manager, django_capture_on_commit_callbacks):
+        google.master = _item(_at(1, 9, 12))
+        google.writes_fail = 403
+        row = _row(feeds["public"], _at(1, 9, 12))
+        response = _save(client, row, django_capture_on_commit_callbacks, google_calendar_target="member")
+        assert gt.UNREACHABLE in response.content.decode()
+        assert not CommunityEvent.objects.exists()
+
+    def it_refuses_beside_the_field_when_people_are_invited(
         client, feeds, google, manager, django_capture_on_commit_callbacks
     ):
+        google.master = _item(_at(1, 9, 12), **EXTRAS)
         row = _row(feeds["public"], _at(1, 9, 12))
-        google.master = _item(_at(1, 9, 12))
-        with patch.object(google, "insert_event", side_effect=GoogleCalendarError("quota")):
-            response = _save(client, row, django_capture_on_commit_callbacks, google_calendar_target="member")
-        assert gt.UNREACHABLE in response.content.decode()
+        response = _save(client, row, django_capture_on_commit_callbacks, google_calendar_target="member")
+        assert response.context["form"].errors["google_calendar_target"] == [gc.GUESTS_STAY]
         assert google.writes == []
-        assert not CommunityEvent.objects.exists()
+        # And the same from the portal event it becomes, from the API, and while Google cannot say.
+        _save(client, row, django_capture_on_commit_callbacks)
+        event = CommunityEvent.objects.get()
+        edit = reverse("hub_event_edit", args=[event.pk])
+        typed = _payload(client.get(edit).context["form"], google_calendar_target="member")
+        assert client.post(edit, typed).context["form"].errors["google_calendar_target"] == [gc.GUESTS_STAY]
+        api = CommunityEventSerializer(event, data={"google_calendar_target": "member"}, partial=True)
+        assert not api.is_valid()
+        assert api.errors["google_calendar_target"] == [gc.GUESTS_STAY]
+        google.reads_fail = True
+        assert client.post(edit, typed).context["form"].errors["google_calendar_target"] == [gc.UNREADABLE]
+        api = CommunityEventSerializer(event, data={"google_calendar_target": "public"}, partial=True)
+        assert api.is_valid()
+
+    def it_refuses_for_a_series_with_dates_of_their_own(
+        client, feeds, google, manager, django_capture_on_commit_callbacks
+    ):
+        _weekly(google)
+        google.instances[2]["summary"] = "Reworded"
+        row = _row(feeds["public"], _at(1, 7, 18))
+        response = _save(client, row, django_capture_on_commit_callbacks, google_calendar_target="member")
+        assert response.context["form"].errors["google_calendar_target"] == [gc.DATES_STAY]
+        _save(client, row, django_capture_on_commit_callbacks)
+        for event in CommunityEvent.objects.all():
+            assert gc.audience_hold(event) == gc.DATES_STAY
+
+    def it_lets_an_event_gone_from_google_or_a_sync_that_is_off_change(google):
+        event = CommunityEventFactory(google_event_id="evt1", google_calendar_id=PUBLIC_CAL)
+        gone = GoogleCalendarError("gone")
+        gone.__cause__ = HttpError(MagicMock(status=404, reason="gone"), b"{}")
+        with patch.object(GoogleCalendarClient, "get_event", side_effect=gone):
+            assert gc.audience_hold(event) == ""
+        with patch.object(GoogleCalendarClient, "from_settings", return_value=GoogleCalendarClient(service=None)):
+            assert gc.audience_hold(event) == ""
 
 
 def describe_one_uid_on_two_calendars():
@@ -615,7 +798,7 @@ def describe_two_people_at_once():
             gt.take_over(row, original, second, by=manager)
         assert caught.value.event == first
         assert CommunityEvent.objects.count() == 1
-        assert [write[0] for write in google.writes] == ["update"]
+        assert [write[0] for write in google.writes] == ["patch"]
         # The row is still there until the queue runs, so its address still opens: the portal event.
         edit = reverse("hub_event_edit", args=[first.pk])
         assert client.get(_edit_url(row))["Location"] == edit
@@ -660,7 +843,12 @@ def describe_a_repeating_event():
         _weekly(google, without=(1,))
         moved = google.instances[1]
         assert moved["originalStartTime"] == _when(_at(1, 21, 18))
-        moved |= {"start": _when(_at(1, 22, 19)), "end": _when(_at(1, 22, 21)), "summary": "Food Bank (moved)"}
+        moved |= {
+            "start": _when(_at(1, 22, 19)),
+            "end": _when(_at(1, 22, 21)),
+            "summary": "Food Bank (moved)",
+            **EXTRAS,
+        }
         rows = [
             _row(feeds["public"], start, recurrence_id=str(number), discord_event_id=f"d{number}")
             for number, start in enumerate([_at(1, 7, 18), _at(1, 22, 19), _at(1, 28, 18)])
@@ -678,15 +866,21 @@ def describe_a_repeating_event():
         ]
         assert (other.title, other.starts_at, other.ends_at) == ("Food Bank (moved)", _at(1, 22, 19), _at(1, 22, 21))
         assert other.channel_announced_at is not None
-        # Google: the series in place with both dates out, and the moved date as its own event, once.
-        assert google.writes == [
-            ("update", PUBLIC_CAL, "evt1"),
-            ("insert", PUBLIC_CAL, "new1"),
-            ("delete", PUBLIC_CAL, "evt1_2"),
-        ]
+        # Google: both where they were. The moved date is the same date of the series, guests and all.
+        assert google.writes == [("patch", PUBLIC_CAL, "evt1"), ("patch", PUBLIC_CAL, "evt1_2")]
+        assert _extras(moved) == EXTRAS
+        assert moved["start"] == _when(_at(1, 22, 19))
+        # A later change of the series cancels the cancelled date there, never the moved one.
+        series.skip_dates(date(2027, 1, 28), date(2027, 1, 28), by=manager)
         recurrence = google.bodies["evt1"]["recurrence"]
         assert recurrence[0] == "RRULE:FREQ=WEEKLY;BYDAY=TH"
-        assert [line[-15:] for line in recurrence[1:]] == ["20270114T180000", "20270121T180000"]
+        assert [line[-15:] for line in recurrence[1:]] == ["20270114T180000", "20270128T180000"]
+        # Nor does giving the moved date a new time write a repeat on it.
+        other.starts_at += timedelta(hours=1)
+        other.save()
+        other.push_to_google()
+        assert "recurrence" not in google.bodies["evt1_2"]
+        assert _extras(moved) == EXTRAS
         # Discord: each keeps an event it had, and the later single date goes.
         assert (series.discord_event_id, other.discord_event_id) == ("d0", "d1")
         assert set(discord.live) == {"d0", "d1"}
@@ -704,12 +898,27 @@ def describe_a_repeating_event():
         _save(client, _row(feeds["public"], _at(1, 7, 18)), django_capture_on_commit_callbacks)
         assert CommunityEvent.objects.get().skipped_dates == {date(2027, 1, 28)}
 
-    def it_tries_every_old_date_and_reports_the_ones_google_kept(google):
-        kept = GoogleCalendarError("backend error")
-        with patch.object(google, "delete_event", side_effect=[kept, None]) as delete:
-            with pytest.raises(GoogleCalendarError, match="Still on Google calendar .*: evt1_2: backend error"):
-                gt.finish_take_over.func("google:x", UID, [], PUBLIC_CAL, ["evt1_2", "evt1_5"])
-        assert delete.call_count == 2
+    @pytest.mark.parametrize("unpublish", [False, True])
+    def it_puts_a_changed_date_back_by_itself_when_its_series_goes(
+        client, feeds, google, manager, django_capture_on_commit_callbacks, unpublish
+    ):
+        _weekly(google)
+        google.instances[2]["summary"] = "Reworded"
+        _save(client, _row(feeds["public"], _at(1, 7, 18)), django_capture_on_commit_callbacks)
+        series = CommunityEvent.objects.get(import_source_uid=UID)
+        if unpublish:
+            series.unpublish(actor=manager)
+        else:
+            assert series.delete_or_end() is False
+        other = CommunityEvent.objects.get(title="Reworded")
+        assert (other.google_event_id, other.sync_state) == ("", CommunityEvent.SyncState.PENDING)
+        call_command("retry_calendar_pushes")
+        assert [write[:2] for write in google.writes[2:]] == [
+            ("delete", PUBLIC_CAL),
+            ("delete", PUBLIC_CAL),
+            ("insert", PUBLIC_CAL),
+        ]
+        assert google.made[google.writes[-1][2]]["summary"] == "Reworded"
 
     def it_hands_discord_the_whole_series_when_it_can_hold_one(
         client, feeds, google, discord, manager, django_capture_on_commit_callbacks
@@ -733,7 +942,7 @@ def describe_a_repeating_event():
         _save(client, row, django_capture_on_commit_callbacks)
         event = CommunityEvent.objects.get()
         assert event.series_ends_on == date(2027, 2, 4)
-        assert google.bodies["evt1"]["recurrence"] == ["RRULE:FREQ=WEEKLY;BYDAY=TH;UNTIL=20270205T075959Z"]
+        assert google.master["recurrence"] == ["RRULE:FREQ=WEEKLY;UNTIL=20270205T075959Z;BYDAY=TH"]
         assert list(discord.live) == ["d0"]
         assert "recurrence_rule" not in discord.live["d0"]
 
@@ -746,7 +955,7 @@ def describe_a_repeating_event():
         _save(client, row, django_capture_on_commit_callbacks, repeat="none")
         event = CommunityEvent.objects.get()
         assert (event.rrule, event.series_ends_on) == ("", None)
-        assert google.writes == [("update", PUBLIC_CAL, "evt1")]
+        assert google.writes == [("patch", PUBLIC_CAL, "evt1")]
 
     def it_refuses_a_start_after_the_series_ends(client, feeds, google, manager, django_capture_on_commit_callbacks):
         _weekly(google, weeks=5, rule="RRULE:FREQ=WEEKLY;COUNT=5;BYDAY=TH")

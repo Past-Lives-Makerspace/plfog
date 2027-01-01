@@ -10,7 +10,8 @@ only one of two saves through. Everything here acts on that one calendar's rows,
 alone: the permission asked for covers one calendar, and a guild chooses the UIDs on its own.
 
 Two kinds of calendar are read differently. The makerspace's own two are ours to write, so the
-original is read through the Google API and the portal event updates that same Google event. A
+original is read through the Google API and the portal event updates that same Google event,
+changing only what the portal keeps: its guests, attachments and the rest stay. A
 guild's own calendar is only ever read, through the iCal address the guild gave (often a private
 one the API refuses), and its event goes on the member calendar as a new one.
 
@@ -30,7 +31,14 @@ from django.tasks import task
 from django.utils import timezone
 
 from core.html_sanitize import is_editor_html, sanitize_rich_html
-from core.integrations.google_calendar import GoogleCalendarClient, GoogleCalendarError, delete_google_copy
+from core.integrations.google_calendar import (
+    DATES_STAY,
+    GUESTS_STAY,
+    GoogleCalendarClient,
+    GoogleCalendarError,
+    has_guests,
+    schedule_fingerprint,
+)
 from core.models import SiteConfiguration
 from core.tasks import enqueue_on_commit
 from hub.calendar_entries import google_target_feed_keys
@@ -88,6 +96,7 @@ class Happening:
     scheduled: datetime
     google_id: str = ""
     private: bool = False
+    guests: bool = False
 
     def differs_from(self, series: Happening) -> bool:
         """Whether this date was changed on its own: moved, made longer or shorter, or reworded."""
@@ -109,6 +118,17 @@ class Original:
     cancelled: tuple[date, ...] = ()
     changed: tuple[Happening, ...] = ()
     private: bool = False
+    guests: bool = False
+
+    @property
+    def audience_hold(self) -> str:
+        """Why the composer must not change the audience, in the words it shows (see
+        :func:`core.integrations.google_calendar.audience_hold`); blank for a guild's, which is made anew here."""
+        if not self.calendar_id:
+            return ""
+        if self.changed:
+            return DATES_STAY
+        return GUESTS_STAY if self.guests else ""
 
 
 # --- Who gets an Edit button ----------------------------------------------------------------
@@ -176,7 +196,7 @@ def _read_from_api(entry: CalendarEvent) -> Original:
         raise OriginalUnavailable(UNREACHABLE) from exc
     event = _from_api(master)
     if not recurrence:
-        return Original(event=event, calendar_id=calendar_id, private=event.private)
+        return Original(event=event, calendar_id=calendar_id, private=event.private, guests=event.guests)
     rules = [line.partition(":")[2] for line in recurrence if line.startswith("RRULE")]
     return replace(_series(event, rules, [_from_api(item) for item in dates], horizon), calendar_id=calendar_id)
 
@@ -193,6 +213,7 @@ def _from_api(item: dict[str, Any]) -> Happening:
         scheduled=_api_moment(item["originalStartTime"]) if "originalStartTime" in item else starts_at,
         google_id=item["id"],
         private=item.get("visibility") in ("private", "confidential"),
+        guests=has_guests(item),
     )
 
 
@@ -298,6 +319,7 @@ def _series(event: Happening, rules: list[str], dates: list[Happening], horizon:
         cancelled=tuple(sorted(start.date() for start in (made - shown) | happened_early)),
         changed=tuple(item for item in changed if item.ends_at >= now),
         private=event.private or any(item.private for item in dates if item.ends_at >= now),
+        guests=event.guests or any(item.guests for item in dates),
     )
 
 
@@ -360,16 +382,13 @@ def take_over(entry: CalendarEvent, original: Original, event: CommunityEvent, *
 
     One transaction, with Google's answer inside it: the save stands only if Google took it. The
     rows are locked first, so of two people saving at once the second finds the first one's event.
-    What is left (the dates changed on their own, the old Discord copies) follows on the queue. An
-    event sent to the makerspace's other calendar is made there first and its original deleted
-    only then, so a refusal half way loses nothing.
+    What is left (the dates changed on their own, the old Discord copies) follows on the queue.
 
     Raises:
         AlreadyTakenOver: When someone saved it first.
         OriginalUnavailable: When Google did not take the save; nothing was written.
     """
     ours = entry.source == CalendarEvent.Source.GENERAL
-    stays = ours and event.google_calendar_target == _targets_by_feed()[entry.feed_id]
     with transaction.atomic():
         same_event = CalendarEvent.objects.from_origin(entry.origin, entry.uid)
         rows = list(same_event.select_for_update().order_by("start_dt"))
@@ -377,32 +396,27 @@ def take_over(entry: CalendarEvent, original: Original, event: CommunityEvent, *
         if taken is not None:
             raise AlreadyTakenOver(taken)
         event.import_source, event.import_source_uid = entry.origin, entry.uid
-        if stays:
-            event.google_event_id = original.event.google_id
-            event.google_calendar_id = original.calendar_id
-            event.google_ical_uid = entry.uid
+        if ours:
+            _name_google_copy(event, entry, original, original.event)
+            as_it_was = draft_event(entry, original)
+            out = {*original.cancelled, *(item.scheduled.date() for item in original.changed)}
+            event.google_schedule = schedule_fingerprint(as_it_was, out)
         event.sync_state = event.discord_sync_state = CommunityEvent.SyncState.PENDING
         _save_as_known(event, by=by)
-        changed = _save_changed_dates(event, original, by=by) if event.is_recurring else []
+        changed = _save_changed_dates(entry, event, original, by=by) if event.is_recurring else []
         _carry_discord_copies(rows, event, changed)
         event.push_to_google(actor=by)
         if event.sync_state != CommunityEvent.SyncState.SYNCED:
             logger.warning("Google refused the edit of %s: %s", entry.uid, event.sync_error)
             raise OriginalUnavailable(UNREACHABLE)
-        left_on_google: list[str] = []
-        if stays and changed:
-            left_on_google = [item.google_id for item in original.changed]
-        elif ours and not stays:
-            left_on_google = [original.event.google_id]
-        enqueue_on_commit(
-            finish_take_over,
-            entry.origin,
-            entry.uid,
-            [other.pk for other in changed],
-            original.calendar_id,
-            left_on_google,
-        )
+        enqueue_on_commit(finish_take_over, entry.origin, entry.uid, [other.pk for other in changed])
     event.push_to_discord(actor=by)
+
+
+def _name_google_copy(event: CommunityEvent, entry: CalendarEvent, original: Original, copy: Happening) -> None:
+    """Point ``event`` at the Google event ``copy``, which is then updated where it is and never made again."""
+    event.google_event_id, event.google_calendar_id = copy.google_id, original.calendar_id
+    event.google_ical_uid = entry.uid
 
 
 def _save_as_known(event: CommunityEvent, *, by: User) -> None:
@@ -412,13 +426,18 @@ def _save_as_known(event: CommunityEvent, *, by: User) -> None:
     event.save()
 
 
-def _save_changed_dates(event: CommunityEvent, original: Original, *, by: User) -> list[CommunityEvent]:
+def _save_changed_dates(
+    entry: CalendarEvent, event: CommunityEvent, original: Original, *, by: User
+) -> list[CommunityEvent]:
     """Skip the dates Google cancelled, and give each date changed on its own an event of its own.
 
-    Those wait for :func:`finish_take_over` to push them: not marked pending, so the 15 minute
-    retry jobs cannot put a second copy up beside it.
+    Each of those keeps being the same date of the same series on Google, guests and all: a
+    service account may not invite anyone, so an event made anew could not have them. They wait
+    for :func:`finish_take_over` to push them: not marked pending, so the 15 minute retry jobs
+    cannot put a second copy up beside it.
     """
-    event.record_skips({*original.cancelled, *(item.scheduled.date() for item in original.changed)}, by=by)
+    google_ids = {item.scheduled.date(): item.google_id for item in original.changed}
+    event.record_skips([*original.cancelled, *google_ids], by=by, google_ids=google_ids)
     limit = CommunityEvent.TITLE_MAX_LENGTH
     changed = [
         CommunityEvent(
@@ -433,7 +452,10 @@ def _save_changed_dates(event: CommunityEvent, original: Original, *, by: User) 
         )
         for item in original.changed
     ]
-    for other in changed:
+    for other, item in zip(changed, original.changed, strict=True):
+        if item.google_id:
+            _name_google_copy(other, entry, original, item)
+            other.google_schedule = schedule_fingerprint(other, ())
         _save_as_known(other, by=by)
     return changed
 
@@ -469,26 +491,12 @@ def _carry(row: CalendarEvent | None, event: CommunityEvent) -> None:
 
 
 @task
-def finish_take_over(origin: str, uid: str, changed_pks: list[int], calendar_id: str, google_ids: list[str]) -> None:
+def finish_take_over(origin: str, uid: str, changed_pks: list[int]) -> None:
     """What follows a :func:`take_over`; safe to run twice.
 
-    Puts the dates that are now their own events on Google and Discord, drops that calendar's
-    rows of the event with the Discord copies left, and deletes what the portal events replaced
-    on Google: those dates of the series, or the whole original when it moved calendar.
-
-    Raises:
-        GoogleCalendarError: When Google kept any of them, once the rest are gone, so the task
-            fails and the Webmasters hear that the event shows twice there.
+    Puts the dates that are now their own events on Google and Discord, and drops that calendar's
+    rows of the event with the Discord copies left.
     """
     for event in CommunityEvent.objects.published().filter(pk__in=changed_pks):
         event.push_live()
     retire_feed_rows(origin, uid)
-    client = GoogleCalendarClient.from_settings()
-    kept: list[str] = []
-    for google_id in google_ids if client.enabled else []:
-        try:
-            delete_google_copy(client, calendar_id, google_id)
-        except GoogleCalendarError as exc:
-            kept.append(f"{google_id}: {exc}")
-    if kept:
-        raise GoogleCalendarError(f"Still on Google calendar {calendar_id}: {'; '.join(kept)}")

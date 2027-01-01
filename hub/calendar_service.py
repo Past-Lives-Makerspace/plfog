@@ -14,7 +14,7 @@ from datetime import timezone as dt_timezone
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from django.db.models import F, Q
+from django.db.models import Q
 from django.utils import timezone
 
 from core.models import CalendarFeed, SiteConfiguration
@@ -155,13 +155,18 @@ def pushed_google_uids() -> set[str]:
     The Member/Public calendars we push to are the same calendars the general feeds
     re-import, so our own copies come back in the feed under their UID. These UIDs are ours on
     whichever calendar they turn up. An event made in Google and since edited here (#1953)
-    keeps the UID Google gave it, which names it on its own calendar alone, so it is not among
-    them: :func:`our_feed_rows` and :func:`_our_uids_on` add it there.
+    keeps the UID Google gave it, and so does each date of it that is an event of its own here.
+    That UID names them on their own calendar alone, so it is not among these:
+    :func:`our_feed_rows` and :func:`_our_uids_on` add it there.
     """
     from classes.models import ClassSession
 
-    originals = ~Q(import_source="") & Q(google_ical_uid=F("import_source_uid"))
-    events = CommunityEvent.objects.pushed().exclude(originals).values_list("google_ical_uid", flat=True)
+    made_there = CommunityEvent.objects.filter(import_source__startswith="google:").values("import_source_uid")
+    events = (
+        CommunityEvent.objects.pushed()
+        .exclude(google_ical_uid__in=made_there)
+        .values_list("google_ical_uid", flat=True)
+    )
     sessions = ClassSession.objects.pushed().values_list("google_ical_uid", flat=True)
     return set(events) | set(sessions)
 
