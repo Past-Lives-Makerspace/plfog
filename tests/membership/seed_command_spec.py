@@ -14,7 +14,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 
 from membership.models import CommunityEvent
-from tests.membership.factories import GuildFactory
+from tests.membership.factories import CommunityEventFactory, GuildFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -106,6 +106,14 @@ def describe_seed_guild_calendar_events():
         assert CommunityEvent.objects.count() == first  # nothing new
         assert "exists, skipped" in output
         assert "0 created, 5 skipped." in output
+
+    def it_reads_past_a_guilds_own_event_that_shares_a_uid(db):
+        guild = GuildFactory(name="Ceramics Guild")
+        CommunityEventFactory(
+            guild=guild, import_source=f"guild:{guild.pk}", import_source_uid="ceramics-hours@google.com"
+        )
+        _run(ical_url="https://example.test/cal.ics")
+        assert CommunityEvent.objects.filter(import_source="", import_source_uid="ceramics-hours@google.com").exists()
 
     def it_writes_nothing_on_a_dry_run(db):
         _seed_guilds()

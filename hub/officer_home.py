@@ -7,7 +7,7 @@ only for a viewer on the tab, so none of these queries run for anyone else.
 - **Next Council Meeting** is the soonest Council Meeting still to come on the calendar members see (#1513): a
   published Guild Lead Meeting :class:`~membership.models.CommunityEvent` at its next date, or a General Calendar
   :class:`~membership.models.CalendarEvent` whose title names the Council, minus the Google echo of a pushed portal
-  event (``hub.calendar_entries.pushed_uids``). A meeting is over once its end passes. Add to my calendar links the
+  event (``hub.calendar_service.our_feed_rows``). A meeting is over once its end passes. Add to my calendar links the
   event's page and ``hub_event_ics``, or the synced entry's own Google link and ``hub_calendar_entry_ics``.
 - **Council Meeting Notes** are ``GuildMeetingNote.objects.council()``, newest meeting first: the first
   :data:`NOTES_ON_HOME` here, every one on ``hub_council_notes``.
@@ -134,10 +134,10 @@ def _lead_meetings() -> CommunityEventQuerySet:
 
 def _council_entries() -> CalendarEventQuerySet:
     """General Calendar entries naming the Council, minus the Google echo of a pushed portal event."""
-    from hub.calendar_entries import pushed_uids
+    from hub.calendar_service import our_feed_rows
 
     return CalendarEvent.objects.filter(source=CalendarEvent.Source.GENERAL, title__icontains=COUNCIL).exclude(
-        uid__in=pushed_uids()
+        our_feed_rows()
     )
 
 

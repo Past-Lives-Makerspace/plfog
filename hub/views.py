@@ -9074,8 +9074,8 @@ def calendar_entry_edit(request: HttpRequest, pk: int) -> HttpResponse:
     (:func:`hub.google_takeover.take_over`) and announces nothing. An event someone already
     saved here opens as that portal event instead.
     """
-    from hub.google_takeover import AlreadyTakenOver
-    from membership.models import CalendarEvent, CommunityEvent
+    from hub.google_takeover import AlreadyTakenOver, portal_event_for
+    from membership.models import CalendarEvent
 
     entry = CalendarEvent.objects.select_related("guild").filter(pk=pk).first()
     if entry is None:
@@ -9084,7 +9084,7 @@ def calendar_entry_edit(request: HttpRequest, pk: int) -> HttpResponse:
         return redirect(reverse("hub_community_calendar") + "?tab=events")
     if not can_edit_calendar_entry(request, entry):
         return HttpResponse("Forbidden", status=403)
-    taken = CommunityEvent.objects.filter(import_source_uid=entry.uid).first()
+    taken = portal_event_for(entry)
     if taken is not None:
         return _open_taken_over(request, taken)
     try:
@@ -9815,9 +9815,9 @@ def _get_calendar_context(
     # Echo de-dup: hide the iCal copy of any event or class date FOG itself pushed to Google
     # (the daily read re-imports it as a CalendarEvent whose UID matches a stored
     # google_ical_uid), so nothing of ours shows twice on the calendar.
-    from hub.calendar_service import pushed_google_uids
+    from hub.calendar_service import our_feed_rows
 
-    events_qs = events_qs.exclude(uid__in=pushed_google_uids())
+    events_qs = events_qs.exclude(our_feed_rows())
     # CalendarEvent rows, optionally merged with synthetic guild entries (classes/orientations)
     # that duck-type CalendarEvent — hence the Any element type.
     all_events: list[Any] = list(events_qs.select_related("guild", "feed").order_by("start_dt"))
@@ -10104,7 +10104,7 @@ def calendar_export_ics(request: HttpRequest) -> HttpResponse:
     """Download a combined iCal file of the shared calendar's upcoming events (guild feeds stay off, #1719)."""
     from membership.models import CalendarEvent, CommunityEvent
 
-    from hub.calendar_service import pushed_google_uids
+    from hub.calendar_service import our_feed_rows
 
     now = dj_timezone.now()
     horizon = now + timedelta(days=90)
@@ -10113,7 +10113,7 @@ def calendar_export_ics(request: HttpRequest) -> HttpResponse:
     events = (
         CalendarEvent.objects.on_shared_calendar()
         .filter(start_dt__gte=now, start_dt__lte=horizon)
-        .exclude(uid__in=pushed_google_uids())
+        .exclude(our_feed_rows())
         .select_related("guild")
         .order_by("start_dt")
     )

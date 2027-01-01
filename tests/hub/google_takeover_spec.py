@@ -460,6 +460,12 @@ def describe_saving_a_general_calendars_event():
         assert (found.title, found.start) == ("Council Meeting", _at(1, 7, 18))
         assert _titles(client, "Council Meeting") == 1
 
+    def it_files_a_guilds_meeting_under_the_guild_it_names(client, feeds, google, manager):
+        guild = GuildFactory(name="Woodshop Guild")
+        google.master = _item(_at(1, 9, 12), summary="Woodshop Guild Meeting")
+        form = client.get(_edit_url(_row(feeds["member"], _at(1, 9, 12)))).context["form"]
+        assert (form["guild"].value(), form["event_type"].value()) == (guild.pk, TYPE.GUILD_MEETING)
+
     def it_writes_nothing_when_google_refuses_the_save(
         client, feeds, google, discord, manager, django_capture_on_commit_callbacks
     ):
@@ -482,6 +488,101 @@ def describe_saving_a_general_calendars_event():
         response = _save(client, row, django_capture_on_commit_callbacks, ends_at="2027-01-09T11:00")
         assert response.context["form"].errors["ends_at"] == ["End time must be after the start."]
         assert google.writes == []
+
+
+def describe_sending_it_to_the_other_calendar():
+    """Google keeps an id per calendar, so a changed audience makes the event anew there and deletes the original."""
+
+    def it_makes_the_new_one_before_it_deletes_the_original(
+        client, feeds, google, manager, django_capture_on_commit_callbacks
+    ):
+        row = _row(feeds["public"], _at(1, 9, 12))
+        google.master = _item(_at(1, 9, 12))
+        _save(client, row, django_capture_on_commit_callbacks, google_calendar_target="member")
+        assert google.writes == [("insert", MEMBER_CAL, "new0"), ("delete", PUBLIC_CAL, "evt1")]
+        assert CommunityEvent.objects.get().google_event_id == "new0"
+        assert _titles(client, "Food Bank") == 1
+
+    def it_leaves_the_original_alone_when_google_refuses(
+        client, feeds, google, manager, django_capture_on_commit_callbacks
+    ):
+        row = _row(feeds["public"], _at(1, 9, 12))
+        google.master = _item(_at(1, 9, 12))
+        with patch.object(google, "insert_event", side_effect=GoogleCalendarError("quota")):
+            response = _save(client, row, django_capture_on_commit_callbacks, google_calendar_target="member")
+        assert gt.UNREACHABLE in response.content.decode()
+        assert google.writes == []
+        assert not CommunityEvent.objects.exists()
+
+
+def describe_one_uid_on_two_calendars():
+    """A guild chooses the UIDs on its own calendar, and one event can sit on two: each is edited by itself."""
+
+    def _ical_of(start: str) -> bytes:
+        return _ical(_vevent(start, summary="Ours"))
+
+    def it_gives_a_guild_lead_nothing_of_a_general_event_with_their_uid(
+        client, feeds, google, discord, django_capture_on_commit_callbacks
+    ):
+        guild = GuildFactory(calendar_url=GUILD_ICAL, guild_lead=_user(client, "lead").member)
+        general = _row(feeds["public"], _at(1, 9, 12), discord_event_id="d1")
+        mine = _row(None, _at(1, 9, 12), guild=guild, source="guild", title="Ours")
+        discord.live["d1"] = {"name": "Food Bank"}
+        with patch("hub.google_takeover.fetch_ical", return_value=_ical_of("20270109T120000")):
+            _save(client, mine, django_capture_on_commit_callbacks)
+        event = CommunityEvent.objects.get()
+        assert (event.import_source, event.guild) == (f"guild:{guild.pk}", guild)
+        general.refresh_from_db()
+        assert general.discord_event_id == "d1"
+        assert event.discord_event_id != "d1"
+        assert discord.live["d1"] == {"name": "Food Bank"}
+        assert (_titles(client, "Food Bank"), _titles(client, "Ours")) == (1, 1)
+        assert "SUMMARY:Food Bank" in client.get(reverse("hub_calendar_export_ics")).content.decode()
+        # The nightly pass and the next import leave it there too.
+        sync_discord_feed_events()
+        from hub.calendar_service import sync_calendar_feed
+
+        with patch("hub.calendar_service.fetch_ical", return_value=_ical(_vevent("20270109T120000"))):
+            sync_calendar_feed(feeds["public"])
+        general.refresh_from_db()
+        assert general.discord_event_id == "d1"
+        # And whoever runs the calendar can still edit it, Discord event and all.
+        _user(client, "boss", capability=AdminCapability.Capability.EVENTS_APPROVER)
+        google.master = _item(_at(1, 9, 12))
+        _save(client, general, django_capture_on_commit_callbacks)
+        assert CommunityEvent.objects.get(import_source=f"feed:{feeds['public'].pk}").discord_event_id == "d1"
+
+    def it_leaves_a_guilds_event_alone_when_the_general_one_is_edited(
+        client, feeds, google, manager, django_capture_on_commit_callbacks
+    ):
+        guild = GuildFactory(calendar_url=GUILD_ICAL)
+        theirs = _row(None, _at(1, 9, 12), guild=guild, source="guild", title="Ours")
+        other_feed = _row(feeds["member"], _at(1, 9, 12), title="Member Copy")
+        google.master = _item(_at(1, 9, 12))
+        _save(client, _row(feeds["public"], _at(1, 9, 12)), django_capture_on_commit_callbacks)
+        assert set(CalendarEvent.objects.all()) == {theirs, other_feed}
+        page = client.get(reverse("hub_guild_calendar_events", args=[guild.pk])).content.decode()
+        assert _edit_url(theirs) in page
+        assert (_titles(client, "Food Bank"), _titles(client, "Member Copy")) == (1, 1)
+
+    def it_keeps_two_guilds_apart(client, feeds, google, django_capture_on_commit_callbacks):
+        lead = _user(client, "lead").member
+        mine, other = (GuildFactory(calendar_url=GUILD_ICAL, guild_lead=owner) for owner in (lead, None))
+        row, theirs = (_row(None, _at(1, 9, 12), guild=guild, source="guild") for guild in (mine, other))
+        with patch("hub.google_takeover.fetch_ical", return_value=_ical_of("20270109T120000")):
+            _save(client, row, django_capture_on_commit_callbacks)
+            assert list(CalendarEvent.objects.all()) == [theirs]
+            with patch("hub.calendar_service.fetch_ical", return_value=_ical_of("20270109T120000")):
+                sync_guild_calendar(mine)
+                sync_guild_calendar(other)
+            assert list(CalendarEvent.objects.all()) == [theirs]
+            assert client.get(_edit_url(theirs)).status_code == 403
+            _user(client, "boss", capability=AdminCapability.Capability.EVENTS_APPROVER)
+            _save(client, theirs, django_capture_on_commit_callbacks)
+        assert set(CommunityEvent.objects.values_list("import_source", flat=True)) == {
+            f"guild:{mine.pk}",
+            f"guild:{other.pk}",
+        }
 
 
 def describe_two_people_at_once():
@@ -524,7 +625,7 @@ def describe_two_people_at_once():
 
         def read_while_they_save(entry: CalendarEvent) -> gt.Original:
             found = gt._read_from_api(entry)
-            won.import_source_uid = UID
+            won.import_source, won.import_source_uid = entry.origin, UID
             won.save()
             return found
 
@@ -574,6 +675,24 @@ def describe_a_repeating_event():
         assert set(discord.live) == {"d0", "d1"}
         assert discord.live["d0"]["scheduled_start_time"] == _at(1, 7, 18).isoformat()
         assert "recurrence_rule" not in discord.live["d0"]  # a skipped date ahead: Discord holds the next date alone
+
+    def it_leaves_empty_the_day_of_a_date_moved_forward_that_has_happened(
+        client, feeds, google, manager, django_capture_on_commit_callbacks
+    ):
+        _weekly(google)
+        google.instances[3] |= {
+            "start": _when(_at(1, 3, 18)),
+            "end": _when(_at(1, 3, 20)),
+        }  # January 28, held on the 3rd
+        _save(client, _row(feeds["public"], _at(1, 7, 18)), django_capture_on_commit_callbacks)
+        assert CommunityEvent.objects.get().skipped_dates == {date(2027, 1, 28)}
+
+    def it_tries_every_old_date_and_reports_the_ones_google_kept(google):
+        kept = GoogleCalendarError("backend error")
+        with patch.object(google, "delete_event", side_effect=[kept, None]) as delete:
+            with pytest.raises(GoogleCalendarError, match="Still on Google calendar .*: evt1_2: backend error"):
+                gt.finish_take_over.func("feed:1", UID, [], PUBLIC_CAL, ["evt1_2", "evt1_5"])
+        assert delete.call_count == 2
 
     def it_hands_discord_the_whole_series_when_it_can_hold_one(
         client, feeds, google, discord, manager, django_capture_on_commit_callbacks
@@ -707,6 +826,22 @@ def describe_a_guilds_own_calendar():
         feed.return_value = _ical(f"BEGIN:VEVENT\r\nUID:{UID}\r\nDTSTART:20270109T200000Z\r\nEND:VEVENT")
         event = client.get(_edit_url(row)).context["event"]
         assert (event.starts_at, event.ends_at) == (_at(1, 9, 12), _at(1, 9, 12, 1))
+
+    @pytest.mark.parametrize("marked", ["PRIVATE", "confidential"])
+    def it_refuses_a_private_event_or_one_private_date(client, guild, feed, marked):
+        row = _row(None, _at(1, 7, 18), guild=guild, source="guild")
+        weekly = _vevent("20270107T180000", "RRULE:FREQ=WEEKLY;BYDAY=TH")
+        moved = "RECURRENCE-ID;TZID=America/Los_Angeles:20270121T180000"
+        for answer in (
+            _ical(_vevent("20270107T180000", f"CLASS:{marked}", summary="Secret Party")),
+            _ical(weekly, _vevent("20270122T190000", moved, f"CLASS:{marked}", summary="Secret Party")),
+        ):
+            feed.return_value = answer
+            page = client.get(_edit_url(row)).content.decode()
+            assert gt.PRIVATE in page
+            assert "Secret Party" not in page
+        feed.return_value = _ical(_vevent("20270107T180000", "CLASS:PUBLIC"))
+        assert client.get(_edit_url(row)).context["form"] is not None
 
     @pytest.mark.parametrize(
         ("answer", "says"),
