@@ -9,6 +9,7 @@ factory strings no changelog could contain.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
@@ -37,6 +38,14 @@ _DASHBOARD = "/billing/admin/dashboard/"
 _PAYMENTS = f"{_DASHBOARD}?tab=payments"
 _REPORTS = f"{_DASHBOARD}?tab=reconciliation"
 _REPORTS_TABLE = "/billing/admin/reconciliation/table/"
+
+
+@pytest.fixture(autouse=True)
+def _mid_month() -> Iterator[None]:
+    """The pages open on the current month, so a sale seeded days ago needs a day well inside one (#1949)."""
+    moment = timezone.make_aware(datetime(2026, 11, 18, 12))
+    with patch("django.utils.timezone.now", return_value=moment):
+        yield
 
 
 def _now() -> datetime:
