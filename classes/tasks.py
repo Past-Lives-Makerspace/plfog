@@ -69,6 +69,11 @@ def build_minimum_warning_occurrence(offering: ClassOffering) -> ScheduledOccurr
     if minimum is None:
         raise ValueError(f"Class {offering.pk} has no minimum to warn about.")
     needed = minimum - confirmed
+    first_date: datetime | None = offering.first_session_at  # type: ignore[attr-defined]  # queryset annotation
+    # Pre-built with their leading " on ", because the copy renderer has no conditionals: empty for
+    # a class with no dates, so the sentence still reads whole.
+    on_date = date_format(localtime(first_date), r" \o\n l, F j") if first_date else ""
+    on_date_and_time = date_format(localtime(first_date), r" \o\n l, F j \a\t g:i A") if first_date else ""
     manage_path = reverse("classes:teach_class_detail", kwargs={"pk": offering.pk})
     return ScheduledOccurrence(
         event_key=CLASS_UNDER_MINIMUM,
@@ -77,6 +82,8 @@ def build_minimum_warning_occurrence(offering: ClassOffering) -> ScheduledOccurr
         context={
             "offering": offering,
             "class_title": offering.title,
+            "on_date": on_date,
+            "on_date_and_time": on_date_and_time,
             "confirmed_count": str(confirmed),
             "minimum_signups": str(minimum),
             "needed_count": str(needed),

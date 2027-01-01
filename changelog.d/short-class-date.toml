@@ -1,0 +1,9 @@
+bump = "patch"
+date = "2027-01-01"
+audience = ["instructors"]
+title = "The low signups warning says which class date it is about"
+changes = [
+  "When your class is short of its minimum signups, the warning email and notification now give the date the class starts.",
+  "The email gives the start time too, so you can tell apart several dates of the same class.",
+]
+requests = [89]

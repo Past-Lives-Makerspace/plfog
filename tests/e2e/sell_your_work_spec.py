@@ -242,7 +242,11 @@ def describe_sell_your_work():
         give_financials(admin.user)  # Reconciliation is a holder of Financials' (#1892)
         page.set_viewport_size(DESKTOP)
 
-        page.goto(f"{live_server.url}{reverse('billing_admin_dashboard')}?tab=payments&source=piece")
+        # The dashboard opens on the current month, and the older sale may be in the last one (#1949).
+        today = timezone.localdate()
+        dates = f"start={today - timedelta(days=10)}&end={today}"
+        dashboard = f"{live_server.url}{reverse('billing_admin_dashboard')}?{dates}"
+        page.goto(f"{dashboard}&tab=payments&source=piece")
         final = page.locator("[data-payments-final]")
         final.first.wait_for()
         assert final.count() == 2
@@ -250,7 +254,7 @@ def describe_sell_your_work():
         assert page.get_by_role("link", name="Ember Glaze Teapot").count() == 2
         _capture(page, "payments")
 
-        page.goto(f"{live_server.url}{reverse('billing_admin_dashboard')}?tab=reconciliation")
+        page.goto(f"{dashboard}&tab=reconciliation")
         page.get_by_text("Artists", exact=True).first.wait_for()
         artists = page.locator('[data-recon-group="artist"]')
         artists.locator("[data-recon-count]").click()

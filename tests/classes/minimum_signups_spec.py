@@ -8,7 +8,7 @@ cancels itself and every paid signup is refunded in full. Page assertions anchor
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from itertools import count
 from typing import Any
 from unittest.mock import patch
@@ -47,7 +47,7 @@ from classes.tasks import (
     minimum_warning_occurrences,
     refund_cancelled_class_payment,
 )
-from core.models import EventDelivery
+from core.models import EventDelivery, Notification
 from core.scheduled_jobs import JOBS_BY_KEY, Cadence
 from core.services.email_queue import daily_email_sources
 from membership.models import Member
@@ -372,6 +372,87 @@ def describe_the_warning():
         decided = offering.registration_closes_at
         assert decided is not None
         assert timezone.localtime(decided).strftime("%B %-d at %-I:%M %p") in body
+
+    def describe_saying_which_date_it_is_about():
+        """#1955: an instructor with several runs of one class can tell which one is short."""
+
+        # 8:30 PM and 6:00 PM in Portland, where the UTC date is already the next day.
+        FIRST_RUN = datetime(2027, 11, 21, 4, 30, tzinfo=UTC)
+        SECOND_RUN = datetime(2027, 11, 22, 2, 0, tzinfo=UTC)
+
+        def _run(teacher: Member, starts_at: datetime) -> ClassOffering:
+            offering = ClassOfferingFactory(
+                title="Make Two Mugs",
+                slug=f"make-two-mugs-{starts_at:%m-%d}",
+                status=ClassOffering.Status.PUBLISHED,
+                minimum_signups=4,
+                registration_cutoff_hours=48,
+                instructors=[teacher],
+            )
+            # The later session first: the warning names the earliest one, not the first added.
+            for start in (starts_at + timedelta(days=7), starts_at):
+                ClassSessionFactory(class_offering=offering, starts_at=start, ends_at=start + timedelta(hours=2))
+            return offering
+
+        def _warn() -> None:
+            mail.outbox.clear()
+            for occurrence in minimum_warning_occurrences(FIRST_RUN - timedelta(days=4), SECOND_RUN):
+                occurrence.fire()
+
+        def _html(message: Any) -> str:
+            return next(content for content, mimetype in message.alternatives if mimetype == "text/html")
+
+        def it_gives_the_first_date_in_the_subject_and_the_date_and_time_in_the_first_sentence():
+            _run(_instructor(), FIRST_RUN)
+            _warn()
+            (message,) = mail.outbox
+            assert message.subject == "Make Two Mugs on Saturday, November 20 needs 4 more signups to run"
+            when = "on Saturday, November 20 at 8:30 PM has 0 confirmed signups."
+            assert f"Your class Make Two Mugs {when}" in message.body
+            assert f"Your class <strong>Make Two Mugs</strong> {when}" in _html(message)
+            closes = "registration closes on"
+            assert f"{closes} Thursday, November 18 at 8:30 PM" in message.body
+            assert f"{closes} <strong>Thursday, November 18 at 8:30 PM</strong>" in _html(message)
+
+        def it_gives_the_first_date_in_the_notification():
+            teacher = _instructor()
+            _run(teacher, FIRST_RUN)
+            _warn()
+            notification = Notification.objects.get(user=teacher.user)
+            assert notification.title == "Make Two Mugs on Saturday, November 20 needs 4 more signups"
+
+        def it_tells_two_runs_with_one_title_apart():
+            teacher = _instructor()
+            _run(teacher, FIRST_RUN)
+            _run(teacher, SECOND_RUN)
+            _warn()
+            assert sorted(m.subject for m in mail.outbox) == [
+                "Make Two Mugs on Saturday, November 20 needs 4 more signups to run",
+                "Make Two Mugs on Sunday, November 21 needs 4 more signups to run",
+            ]
+            assert sorted(Notification.objects.filter(user=teacher.user).values_list("title", flat=True)) == [
+                "Make Two Mugs on Saturday, November 20 needs 4 more signups",
+                "Make Two Mugs on Sunday, November 21 needs 4 more signups",
+            ]
+
+        def it_reads_whole_for_a_class_with_no_dates():
+            teacher = _instructor()
+            offering = ClassOfferingFactory(title="Make Two Mugs", minimum_signups=4, instructors=[teacher])
+            # The daily source lists dated classes only, so the annotations are set by hand.
+            offering.first_session_at = None  # type: ignore[attr-defined]
+            offering.minimum_decided_at = FIRST_RUN  # type: ignore[attr-defined]
+            offering.confirmed_signups = 1  # type: ignore[attr-defined]
+            mail.outbox.clear()
+            build_minimum_warning_occurrence(offering).fire()
+            (message,) = mail.outbox
+            assert message.subject == "Make Two Mugs needs 3 more signups to run"
+            assert "Your class Make Two Mugs has 1 confirmed signups." in message.body
+            assert "Your class <strong>Make Two Mugs</strong> has 1 confirmed signups." in _html(message)
+            notification = Notification.objects.get(user=teacher.user)
+            assert notification.title == "Make Two Mugs needs 3 more signups"
+            for text in (message.subject, message.body, _html(message), notification.title, notification.body):
+                assert "[missing" not in text
+                assert "None" not in text
 
     def it_sends_nothing_more_on_a_later_run():
         _warned_class(minimum=4, confirmed=1)
