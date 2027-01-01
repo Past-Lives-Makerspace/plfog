@@ -388,9 +388,9 @@ def _update_copy(
     except GoogleCalendarError as exc:
         if not _is_gone(exc):
             raise
-    elsewhere = _calendar_it_may_have_moved_to(event)
+    elsewhere = _other_calendar(target)
     if not (elsewhere and _copy_on(client, elsewhere, event.google_event_id)):
-        return _make_copy(client, event, target, body)
+        return _make_again(client, event, target, body)
     event.google_calendar_id = elsewhere
     return _update_and_move(client, event, target, body, changes)
 
@@ -424,7 +424,7 @@ def _update_and_move(
     try:
         moved = _move_copy(client, event, target)
         if moved is None:
-            return _make_copy(client, event, target, body)
+            return _make_again(client, event, target, body)
         event.google_event_id = moved["id"]
         event.google_ical_uid = moved.get("iCalUID") or event.google_ical_uid
         event.google_calendar_id = target
@@ -433,6 +433,17 @@ def _update_and_move(
         if updated or event.google_calendar_id == target:
             raise GoogleCalendarHalfDone(str(exc)) from exc
         raise
+
+
+def _make_again(
+    client: GoogleCalendarClient, event: CommunityEvent, target: str, body: dict[str, Any]
+) -> dict[str, Any]:
+    """Make an event whose copy is gone once more. A series took its separately changed dates with it, so those are
+    let go to be made as events by themselves, and the new series leaves every one of their days out."""
+    event.release_google_dates(even_if_refused=True)
+    if "recurrence" in body:
+        body = {**body, "recurrence": [body["recurrence"][0], *event.exdate_lines()]}
+    return _make_copy(client, event, target, body)
 
 
 def _make_copy(
@@ -463,14 +474,6 @@ def _make_copy(
     return client.update_event(target, existing["id"], {"recurrence": None, **body, "status": "confirmed"})
 
 
-def _calendar_it_may_have_moved_to(event: CommunityEvent) -> str:
-    """The makerspace's other calendar, when a push of this event failed: a move's answer may have been lost
-    with it, which leaves the event there and the row naming the old one. ``""`` otherwise."""
-    from membership.models import CommunityEvent as CE
-
-    return _other_calendar(event.google_calendar_id) if event.sync_state == CE.SyncState.FAILED else ""
-
-
 def _other_calendar(calendar_id: str) -> str:
     """Of the makerspace's Member and Public calendars, the one that is not ``calendar_id``; ``""`` for none."""
     from core.models import SiteConfiguration
@@ -487,7 +490,7 @@ def delete_event_copy(client: GoogleCalendarClient, event: CommunityEvent) -> No
     except GoogleCalendarError as exc:
         if not _is_gone(exc):
             raise
-        elsewhere = _calendar_it_may_have_moved_to(event)
+        elsewhere = _other_calendar(event.google_calendar_id)  # where a move whose answer was lost took it
         if elsewhere:
             delete_google_copy(client, elsewhere, event.google_event_id)
 
@@ -548,6 +551,10 @@ def times_changed(event: CommunityEvent) -> bool:
 
 GUESTS_STAY = "People are invited to this event in Google Calendar, so its audience cannot be changed."
 DATES_STAY = "Some dates of this event were changed on their own in Google Calendar, so its audience cannot be changed."
+SAVE_FIRST = (
+    "Some dates of this event were changed on their own in Google Calendar. "
+    "Save it once with the times and repeat as they are, then change them."
+)
 TIMES_STAY = (
     "Some dates of this event were changed on their own in Google Calendar and have guests, "
     "so its times and repeat cannot be changed here."

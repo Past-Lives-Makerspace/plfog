@@ -319,6 +319,15 @@ def describe_push_community_event():
             assert (event.sync_state, event.google_calendar_id) == ("synced", MEMBER_CALENDAR_ID)
             assert "private again" not in calendars.public_read
 
+        def it_follows_a_lost_move_however_the_row_was_marked_since():
+            # A worker killed after the move, or the sync switched off in between, leaves no FAILED to go by.
+            event, calendars = _going("public")
+            calendars.where["oldid"] = PUBLIC_CALENDAR_ID
+            event.google_calendar_target, event.sync_state = "member", CommunityEvent.SyncState.SYNCED
+            event.save()
+            assert _push(event, calendars) == (True, ["update", "get", "move", "update"])
+            assert calendars.where == {"oldid": MEMBER_CALENDAR_ID}
+
         def it_deletes_an_event_whose_move_was_never_answered():
             event, calendars = _going("public")
             calendars.loses_answer = True
@@ -334,11 +343,15 @@ def describe_push_community_event():
                 event.remove_from_google()
             assert deleted == [PUBLIC_CALENDAR_ID]
 
-        def it_looks_nowhere_else_for_a_copy_deleted_by_hand():
+        def it_counts_a_copy_on_neither_calendar_as_deleted():
             event, _calendars = _going("public")
             client = _fake_client(delete_event=MagicMock(side_effect=_gone()))
             gc.delete_event_copy(client, event)
-            client.delete_event.assert_called_once_with(MEMBER_CALENDAR_ID, "oldid")
+            # Both calendars, because a lost move may have taken it there; neither has it.
+            assert [call.args[0] for call in client.delete_event.call_args_list] == [
+                MEMBER_CALENDAR_ID,
+                PUBLIC_CALENDAR_ID,
+            ]
 
         def it_pushes_what_is_stored_now_not_what_a_job_read_earlier():
             # A retry job reads the row as public; before it pushes, an editor takes it back to members.
@@ -376,6 +389,7 @@ def describe_push_community_event():
                 google_event_id="oldid", google_calendar_id=PUBLIC_CALENDAR_ID, sync_state="synced"
             )
             client = _fake_client(update_event=MagicMock(side_effect=gc.GoogleCalendarGone("deleted")))
+            client.get_event = MagicMock(side_effect=gc.GoogleCalendarGone("deleted"))
             with patch.object(gc.GoogleCalendarClient, "from_settings", return_value=client):
                 assert event.push_to_google() is True
             assert (event.google_event_id, event.sync_state) == ("gid", "synced")

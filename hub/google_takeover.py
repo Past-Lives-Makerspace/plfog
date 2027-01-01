@@ -35,6 +35,7 @@ from core.integrations.google_calendar import (
     DATES_HORIZON,
     DATES_STAY,
     GUESTS_STAY,
+    SAVE_FIRST,
     TIMES_STAY,
     GoogleCalendarClient,
     GoogleCalendarError,
@@ -131,8 +132,14 @@ class Original:
 
     @property
     def schedule_hold(self) -> str:
-        """Why the composer must not change the times or the repeat (:func:`core.integrations.google_calendar.schedule_hold`)."""
-        return TIMES_STAY if self.calendar_id and any(item.guests for item in self.changed) else ""
+        """Why the composer must not change the times or the repeat (:func:`core.integrations.google_calendar.schedule_hold`).
+
+        Nor on the first save of a series with changed dates, guests or not: if Google's answer to
+        new times were lost, the save would be undone with nothing here naming those dates.
+        """
+        if not (self.calendar_id and self.changed):
+            return ""
+        return TIMES_STAY if any(item.guests for item in self.changed) else SAVE_FIRST
 
 
 # --- Who gets an Edit button ----------------------------------------------------------------

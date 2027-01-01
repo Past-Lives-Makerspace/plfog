@@ -971,26 +971,42 @@ def describe_a_repeating_event():
         other.refresh_from_db()
         assert (google.writes[-1][0], other.sync_state) == ("insert", CommunityEvent.SyncState.SYNCED)
 
-    def it_loses_no_date_when_the_first_save_is_refused(
+    def it_asks_for_a_plain_first_save_before_new_times(
         client, feeds, google, manager, django_capture_on_commit_callbacks
     ):
         _weekly(google)
         google.instances[2]["summary"] = "Reworded"
         row = _row(feeds["public"], _at(1, 7, 18))
-        new_times = {"starts_at": "2027-01-07T19:00", "ends_at": "2027-01-07T21:00"}
-        with patch.object(GoogleCalendarClient, "update_event", side_effect=GoogleCalendarError("backend error")):
-            response = _save(client, row, django_capture_on_commit_callbacks, **new_times)
-        assert gt.UNREACHABLE in response.content.decode()
+        response = _save(client, row, django_capture_on_commit_callbacks, repeat="none")
+        assert response.context["form"].errors["starts_at"] == [gc.SAVE_FIRST]
         assert google.writes == []
-        # Half done is saved: the new times are in, and the retry lets the date go.
+
+    def it_finishes_letting_a_date_go_on_the_retry(client, google, split):
+        series, other = split
         with patch.object(GoogleCalendarClient, "delete_event", side_effect=GoogleCalendarError("backend error")):
-            assert _save(client, row, django_capture_on_commit_callbacks, **new_times).status_code == 302
-        series, other = CommunityEvent.objects.order_by("-rrule")
+            _post(client, series, starts_at="2027-01-07T19:00", ends_at="2027-01-07T21:00")
+        for event in (series, other):
+            event.refresh_from_db()
         assert (series.sync_state, other.google_event_id) == (CommunityEvent.SyncState.FAILED, "evt1_2")
         call_command("retry_calendar_pushes")
         for event in (series, other):
             event.refresh_from_db()
         assert (series.sync_state, other.google_event_id) == (CommunityEvent.SyncState.SYNCED, "")
+
+    def it_makes_a_series_deleted_in_google_again_with_its_changed_date(client, google, split):
+        series, other = split
+        gone = gc.GoogleCalendarGone("deleted")
+        with (
+            patch.object(GoogleCalendarClient, "update_event", side_effect=gone),
+            patch.object(GoogleCalendarClient, "get_event", side_effect=gone),
+            patch.object(GoogleCalendarClient, "delete_event", side_effect=gone),
+        ):
+            _post(client, series, title="Renamed")
+        for event in (series, other):
+            event.refresh_from_db()
+        made = google.made[series.google_event_id]
+        assert [line[-15:] for line in made["recurrence"][1:]] == ["20270121T180000"]
+        assert (other.google_event_id, other.sync_state) == ("", CommunityEvent.SyncState.PENDING)
 
     def it_leaves_a_changed_date_that_is_over_alone(client, google, split):
         series, other = split
@@ -1118,11 +1134,8 @@ def describe_a_repeating_event():
         assert list(discord.live) == ["d0"]
         assert "recurrence_rule" not in discord.live["d0"]
 
-    def it_drops_the_end_and_the_changed_dates_when_it_stops_repeating(
-        client, feeds, google, manager, django_capture_on_commit_callbacks
-    ):
+    def it_drops_the_end_when_it_stops_repeating(client, feeds, google, manager, django_capture_on_commit_callbacks):
         _weekly(google, weeks=5, rule="RRULE:FREQ=WEEKLY;COUNT=5;BYDAY=TH")
-        google.instances[2]["summary"] = "Reworded"
         row = _row(feeds["public"], _at(1, 7, 18))
         _save(client, row, django_capture_on_commit_callbacks, repeat="none")
         event = CommunityEvent.objects.get()
