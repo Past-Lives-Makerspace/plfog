@@ -138,28 +138,35 @@ def _parse_ical_events(raw_bytes: bytes, window_start: datetime, window_end: dat
     return events
 
 
+def fetch_ical(url: str) -> bytes:
+    """The raw iCal document at ``url``."""
+    with urllib.request.urlopen(url, timeout=10) as response:
+        return response.read()
+
+
 def _fetch_and_parse(url: str, window_start: datetime, window_end: datetime) -> list[dict[str, Any]]:
     """Fetch an iCal URL and return parsed event dicts expanded over the window."""
-    with urllib.request.urlopen(url, timeout=10) as response:
-        raw = response.read()
-    return _parse_ical_events(raw, window_start, window_end)
+    return _parse_ical_events(fetch_ical(url), window_start, window_end)
 
 
 def pushed_google_uids() -> set[str]:
-    """iCal UIDs of everything we ourselves pushed to Google Calendar: events, and class dates since #1512.
+    """iCal UIDs of everything of ours on a Google calendar: pushed events, pushed class dates since #1512,
+    and the originals of events made in Google and since edited here (#1953).
 
     The Member/Public calendars we push to are the same calendars the general feeds
     re-import, so our own copies come back in the feed under their UID. Importing those
     copies would double-list every pushed event or class date (and the Discord mirror
     would then make each a Scheduled Event too), so every reader of the general feed skips
     them: the import, the echo purge, the Discord mirror, the #calendar announcer, the
-    Calendar page and the ICS export.
+    Calendar page and the ICS export. An original stays out even where we never pushed over it:
+    a guild's own calendar, which we only read.
     """
     from classes.models import ClassSession
 
     events = CommunityEvent.objects.pushed().values_list("google_ical_uid", flat=True)
+    originals = CommunityEvent.objects.exclude(import_source_uid="").values_list("import_source_uid", flat=True)
     sessions = ClassSession.objects.pushed().values_list("google_ical_uid", flat=True)
-    return set(events) | set(sessions)
+    return set(events) | set(originals) | set(sessions)
 
 
 def _upsert_events(
@@ -528,6 +535,19 @@ def _purge_echoed_feed_events(echo_uids: set[str], now: datetime) -> None:
     CalendarEvent.objects.filter(source=CalendarEvent.Source.GENERAL, uid__in=echo_uids).filter(
         Q(discord_event_id="") | Q(start_dt__lt=now)
     ).delete()
+
+
+def retire_feed_rows(uid: str) -> None:
+    """Drop the feed rows of an event that became a portal event, and the Discord copies they still hold (#1953).
+
+    Each date of a feed series has its own Discord event, and the portal event took over the
+    soonest (:func:`hub.google_takeover.take_over`), so the later ones go. A row whose Discord
+    delete failed stays for the nightly mirror to retry; every reader already leaves it out.
+    """
+    now = timezone.now()
+    _delete_stale_discord_copies(list(CalendarEvent.objects.filter(uid=uid)), now)
+    _purge_echoed_feed_events({uid}, now)
+    CalendarEvent.objects.filter(source=CalendarEvent.Source.GUILD, uid=uid).delete()
 
 
 def sync_local_class_events() -> int:

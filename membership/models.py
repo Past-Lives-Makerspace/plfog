@@ -12129,7 +12129,8 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         blank=True,
         help_text=(
             "The last local date a repeating event happens on; blank means it repeats forever. "
-            "Set by Delete on a series that has already started, so its past dates and RSVPs stay (#1781)."
+            "Set by Delete on a series that has already started, so its past dates and RSVPs stay (#1781), "
+            "and from Google on a series made there with an end (#1953)."
         ),
     )
     created_by = models.ForeignKey(
@@ -12316,8 +12317,9 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         blank=True,
         default="",
         help_text=(
-            "The iCal UID of the Public-Calendar VEVENT this row was seeded from. Set only by the "
-            "one-time seed importer; used to re-run it without duplicating. Blank for app-authored rows."
+            "The iCal UID of the calendar event this row was made from: by the one-time seed importer, or "
+            "by editing an event made in Google Calendar (#1953). One row per UID, and the calendars leave "
+            "the original out. Blank for app-authored rows."
         ),
     )
 
@@ -12618,12 +12620,16 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         new = [
             on for on in (timezone.localdate(start) for start in self._series_starts(first, last)) if on not in already
         ]
-        CommunityEventSkip.objects.bulk_create(
-            [CommunityEventSkip(event=self, date=on, skipped_by=by) for on in new], ignore_conflicts=True
-        )
-        self._forget_skips()
+        self.record_skips(new, by=by)
         self._push_skipped_dates(actor=by)
         return new
+
+    def record_skips(self, dates: Iterable[date_type], *, by: User | None) -> None:
+        """Write the skipped dates and nothing else: :meth:`skip_dates` is the one that pushes the change."""
+        CommunityEventSkip.objects.bulk_create(
+            [CommunityEventSkip(event=self, date=on, skipped_by=by) for on in dates], ignore_conflicts=True
+        )
+        self._forget_skips()
 
     def restore_date(self, on: date_type, *, by: User | None) -> bool:
         """Bring a skipped date back on every surface, then re-push the event (#1760). Silent, like a skip.
@@ -12773,12 +12779,14 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
     def delete_ends_series(self) -> bool:
         """Whether Delete ends this event rather than removing it (#1781).
 
-        True for a repeating event with no end date one of whose dates, not skipped, has begun:
-        a date already happened, so Delete keeps it and ends the series. A one-off, a series not
-        yet started (every date so far skipped counts as not started) and a series already ended
-        are removed for good.
+        True for a repeating event one of whose dates, not skipped, has begun and that is not
+        over yet: a date already happened, so Delete keeps it and ends the series. A one-off, a
+        series not yet started (every date so far skipped counts as not started) and a series
+        already ended are removed for good.
         """
-        if not self.is_recurring or self.series_ends_on is not None:
+        if not self.is_recurring:
+            return False
+        if self.series_ends_on is not None and self.series_ends_on <= self.delete_ends_on():
             return False
         now = timezone.now()
         if self.starts_at > now:
@@ -16554,6 +16562,11 @@ class CalendarEvent(models.Model):
 
     def __str__(self) -> str:
         return self.title
+
+    @property
+    def is_busy_only(self) -> bool:
+        """Whether the calendar shows this event only as "Busy": a private event, whose details Google keeps back."""
+        return self.title.strip().casefold() == "busy"
 
     @property
     def source_key(self) -> str:

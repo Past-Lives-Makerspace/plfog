@@ -311,10 +311,13 @@ def pushes_as_native_series(event: CommunityEvent) -> bool:
     Nor can a series with a skipped date today or later (#1760): Discord's public API has no
     way to except one date from a rule, so the series takes the fallback, whose dates come
     from :meth:`~membership.models.CommunityEvent.occurrences_in` and so leave the skipped
-    date out, until its last skipped date has passed or is restored.
+    date out, until its last skipped date has passed or is restored. Nor a series with a last
+    date (#1953): Discord's rule cannot stop on one.
     """
     from django.utils import timezone
 
+    if event.series_ends_on is not None:
+        return False
     today = timezone.localdate()
     if any(on >= today for on in event.skipped_dates):
         return False
@@ -373,7 +376,7 @@ def _recurrence_rule_for(event: CommunityEvent, start: datetime) -> dict[str, An
     return {"frequency": _FREQUENCY_MONTHLY, "interval": 1, "by_n_weekday": [{"n": ordinal, "day": weekday}]}
 
 
-def _next_occurrence(event: CommunityEvent) -> datetime | None:
+def next_occurrence(event: CommunityEvent) -> datetime | None:
     """The next concrete start datetime (>= now) of a recurring event, within the fallback
     horizon, or ``None`` when the series has no occurrence in that window yet."""
     from datetime import timedelta
@@ -401,7 +404,7 @@ def _series_start(event: CommunityEvent) -> datetime:
     """
     if not event.is_recurring:
         return event.starts_at
-    return _next_occurrence(event) or event.starts_at
+    return next_occurrence(event) or event.starts_at
 
 
 def _occurrence_in_progress(event: CommunityEvent) -> bool:
@@ -605,7 +608,7 @@ def push_community_event(event: CommunityEvent, *, actor: User | None = None) ->
         _mark(event, CE.SyncState.PENDING, DiscordEventsConfig.SYNC_OFF)
         return
 
-    if event.series_ends_on is not None:
+    if event.is_recurring and event.series_ends_on is not None and next_occurrence(event) is None:
         _remove_ended_series(client, event)
         return
     if event.is_recurring and not pushes_as_native_series(event):
@@ -621,12 +624,13 @@ def push_community_event(event: CommunityEvent, *, actor: User | None = None) ->
 
 
 def _remove_ended_series(client: DiscordScheduledEventsClient, event: CommunityEvent) -> None:
-    """Take a series ended by Delete off Discord (#1781): its past dates are over there, and a
-    Discord rule cannot stop on a date. A failed delete keeps the id and marks the row FAILED
-    (:func:`_retire_native_series`), so the retry cron tries again."""
+    """Take a series with no date left off Discord (#1781): its past dates are over there. A
+    series held as its single last date leaves that one to finish by itself; a failed delete
+    keeps the id and marks the row FAILED, so the retry cron tries again."""
     from membership.models import CommunityEvent as CE
 
-    if event.discord_event_id and not _retire_native_series(client, event):
+    retire = _retire_native_series if event.discord_pushed_occurrence is None else _retire_single_occurrence
+    if event.discord_event_id and not retire(client, event):
         return
     event.discord_pushed_occurrence = None
     event.discord_pushed_start = None
@@ -643,7 +647,7 @@ def _push_single_occurrence(client: DiscordScheduledEventsClient, event: Communi
         # dates beside the new single instance, so it goes first.
         if not _retire_native_series(client, event):
             return
-    occurrence = _next_occurrence(event)
+    occurrence = next_occurrence(event)
     if occurrence is None:
         # Nothing in the horizon yet — record SYNCED with no remote event; the nightly
         # roll-forward pushes one when an occurrence enters the window.

@@ -265,6 +265,39 @@ def describe_the_discord_push():
         assert event.discord_sync_state == Sync.IDLE
 
 
+def describe_a_series_with_its_last_date_ahead():
+    """An end that came with a series from Google (#1953), not one Delete set."""
+
+    def _pushed(event: CommunityEvent) -> MagicMock:
+        client = MagicMock(enabled=True, server_id="srv")
+        client.insert_event = MagicMock(return_value={"id": "disc-new"})
+        with _clock(), patch.object(de.DiscordScheduledEventsClient, "from_settings", return_value=client):
+            event.push_to_discord()
+        event.refresh_from_db()
+        return client
+
+    def it_goes_on_discord_as_its_next_date():
+        event = _work_party(series_ends_on=date(2026, 12, 30))
+        body = _pushed(event).insert_event.call_args.args[1]
+        assert body["scheduled_start_time"] == _at(2026, 12, 23).isoformat()
+        assert "recurrence_rule" not in body
+        assert (event.discord_event_id, event.discord_pushed_occurrence) == ("disc-new", _at(2026, 12, 23))
+
+    def it_leaves_its_last_date_on_discord_to_finish_by_itself():
+        event = _ended(
+            discord_event_id="disc-1", discord_sync_state=Sync.SYNCED, discord_pushed_occurrence=_at(2026, 12, 16)
+        )
+        _pushed(event).delete_event.assert_not_called()
+        assert (event.discord_event_id, event.discord_sync_state) == ("", Sync.IDLE)
+
+    def it_ends_now_on_delete_and_keeps_the_dates_that_happened():
+        event = _work_party(series_ends_on=date(2026, 12, 30))
+        with _clock(), patch.object(CommunityEvent, "push_to_google"), patch.object(CommunityEvent, "push_to_discord"):
+            assert event.delete_or_end() is True
+        event.refresh_from_db()
+        assert event.series_ends_on == YESTERDAY
+
+
 def describe_every_surface_stops_on_the_end_date():
     def it_leaves_the_community_calendar_with_its_past_dates():
         event = _ended()

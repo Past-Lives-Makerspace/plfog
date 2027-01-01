@@ -72,7 +72,7 @@
 {# ── Calendar | Events tab bar ── #}
 <div style="display:flex; border-bottom:1px solid var(--hub-border); gap:0; margin-bottom:1.5rem; flex-wrap:wrap;">
     <button type="button" class="vote-tab" :class="tab === 'calendar' ? 'vote-tab--active' : ''" @click="tab = 'calendar'">Calendar</button>
-    <button type="button" class="vote-tab" :class="tab === 'events' ? 'vote-tab--active' : ''" @click="tab = 'events'">Events</button>
+    <button type="button" class="vote-tab" :class="tab === 'events' ? 'vote-tab--active' : ''" @click="tab = 'events'" data-guidance-target="calendar.events-tab">Events</button>
 </div>
 
 <div
@@ -266,7 +266,7 @@
         {% if events_page_obj %}
         <div class="pl-calendar-list">
             {% for event in events_page_obj %}
-            {% include "hub/partials/calendar_event_item.html" with show_manage=events_can_manage sync_visible=sync_flag_visible %}
+            {% include "hub/partials/calendar_event_item.html" with show_manage=events_can_manage sync_visible=sync_flag_visible google_editable_pks=events_tab_google_pks %}
             {% endfor %}
         </div>
 

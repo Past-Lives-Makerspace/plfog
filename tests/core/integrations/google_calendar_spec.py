@@ -582,6 +582,32 @@ def describe_find_event():
         assert gc.GoogleCalendarClient(service).find_event("cal", "uid") is None
 
 
+def describe_find_master():
+    def it_picks_the_series_over_its_changed_dates():
+        service = MagicMock()
+        listed = {"items": [{"id": "e1_2", "recurringEventId": "e1"}, {"id": "e1"}]}
+        service.events.return_value.list.return_value.execute.return_value = listed
+        assert gc.GoogleCalendarClient(service).find_master("cal", "uid") == {"id": "e1"}
+        service.events.return_value.list.assert_called_once_with(calendarId="cal", iCalUID="uid", maxResults=250)
+
+    def it_returns_none_when_nothing_matches():
+        service = MagicMock()
+        service.events.return_value.list.return_value.execute.return_value = {}
+        assert gc.GoogleCalendarClient(service).find_master("cal", "uid") is None
+
+
+def describe_list_instances():
+    def it_reads_every_page_up_to_the_moment_asked_for():
+        service = MagicMock()
+        pages = [{"items": [{"id": "a"}], "nextPageToken": "p2"}, {"items": [{"id": "b"}]}]
+        service.events.return_value.instances.return_value.execute.side_effect = pages
+        until = timezone.now()
+        assert gc.GoogleCalendarClient(service).list_instances("cal", "e1", until=until) == [{"id": "a"}, {"id": "b"}]
+        calls = [call.kwargs for call in service.events.return_value.instances.call_args_list]
+        asked = {"calendarId": "cal", "eventId": "e1", "timeMax": until.isoformat(), "maxResults": 2500}
+        assert calls == [{**asked, "pageToken": None}, {**asked, "pageToken": "p2"}]
+
+
 @pytest.mark.django_db
 def describe_push_class_session():
     def describe_the_gates():

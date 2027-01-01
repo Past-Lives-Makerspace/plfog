@@ -4649,6 +4649,10 @@ class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
     class composer's crop box (``_HeroCropMixin``), and an unsaved event's gallery files
     (``gallery_images`` in the multipart post) are checked here, before any save, and read
     back by the view from ``gallery_files``.
+
+    ``from_google`` is the composer over an event made in Google Calendar (#1953,
+    :mod:`hub.google_takeover`): the instance is unsaved but the event is live, so it reads as
+    an announced one, with no announce time and nothing that would announce it.
     """
 
     instance: CommunityEvent
@@ -4733,16 +4737,19 @@ class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
         guild_choices: QuerySet[Guild] | None = None,
         review_first: bool = False,
         can_publish_quietly: bool = False,
+        from_google: bool = False,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
+        self.from_google: bool = from_google
         for name in ("starts_at", "ends_at", "publish_at"):
             cast(forms.DateTimeField, self.fields[name]).input_formats = ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"]
         self.fields["publish_at"].label = "Announce at"
         # A published event's announcement has already gone out, so its "Announce at" is a
         # record rather than a choice: the edit views never reschedule a live event, and the
         # field's "in the future" rule refused every save once the time it names had passed.
-        self.announced: bool = (
+        # An event made in Google Calendar is already live the same way, before it has a row (#1953).
+        self.announced: bool = from_google or (
             self.instance.pk is not None and self.instance.moderation_state == CommunityEvent.ModerationState.PUBLISHED
         )
         if self.announced:
@@ -4756,9 +4763,10 @@ class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
         # still-scheduled or draft event announces (now, or parks for its time; a draft that was
         # once live re-syncs but its announcement is deduped, #831); a live one sends nothing;
         # anything else is waiting on a reviewer, and approving it is what announces.
-        self.saves_announce: bool = self.instance.pk is None or self.instance.moderation_state in (
-            CommunityEvent.ModerationState.SCHEDULED,
-            CommunityEvent.ModerationState.DRAFT,
+        self.saves_announce: bool = not from_google and (
+            self.instance.pk is None
+            or self.instance.moderation_state
+            in (CommunityEvent.ModerationState.SCHEDULED, CommunityEvent.ModerationState.DRAFT)
         )
         # A draft taken down after its announcement went out: saving puts it back on the
         # calendars, and the Unpublish modal promised no second announcement, so the button
@@ -4894,7 +4902,7 @@ class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
         field.help_text = ""
         field.widget = forms.RadioSelect()
         field.choices = self.KIND_CHOICES  # type: ignore[attr-defined]  # setter propagates to the new widget
-        if self.instance.pk is None:
+        if self.instance.pk is None and not self.from_google:
             # model_to_dict seeds initial from the model default (a guild meeting), which is
             # only the right opening answer where a guild is already the context.
             self.initial["event_type"] = (
@@ -5023,8 +5031,16 @@ class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
         self.instance.rrule = rule
         self.instance.recurrence = CommunityEvent.Recurrence.CUSTOM if rule else CommunityEvent.Recurrence.NONE
         if not rule:
+            self.instance.series_ends_on = None
             return
         first = first_fitting_start(rule, local_start)
+        ends_on = self.instance.series_ends_on
+        if ends_on is not None and first.date() > ends_on:
+            self.add_error(
+                "starts_at",
+                f"This event repeats until {ends_on:%b} {ends_on.day}, {ends_on.year}. Start on or before it.",
+            )
+            return
         if first != local_start:
             cleaned["starts_at"] = first
             if cleaned.get("ends_at"):

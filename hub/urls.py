@@ -1027,6 +1027,8 @@ urlpatterns = [
     path("calendar/export.ics", views.calendar_export_ics, name="hub_calendar_export_ics"),
     # One synced row's .ics, for Home's Next Council Meeting (#1513); signed in members only.
     path("calendar/entries/<int:pk>/event.ics", views.calendar_entry_ics, name="hub_calendar_entry_ics"),
+    # The event composer over an event made in Google Calendar (#1953); its save makes it a portal event.
+    path("calendar/entries/<int:pk>/edit/", views.calendar_entry_edit, name="hub_calendar_entry_edit"),
     # Admin site-wide event authoring — the LIST is the Events tab on the calendar.
     path("events/add/", views.event_edit, name="hub_event_add"),
     path("events/<int:event_pk>/edit/", views.event_edit, name="hub_event_edit"),

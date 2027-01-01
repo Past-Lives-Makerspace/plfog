@@ -13,6 +13,8 @@ Params:
   sync_visible — truthy only for a manager while Google sync is on: draw the compact
                  sync flag / diagnostics. Kept off for plain members (sync internals
                  are staff-only) and when either sync switch is off.
+  google_editable_pks — the pks of the Google-made rows this viewer may edit (#1953,
+                 hub.google_takeover.editable_entry_pks): draw Edit, which opens the composer.
 {% endcomment %}
 {% calendar_chip event calendar_kinds as chip %}
 <div class="pl-calendar-list__item{% if event.is_in_progress %} pl-calendar-list__item--live{% endif %}"
@@ -105,6 +107,12 @@ Params:
             </div>
         </div>
         {% endwith %}
+        {% elif event.pk in google_editable_pks %}
+        <div class="pl-calendar-list__manage">
+            <div class="pl-calendar-list__manage-actions">
+                <a href="{% url 'hub_calendar_entry_edit' event.pk %}" class="hub-btn hub-btn--sm" data-guidance-target="calendar.edit-google-event">Edit</a>
+            </div>
+        </div>
         {% elif sync_visible and event.community_event and event.community_event.sync_state == "synced" %}
         <div class="pl-calendar-list__flag">{% include "hub/partials/_sync_flag.html" %}</div>
         {% endif %}

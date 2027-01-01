@@ -1,0 +1,728 @@
+"""Editing an event made in Google Calendar makes it a portal event (#1953 part 2).
+
+Google and Discord are fakes that keep what they are sent, so every spec reads the end state: what
+each calendar holds after the save, and after the next sync.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from django.contrib.auth.models import User
+from django.db import connection
+from django.test import Client
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone
+
+from core.integrations.discord_events import DiscordEventsError, DiscordScheduledEventsClient
+from core.integrations.google_calendar import GoogleCalendarClient, GoogleCalendarError
+from core.models import CalendarFeed, EventDelivery, SiteConfiguration
+from hub import google_takeover as gt
+from hub.calendar_service import sync_discord_feed_events, sync_guild_calendar
+from hub.discord_calendar_posts import announce_new_events
+from hub.officer_home import next_council_meeting
+from membership.models import AdminCapability, CalendarEvent, CommunityEvent, Guild, Member
+from tests.membership.factories import GuildFactory, MembershipPlanFactory
+
+pytestmark = pytest.mark.django_db
+
+MEMBER_CAL = "members@group.calendar.google.com"
+PUBLIC_CAL = "public@group.calendar.google.com"
+GUILD_ICAL = "https://calendar.google.com/calendar/ical/guild%40group.calendar.google.com/private-abc/basic.ics"
+UID = "evt1@google.com"
+NOW = timezone.make_aware(datetime(2027, 1, 4, 10))  # a Monday
+TYPE = CommunityEvent.EventType
+
+
+def _at(month: int, day: int, hour: int, minute: int = 0) -> datetime:
+    return timezone.make_aware(datetime(2027, month, day, hour, minute))
+
+
+def _when(moment: datetime) -> dict[str, str]:
+    return {"dateTime": moment.isoformat(), "timeZone": "America/Los_Angeles"}
+
+
+def _item(begins: datetime, *, hours: int = 2, **fields: Any) -> dict[str, Any]:
+    """A Google event resource as the API answers with one."""
+    return {
+        "id": "evt1",
+        "iCalUID": UID,
+        "summary": "Food Bank",
+        "description": "Bring a bag.",
+        "location": "Main Studio",
+        "start": _when(begins),
+        "end": _when(begins + timedelta(hours=hours)),
+    } | fields
+
+
+class FakeGoogle(GoogleCalendarClient):
+    """The makerspace's Google calendars: what they hold, and every write they were sent."""
+
+    def __init__(self) -> None:
+        super().__init__(service=object())
+        self.master: dict[str, Any] | None = None
+        self.instances: list[dict[str, Any]] = []
+        self.writes: list[tuple[str, str, str]] = []
+        self.bodies: dict[str, dict[str, Any]] = {}
+        self.reads_fail = self.writes_fail = False
+
+    def find_master(self, calendar_id: str, ical_uid: str) -> dict[str, Any] | None:
+        if self.reads_fail:
+            raise GoogleCalendarError("timed out")
+        return self.master
+
+    def list_instances(self, calendar_id: str, event_id: str, *, until: datetime) -> list[dict[str, Any]]:
+        return self.instances
+
+    def _write(self, verb: str, calendar_id: str, event_id: str) -> None:
+        if self.writes_fail:
+            raise GoogleCalendarError("backend error")
+        self.writes.append((verb, calendar_id, event_id))
+
+    def insert_event(self, calendar_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        event_id = f"new{len(self.writes)}"
+        self._write("insert", calendar_id, event_id)
+        self.bodies[event_id] = body
+        return {"id": event_id, "iCalUID": f"{event_id}@google.com"}
+
+    def update_event(self, calendar_id: str, event_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        self._write("update", calendar_id, event_id)
+        self.bodies[event_id] = body
+        return {"id": event_id, "iCalUID": f"{event_id}@google.com"}
+
+    def delete_event(self, calendar_id: str, event_id: str) -> None:
+        self._write("delete", calendar_id, event_id)
+
+
+class FakeDiscord(DiscordScheduledEventsClient):
+    """The server's Scheduled Events: the ones there, and every write."""
+
+    def __init__(self) -> None:
+        super().__init__(enabled=True, server_id="srv")
+        self.live: dict[str, dict[str, Any]] = {}
+        self.deletes_fail = False
+
+    def insert_event(self, server_id: str, body: dict[str, Any], **_: Any) -> dict[str, Any]:
+        event_id = f"made{len(self.live)}"
+        self.live[event_id] = body
+        return {"id": event_id}
+
+    def update_event(self, server_id: str, event_id: str, body: dict[str, Any], **_: Any) -> dict[str, Any]:
+        self.live[event_id] = body
+        return {"id": event_id}
+
+    def delete_event(self, server_id: str, event_id: str, **_: Any) -> None:
+        if self.deletes_fail:
+            raise DiscordEventsError("Discord API 500")
+        self.live.pop(event_id, None)
+
+    def list_event_ids(self, server_id: str, **_: Any) -> set[str]:
+        return set(self.live)
+
+
+@pytest.fixture(autouse=True)
+def clock():
+    with patch("django.utils.timezone.now", return_value=NOW):
+        yield
+
+
+@pytest.fixture
+def google():
+    fake = FakeGoogle()
+    with patch.object(GoogleCalendarClient, "from_settings", return_value=fake):
+        yield fake
+
+
+@pytest.fixture
+def discord():
+    fake = FakeDiscord()
+    with patch.object(DiscordScheduledEventsClient, "from_settings", return_value=fake):
+        yield fake
+
+
+@pytest.fixture(autouse=True)
+def feeds(google, discord) -> dict[str, CalendarFeed]:
+    config = SiteConfiguration.load()
+    config.google_calendar_sync_enabled = True
+    config.member_google_calendar_id, config.public_google_calendar_id = MEMBER_CAL, PUBLIC_CAL
+    config.save()
+    address = "https://calendar.google.com/calendar/ical/{}/public/basic.ics"
+    return {
+        key: CalendarFeed.objects.create(name=key, ical_url=address.format(calendar_id))
+        for key, calendar_id in (("member", MEMBER_CAL), ("public", PUBLIC_CAL))
+    }
+
+
+def _user(client: Client, name: str, *, capability: str = "", admin: bool = False) -> User:
+    MembershipPlanFactory()
+    user = User.objects.create_user(username=name, password="pass")
+    if admin:
+        user.member.fog_role = Member.FogRole.ADMIN
+        user.member.save(update_fields=["fog_role"])
+        user.member.sync_user_permissions()
+    if capability:
+        user.member.admin_capabilities.create(capability=capability)
+    client.login(username=name, password="pass")
+    return user
+
+
+@pytest.fixture
+def manager(client: Client) -> User:
+    """A signed in Calendar Administrator who is not an admin."""
+    return _user(client, "calendar_manager", capability=AdminCapability.Capability.EVENTS_APPROVER)
+
+
+def _row(feed: CalendarFeed | None, start: datetime, *, hours: int = 2, **fields: Any) -> CalendarEvent:
+    values = {
+        "source": "general",
+        "uid": UID,
+        "title": "Food Bank",
+        "start_dt": start,
+        "end_dt": start + timedelta(hours=hours),
+        "fetched_at": NOW,
+    } | fields
+    return CalendarEvent.objects.create(feed=feed, **values)
+
+
+def _edit_url(row: CalendarEvent) -> str:
+    return reverse("hub_calendar_entry_edit", args=[row.pk])
+
+
+def _payload(form: Any, **changes: Any) -> dict[str, Any]:
+    """What the browser posts for the composer as it was drawn, with ``changes`` typed over it."""
+    data = {}
+    for bound in form:
+        value = bound.value()
+        if value in (None, False, "") or bound.name.startswith(("photo", "repeat")):
+            continue
+        data[bound.html_name] = bound.field.widget.format_value(value) if isinstance(value, datetime) else value
+    picker = form.repeat_picker()
+    data |= {
+        "repeat": str(picker.pick),
+        "repeat_interval": picker.builder.interval,
+        "repeat_unit": picker.builder.freq,
+        "repeat_days": list(picker.builder.days),
+        "repeat_monthly": picker.builder.monthly,
+        "repeat_month_day": picker.builder.month_day,
+        "repeat_ordinal": picker.builder.ordinal,
+        "repeat_weekday": picker.builder.weekday,
+        "repeat_current": picker.current_rule,
+    }
+    return {
+        name: value[0] if isinstance(value, list) and len(value) == 1 else value for name, value in data.items()
+    } | changes
+
+
+def _save(client: Client, row: CalendarEvent, capture: Any, **changes: Any) -> Any:
+    """Open the composer and press Save, running what the save queued."""
+    opened = client.get(_edit_url(row))
+    assert opened.status_code == 200
+    with capture(execute=True):
+        return client.post(_edit_url(row), _payload(opened.context["form"], **changes))
+
+
+def _weekly(google: FakeGoogle, *, weeks: int = 120, without: tuple[int, ...] = (), rule: str = "") -> None:
+    """A Thursday 6 PM series from January 7 on Google, less the weeks in ``without``."""
+    first = _at(1, 7, 18)
+    google.master = _item(first, recurrence=[rule or "RRULE:FREQ=WEEKLY;WKST=SU;BYDAY=TH"])
+    for week in range(weeks):
+        start = timezone.make_aware(first.replace(tzinfo=None) + timedelta(weeks=week))
+        if week not in without:
+            google.instances.append(
+                _item(start, id=f"evt1_{week}", recurringEventId="evt1", originalStartTime=_when(start))
+            )
+
+
+def _titles(client: Client, title: str) -> int:
+    """How many lines the Events tab gives an event of this name."""
+    page = client.get(reverse("hub_community_calendar")).context["events_page_obj"]
+    return sum(1 for entry in page if entry.title == title)
+
+
+def describe_who_gets_edit():
+    @pytest.mark.parametrize("who", ["admin", "manager"])
+    def it_shows_edit_on_a_google_event_to_those_who_run_the_calendar(client, feeds, google, who):
+        capability = AdminCapability.Capability.EVENTS_APPROVER if who == "manager" else ""
+        _user(client, who, admin=who == "admin", capability=capability)
+        row = _row(feeds["public"], _at(1, 9, 12))
+        google.master = _item(_at(1, 9, 12))
+        assert f'href="{_edit_url(row)}"' in client.get(reverse("hub_community_calendar")).content.decode()
+        assert client.get(_edit_url(row)).status_code == 200
+
+    @pytest.mark.parametrize("capability", ["", AdminCapability.Capability.EVENT_CREATOR])
+    def it_shows_it_to_no_other_member_and_refuses_the_address(client, feeds, capability):
+        user = _user(client, "someone", capability=capability)
+        GuildFactory(guild_lead=user.member)  # leading a guild opens that guild's calendar, not this one
+        row = _row(feeds["public"], _at(1, 9, 12))
+        assert _edit_url(row) not in client.get(reverse("hub_community_calendar")).content.decode()
+        assert client.get(_edit_url(row)).status_code == 403
+        assert client.post(_edit_url(row)).status_code == 403
+
+    def it_sends_a_signed_out_visitor_to_sign_in(client, feeds):
+        row = _row(feeds["public"], _at(1, 9, 12))
+        assert _edit_url(row) not in client.get(reverse("hub_community_calendar")).content.decode()
+        assert client.get(_edit_url(row)).status_code == 302
+
+    def it_lets_a_guilds_lead_edit_their_own_calendars_event_and_no_other_guilds(client):
+        lead = _user(client, "lead").member
+        mine, other = (GuildFactory(calendar_url=GUILD_ICAL, guild_lead=owner) for owner in (lead, None))
+        rows = {guild: _row(None, _at(1, 7, 12), guild=guild, source="guild") for guild in (mine, other)}
+        for guild, allowed in ((mine, True), (other, False)):
+            page = client.get(reverse("hub_guild_calendar_events", args=[guild.pk])).content.decode()
+            assert (_edit_url(rows[guild]) in page) is allowed
+        assert _edit_url(rows[mine]) in client.get(reverse("hub_guild_detail", args=[mine.slug])).content.decode()
+        assert client.get(_edit_url(rows[other])).status_code == 403
+
+    def it_keeps_a_busy_event_closed_and_its_name_private(client, feeds, google, manager):
+        row = _row(feeds["public"], _at(1, 9, 12), title="Busy")
+        google.master = _item(_at(1, 9, 12), summary="Secret Party", visibility="private")
+        page = client.get(reverse("hub_community_calendar")).content.decode()
+        assert "Busy" in page
+        assert _edit_url(row) not in page
+        assert client.get(_edit_url(row)).status_code == 403
+
+    def it_says_nothing_of_an_event_made_private_since_the_last_sync(client, feeds, google, manager):
+        row = _row(feeds["public"], _at(1, 9, 12))
+        google.master = _item(_at(1, 9, 12), summary="Secret Party", visibility="private")
+        page = client.get(_edit_url(row)).content.decode()
+        assert gt.PRIVATE in page
+        assert "Secret Party" not in page
+
+    def it_offers_no_edit_on_a_class_or_a_calendar_that_is_not_ours(client, feeds, manager):
+        elsewhere = CalendarFeed.objects.create(name="Elsewhere", ical_url="https://example.com/a.ics")
+        foreign = _row(elsewhere, _at(1, 9, 12))
+        lesson = _row(None, _at(1, 10, 12), source="classes", uid="local-class-1")
+        page = client.get(reverse("hub_community_calendar")).content.decode()
+        assert _edit_url(foreign) not in page
+        assert _edit_url(lesson) not in page
+        assert client.get(_edit_url(lesson)).status_code == 403
+        assert gt.UNREACHABLE in client.get(_edit_url(foreign)).content.decode()
+
+
+def describe_opening_the_composer():
+    def it_fills_in_what_google_has_and_writes_nothing(client, feeds, google, discord, manager):
+        row = _row(feeds["public"], _at(1, 7, 18), discord_event_id="d1")
+        _weekly(google)
+        before = list(CalendarEvent.objects.values())
+        response = client.get(_edit_url(row))
+        form, page = response.context["form"], response.content.decode()
+        assert form["title"].value() == "Food Bank"
+        assert form["location"].value() == "Main Studio"
+        assert "Bring a bag." in form["description"].value()
+        assert 'value="2027-01-07T18:00"' in page
+        assert 'value="2027-01-07T20:00"' in page
+        assert form.repeat_picker().preview.sentence == "Every week on Thursday"
+        assert form["google_calendar_target"].value() == "public"
+        assert "data-from-google" in page
+        assert "make changes here and not in Google Calendar" in page
+        assert 'id="event-save">Save</button>' in page
+        assert not CommunityEvent.objects.exists()
+        assert list(CalendarEvent.objects.values()) == before
+        assert google.writes == []
+        assert discord.live == {}
+
+    def it_opens_an_all_day_event_as_midnight_to_the_last_minute_and_saves_it(
+        client, feeds, google, manager, django_capture_on_commit_callbacks
+    ):
+        row = _row(feeds["member"], _at(1, 9, 0), hours=48, all_day=True)
+        google.master = _item(_at(1, 9, 0), start={"date": "2027-01-09"}, end={"date": "2027-01-11"})
+        assert _save(client, row, django_capture_on_commit_callbacks).status_code == 302
+        event = CommunityEvent.objects.get()
+        assert (event.starts_at, event.ends_at) == (_at(1, 9, 0), _at(1, 10, 23, 59))
+        assert event.google_calendar_target == "member"
+
+    def it_cleans_the_html_google_keeps_in_a_description(client, feeds, google, manager):
+        row = _row(feeds["public"], _at(1, 9, 12))
+        text = 'Bring <b>two</b> bags\nand a <a href="https://example.com">friend</a><script>alert(1)</script>'
+        google.master = _item(_at(1, 9, 12), description=text)
+        value = client.get(_edit_url(row)).context["form"]["description"].value()
+        assert value.startswith("<p>Bring <b>two</b> bags<br>and a <a href=")
+        assert "script" not in value
+
+    def it_keeps_line_breaks_in_html_that_has_its_own():
+        assert gt._composer_description("One<br>two") == "One<br>two"
+
+    def it_says_so_when_google_cannot_be_read_and_keeps_the_typing(client, feeds, google, manager):
+        row = _row(feeds["public"], _at(1, 7, 18))
+        _weekly(google)
+        typed = _payload(client.get(_edit_url(row)).context["form"], title="Food Bank Night")
+        google.reads_fail = True
+        opened = client.get(_edit_url(row))
+        assert opened.context["form"] is None
+        assert gt.UNREACHABLE in opened.content.decode()
+        saved = client.post(
+            _edit_url(row), typed | {"repeat": "current", "repeat_current": "FREQ=MONTHLY;BYDAY=1TH,3TH"}
+        )
+        page = saved.content.decode()
+        assert gt.UNREACHABLE in page
+        assert 'value="Food Bank Night"' in page
+        assert "FREQ=MONTHLY;BYDAY=1TH,3TH" in page
+        assert not CommunityEvent.objects.exists()
+
+    def it_says_so_while_the_calendar_sync_is_off(client, feeds, google, manager):
+        config = SiteConfiguration.load()
+        config.google_calendar_sync_enabled = False
+        config.save()
+        google.master = _item(_at(1, 9, 12))
+        assert gt.UNREACHABLE in client.get(_edit_url(_row(feeds["public"], _at(1, 9, 12)))).content.decode()
+
+    def it_says_an_event_deleted_in_google_is_gone(client, feeds, google, manager):
+        assert gt.GONE in client.get(_edit_url(_row(feeds["public"], _at(1, 9, 12)))).content.decode()
+
+    def it_sends_a_row_that_is_no_longer_there_back_to_the_events_tab(client, feeds, manager):
+        response = client.get(reverse("hub_calendar_entry_edit", args=[999]))
+        assert response["Location"] == reverse("hub_community_calendar") + "?tab=events"
+
+    @pytest.mark.parametrize(
+        "recurrence",
+        [
+            ["RRULE:FREQ=DAILY;INTERVAL=3"],
+            ["RRULE:FREQ=WEEKLY;BYDAY=FR"],  # not the dates Google shows
+            ["RDATE:20270114T020000Z"],
+        ],
+    )
+    def it_refuses_a_repeat_the_portal_cannot_keep(client, feeds, google, manager, recurrence):
+        _weekly(google)
+        google.master["recurrence"] = recurrence
+        assert gt.UNSUPPORTED in client.get(_edit_url(_row(feeds["public"], _at(1, 7, 18)))).content.decode()
+
+
+def describe_saving_a_general_calendars_event():
+    def it_updates_the_same_google_event_and_lists_it_once(
+        client, feeds, google, discord, manager, django_capture_on_commit_callbacks
+    ):
+        row = _row(feeds["public"], _at(1, 9, 12), discord_event_id="d1")
+        discord.live["d1"] = {}
+        google.master = _item(_at(1, 9, 12))
+        response = _save(
+            client,
+            row,
+            django_capture_on_commit_callbacks,
+            title="Food Bank Day",
+            video_url="https://meet.example.com/x",
+        )
+        assert response.status_code == 302
+        event = CommunityEvent.objects.get()
+        assert google.writes == [("update", PUBLIC_CAL, "evt1")]
+        assert google.bodies["evt1"]["summary"] == "Food Bank Day"
+        assert (event.google_event_id, event.google_ical_uid, event.created_by) == ("evt1", UID, manager)
+        assert event.event_type == TYPE.COMMUNITY
+        # Discord: the event it had, updated.
+        assert list(discord.live) == ["d1"]
+        assert discord.live["d1"]["name"] == "Food Bank Day"
+        assert event.discord_event_id == "d1"
+        assert not CalendarEvent.objects.exists()
+        assert (_titles(client, "Food Bank Day"), _titles(client, "Food Bank")) == (1, 0)
+
+    def it_still_lists_once_after_the_next_sync_and_in_the_export(
+        client, feeds, google, manager, django_capture_on_commit_callbacks
+    ):
+        from hub.calendar_service import sync_calendar_feed
+
+        row = _row(feeds["public"], _at(1, 9, 12))
+        google.master = _item(_at(1, 9, 12))
+        _save(client, row, django_capture_on_commit_callbacks)
+        with patch("hub.calendar_service.fetch_ical", return_value=_ical(_vevent("20270109T120000"))):
+            sync_calendar_feed(feeds["public"])
+        assert _titles(client, "Food Bank") == 1
+        export = client.get(reverse("hub_calendar_export_ics")).content.decode()
+        assert export.count("SUMMARY:Food Bank") == 1
+
+    def it_announces_nothing(client, feeds, google, discord, manager, django_capture_on_commit_callbacks):
+        config = SiteConfiguration.load()
+        config.discord_calendar_posts_enabled, config.discord_calendar_channel_id = True, "chan"
+        config.save()
+        row = _row(feeds["public"], _at(1, 9, 12))
+        google.master = _item(_at(1, 9, 12))
+        _save(client, row, django_capture_on_commit_callbacks)
+        with patch("hub.discord_calendar_posts.post_channel_message") as post:
+            assert announce_new_events() == 0
+        post.assert_not_called()
+        event = CommunityEvent.objects.get()
+        assert event.announcement_owed_since is None
+        assert not EventDelivery.objects.exists()
+
+    def it_keeps_the_council_meeting_on_home(client, feeds, google, manager, django_capture_on_commit_callbacks):
+        row = _row(feeds["member"], _at(1, 7, 18), title="Council Meeting")
+        _weekly(google)
+        google.master["summary"] = "Council Meeting"
+        for instance in google.instances:
+            instance["summary"] = "Council Meeting"
+        _save(client, row, django_capture_on_commit_callbacks, video_url="https://meet.example.com/council")
+        event = CommunityEvent.objects.get()
+        assert event.event_type == TYPE.LEAD_MEETING
+        found = next_council_meeting()
+        assert found is not None
+        assert (found.title, found.start) == ("Council Meeting", _at(1, 7, 18))
+        assert _titles(client, "Council Meeting") == 1
+
+    def it_writes_nothing_when_google_refuses_the_save(
+        client, feeds, google, discord, manager, django_capture_on_commit_callbacks
+    ):
+        row = _row(feeds["public"], _at(1, 9, 12), discord_event_id="d1")
+        google.master = _item(_at(1, 9, 12))
+        google.writes_fail = True
+        response = _save(client, row, django_capture_on_commit_callbacks, title="Food Bank Day")
+        page = response.content.decode()
+        assert gt.UNREACHABLE in page
+        assert 'value="Food Bank Day"' in page
+        assert "Gallery" in page
+        assert not CommunityEvent.objects.exists()
+        row.refresh_from_db()
+        assert row.discord_event_id == "d1"
+        assert discord.live == {}
+
+    def it_shows_the_composers_own_errors(client, feeds, google, manager, django_capture_on_commit_callbacks):
+        row = _row(feeds["public"], _at(1, 9, 12))
+        google.master = _item(_at(1, 9, 12))
+        response = _save(client, row, django_capture_on_commit_callbacks, ends_at="2027-01-09T11:00")
+        assert response.context["form"].errors["ends_at"] == ["End time must be after the start."]
+        assert google.writes == []
+
+
+def describe_two_people_at_once():
+    def it_makes_one_event_and_opens_it_for_the_second(
+        client, feeds, google, manager, django_capture_on_commit_callbacks
+    ):
+        row = _row(feeds["public"], _at(1, 9, 12))
+        google.master = _item(_at(1, 9, 12))
+        original = gt.read_original(row)
+        first, second = gt.draft_event(row, original), gt.draft_event(row, original)
+        gt.take_over(row, original, first, by=manager)
+        with pytest.raises(gt.AlreadyTakenOver) as caught:
+            gt.take_over(row, original, second, by=manager)
+        assert caught.value.event == first
+        assert CommunityEvent.objects.count() == 1
+        assert [write[0] for write in google.writes] == ["update"]
+        # The row is still there until the queue runs, so its address still opens: the portal event.
+        edit = reverse("hub_event_edit", args=[first.pk])
+        assert client.get(_edit_url(row))["Location"] == edit
+
+    @pytest.mark.postgres_only
+    def it_locks_the_rows_before_looking_for_the_other_save(client, feeds, google, manager):
+        row = _row(feeds["public"], _at(1, 9, 12))
+        google.master = _item(_at(1, 9, 12))
+        original = gt.read_original(row)
+        with CaptureQueriesContext(connection) as ran:
+            gt.take_over(row, original, gt.draft_event(row, original), by=manager)
+        statements = [query["sql"] for query in ran.captured_queries]
+        locked = next(
+            n for n, sql in enumerate(statements) if 'FROM "membership_calendarevent"' in sql and "FOR UPDATE" in sql
+        )
+        looked = next(n for n, sql in enumerate(statements) if 'FROM "membership_communityevent"' in sql)
+        assert locked < looked
+
+    def it_sends_the_second_save_on_when_the_first_landed_mid_request(client, feeds, google, manager):
+        row = _row(feeds["public"], _at(1, 9, 12))
+        google.master = _item(_at(1, 9, 12))
+        typed = _payload(client.get(_edit_url(row)).context["form"])
+        won = CommunityEvent(title="Theirs", event_type=TYPE.COMMUNITY, starts_at=_at(1, 9, 12), ends_at=_at(1, 9, 14))
+
+        def read_while_they_save(entry: CalendarEvent) -> gt.Original:
+            found = gt._read_from_api(entry)
+            won.import_source_uid = UID
+            won.save()
+            return found
+
+        with patch.object(gt, "read_original", side_effect=read_while_they_save):
+            response = client.post(_edit_url(row), typed)
+        assert response["Location"] == reverse("hub_event_edit", args=[won.pk])
+        assert CommunityEvent.objects.get() == won
+
+
+def describe_a_repeating_event():
+    def it_keeps_its_rule_its_cancelled_dates_and_its_moved_ones(
+        client, feeds, google, discord, manager, django_capture_on_commit_callbacks
+    ):
+        # The 2nd date cancelled, the 3rd moved to Friday at 7 PM.
+        _weekly(google, without=(1,))
+        moved = google.instances[1]
+        assert moved["originalStartTime"] == _when(_at(1, 21, 18))
+        moved |= {"start": _when(_at(1, 22, 19)), "end": _when(_at(1, 22, 21)), "summary": "Food Bank (moved)"}
+        rows = [
+            _row(feeds["public"], start, recurrence_id=str(number), discord_event_id=f"d{number}")
+            for number, start in enumerate([_at(1, 7, 18), _at(1, 22, 19), _at(1, 28, 18)])
+        ]
+        discord.live = {"d0": {}, "d1": {}, "d2": {}}
+        _save(client, rows[2], django_capture_on_commit_callbacks)
+
+        series = CommunityEvent.objects.get(import_source_uid=UID)
+        other = CommunityEvent.objects.exclude(pk=series.pk).get()
+        assert series.rrule == "FREQ=WEEKLY;BYDAY=TH"
+        assert [timezone.localdate(start) for start in series.occurrences_in(date(2027, 1, 1), date(2027, 2, 5))] == [
+            date(2027, 1, 7),
+            date(2027, 1, 28),
+            date(2027, 2, 4),
+        ]
+        assert (other.title, other.starts_at, other.ends_at) == ("Food Bank (moved)", _at(1, 22, 19), _at(1, 22, 21))
+        assert other.channel_announced_at is not None
+        # Google: the series in place with both dates out, and the moved date as its own event, once.
+        assert google.writes == [
+            ("update", PUBLIC_CAL, "evt1"),
+            ("insert", PUBLIC_CAL, "new1"),
+            ("delete", PUBLIC_CAL, "evt1_2"),
+        ]
+        recurrence = google.bodies["evt1"]["recurrence"]
+        assert recurrence[0] == "RRULE:FREQ=WEEKLY;BYDAY=TH"
+        assert [line[-15:] for line in recurrence[1:]] == ["20270114T180000", "20270121T180000"]
+        # Discord: each keeps an event it had, and the later single date goes.
+        assert (series.discord_event_id, other.discord_event_id) == ("d0", "d1")
+        assert set(discord.live) == {"d0", "d1"}
+        assert discord.live["d0"]["scheduled_start_time"] == _at(1, 7, 18).isoformat()
+        assert "recurrence_rule" not in discord.live["d0"]  # a skipped date ahead: Discord holds the next date alone
+
+    def it_hands_discord_the_whole_series_when_it_can_hold_one(
+        client, feeds, google, discord, manager, django_capture_on_commit_callbacks
+    ):
+        _weekly(google)
+        running = _row(feeds["public"], NOW - timedelta(hours=1), recurrence_id="0", discord_event_id="now")
+        _row(feeds["public"], _at(1, 7, 18), recurrence_id="1", discord_event_id="next")
+        discord.live = {"now": {}, "next": {}}
+        _save(client, running, django_capture_on_commit_callbacks)
+        event = CommunityEvent.objects.get()
+        assert event.discord_event_id == "next"
+        assert discord.live["next"]["recurrence_rule"]["frequency"] == 2
+
+    def it_keeps_an_end_google_gave_the_series(
+        client, feeds, google, discord, manager, django_capture_on_commit_callbacks
+    ):
+        _weekly(google, weeks=5, rule="RRULE:FREQ=WEEKLY;UNTIL=20270205T075959Z;BYDAY=TH")
+        row = _row(feeds["public"], _at(1, 7, 18), discord_event_id="d0")
+        discord.live = {"d0": {}}
+        assert "It repeats until Feb 4, 2027." in client.get(_edit_url(row)).content.decode()
+        _save(client, row, django_capture_on_commit_callbacks)
+        event = CommunityEvent.objects.get()
+        assert event.series_ends_on == date(2027, 2, 4)
+        assert google.bodies["evt1"]["recurrence"] == ["RRULE:FREQ=WEEKLY;BYDAY=TH;UNTIL=20270205T075959Z"]
+        assert list(discord.live) == ["d0"]
+        assert "recurrence_rule" not in discord.live["d0"]
+
+    def it_drops_the_end_and_the_changed_dates_when_it_stops_repeating(
+        client, feeds, google, manager, django_capture_on_commit_callbacks
+    ):
+        _weekly(google, weeks=5, rule="RRULE:FREQ=WEEKLY;COUNT=5;BYDAY=TH")
+        google.instances[2]["summary"] = "Reworded"
+        row = _row(feeds["public"], _at(1, 7, 18))
+        _save(client, row, django_capture_on_commit_callbacks, repeat="none")
+        event = CommunityEvent.objects.get()
+        assert (event.rrule, event.series_ends_on) == ("", None)
+        assert google.writes == [("update", PUBLIC_CAL, "evt1")]
+
+    def it_refuses_a_start_after_the_series_ends(client, feeds, google, manager, django_capture_on_commit_callbacks):
+        _weekly(google, weeks=5, rule="RRULE:FREQ=WEEKLY;COUNT=5;BYDAY=TH")
+        row = _row(feeds["public"], _at(1, 7, 18))
+        response = _save(
+            client, row, django_capture_on_commit_callbacks, starts_at="2027-03-04T18:00", ends_at="2027-03-04T20:00"
+        )
+        assert response.context["form"].errors["starts_at"] == [
+            "This event repeats until Feb 4, 2027. Start on or before it."
+        ]
+
+    def it_leaves_a_discord_copy_it_could_not_delete_for_the_nightly_mirror(
+        client, feeds, google, discord, manager, django_capture_on_commit_callbacks
+    ):
+        _weekly(google)
+        rows = [
+            _row(feeds["public"], _at(1, day, 18), recurrence_id=str(day), discord_event_id=f"d{day}")
+            for day in (7, 14)
+        ]
+        discord.live, discord.deletes_fail = {"d7": {}, "d14": {}}, True
+        _save(client, rows[0], django_capture_on_commit_callbacks)
+        assert list(CalendarEvent.objects.values_list("discord_event_id", flat=True)) == ["d14"]
+        assert _titles(client, "Food Bank") == 1
+        discord.deletes_fail = False
+        with patch("hub.calendar_service.time.sleep"):
+            sync_discord_feed_events()
+        assert list(discord.live) == ["d7"]
+        assert not CalendarEvent.objects.exists()
+
+
+def _vevent(start: str, *extra: str, summary: str = "Food Bank", hours: int = 2) -> str:
+    end = f"{start[:9]}{int(start[9:11]) + hours:02d}{start[11:]}"
+    zone = "TZID=America/Los_Angeles"
+    lines = ["BEGIN:VEVENT", f"UID:{UID}", f"DTSTART;{zone}:{start}", f"DTEND;{zone}:{end}", f"SUMMARY:{summary}"]
+    return "\r\n".join([*lines, *extra, "END:VEVENT"])
+
+
+def _ical(*events: str) -> bytes:
+    return "\r\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//x//x//EN", *events, "END:VCALENDAR", ""]).encode()
+
+
+def describe_a_guilds_own_calendar():
+    @pytest.fixture
+    def guild(client) -> Guild:
+        return GuildFactory(calendar_url=GUILD_ICAL, guild_lead=_user(client, "lead").member)
+
+    @pytest.fixture
+    def feed():
+        with patch("hub.google_takeover.fetch_ical") as fetch, patch("hub.calendar_service.fetch_ical", fetch):
+            yield fetch
+
+    def it_becomes_the_guilds_event_on_the_member_calendar_and_the_original_goes(
+        client, guild, feed, google, discord, django_capture_on_commit_callbacks
+    ):
+        feed.return_value = _ical(
+            _vevent(
+                "20270107T180000",
+                "RRULE:FREQ=WEEKLY;BYDAY=TH",
+                "EXDATE;TZID=America/Los_Angeles:20270114T180000",
+                summary="Textiles Meeting",
+            ),
+            _vevent(
+                "20270122T190000", "RECURRENCE-ID;TZID=America/Los_Angeles:20270121T180000", summary="Textiles Meeting"
+            ),
+        )
+        sync_guild_calendar(guild)
+        _save(client, CalendarEvent.objects.order_by("start_dt")[0], django_capture_on_commit_callbacks)
+        series = CommunityEvent.objects.get(import_source_uid=UID)
+        moved = CommunityEvent.objects.exclude(pk=series.pk).get()
+        assert (series.guild, series.event_type) == (guild, TYPE.GUILD_MEETING)
+        assert series.skipped_dates == {date(2027, 1, 14), date(2027, 1, 21)}
+        assert (moved.guild, moved.starts_at) == (guild, _at(1, 22, 19))
+        # Only the member calendar is ever written to, and only with new events.
+        assert [write[:2] for write in google.writes] == [("insert", MEMBER_CAL)] * 2
+        assert not CalendarEvent.objects.exists()
+        sync_guild_calendar(guild)
+        assert not CalendarEvent.objects.exists()
+        page = client.get(reverse("hub_guild_calendar_events", args=[guild.pk]))
+        days = [timezone.localdate(entry.start_dt) for entry in page.context["month_events"]]
+        assert days == [date(2027, 1, 7), date(2027, 1, 22), date(2027, 1, 28)]
+
+    def it_reads_a_one_off_and_an_all_day_event(client, guild, feed):
+        row = _row(None, _at(1, 9, 12), guild=guild, source="guild")
+        feed.return_value = _ical(_vevent("20270109T120000"))
+        assert client.get(_edit_url(row)).context["event"].event_type == TYPE.COMMUNITY
+        feed.return_value = _ical(
+            f"BEGIN:VEVENT\r\nUID:{UID}\r\nDTSTART;VALUE=DATE:20270109\r\nDTEND;VALUE=DATE:20270110\r\nEND:VEVENT"
+        )
+        event = client.get(_edit_url(row)).context["event"]
+        assert (event.starts_at, event.ends_at) == (_at(1, 9, 0), _at(1, 9, 23, 59))
+
+    def it_gives_an_event_of_no_length_a_minute(client, guild, feed):
+        row = _row(None, _at(1, 9, 12), guild=guild, source="guild")
+        feed.return_value = _ical(f"BEGIN:VEVENT\r\nUID:{UID}\r\nDTSTART:20270109T200000Z\r\nEND:VEVENT")
+        event = client.get(_edit_url(row)).context["event"]
+        assert (event.starts_at, event.ends_at) == (_at(1, 9, 12), _at(1, 9, 12, 1))
+
+    @pytest.mark.parametrize(
+        ("answer", "says"),
+        [
+            (OSError("no route"), gt.UNREACHABLE),
+            ([b"not a calendar"], gt.UNREACHABLE),
+            ([_ical()], gt.GONE),
+            ([_ical(_vevent("20270107T180000", "RDATE;TZID=America/Los_Angeles:20270109T180000"))], gt.UNSUPPORTED),
+            (
+                [_ical(_vevent("20270107T180000", "RRULE:FREQ=WEEKLY;BYDAY=TH", "RRULE:FREQ=WEEKLY;BYDAY=FR"))],
+                gt.UNSUPPORTED,
+            ),
+        ],
+        ids=["unreachable", "not a calendar", "gone", "dates by hand", "two rules"],
+    )
+    def it_says_why_it_cannot_be_edited(client, guild, feed, answer, says):
+        row = _row(None, _at(1, 7, 18), guild=guild, source="guild")
+        feed.side_effect = answer
+        assert says in client.get(_edit_url(row)).content.decode()

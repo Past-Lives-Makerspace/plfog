@@ -31,6 +31,8 @@ from google.oauth2 import service_account
 from googleapiclient.discovery import build
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from django.contrib.auth.models import User
 
     from classes.models import ClassSession
@@ -119,6 +121,36 @@ class GoogleCalendarClient:
         )
         items = found.get("items") or []  # Google leaves the key out when nothing matches
         return items[0] if items else None
+
+    def find_master(self, calendar_id: str, ical_uid: str) -> dict[str, Any] | None:
+        """The live event on ``calendar_id`` carrying ``ical_uid``, or None; for a series the series itself (#1953).
+
+        A series shares its UID with each date changed or cancelled on its own, and the list answers
+        with all of them, so the one that is no date of another is picked.
+        """
+        found = self._execute(self._service.events().list(calendarId=calendar_id, iCalUID=ical_uid, maxResults=250))
+        items = found.get("items") or []  # Google leaves the key out when nothing matches
+        return next((item for item in items if "recurringEventId" not in item), None)
+
+    def list_instances(self, calendar_id: str, event_id: str, *, until: datetime) -> list[dict[str, Any]]:
+        """Every date of a series that starts before ``until``, as Google shows it (#1953): a cancelled date is
+        absent, and a changed one carries its own times beside its ``originalStartTime``."""
+        instances: list[dict[str, Any]] = []
+        page_token: str | None = None
+        while True:
+            page = self._execute(
+                self._service.events().instances(
+                    calendarId=calendar_id,
+                    eventId=event_id,
+                    timeMax=until.isoformat(),
+                    maxResults=2500,
+                    pageToken=page_token,
+                )
+            )
+            instances.extend(page.get("items") or [])
+            page_token = page.get("nextPageToken")
+            if not page_token:
+                return instances
 
     @staticmethod
     def _execute(request: Any) -> Any:

@@ -1,0 +1,453 @@
+"""Editing an event that was made in Google Calendar, which makes it a portal event (#1953).
+
+The calendars hold a Google-made event as read only ``CalendarEvent`` rows, one per date. Pressing
+Edit on one opens the event composer over the original, read fresh (:func:`read_original`), and
+nothing is written until Save. The save (:func:`take_over`) makes one
+:class:`~membership.models.CommunityEvent` carrying the original's iCal UID in
+``import_source_uid``, which is what keeps the original off every calendar from then on
+(:func:`hub.calendar_service.pushed_google_uids`) and what lets only one of two saves through.
+
+Two kinds of calendar are read differently. The makerspace's own two are ours to write, so the
+original is read through the Google API and the portal event updates that same Google event. A
+guild's own calendar is only ever read, through the iCal address the guild gave (often a private
+one the API refuses), and its event goes on the member calendar as a new one.
+
+Nobody hears about any of it: the event is already known, so it is stamped announced.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, replace
+from datetime import date, datetime, time, timedelta
+from typing import TYPE_CHECKING, Any
+
+from django.db import transaction
+from django.tasks import task
+from django.utils import timezone
+
+from core.html_sanitize import is_editor_html, sanitize_rich_html
+from core.integrations.google_calendar import GoogleCalendarClient, GoogleCalendarError, delete_google_copy
+from core.models import SiteConfiguration
+from core.tasks import enqueue_on_commit
+from hub.calendar_entries import google_target_feed_keys
+from hub.calendar_service import fetch_ical, retire_feed_rows
+from hub.officer_home import COUNCIL
+from membership.models import CalendarEvent, CommunityEvent
+from membership.permissions import can_administer_events, can_edit_guild
+from membership.repeats import expand, rule_from_ical
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from django.contrib.auth.models import User
+    from django.http import HttpRequest
+
+    from membership.models import Guild
+
+logger = logging.getLogger(__name__)
+
+#: How far ahead a series' dates are read for the ones cancelled or changed on their own.
+DATES_HORIZON = timedelta(days=730)
+
+_HTML_TAG = re.compile(r"</?[a-z][^>]*>", re.IGNORECASE)
+
+UNREACHABLE = "Google Calendar could not be reached, so nothing was saved. Try again in a few minutes."
+GONE = "This event is no longer in Google Calendar. It leaves this calendar on the next daily refresh."
+PRIVATE = "This event, or one of its dates, is private in Google Calendar. Edit it there."
+UNSUPPORTED = "This event repeats in a way the portal cannot keep. Edit it in Google Calendar."
+
+
+class OriginalUnavailable(Exception):
+    """The original cannot be edited here; the message is what the composer tells the person."""
+
+
+class AlreadyTakenOver(Exception):
+    """Someone saved this event first; ``event`` is the portal event they made."""
+
+    def __init__(self, event: CommunityEvent) -> None:
+        super().__init__(f"Already portal event {event.pk}.")
+        self.event = event
+
+
+@dataclass(frozen=True)
+class Happening:
+    """What Google says about an event, or about one date of a series.
+
+    ``scheduled`` is when the series put it, which differs from ``starts_at`` on a date that was
+    moved; ``google_id`` is blank when it was read from an iCal address.
+    """
+
+    title: str
+    description: str
+    location: str
+    starts_at: datetime
+    ends_at: datetime
+    scheduled: datetime
+    google_id: str = ""
+    private: bool = False
+
+    def differs_from(self, series: Happening) -> bool:
+        """Whether this date was changed on its own: moved, made longer or shorter, or reworded."""
+        return (
+            self.starts_at != self.scheduled
+            or self.ends_at - self.starts_at != series.ends_at - series.starts_at
+            or (self.title, self.description, self.location) != (series.title, series.description, series.location)
+        )
+
+
+@dataclass(frozen=True)
+class Original:
+    """An event as it stands in Google Calendar, ready for the composer."""
+
+    event: Happening
+    calendar_id: str = ""
+    rrule: str = ""
+    ends_on: date | None = None
+    cancelled: tuple[date, ...] = ()
+    changed: tuple[Happening, ...] = ()
+
+
+# --- Who gets an Edit button ----------------------------------------------------------------
+
+
+def editable_entry_pks(request: HttpRequest, entries: Iterable[Any], guild: Guild | None = None) -> set[int]:
+    """The Google-made rows among ``entries`` this request gets an Edit button on.
+
+    The bulk form of :func:`membership.permissions.can_edit_calendar_entry`, asked once per list
+    rather than per row: ``guild`` is the guild whose calendar the list is, None for the shared
+    one. A row still to end, from a calendar we can write or from the guild's own.
+    """
+    if not (can_administer_events(request) or (guild is not None and can_edit_guild(request, guild))):
+        return set()
+    now = timezone.now()
+    targets = _targets_by_feed()
+    return {
+        entry.pk
+        for entry in entries
+        if isinstance(entry, CalendarEvent)
+        and not entry.is_busy_only
+        and entry.end_dt >= now
+        and (entry.source == CalendarEvent.Source.GUILD or entry.feed_id in targets)
+    }
+
+
+def _targets_by_feed() -> dict[int | None, str]:
+    """The feeds that mirror the makerspace's own Google calendars, each with its ``GoogleCalendarTarget``."""
+    return {int(key.removeprefix("feed-")): target for target, key in google_target_feed_keys().items()}
+
+
+# --- Reading the original -------------------------------------------------------------------
+
+
+def read_original(entry: CalendarEvent) -> Original:
+    """The event behind a calendar row, as it is in Google Calendar now.
+
+    Raises:
+        OriginalUnavailable: When it cannot be read, is gone or private, or repeats in a way an
+            event here cannot.
+    """
+    original = _read_from_feed(entry) if entry.source == CalendarEvent.Source.GUILD else _read_from_api(entry)
+    if original.event.private or any(changed.private for changed in original.changed):
+        raise OriginalUnavailable(PRIVATE)
+    return original
+
+
+def _read_from_api(entry: CalendarEvent) -> Original:
+    config = SiteConfiguration.load()
+    target = _targets_by_feed().get(entry.feed_id)
+    client = GoogleCalendarClient.from_settings()
+    if target is None or not (client.enabled and config.google_calendar_sync_enabled):
+        raise OriginalUnavailable(UNREACHABLE)
+    public = target == CommunityEvent.GoogleCalendarTarget.PUBLIC
+    calendar_id = config.public_google_calendar_id if public else config.member_google_calendar_id
+    horizon = timezone.localtime() + DATES_HORIZON
+    try:
+        master = client.find_master(calendar_id, entry.uid)
+        if master is None:
+            raise OriginalUnavailable(GONE)
+        recurrence: list[str] = master.get("recurrence") or []  # Google leaves the key out of a one-off
+        dates = client.list_instances(calendar_id, master["id"], until=horizon) if recurrence else []
+    except GoogleCalendarError as exc:
+        logger.warning("Could not read Google event %s to edit it: %s", entry.uid, exc)
+        raise OriginalUnavailable(UNREACHABLE) from exc
+    event = _from_api(master)
+    if not recurrence:
+        return Original(event=event, calendar_id=calendar_id)
+    rules = [line.partition(":")[2] for line in recurrence if line.startswith("RRULE")]
+    return replace(_series(event, rules, [_from_api(item) for item in dates], horizon), calendar_id=calendar_id)
+
+
+def _from_api(item: dict[str, Any]) -> Happening:
+    starts_at = _api_moment(item["start"])
+    return _happening(
+        title=item.get("summary", ""),
+        description=item.get("description", ""),
+        location=item.get("location", ""),
+        starts_at=starts_at,
+        ends_at=_api_moment(item["end"]),
+        all_day="date" in item["start"],
+        scheduled=_api_moment(item["originalStartTime"]) if "originalStartTime" in item else starts_at,
+        google_id=item["id"],
+        private=item.get("visibility") in ("private", "confidential"),
+    )
+
+
+def _api_moment(value: dict[str, str]) -> datetime:
+    if "dateTime" in value:
+        return _moment(datetime.fromisoformat(value["dateTime"]))
+    return _moment(date.fromisoformat(value["date"]))
+
+
+def _read_from_feed(entry: CalendarEvent) -> Original:
+    import icalendar
+    import recurring_ical_events
+
+    assert entry.guild is not None  # only a guild's own feed is read this way
+    horizon = timezone.localtime() + DATES_HORIZON
+    try:
+        calendar = icalendar.Calendar.from_ical(fetch_ical(entry.guild.calendar_url))
+    except (OSError, ValueError) as exc:  # urllib's errors are OSError; a blank address or a bad document, ValueError
+        logger.warning("Could not read the calendar of guild %s to edit an event: %s", entry.guild_id, exc)
+        raise OriginalUnavailable(UNREACHABLE) from exc
+    parts = [part for part in calendar.walk("VEVENT") if str(part.get("UID", "")) == entry.uid]
+    master = next((part for part in parts if part.get("RECURRENCE-ID") is None), None)
+    if master is None:
+        raise OriginalUnavailable(GONE)
+    event = _from_ical(master)
+    if master.get("RRULE") is None and master.get("RDATE") is None:
+        return Original(event=event)
+    only_this = icalendar.Calendar()
+    for part in [*calendar.walk("VTIMEZONE"), *parts]:
+        only_this.add_component(part)
+    dates = recurring_ical_events.of(only_this).between(event.starts_at, horizon)
+    rule = master.get("RRULE")
+    found = rule if isinstance(rule, list) else [rule] if rule is not None else []
+    return _series(event, [part.to_ical().decode() for part in found], [_from_ical(part) for part in dates], horizon)
+
+
+def _from_ical(part: Any) -> Happening:
+    start = part["DTSTART"].dt
+    scheduled = part.get("RECURRENCE-ID")
+    return _happening(
+        title=str(part.get("SUMMARY", "")),
+        description=str(part.get("DESCRIPTION", "")),
+        location=str(part.get("LOCATION", "")),
+        starts_at=_moment(start),
+        ends_at=_moment(part["DTEND"].dt if part.get("DTEND") is not None else start),
+        all_day=not isinstance(start, datetime),
+        scheduled=_moment(scheduled.dt if scheduled is not None else start),
+    )
+
+
+def _moment(value: date) -> datetime:
+    """A date or datetime in local time, an all day date being its midnight."""
+    if not isinstance(value, datetime):
+        value = datetime.combine(value, time())
+    return timezone.localtime(value) if timezone.is_aware(value) else timezone.make_aware(value)
+
+
+def _happening(*, starts_at: datetime, ends_at: datetime, all_day: bool, **fields: Any) -> Happening:
+    """A :class:`Happening` with an end an event here can hold.
+
+    An all day event ends at the midnight after its last day, so it reads to 11:59 PM of that
+    day; an event of no length, which Google allows, lasts a minute.
+    """
+    if all_day and ends_at > starts_at:
+        ends_at = timezone.make_aware(datetime.combine(ends_at.date() - timedelta(days=1), time(23, 59)))
+    if ends_at <= starts_at:
+        ends_at = starts_at + timedelta(minutes=1)
+    return Happening(starts_at=starts_at, ends_at=ends_at, **fields)
+
+
+def _series(event: Happening, rules: list[str], dates: list[Happening], horizon: datetime) -> Original:
+    """The repeating ``event`` with its rule, and the dates Google cancelled or changed on their own.
+
+    ``dates`` is every date Google shows, so a date the rule makes and Google does not show was
+    cancelled, however Google recorded that. The check runs the other way too: a date Google
+    shows that the rule does not make means the rule was not understood (a time zone that
+    shifts it, dates added by hand), and the event is refused rather than moved.
+
+    Raises:
+        OriginalUnavailable: When the rule cannot be kept here.
+    """
+    if len(rules) != 1:
+        raise OriginalUnavailable(UNSUPPORTED)
+    try:
+        rrule, ends_on = rule_from_ical(rules[0], event.starts_at)
+    except ValueError as exc:
+        raise OriginalUnavailable(UNSUPPORTED) from exc
+    # A day short of the horizon, so a date cut off by the hour never reads as cancelled.
+    last = horizon.date() - timedelta(days=1)
+    made = set(expand(rrule, event.starts_at, event.starts_at.date(), min(last, ends_on or last)))
+    shown = {item.scheduled for item in dates if item.scheduled.date() <= last}
+    if not shown <= made:
+        raise OriginalUnavailable(UNSUPPORTED)
+    now = timezone.now()
+    return Original(
+        event=event,
+        rrule=rrule,
+        ends_on=ends_on,
+        cancelled=tuple(sorted(start.date() for start in made - shown)),
+        changed=tuple(item for item in dates if item.ends_at >= now and item.differs_from(event)),
+    )
+
+
+# --- The composer's event, and its save -----------------------------------------------------
+
+
+def draft_event(entry: CalendarEvent, original: Original) -> CommunityEvent:
+    """The unsaved portal event the composer opens on, filled in from ``original``.
+
+    An entry on the shared calendar naming the Council becomes the kind of event Home's Next
+    Council Meeting and its reminders read, since a synced entry's title was what they went by.
+    """
+    guild = entry.guild if entry.source == CalendarEvent.Source.GUILD else None
+    title = original.event.title
+    kind = CommunityEvent.EventType.COMMUNITY
+    if guild is not None and "meeting" in title.lower():
+        kind = CommunityEvent.EventType.GUILD_MEETING
+    elif guild is None and COUNCIL in title.lower():
+        kind = CommunityEvent.EventType.LEAD_MEETING
+    return CommunityEvent(
+        title=title,
+        description=_composer_description(original.event.description),
+        location=original.event.location,
+        starts_at=original.event.starts_at,
+        ends_at=original.event.ends_at,
+        rrule=original.rrule,
+        recurrence=CommunityEvent.Recurrence.CUSTOM if original.rrule else CommunityEvent.Recurrence.NONE,
+        series_ends_on=original.ends_on,
+        event_type=kind,
+        guild=guild,
+        google_calendar_target=_targets_by_feed().get(entry.feed_id, CommunityEvent.GoogleCalendarTarget.MEMBER),
+    )
+
+
+def _composer_description(text: str) -> str:
+    """Google's description as the composer stores one: its HTML cleaned, its plain text as it is.
+
+    Google mixes inline tags into text with real line breaks, so those become ``<br>`` first.
+    """
+    if not _HTML_TAG.search(text):
+        return text
+    if not is_editor_html(text):
+        text = f"<p>{text}</p>"
+    return sanitize_rich_html(text.replace("\n", "<br>"))
+
+
+def take_over(entry: CalendarEvent, original: Original, event: CommunityEvent, *, by: User) -> None:
+    """Save ``event``, the composer's filled in :func:`draft_event`, as the portal event this entry is from now on.
+
+    One transaction, with Google's answer inside it: the save stands only if Google took it. The
+    rows are locked first, so of two people saving at once the second finds the first one's event.
+    What is left (the dates changed on their own, the old Discord copies) follows on the queue.
+
+    Raises:
+        AlreadyTakenOver: When someone saved it first.
+        OriginalUnavailable: When Google did not take the save; nothing was written.
+    """
+    ours = entry.source == CalendarEvent.Source.GENERAL
+    with transaction.atomic():
+        rows = list(CalendarEvent.objects.select_for_update().filter(uid=entry.uid).order_by("start_dt"))
+        taken = CommunityEvent.objects.filter(import_source_uid=entry.uid).first()
+        if taken is not None:
+            raise AlreadyTakenOver(taken)
+        event.import_source_uid = entry.uid
+        if ours:
+            event.google_event_id = original.event.google_id
+            event.google_calendar_id = original.calendar_id
+            event.google_ical_uid = entry.uid
+        _save_as_known(event, by=by)
+        changed = _save_changed_dates(event, original, by=by) if event.is_recurring else []
+        _carry_discord_copies(rows, event, changed)
+        event.push_to_google(actor=by)
+        if event.sync_state != CommunityEvent.SyncState.SYNCED:
+            logger.warning("Google refused the edit of %s: %s", entry.uid, event.sync_error)
+            raise OriginalUnavailable(UNREACHABLE)
+        enqueue_on_commit(
+            finish_take_over,
+            entry.uid,
+            [other.pk for other in changed],
+            original.calendar_id,
+            [item.google_id for item in original.changed] if ours and changed else [],
+        )
+    event.push_to_discord(actor=by)
+
+
+def _save_as_known(event: CommunityEvent, *, by: User) -> None:
+    """Save a live event members already know: stamped announced, so nothing posts about it as new, and
+    waiting for both calendars, so the retry job finishes what this request does not."""
+    event.created_by = by
+    event.channel_announced_at = timezone.now()
+    event.sync_state = event.discord_sync_state = CommunityEvent.SyncState.PENDING
+    event.save()
+
+
+def _save_changed_dates(event: CommunityEvent, original: Original, *, by: User) -> list[CommunityEvent]:
+    """Skip the dates Google cancelled, and give each date changed on its own an event of its own."""
+    event.record_skips({*original.cancelled, *(item.scheduled.date() for item in original.changed)}, by=by)
+    limit = CommunityEvent.TITLE_MAX_LENGTH
+    changed = [
+        CommunityEvent(
+            title=item.title[:limit],
+            description=_composer_description(item.description),
+            location=item.location[:limit],
+            starts_at=item.starts_at,
+            ends_at=item.ends_at,
+            event_type=event.event_type,
+            guild=event.guild,
+            google_calendar_target=event.google_calendar_target,
+        )
+        for item in original.changed
+    ]
+    for other in changed:
+        _save_as_known(other, by=by)
+    return changed
+
+
+def _carry_discord_copies(rows: list[CalendarEvent], event: CommunityEvent, changed: list[CommunityEvent]) -> None:
+    """Hand the Discord events the rows hold to the portal events that replace them.
+
+    Each row has its own; a series keeps the soonest still to come, and a changed date keeps the
+    one at its time. Blanking a row's id is what stops the daily mirror deleting it.
+    """
+    from core.integrations.discord_events import next_occurrence, pushes_as_native_series
+
+    now = timezone.now()
+    held = {row.start_dt: row for row in rows if row.discord_event_id and row.end_dt >= now}
+    for other in changed:
+        _carry(held.pop(other.starts_at, None), other)
+    if not event.is_recurring:
+        _carry(next(iter(held.values()), None), event)
+        return
+    _carry(next((row for row in held.values() if row.start_dt > now), None), event)
+    if event.discord_event_id and not pushes_as_native_series(event):
+        # Discord holds such a series as its next date, and that is the event being handed over.
+        event.discord_pushed_occurrence = next_occurrence(event)
+        event.save(update_fields=["discord_pushed_occurrence"])
+
+
+def _carry(row: CalendarEvent | None, event: CommunityEvent) -> None:
+    if row is None:
+        return
+    event.discord_event_id, row.discord_event_id = row.discord_event_id, ""
+    event.save(update_fields=["discord_event_id"])
+    row.save(update_fields=["discord_event_id"])
+
+
+@task
+def finish_take_over(uid: str, changed_pks: list[int], calendar_id: str, google_ids: list[str]) -> None:
+    """What follows a :func:`take_over`; safe to run twice.
+
+    Puts the dates that are now their own events on Google and Discord, drops the feed rows with
+    the Discord copies left, and takes those dates out of the Google series they came from.
+    """
+    for event in CommunityEvent.objects.filter(pk__in=changed_pks):
+        event.push_live()
+    retire_feed_rows(uid)
+    client = GoogleCalendarClient.from_settings()
+    if client.enabled:
+        for google_id in google_ids:
+            delete_google_copy(client, calendar_id, google_id)
