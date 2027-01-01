@@ -96,7 +96,7 @@ def describe_the_page():
     def it_compares_three_tiles_with_the_month_before(admin: Client, counted: None):
         tiles = [(tile.label, tile.value_label + tile.unit, tile.delta.text) for tile in _page(admin).tiles]
         assert tiles == [
-            ("Opened the form", "200", "▲ 18 (+10%) vs January"),
+            ("Opened the checkout page", "200", "▲ 18 (+10%) vs January"),
             ("Signed up", "90", "▲ 12 vs January"),
             ("Finished", "45%", "▲ 2 points vs January"),
         ]
@@ -104,7 +104,7 @@ def describe_the_page():
     def it_lists_each_part_with_who_reached_it_and_who_left(admin: Client, counted: None):
         report = _page(admin)
         assert [(step.name, step.reached, step.left, step.is_worst) for step in report.steps.steps] == [
-            ("Opened the form", 200, 30, False),
+            ("Opened the checkout page", 200, 30, False),
             ("Your details", 170, 15, False),
             ("Questions", 155, 10, False),
             ("Waiver", 145, 40, True),
@@ -206,13 +206,13 @@ def describe_the_sentence():
 
     def it_says_when_everybody_signed_up(admin: Client):
         assert _says(admin, **dict.fromkeys(FEBRUARY, 3)) == (
-            "Everyone who opened the form signed up.",
+            "Everyone who opened the checkout page signed up.",
             "Nobody left part way through.",
         )
 
     def it_counts_one_person(admin: Client):
         assert _says(admin, opened=1) == (
-            "More people leave right after opening the form than anywhere else.",
+            "More people leave right after opening the checkout page than anywhere else.",
             "The 1 person who did not finish stopped there.",
         )
 
@@ -249,7 +249,7 @@ def describe_the_csv():
         rows = list(csv.reader(io.StringIO(response.content.decode())))
         assert rows == [
             ["Part of the form", "Reached", "Left here"],
-            ["Opened the form", "200", "30"],
+            ["Opened the checkout page", "200", "30"],
             ["Your details", "170", "15"],
             ["Questions", "155", "10"],
             ["Waiver", "145", "40"],
