@@ -107,6 +107,7 @@ def seeded(login_via_code, serve_media):
 def _events_tab(page, live_server) -> None:
     page.goto(f"{live_server.url}{reverse('hub_community_calendar')}?tab=events")
     expect(_trigger(page, LAST)).to_be_visible()
+    _jump_when_scrolling(page)
 
 
 def _trigger(page, title: str):
@@ -123,12 +124,18 @@ def _size(page, size: dict[str, int]) -> None:
     page.wait_for_timeout(400)  # the sidebar slides and the long descriptions measure themselves again
 
 
-def _scrolling_ends(page) -> None:
-    """Wait for the smooth scroll that brought a card into view: any scroll closes an open menu."""
-    page.evaluate(
-        "() => new Promise((done) => { let last = -1; const check = () => { if (window.scrollY === last) { done(); }"
-        " else { last = window.scrollY; setTimeout(check, 150); } }; check(); })"
+def _jump_when_scrolling(page) -> None:
+    """Scroll at once on this page: any scroll closes an open menu, and a smooth one goes on for half a second."""
+    page.evaluate("() => document.documentElement.style.setProperty('scroll-behavior', 'auto', 'important')")
+
+
+def _into_view(page, title: str) -> None:
+    """Bring a card's menu button on screen, and let the scroll's own event pass before anything opens."""
+    _trigger(page, title).evaluate(
+        "(el) => new Promise((done) => { el.scrollIntoView({block: 'center'});"
+        " requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 50))); })"
     )
+    expect(_trigger(page, title)).to_be_in_viewport()
 
 
 def _apart(one: dict[str, float], other: dict[str, float]) -> bool:
@@ -182,8 +189,7 @@ def describe_the_event_card_menu():
     def it_opens_whole_on_the_last_card(live_server, page, seeded, size):
         _events_tab(page, live_server)
         _size(page, size)
-        _trigger(page, LAST).scroll_into_view_if_needed()
-        _scrolling_ends(page)
+        _into_view(page, LAST)
         _trigger(page, LAST).click()
         menu = page.get_by_role("menu")
         expect(menu.get_by_role("menuitem")).to_have_text(["Edit", "Delete"])
@@ -199,8 +205,8 @@ def describe_the_event_card_menu():
 
     def it_works_from_the_keyboard(live_server, page, seeded):
         _events_tab(page, live_server)
+        _into_view(page, LAST)
         _trigger(page, LAST).focus()
-        _scrolling_ends(page)
         page.keyboard.press("Enter")
         edit, delete = page.get_by_role("menuitem", name="Edit"), page.get_by_role("menuitem", name="Delete")
         expect(edit).to_be_focused()
@@ -212,6 +218,7 @@ def describe_the_event_card_menu():
 
     def it_deletes_the_scheduled_event_it_was_opened_on(live_server, page, seeded):
         _events_tab(page, live_server)
+        _into_view(page, "Spring Open House")
         _trigger(page, "Spring Open House").click()
         page.get_by_role("menuitem", name="Delete").click()
         dialog = page.get_by_role("dialog").filter(visible=True)
@@ -222,6 +229,7 @@ def describe_the_event_card_menu():
 
     def it_edits_a_google_event_and_nothing_more(live_server, page, seeded):
         _events_tab(page, live_server)
+        _into_view(page, GOOGLE)
         _trigger(page, GOOGLE).click()
         expect(page.get_by_role("menuitem")).to_have_text(["Edit"])
         google = FakeGoogle()
@@ -232,6 +240,7 @@ def describe_the_event_card_menu():
 
     def it_is_on_the_guild_pages_calendar_too(live_server, page, seeded):
         _guild_calendar(page, live_server, seeded)
+        _into_view(page, "Sewing Circle")
         _trigger(page, "Sewing Circle").click()
         expect(page.get_by_role("menuitem")).to_have_text(["Edit"])
 
@@ -244,3 +253,4 @@ def _guild_calendar(page, live_server, guild) -> None:
     # An event this week is in both lists: wait for the week's to go before looking for the month's.
     expect(page.locator("[x-show=\"calView === 'week'\"] .pl-calendar-list")).to_be_hidden()
     expect(_trigger(page, "Sewing Circle")).to_be_visible()
+    _jump_when_scrolling(page)
