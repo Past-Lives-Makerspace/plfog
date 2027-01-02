@@ -299,11 +299,29 @@ def describe_the_sentence():
 
     @pytest.mark.parametrize(
         "rule",
-        ["FREQ=WEEKLY;UNTIL=20271231T000000Z", "FREQ=WEEKLY;COUNT=3", "FREQ=DAILY", "FREQ=WEEKLY;BYDAY=XX", "FREQ"],
+        [
+            "FREQ=WEEKLY;UNTIL=20271231T000000Z",
+            "FREQ=WEEKLY;COUNT=3",
+            "FREQ=DAILY",
+            "FREQ=WEEKLY;BYDAY=XX",
+            "FREQ",
+            "FREQ=MONTHLY;INTERVAL=0;BYMONTHDAY=3",
+            "FREQ=WEEKLY;INTERVAL=-1",
+            "FREQ=WEEKLY;INTERVAL=100",
+            "FREQ=MONTHLY;BYMONTHDAY=0",
+            "FREQ=MONTHLY;BYMONTHDAY=32",
+            "FREQ=YEARLY;BYMONTH=13;BYMONTHDAY=1",
+        ],
     )
     def it_refuses_a_rule_it_does_not_support(rule: str):
         with pytest.raises(ValueError):
             RepeatRule.parse(rule)
+        with pytest.raises(ValueError):
+            expand(rule, _at(2026, 12, 30), date(2027, 1, 1), date(2027, 6, 1))
+
+    def it_reads_every_value_up_to_the_limits():
+        rule = RepeatRule.parse("FREQ=YEARLY;INTERVAL=99;BYMONTH=1,12;BYMONTHDAY=-1,31")
+        assert (rule.interval, rule.by_month, rule.by_month_day) == (99, (1, 12), (-1, 31))
 
 
 def describe_the_exports():

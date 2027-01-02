@@ -293,8 +293,9 @@ def describe_the_picker_partial():
         kept = _get(client, starts_at="2037-12-02T18:00", repeat="current", repeat_current="FREQ=MONTHLY;BYDAY=1WE,3WE")
         assert b"Every month on the 1st and 3rd Wednesday" in kept
         assert b'name="repeat_current"' in kept
-        forged = _get(client, starts_at=START, repeat="current", repeat_current="FREQ=DAILY;COUNT=3")
-        assert b'name="repeat_current"' not in forged
+        for rule in ("FREQ=DAILY;COUNT=3", "FREQ=MONTHLY;INTERVAL=0;BYMONTHDAY=3"):
+            dropped = _get(client, starts_at="2026-01-01T18:00", repeat="current", repeat_current=rule)
+            assert b'name="repeat_current"' not in dropped
 
     def it_needs_a_signed_in_member(client: Client):
         assert client.get(reverse("hub_event_repeat"), {"starts_at": START}).status_code == 302

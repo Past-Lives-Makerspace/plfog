@@ -47,6 +47,10 @@ def _join(words: list[str], word: str = "and") -> str:
     return f"{', '.join(words[:-1])} {word} {words[-1]}"
 
 
+#: The longest gap a rule may name. The picker offers far less; a rule from elsewhere is held to this.
+MAX_INTERVAL = 99
+
+
 @dataclass(frozen=True)
 class RepeatRule:
     """A parsed rule: the parts of RFC 5545 an event's repeat may use, and nothing else.
@@ -67,8 +71,8 @@ class RepeatRule:
 
         Raises:
             ValueError: For a part outside :data:`_PARTS` (``UNTIL`` and ``COUNT`` among them:
-                a series repeats forever), a frequency outside :data:`FREQUENCY_UNITS`, or a
-                value that does not parse.
+                a series repeats forever), a frequency outside :data:`FREQUENCY_UNITS`, an
+                interval, month or day out of range, or a value that does not parse.
         """
         parts: dict[str, str] = {}
         for piece in rule.split(";"):
@@ -86,13 +90,16 @@ class RepeatRule:
                 raise ValueError(f"Unsupported BYDAY value: {code!r}")
             number, weekday = match.groups()
             by_day.append((int(number) if number else None, WEEKDAY_CODES.index(weekday)))
-        return cls(
-            freq=freq,
-            interval=int(parts.get("INTERVAL", "1")),
-            by_day=tuple(by_day),
-            by_month_day=tuple(int(day) for day in filter(None, parts.get("BYMONTHDAY", "").split(","))),
-            by_month=tuple(int(month) for month in filter(None, parts.get("BYMONTH", "").split(","))),
-        )
+        interval = int(parts.get("INTERVAL", "1"))
+        if not 1 <= interval <= MAX_INTERVAL:
+            raise ValueError(f"Unsupported repeat interval: {interval}")
+        by_month_day = tuple(int(day) for day in filter(None, parts.get("BYMONTHDAY", "").split(",")))
+        if any(day == 0 or abs(day) > 31 for day in by_month_day):
+            raise ValueError(f"Unsupported BYMONTHDAY value: {by_month_day!r}")
+        by_month = tuple(int(month) for month in filter(None, parts.get("BYMONTH", "").split(",")))
+        if any(not 1 <= month <= 12 for month in by_month):
+            raise ValueError(f"Unsupported BYMONTH value: {by_month!r}")
+        return cls(freq=freq, interval=interval, by_day=tuple(by_day), by_month_day=by_month_day, by_month=by_month)
 
     def describe(self) -> str:
         """The rule as a plain sentence: 'Every week on Wednesday', 'Every 2 months on the last
@@ -155,7 +162,11 @@ def rule_for_choice(choice: str, local_start: datetime) -> str:
 
 
 def _series(rule: str, local_start: datetime) -> rrule:
-    """The rule as a dateutil series on the start's naive wall clock."""
+    """The rule as a dateutil series on the start's naive wall clock.
+
+    Parsed first, so no rule outside what :meth:`RepeatRule.parse` allows is ever expanded.
+    """
+    RepeatRule.parse(rule)
     return cast(rrule, rrulestr(rule, dtstart=local_start.replace(tzinfo=None)))
 
 
@@ -319,7 +330,7 @@ class Builder:
 
     def problem(self) -> str:
         """Why this state makes no rule, in the member's words, or ``""`` when it does."""
-        if not 1 <= self.interval <= 99:
+        if not 1 <= self.interval <= MAX_INTERVAL:
             return "Repeat every 1 to 99."
         if self.freq == "WEEKLY" and not self.days:
             return "Pick at least one day of the week."
