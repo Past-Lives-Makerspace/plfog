@@ -2062,6 +2062,22 @@ _GUIDANCE_LIST = (
         ),
     ),
     Guidance(
+        key="account.birthday",
+        audiences=("members",),
+        title="Your Birthday",
+        keywords=("birthday", "birth date", "date of birth", "born", "birth year"),
+        summary="Add your birthday and choose whether other members see it.",
+        url_name="hub_user_settings",
+        query={"tab": "profile"},
+        target="account.birthday",
+        steps=(
+            "Open Settings from your profile menu and press Profile.",
+            "Under Birthday, pick a month and day. The year is optional, and only admins can see it.",
+            "It starts Hidden. Press Hidden to switch it to Members Only and show the month and day on your card while you are listed in the Member Directory.",
+            "Press Save Profile.",
+        ),
+    ),
+    Guidance(
         key="account.spaces-map",
         audiences=("members",),
         title="Your Name on the Spaces Map",

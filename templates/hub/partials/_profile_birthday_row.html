@@ -1,0 +1,16 @@
+{# The birthday row of the profile form (#1956): month, day and an optional year under one visibility switch. #}
+<div class="pl-profile-row" role="group" aria-labelledby="profile-birthday-label" data-guidance-target="account.birthday">
+    <div class="pl-profile-row__head">
+        <span id="profile-birthday-label" class="pl-profile-row__label">Birthday</span>
+        {% include "hub/partials/_directory_visibility_toggle.html" with key="birthday" %}
+    </div>
+    <div class="pl-birthday-fields">
+        <div @change="fields.birth_month = $event.target.value">{{ profile_form.birth_month }}</div>
+        <div @change="fields.birth_day = $event.target.value">{{ profile_form.birth_day }}</div>
+        <div @input="fields.birth_year = $event.target.value">{{ profile_form.birth_year }}</div>
+    </div>
+    <span class="hub-field-hint">The year is optional and other members never see it. Admins always see the whole birthday.</span>
+    {% for error in profile_form.birth_month.errors %}<span class="hub-field-error">{{ error }}</span>{% endfor %}
+    {% for error in profile_form.birth_day.errors %}<span class="hub-field-error">{{ error }}</span>{% endfor %}
+    {% for error in profile_form.birth_year.errors %}<span class="hub-field-error">{{ error }}</span>{% endfor %}
+</div>

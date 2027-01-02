@@ -1,0 +1,22 @@
+bump = "minor"
+date = "2027-01-01"
+audience = ["members", "admins"]
+feature = "account.birthday"
+guidance = "shots"
+target = "account.birthday"
+requests = [92]
+title = "Add your birthday to your profile"
+changes = [
+  "Under Birthday in Settings > Profile, add your month and day. The year is optional.",
+  "It starts Hidden. Switch it to Members Only and your Member Directory card shows the month and day while you are listed. Other members never see the year.",
+  "Admins see the whole birthday on Manage Members > edit member, hidden or not.",
+]
+
+[[shots]]
+caption = "Under Birthday, pick a month and day. The year is optional."
+
+[[shots]]
+caption = "It starts Hidden. Press Hidden to switch it to Members Only, then press Save Profile."
+
+[[shots]]
+caption = "Your Member Directory card shows the month and day, never the year."

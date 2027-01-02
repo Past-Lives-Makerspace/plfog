@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("membership", "0342_who_can_reserve"),
+        ("membership", "0343_member_birthday"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
