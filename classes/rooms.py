@@ -54,7 +54,9 @@ class ClassRoomClaim:
 
 def spans_of(dates: Iterable[tuple[datetime, datetime]]) -> tuple[Span, ...]:
     """The dates that take a room: every one but a "pick your date" window."""
-    return tuple(Span.of(starts, ends) for starts, ends in dates if ends - starts <= LONGEST_CLASS_SESSION)
+    return tuple(
+        Span.of(starts, ends).to_the_minute() for starts, ends in dates if ends - starts <= LONGEST_CLASS_SESSION
+    )
 
 
 def saved_spans(offering_id: int) -> tuple[Span, ...]:

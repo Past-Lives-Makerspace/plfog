@@ -52,17 +52,21 @@ def _utc(when: datetime) -> datetime:
 
 
 class Span(NamedTuple):
-    """A stretch of time ``[starts_at, ends_at)``, in UTC so two spans compare and hash by the instant.
-
-    :meth:`of` drops seconds: a form posts whole minutes, so a stored 8:59:59 PM must equal the 8:59 PM it posts back.
-    """
+    """A stretch of time ``[starts_at, ends_at)``, in UTC so two spans compare and hash by the instant."""
 
     starts_at: datetime
     ends_at: datetime
 
     @classmethod
     def of(cls, starts_at: datetime, ends_at: datetime) -> Self:
-        return cls(_utc(starts_at).replace(second=0, microsecond=0), _utc(ends_at).replace(second=0, microsecond=0))
+        return cls(_utc(starts_at), _utc(ends_at))
+
+    def to_the_minute(self) -> Self:
+        """The span without seconds, for a booking: a form posts a stored 8:59:59 PM back as 8:59 PM, the same time."""
+        return self._replace(
+            starts_at=self.starts_at.replace(second=0, microsecond=0),
+            ends_at=self.ends_at.replace(second=0, microsecond=0),
+        )
 
     def overlaps(self, starts_at: datetime, ends_at: datetime) -> bool:
         """Whether the two share any time; one ending exactly when the other starts does not."""

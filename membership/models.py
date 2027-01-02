@@ -12671,7 +12671,8 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         self.sync_rule()
         now = timezone.now()
         horizon = now + ROOM_HORIZON
-        return self.room_spans(now, min(min(max(now, self.starts_at), horizon) + self.ROOM_CHECK_AHEAD, horizon))
+        last = min(min(max(now, self.starts_at), horizon) + self.ROOM_CHECK_AHEAD, horizon)
+        return [span.to_the_minute() for span in self.room_spans(now, last)]
 
     def _spans_held(self, state: str) -> list[Span]:
         """The times the saved row already holds at the Location this one names, for a save that puts it in ``state``.
