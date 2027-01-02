@@ -84,7 +84,7 @@ form is the event form of whoever is asking (None when they may create none), ro
           <label class="pl-form-label" for="id_item">Location</label>
           <select name="item" id="id_item" x-ref="room" required @change="placeChanged()">
             <option value="" data-pick>Pick a room or space</option>
-            {% for room in guide.rooms %}<option value="{{ room.equipment.pk }}" data-url="{{ room.page_url }}"{% if room.opens_own_page %} data-own="1"{% endif %}{% if room.equipment.pk|stringformat:"s" == room_form.item.value|stringformat:"s" %} selected{% endif %}>{{ room.equipment.name }}</option>{% endfor %}
+            {% for room in guide.rooms %}<option value="{{ room.equipment.pk }}" data-url="{{ room.page_url }}"{% if room.equipment.reserves_location %} data-area="{{ room.equipment.area_id }}"{% endif %}{% if room.opens_own_page %} data-own="1"{% endif %}{% if room.equipment.pk|stringformat:"s" == room_form.item.value|stringformat:"s" %} selected{% endif %}>{{ room.equipment.name }}</option>{% endfor %}
           </select>
           {% for error in room_form.item.errors %}<p class="pl-field-error">{{ error }}</p>{% endfor %}
           <p class="pl-field-hint">Rooms and spaces you can reserve.</p>
@@ -183,6 +183,15 @@ form is the event form of whoever is asking (None when they may create none), ro
       <dl class="pl-reserve-sum">
         <template x-for="row in rows" :key="row.name"><div><dt x-text="row.name"></dt><dd x-text="row.value"></dd></div></template>
       </dl>
+      {% if form %}
+      {# Make It an Event (#1952, part 4) on a reservation not saved yet: the same form, on Event Details. #}
+      <p class="pl-reserve__switch" x-show="what === 'room' &amp;&amp; place.area" x-cloak>Want people to come? <button type="button" class="pl-reserve__switch-link" data-make-event data-guidance-target="reservations.make-event" @click="makeEvent()">Make It an Event</button></p>
+      {% endif %}
+      {% if converts %}
+      {# Where the reservation this event was made from goes, whatever location or time it has now. #}
+      <p class="pl-reserve__leaves" data-release="now" x-show="releasesNow()" x-cloak>This event replaces the reservation of {{ converts.equipment.name }} on {{ converts.request_span }} when you save.</p>
+      <p class="pl-reserve__leaves" data-release="later" x-show="!releasesNow()" x-cloak>The reservation of {{ converts.equipment.name }} on {{ converts.request_span }} stays until this event is approved. Then the event replaces it.</p>
+      {% endif %}
       {% if form.submits_for_review or road.is_proposal and not road.publishes_proposal %}
       {# Who reviews it follows the guild: its lead or staff, or the admins and Calendar Administrators for a makerspace wide one. #}
       <p class="pl-reserve__leaves" id="event-review-note" x-show="what === 'event'"{% if config.what != 'event' %} x-cloak{% endif %}>Your event goes to a reviewer before it appears on the calendar: the guild's lead or staff if you pick a guild, otherwise an admin or a Calendar Administrator.</p>

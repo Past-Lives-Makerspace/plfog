@@ -106,6 +106,8 @@ class AreaActivity:
     purpose: str = ""
     #: A proposal from someone not trusted with the room: it asks for the room and holds nothing until approved.
     is_only_asked_for: bool = False
+    #: The reservation or hold it is, for an event taking that one's place (#1952); 0 on everything else.
+    reservation_id: int = 0
 
     @property
     def closes_space(self) -> bool:
@@ -171,7 +173,7 @@ def _orientation_activities(area_ids: set[int], windows: Sequence[Span], *, held
     ]
 
 
-def _proposals_that_hold(events: Sequence[CommunityEvent]) -> set[int]:
+def proposals_that_hold(events: Sequence[CommunityEvent]) -> set[int]:
     """The pks of the undecided proposals whose proposer was trusted with the room they ask for (#1952).
 
     The room is the item that reserves the event's whole Location; only where there is none does one sharing its
@@ -213,7 +215,7 @@ def _event_activities(area_ids: set[int], windows: Sequence[Span], *, held: bool
     """Published events, and with ``held`` the scheduled ones and proposals too; a series by its own occurrences.
 
     A series is expanded around each window alone, never across the gap between two. A proposal nobody decided
-    yet closes the space only when :func:`_proposals_that_hold` says so.
+    yet closes the space only when :func:`proposals_that_hold` says so.
     """
     from membership.models import CommunityEvent
 
@@ -226,7 +228,7 @@ def _event_activities(area_ids: set[int], windows: Sequence[Span], *, held: bool
         .filter((Q(rrule="") & _running_in(windows)) | (~Q(rrule="") & Q(starts_at__lt=last)))
         .select_related("submitted_by__member")
     )
-    holding = _proposals_that_hold(events) if held else set()
+    holding = proposals_that_hold(events) if held else set()
     activities: list[AreaActivity] = []
     for event in events:
         # A date running across two windows is one date, hence the set.
@@ -274,6 +276,7 @@ def _reservation_activities(area_ids: set[int], windows: Sequence[Span], *, held
             owner=Owner(ActivityKind.RESERVATION, row.equipment_id),
             # Nothing about an unpaid hold shows until it is paid, as on the item's own schedule (#749).
             purpose=row.purpose if row.equipment.reserves_location and not row.is_awaiting_payment else "",
+            reservation_id=row.pk,
         )
         for row in rows
     ]

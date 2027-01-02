@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from functools import cached_property
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlencode
 
 from django.db.models import TextChoices
@@ -43,15 +43,17 @@ from membership.permissions import (
     EventCreateMode,
     can_administer_events,
     can_edit_guild,
+    can_manage_equipment,
     editable_meeting_scopes,
     event_create_mode,
     manageable_equipment_ids,
     reservable_equipment_ids,
 )
-from membership.services.location_activity import ActivityKind, Owner, Span
+from membership.services.location_activity import ActivityKind, Owner, Span, proposals_that_hold
 from membership.services.room_clashes import ROOM_FREE, ROOM_HORIZON, RoomCheck, check_room
 
 if TYPE_CHECKING:
+    from django.contrib.auth.models import User
     from django.db.models import QuerySet
 
 #: The guide's steps, by number: what ``data-composer-step`` and the step bar carry.
@@ -194,10 +196,8 @@ class EventRoad:
     publishes_proposal: bool = False
     initial: dict[str, Any] = field(default_factory=dict)
 
-    def form(self, *args: Any) -> CommunityEventForm:
-        """The event form as this road asks it, blank or holding a post."""
-        # Closed until they open it: whoever reserves a room here means to have it, for an event as for a hold.
-        event = CommunityEvent(space_open=False)
+    def form(self, event: CommunityEvent, *args: Any) -> CommunityEventForm:
+        """The event form as this road asks it for the new ``event`` (:meth:`Guide.new_event`), holding a post if given."""
         form = CommunityEventForm(*args, instance=event, initial=self.initial, **self.form_kwargs)
         # What a Location means here: blank is a real answer, said in words.
         form.fields["area"].empty_label = "Somewhere Else"  # type: ignore[attr-defined]  # a ModelChoiceField
@@ -415,10 +415,75 @@ class Guide:
         """A tool always opens its own page, whoever asks."""
         return [item for item in self.items if item.is_tool]
 
+    # --- Make It an Event (#1952, part 4) ---
+
+    @property
+    def names_a_booking(self) -> bool:
+        """Whether Make It an Event opened the guide (``?reservation=``), so an event is all it makes."""
+        return "reservation" in self.request.GET
+
+    @cached_property
+    def booking(self) -> EquipmentReservation | None:
+        """The reservation or hold the address names, when this person holds it or manages its item."""
+        raw = self.request.GET.get("reservation", "")
+        if (
+            self.member is None
+            or not (raw.isdecimal() and len(raw) < 10)
+            or not features_for(self.request)["equipment"].is_on
+        ):
+            return None
+        booking = (
+            EquipmentReservation.objects.select_related("equipment__guild", "equipment__area").filter(pk=raw).first()
+        )
+        if booking is None:
+            return None
+        is_theirs = booking.member_id == self.member.pk or can_manage_equipment(self.request, booking.equipment)
+        return booking if is_theirs else None
+
+    @property
+    def _manages_booking(self) -> bool:
+        return self.booking is not None and can_manage_equipment(self.request, self.booking.equipment)
+
+    def event_made(self) -> CommunityEvent | None:
+        """The event that booking already became, or waits to become; asked afresh each time."""
+        return None if self.booking is None else CommunityEvent.objects.filter(replaces=self.booking).first()
+
+    @cached_property
+    def converts(self) -> EquipmentReservation | None:
+        """The booking the event will take the place of, while it still can."""
+        booking = self.booking
+        return booking if booking is not None and booking.can_become_event and self.event_made() is None else None
+
+    def new_event(self) -> CommunityEvent:
+        """The unsaved event the guide fills in, from the booking it takes the place of when there is one."""
+        # Closed until they open it: whoever reserves a room here means to have it, for an event as for a hold.
+        event = CommunityEvent(space_open=False)
+        if self.converts is not None:
+            # ``booking`` asked the request who manages the room, which also counts a superuser without the Admin role.
+            event.take_over(self.converts, by=cast(Member, self.member), manages=self._manages_booking)
+        return event
+
+    def locations_held_while_waiting(self) -> list[int]:
+        """The Locations a proposal from this person keeps others out of while it waits, for what Review says."""
+        by = cast("User", self.request.user)
+        waiting = CommunityEvent.ModerationState.PENDING
+        return sorted(
+            proposals_that_hold(
+                [
+                    CommunityEvent(pk=pk, area_id=pk, moderation_state=waiting, submitted_by=by)
+                    for pk in Location.objects.offered().values_list("pk", flat=True)
+                ]
+            )
+        )
+
     @property
     def choices(self) -> list[tuple[str, str, str]]:
         """What Start offers, as (value, label, hint): only what this person may do."""
-        offered = {What.ROOM: bool(self.rooms), What.TOOL: bool(self.tools), What.EVENT: self.road is not None}
+        offered = {
+            What.ROOM: not self.names_a_booking and bool(self.rooms),
+            What.TOOL: not self.names_a_booking and bool(self.tools),
+            What.EVENT: self.road is not None,
+        }
         return [(what.value, what.label, WHAT_HINTS[what]) for what in What if offered[what]]
 
     def asked(self, raw: str) -> str:
@@ -446,6 +511,8 @@ class Guide:
     @property
     def cancel_url(self) -> str:
         """Where Cancel and Back go: the page that opened the guide, or the Calendar."""
+        if self.booking is not None:
+            return GuideItem(self.booking.equipment, False, False).page_url(timezone.localdate(self.booking.starts_at))
         origin = self.request.GET.get("from", "")
         if self.guild is not None and origin == "guild-page":
             return reverse("hub_guild_detail", args=[self.guild.slug])
@@ -471,7 +538,7 @@ class Guide:
             place=area.name,
             day=day,
             rows=_day_rows(item, area, day) if day is not None else (),
-            check=EventRoomForm(data, event=CommunityEvent()).check(),
+            check=EventRoomForm(data, event=self.new_event()).check(),
             has_hours=item is not None,
         )
 

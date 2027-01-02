@@ -885,6 +885,7 @@ _GUIDANCE_LIST = (
             "Pick what you would like to do, then the room, the date and the time. You see what else is there that day.",
             "For an event, add its details. Nothing is saved until you press the button on Review.",
             "A reservation shows on the Calendar with what it is for. Members are not notified.",
+            "Want people to come after all? Press Make It an Event on a room you reserved. Its room and time are kept.",
         ),
     ),
     # Rooms and who can reserve them (#1952): the item manage page's Who Can Reserve tab.

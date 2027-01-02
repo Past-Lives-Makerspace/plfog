@@ -25,10 +25,18 @@ from django.utils import timezone
 
 from classes.table import prepare_table, table_search
 from hub.bookings_tab import date_param, late_fee_of, pane_query
-from membership.models import Equipment, EquipmentReservation, Member, credit_hours_short, duration_label
+from membership.models import (
+    CommunityEvent,
+    Equipment,
+    EquipmentReservation,
+    Member,
+    credit_hours_short,
+    duration_label,
+)
 from membership.permissions import manageable_reservations, manages_equipment
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from datetime import datetime
 
     from django.db.models import QuerySet
@@ -58,6 +66,24 @@ SEARCH_FIELDS = ["member__full_legal_name", "member__preferred_name", "equipment
 
 #: The pane's search parameter. Not ``q``: that one is the List pane's search on the same page.
 SEARCH_PARAM = "search"
+
+
+def attach_make_event(request: HttpRequest, reservations: Iterable[EquipmentReservation]) -> bool:
+    """Set where Make It an Event opens (#1952, part 4) on each row that offers it: the one rule for every list.
+
+    Pass only rows the viewer holds or manages. One query, and none for a list with no room to offer it on; the
+    guide asks all of it again. True when any row offers it.
+    """
+    from hub.views import _may_open_an_event_form
+
+    offered = [reservation for reservation in reservations if reservation.can_become_event]
+    if not offered or not _may_open_an_event_form(request):
+        return False
+    taken = set(CommunityEvent.objects.filter(replaces__in=offered).values_list("replaces_id", flat=True))
+    for reservation in offered:
+        if reservation.pk not in taken:
+            reservation.make_event_url = f"{reverse('hub_reserve')}?reservation={reservation.pk}"
+    return any(reservation.make_event_url for reservation in offered)
 
 
 @dataclass
@@ -368,6 +394,7 @@ def reservation_bookings_context(request: HttpRequest) -> dict[str, Any]:
     is_admin = view_as is not None and view_as.is_admin
     actual_admin = view_as is not None and view_as.has_actual("admin")
     site = SiteConfiguration.load() if member is not None and reservations else None
+    attach_make_event(request, reservations)
     reservation_rows = [
         build_row(
             r,

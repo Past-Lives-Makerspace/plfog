@@ -120,6 +120,25 @@
     color: var(--hub-text-muted);
 }
 
+/* "Want people to come? Make It an Event": a button that reads as the link in the line. */
+.pl-reserve__switch {
+    margin: 1.25rem 0 0;
+}
+
+.pl-reserve__switch-link {
+    padding: 0.5rem 0;
+    border: 0;
+    background: none;
+    color: var(--hub-link);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.pl-reserve__switch-link:hover {
+    color: var(--hub-link-hover);
+}
+
 .pl-reserve__photos {
     margin: 0 0 1.25rem;
 }

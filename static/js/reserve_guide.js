@@ -48,12 +48,15 @@
       end: '',
       endDay: '',
       endsLater: false,
-      place: { name: '', url: '', own: false, somewhereElse: false, picked: false },
+      place: { name: '', url: '', area: '', own: false, somewhereElse: false, picked: false },
       scheduleLater: false,
       hasAnnounceAt: false,
       quiet: false,
       saving: false,
       proposalPublishes: false,
+      reservation: null,
+      heldWhileWaiting: [],
+      spaceOpen: false,
       asking: false,
       rows: [],
       heading: '',
@@ -65,6 +68,8 @@
         this.errorSteps = config.errorSteps;
         if (config.errorSteps.length) this.reached = this.lastStep();
         this.proposalPublishes = config.proposalPublishes;
+        this.reservation = config.reservation;
+        this.heldWhileWaiting = config.heldWhileWaiting;
         this.readTimes(config.startsAt, config.endsAt);
         var announce = this.field('publish_at');
         this.scheduleLater = this.hasAnnounceAt = Boolean(announce && announce.value);
@@ -111,6 +116,7 @@
           picked: !waiting,
           name: waiting ? '' : option.textContent.trim(),
           url: waiting ? '' : option.dataset.url || '',
+          area: waiting ? '' : this.what === 'event' ? option.value : option.dataset.area || '',
           own: !waiting && option.dataset.own === '1',
           somewhereElse: !waiting && this.what === 'event' && !option.value,
         };
@@ -177,6 +183,7 @@
         });
         // The day shows as soon as a date is picked, before there is a start time to check.
         asked.append('starts_at', this.$refs.starts.value || this.day);
+        if (this.reservation) asked.append('reservation', this.reservation);
         // A newer question replaces this one (hx-sync on the element), and its promise then rejects.
         return window.htmx
           .ajax('GET', host.dataset.url + '?' + asked.toString(), { source: host, target: host, swap: 'innerHTML' })
@@ -263,6 +270,16 @@
 
       back() { this.show(this.before(this.phase)); },
 
+      // Make It an Event, on the Review of a reservation not saved yet: the room, time and purpose stay as they are.
+      makeEvent() {
+        var title = this.$root.querySelector('#id_title');
+        var purpose = this.field('purpose').value.trim();
+        if (purpose && !title.value.trim()) title.value = purpose;
+        this.$refs.area.value = this.place.area;
+        this.what = 'event';
+        this.show(DETAILS);
+      },
+
       // A step behind opens at once; one ahead is reached by passing each step before it.
       async goTo(n) {
         if (n <= this.phase) {
@@ -331,6 +348,7 @@
 
       summarize() {
         var open = this.field('space_open');
+        this.spaceOpen = Boolean(open && open.checked);
         var rows = [['Where', this.place.name], ['When', this.when()]];
         if (this.what === 'event') {
           var repeat = this.field('repeat');
@@ -348,6 +366,13 @@
           this.heading = '';
         }
         this.rows = rows.filter((row) => row[1]).map((row) => ({ name: row[0], value: row[1] }));
+      },
+
+      // Whether the save releases the reservation this event was made from. A proposal that only asks for its room
+      // leaves it standing until somebody approves; the server decides it again the same way.
+      releasesNow() {
+        return this.$root.dataset.road === 'direct' || this.proposalPublishes ||
+          (!this.spaceOpen && this.heldWhileWaiting.includes(Number(this.place.area)));
       },
 
       saveLabel() {
