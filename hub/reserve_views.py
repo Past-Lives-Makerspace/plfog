@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
+from datetime import datetime
 from typing import Any, cast
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.http import HttpRequest, HttpResponse, HttpResponseForbidden
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseForbidden
 from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET
@@ -28,7 +30,9 @@ from hub.reserve_guide import (
     room_error_steps,
 )
 from hub.views import _event_photo_context, _get_hub_context
-from membership.models import CommunityEvent, EquipmentError, EquipmentReservation, Member
+from membership.models import AlreadyAnEventError, CommunityEvent, EquipmentError, EquipmentReservation, Member
+
+logger = logging.getLogger(__name__)
 
 _AUDIENCE_HINTS = {
     CommunityEvent.GoogleCalendarTarget.MEMBER.value: "Goes on the members Google calendar.",
@@ -47,9 +51,12 @@ def hub_reserve(request: HttpRequest) -> HttpResponse:
     """The guide: one page of steps, and one POST that saves. Forbidden to someone with nothing to do in it.
 
     ``?what=``, ``?guild=`` and ``?from=`` are what the page that opened it knew; ``?step=where`` opens the second
-    step. A refused save answers 200 with everything typed, on the step with the problem.
+    step. A refused save answers 200 with everything typed, on the step with the problem. ``?reservation=`` is
+    Make It an Event (part 4): it opens Event Details filled in from that booking, whose place the event takes.
     """
     guide = Guide(request)
+    if guide.names_a_booking and guide.booking is None:
+        raise Http404
     if not guide.choices:
         return HttpResponseForbidden("Forbidden")
     if request.method == "POST":
@@ -59,6 +66,11 @@ def hub_reserve(request: HttpRequest) -> HttpResponse:
         if what == What.EVENT:
             return _save_event(request, guide)
         return _save_reservation(request, guide, what)
+    if guide.converts is not None:
+        return _render(request, guide, what=What.EVENT, step=DETAILS)
+    if guide.names_a_booking:
+        messages.error(request, _why_not(guide))
+        return redirect(guide.cancel_url)
     what = guide.asked(request.GET.get("what", ""))
     step = WHERE if what and request.GET.get("step") == "where" else START
     return _render(request, guide, what=what, step=step)
@@ -69,18 +81,40 @@ def hub_reserve(request: HttpRequest) -> HttpResponse:
 def hub_reserve_day(request: HttpRequest) -> HttpResponse:
     """The Where and When step's day and clash message for what is being typed. Writes nothing; 403 like the guide."""
     guide = Guide(request)
+    if guide.names_a_booking and guide.booking is None:
+        raise Http404
     if request.GET.get("what") not in {value for value, _label, _hint in guide.choices}:
         return HttpResponseForbidden("Forbidden")
     return render(request, "hub/partials/_reserve_day.html", {"panel": guide.day_panel(request.GET)})
 
 
 def _save_event(request: HttpRequest, guide: Guide) -> HttpResponse:
-    """Make the event by this person's own road, or come back on the step that was refused."""
+    """Make the event by this person's own road, or come back on the step that was refused.
+
+    A form sent twice from Make It an Event finds the event the first one made, and lands where that one did.
+    """
     road = cast(EventRoad, guide.road)  # Start offers an event only with one
-    form = road.form(request.POST, request.FILES)
-    if form.is_valid() and road.save(request, form):
-        return redirect(road.done_url(form.instance))
+    # ``converts`` is asked first: once it names the reservation, the save itself refuses a second event.
+    made = None if guide.converts is not None else guide.event_made()
+    form = road.form(guide.new_event(), request.POST, request.FILES)
+    if made is None:
+        try:
+            if form.is_valid() and road.save(request, form):
+                return redirect(road.done_url(form.instance))
+        except AlreadyAnEventError:
+            logger.info("Reservation %s was made an event twice at once", request.GET["reservation"])
+        made = guide.event_made()
+    if made is not None:
+        messages.info(request, _why_not(guide))
+        return redirect(road.done_url(made) if made.guild_id is not None else guide.cancel_url)
     return _render(request, guide, what=What.EVENT, event_form=form, error_steps=event_error_steps(form))
+
+
+def _why_not(guide: Guide) -> str:
+    """Why Make It an Event has nothing to do for the booking named."""
+    if guide.event_made() is not None:
+        return "That reservation is already an event."
+    return "That reservation can't be made an event."
 
 
 def _save_reservation(request: HttpRequest, guide: Guide, what: str) -> HttpResponse:
@@ -130,21 +164,25 @@ def _render(
     refused = event_form or room_form
     typed = request.POST if refused is not None else {}
     road = guide.road
+    converts = guide.converts
+    event = guide.new_event()
     if event_form is None and road is not None:
-        event_form = road.form()
+        event_form = road.form(event)
     if room_form is None:
         room_form = RoomReservationForm(rooms=guide.room_queryset(), initial={"item": guide.starting_room})
     # One Space switch serves both answers: the refused form's own, else the event's or the reservation's blank one.
     space_form: Any = refused or event_form or room_form
     panel = guide.day_panel(typed) if refused is not None else None
-    event = CommunityEvent()
     config = {
         "what": what,
         "phase": steps[0] if steps else step,
         "errorSteps": steps,
-        "startsAt": typed.get("starts_at", ""),
-        "endsAt": typed.get("ends_at", ""),
+        "startsAt": typed.get("starts_at", _stamp(event.starts_at)),
+        "endsAt": typed.get("ends_at", _stamp(event.ends_at)),
         "proposalPublishes": road is not None and road.publishes_proposal,
+        # Make It an Event: the booking its day check leaves out, and where a proposal takes its place at once.
+        "reservation": converts.pk if converts is not None else None,
+        "heldWhileWaiting": guide.locations_held_while_waiting() if converts is not None else [],
     }
     return render(
         request,
@@ -152,6 +190,7 @@ def _render(
         {
             **_get_hub_context(request),
             "guide": guide,
+            "converts": converts,
             "road": road,
             "form": event_form,
             "room_form": room_form,
@@ -174,6 +213,11 @@ def _render(
             **event_media_context(event),
         },
     )
+
+
+def _stamp(when: datetime | None) -> str:
+    """A moment as the guide's hidden times hold it, Pacific; "" for none."""
+    return f"{timezone.localtime(when):%Y-%m-%dT%H:%M}" if when is not None else ""
 
 
 def _details_errors(event_form: CommunityEventForm | None) -> list[str]:

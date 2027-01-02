@@ -552,8 +552,11 @@
       <div class="pl-equip-res-row" data-block-row="{{ block.pk }}">
         <span>{{ block.starts_at|date:"D, M j" }} · {{ block.starts_at|time:"g:i A" }} to {{ block.ends_at|time:"g:i A" }}</span>
         <span>Held · {{ block.purpose }} <span class="hub-text-muted">· by {{ block.member.staff_label }}</span></span>
-        <button type="button" class="pl-btn pl-btn--danger pl-btn--sm"
-                @click="$dispatch('open-confirm', 'block-remove-{{ block.pk }}')">Remove</button>
+        <span class="pl-equip-approve-row__actions">
+          {% if block.make_event_url %}<a href="{{ block.make_event_url }}" class="pl-btn pl-btn--primary pl-btn--sm" data-make-event data-guidance-target="reservations.make-event">Make It an Event</a>{% endif %}
+          <button type="button" class="pl-btn pl-btn--danger pl-btn--sm"
+                  @click="$dispatch('open-confirm', 'block-remove-{{ block.pk }}')">Remove</button>
+        </span>
       </div>
       {% endfor %}
     </div>
@@ -657,6 +660,7 @@
         <span>{% if reservation.is_season %}<span data-season-row>Season, {{ reservation.season_label }}</span>{% else %}{{ reservation.starts_at|date:"D, M j" }} · {{ reservation.starts_at|time:"g:i A" }} to {{ reservation.ends_at|time:"g:i A" }}{% endif %}</span>
         <span>{{ reservation.member.staff_label }}{% if reservation.purpose %} <span class="hub-text-muted">· {{ reservation.purpose }}</span>{% endif %}{% if reservation.amount_paid_cents %} <span class="pl-price-chip" data-paid-chip>Paid {{ reservation.paid_display }}</span>{% endif %}{% if reservation.session_started_at %} {% include "hub/partials/_equipment_session_times.html" with session_class="pl-price-chip" %}{% endif %}{% if reservation.has_unread_messages %} <span class="pl-equip-badge pl-equip-badge--warn" data-thread-unread="{{ reservation.thread_key }}">New message</span>{% endif %}</span>
         <span class="pl-equip-approve-row__actions">
+          {% if reservation.make_event_url %}<a href="{{ reservation.make_event_url }}" class="pl-btn pl-btn--primary pl-btn--sm" data-make-event data-guidance-target="reservations.make-event">Make It an Event</a>{% endif %}
           {% include "hub/partials/reservation_messages_launch.html" with r=reservation launch_next=reservations_tab_url launch_class="pl-btn pl-btn--secondary pl-btn--sm" %}
           {% if reservation.credited_minutes_total %}
           {# Unused time was credited (#787): the member has it back as credit, so the row is never cancelled. #}

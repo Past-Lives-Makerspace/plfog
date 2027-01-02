@@ -237,11 +237,15 @@ on day taps, week arrows, bookings, and cancels, so every list stays fresh.
           {% if reservation.purpose %}<span class="hub-text-muted">· {{ reservation.purpose }}</span>{% endif %}
           {% if reservation.session_started_at %}{% include "hub/partials/_equipment_session_times.html" with session_class="pl-equip-badge pl-equip-badge--muted" %}{% endif %}
         </span>
-        {% if reservation.is_cancelled_by_manager %}
+        {% if reservation.was_made_event %}
+        <span class="hub-text-muted" data-made-event>{{ reservation.cancelled_reason }}</span>
+        <span class="pl-equip-res-row__actions">{% include "hub/partials/_equipment_my_messages_link.html" %}</span>
+        {% elif reservation.is_cancelled_by_manager %}
         <span class="hub-text-muted">Cancelled by the manager: {{ reservation.cancelled_reason }}{% if reservation.refund_note %} {{ reservation.refund_note }}{% endif %}</span>
         <span class="pl-equip-res-row__actions">{% include "hub/partials/_equipment_my_messages_link.html" %}</span>
         {% elif reservation.status == "confirmed" and not reservation.credited_minutes_total %}
         <span class="pl-equip-res-row__actions">
+          {% if reservation.make_event_url %}<a href="{{ reservation.make_event_url }}" class="pl-btn pl-btn--primary pl-btn--sm" data-make-event data-guidance-target="reservations.make-event">Make It an Event</a>{% endif %}
           {% include "hub/partials/_equipment_my_messages_link.html" %}
           {% if reservation.session_action %}{% include "hub/partials/_equipment_session_controls.html" %}{% endif %}
           {% if reservation.end_early_hours %}{% include "hub/partials/_equipment_end_early.html" %}{% endif %}
@@ -256,6 +260,7 @@ on day taps, week arrows, bookings, and cancels, so every list stays fresh.
       {% endif %}
       {% endfor %}
     </ul>
+    {% if offers_make_event %}<p class="pl-field-hint" style="margin:1rem 0 0;" data-make-event-hint>Make It an Event keeps the room and time and opens Event Details.</p>{% endif %}
   </div>
   {% endif %}
 

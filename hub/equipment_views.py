@@ -50,7 +50,7 @@ from hub.forms import (
 from hub.permission_setup_views import page_setups
 from hub.toast import trigger_toast
 from hub.view_as import ViewAs
-from hub.reservation_bookings import reservation_bookings_context
+from hub.reservation_bookings import attach_make_event, reservation_bookings_context
 from hub.views import (
     _apply_hours_formset,
     _custom_request_forms,
@@ -960,6 +960,7 @@ def hub_equipment_detail(request: HttpRequest, slug: str) -> HttpResponse:
         manages=manages,
         may_reserve=may_reserve,
     )
+    schedule["offers_make_event"] = attach_make_event(request, schedule["my_reservations"])
     # The schedule builder already looked the fee up once; the banner state reads the same answer.
     fined = schedule["unpaid_fine"]
     access_state = equipment.access_state(
@@ -1083,6 +1084,7 @@ def _render_schedule(
         manages=manages,
         may_reserve=can_reserve_equipment(request, equipment),
     )
+    context["offers_make_event"] = attach_make_event(request, context["my_reservations"])
     return render(request, "hub/partials/equipment_schedule.html", context)
 
 
@@ -1666,6 +1668,21 @@ def _render_manage(
         .select_related("member")
         .with_unread_messages_for(viewer)  # the row's New message pill
     )
+    # The hub's standard Paginator + table_pagination partial, capped at 25 rows. A request awaiting
+    # approval lists in Needs Approval until it is decided (#748); an unpaid hold lists here as
+    # Awaiting payment, with no Cancel (#749).
+    upcoming = Paginator(
+        equipment.reservations.upcoming()
+        .reservations()
+        .exclude(status=EquipmentReservation.Status.PENDING_APPROVAL)
+        .select_related("member")
+        .with_credited_unused()  # a credited row offers no Cancel (#787)
+        .with_unread_messages_for(viewer),  # the row's New message pill
+        25,
+    ).get_page(request.GET.get("page", 1))
+    upcoming.object_list = list(upcoming.object_list)
+    blocks = list(equipment.reservations.upcoming().blocks().select_related("member"))
+    attach_make_event(request, [*upcoming.object_list, *blocks])
     return render(
         request,
         "hub/equipment_manage.html",
@@ -1702,18 +1719,7 @@ def _render_manage(
                 acting_member=_get_member(request),
                 lock_to_acting=orientation_ctx["slot_form_locked"],
             ),
-            # The hub's standard Paginator + table_pagination partial, capped at 25 rows. A request awaiting
-            # approval lists in Needs Approval until it is decided (#748); an unpaid hold lists here as
-            # Awaiting payment, with no Cancel (#749).
-            "manage_reservations": Paginator(
-                equipment.reservations.upcoming()
-                .reservations()
-                .exclude(status=EquipmentReservation.Status.PENDING_APPROVAL)
-                .select_related("member")
-                .with_credited_unused()  # a credited row offers no Cancel (#787)
-                .with_unread_messages_for(viewer),  # the row's New message pill
-                25,
-            ).get_page(request.GET.get("page", 1)),
+            "manage_reservations": upcoming,
             # The Sessions card (#1096): the latest started sessions here, newest first, while Sessions are on or any exist.
             "manage_sessions": list(
                 equipment.reservations.reservations()
@@ -1727,7 +1733,7 @@ def _render_manage(
             "show_approvals_card": equipment.requires_approval or bool(approvals),
             # The Block Time card and its Upcoming Blocks list (#657).
             "block_form": block_form if block_form is not None else EquipmentBlockForm(),
-            "manage_blocks": list(equipment.reservations.upcoming().blocks().select_related("member")),
+            "manage_blocks": blocks,
             # The Give Credit card and Who Has Credit (#787), on hourly items only. A refused grant opens the form.
             # Built only for hourly items: its member list reads every active member.
             "credit_form": (credit_form if credit_form is not None else EquipmentCreditForm())

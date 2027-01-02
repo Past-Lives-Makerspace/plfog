@@ -240,6 +240,7 @@ def check_room(
     dates: int = 1,
     is_draft: bool = False,
     names_all: bool = False,
+    replacing: int | None = None,
 ) -> RoomCheck:
     """What is using a location, or one sharing its floor, at the times wanted.
 
@@ -255,6 +256,7 @@ def check_room(
         dates: How many dates the record has in all, for the message.
         is_draft: Whether it may be saved as a draft over a clash, for the message.
         names_all: Keep every clash, not the first few a message names: a room's schedule draws its whole day.
+        replacing: The reservation whose time the record takes over (Make It an Event), the one thing ignored.
     """
     now = timezone.now()
     horizon = now + ROOM_HORIZON
@@ -270,7 +272,8 @@ def check_room(
     location = Location.objects.prefetch_related("shares_space_with").get(pk=location_id)
     names = {linked.pk: linked.name for linked in location.shares_space_with.all()}
     found = activities_in({location.pk, *names}, _windows(spans, now, horizon), held=True)
-    found = sorted((use for use in found if use.owner != owner), key=lambda use: (use.starts_at, use.ends_at))
+    others = (use for use in found if use.owner != owner and not (replacing and use.reservation_id == replacing))
+    found = sorted(others, key=lambda use: (use.starts_at, use.ends_at))
     kept: dict[bool, list[RoomClash]] = {True: [], False: []}
     totals, hit_dates = {True: 0, False: 0}, {True: 0, False: 0}
     for span in spans:
@@ -298,18 +301,19 @@ def check_room(
     )
 
 
-def lock_floor(location_id: int | None) -> None:
-    """Lock a location and those sharing its floor until the transaction ends, lowest pk first.
+def lock_floor(*location_ids: int | None) -> None:
+    """Lock each location and those sharing its floor until the transaction ends, lowest pk first.
 
-    Take it before any other lock. ``no_key`` leaves other transactions free to save rows that only point at
-    the location.
+    Take it before any other lock, and name every location at once. ``no_key`` leaves other transactions free
+    to save rows that only point at the location.
     """
-    if location_id is None:
+    wanted = {location_id for location_id in location_ids if location_id is not None}
+    if not wanted:
         return
     from membership.models import Location
 
-    linked = Location.shares_space_with.through.objects.filter(from_location_id=location_id)
-    floor = {location_id, *linked.values_list("to_location_id", flat=True)}
+    linked = Location.shares_space_with.through.objects.filter(from_location_id__in=wanted)
+    floor = {*wanted, *linked.values_list("to_location_id", flat=True)}
     # list() runs it: the rows are wanted only for their locks.
     list(Location.objects.select_for_update(no_key=True).filter(pk__in=floor).order_by("pk").values_list("pk"))
 
@@ -322,6 +326,7 @@ def taking_room(
     owner: Owner,
     held: Collection[Span] = (),
     dates: int = 1,
+    replacing: int | None = None,
 ) -> Iterator[RoomCheck]:
     """Save the body's rows only if the times are still free: one transaction, the floor locked, checked inside it.
 
@@ -335,7 +340,7 @@ def taking_room(
         return
     with transaction.atomic():
         lock_floor(location_id)
-        check = check_room(location_id, wanted, owner=owner, held=held, dates=dates)
+        check = check_room(location_id, wanted, owner=owner, held=held, dates=dates, replacing=replacing)
         if check.refuses:
             raise RoomTakenError(check)
         yield check

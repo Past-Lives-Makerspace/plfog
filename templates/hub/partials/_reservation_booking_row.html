@@ -27,6 +27,8 @@ times; the member's own in progress booking on an item with Sessions on carries 
   <td{% if is_staff_view %} data-label="Status"{% endif %} class="pl-bookings-table__status">
     {% if r.is_cancelled_by_manager %}
     <span class="hub-pill hub-pill--neutral" data-reservation-status="cancelled-by-manager">Cancelled by a manager</span>
+    {% elif r.was_made_event %}
+    <span class="hub-pill hub-pill--neutral" data-reservation-status="made-event">Made an event</span>
     {% elif row.is_undecided %}
     <span class="hub-pill hub-pill--neutral" data-reservation-status="not-decided">Not decided</span>
     {% elif r.own_manager_cancel_label %}

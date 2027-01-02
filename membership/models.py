@@ -11859,7 +11859,7 @@ class CommunityEventQuerySet(models.QuerySet):
     def holding_rooms(self) -> CommunityEventQuerySet:
         """Events with a claim on their Location then: live, scheduled, and proposals nobody decided yet (#1952).
 
-        Whether a proposal refuses others is its proposer's access (``location_activity._proposals_that_hold``).
+        Whether a proposal refuses others is its proposer's access (``location_activity.proposals_that_hold``).
         """
         return self.filter(moderation_state__in=CommunityEvent.ROOM_HOLDING_STATES)
 
@@ -11990,6 +11990,10 @@ class CommunityEventQuerySet(models.QuerySet):
 class InvalidEventTransition(ValueError):
     """Raised when a :class:`CommunityEvent` lifecycle method is called from a state
     that does not permit it (e.g. approving an already-declined proposal)."""
+
+
+class AlreadyAnEventError(Exception):
+    """Raised by :meth:`CommunityEvent.save_in_room` when the reservation it replaces already became an event (#1952)."""
 
 
 class EventUnpublishError(Exception):
@@ -12129,6 +12133,16 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         related_name="events",
         verbose_name="Location",
         help_text="The area of the building it uses. Its guild page shows the area in use while it runs. Optional.",
+    )
+    # Make It an Event (#1952, part 4). One to one, so a reservation becomes one event however often the form is sent.
+    replaces = models.OneToOneField(
+        "EquipmentReservation",
+        null=True,
+        blank=True,
+        editable=False,
+        on_delete=models.SET_NULL,
+        related_name="made_event",
+        help_text="The reservation this event was made from. It is released once the event stands in for it.",
     )
     video_url = models.URLField(
         max_length=500,
@@ -12714,12 +12728,75 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
             return ROOM_FREE
         spans = self._spans_to_hold()
         held = self._spans_held(state or self.moderation_state)
-        return check_room(self.area_id, spans, owner=self._room_owner, held=held, dates=len(spans))
+        return check_room(
+            self.area_id, spans, owner=self._room_owner, held=held, dates=len(spans), replacing=self.replaces_id
+        )
+
+    # --- Make It an Event: taking over a reservation's time (#1952, part 4) ---
+
+    def take_over(self, reservation: EquipmentReservation, *, by: Member) -> None:
+        """Fill this new event in from ``reservation`` and mark it to take that booking's place when it is saved.
+
+        Writes nothing: :meth:`save_in_room` releases the reservation, after checking it again under the lock.
+
+        Raises:
+            EquipmentError: ``by`` neither holds the reservation nor manages its room, or it may not become an event.
+        """
+        if by.pk != reservation.member_id and not by.can_manage_equipment(reservation.equipment):
+            raise EquipmentError("Only whoever reserved it or a manager of the room can make it an event.")
+        if not reservation.can_become_event:
+            raise EquipmentError("This reservation can't be made an event.")
+        self.replaces = reservation
+        self.area = reservation.equipment.area
+        self.title = reservation.purpose
+        self.starts_at, self.ends_at = reservation.starts_at, reservation.ends_at
+        self.space_open, self.space_note = reservation.space_open, reservation.space_note
+
+    def _replaced_reservation(self) -> EquipmentReservation | None:
+        """The reservation this event is still to release, read and locked; None when there is none any more.
+
+        On a new event one cancelled or started since the form was opened is forgotten, so the event saves as
+        any other and meets that booking like any other. Called with the floors locked.
+
+        Raises:
+            AlreadyAnEventError: Another event took it over first: the same form, sent twice.
+        """
+        if self.replaces_id is None:
+            return None
+        reservation = (
+            EquipmentReservation.objects.select_for_update(of=("self",))
+            .select_related("equipment")
+            .filter(pk=self.replaces_id)
+            .first()
+        )
+        if self.pk is not None:
+            return reservation if reservation is not None and reservation.is_still_booked else None
+        if CommunityEvent.objects.filter(replaces=self.replaces_id).exists():
+            raise AlreadyAnEventError("That reservation is already an event.")
+        if reservation is None or not reservation.can_become_event:
+            self.replaces = None
+            return None
+        return reservation
+
+    @property
+    def _takes_the_time(self) -> bool:
+        """Whether the event now stands in for the reservation it replaces.
+
+        It does once it is live. A proposal does only when it keeps others out of its Location while it waits;
+        one that would only warn leaves the reservation holding the room until it is approved.
+        """
+        from membership.services.location_activity import proposals_that_hold
+
+        if self.moderation_state in self.LIVE_STATES:
+            return True
+        return self.holds_room and not self.space_open and bool(proposals_that_hold([self]))
 
     def save_in_room(self, *, state: str | None = None, **save_kwargs: Any) -> RoomCheck:
         """Save, holding the Location for any time the event newly takes there (#1952).
 
         Going live takes every time it has (:meth:`_spans_held`), read from the saved row under the floor's lock.
+        A reservation it replaces (:meth:`take_over`) is the one booking ignored, and is released in the same
+        transaction once the event stands in for it (:attr:`_takes_the_time`). The release tells nobody.
 
         Args:
             state: The moderation state the save puts it in; None keeps the one it has.
@@ -12730,24 +12807,43 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
 
         Raises:
             RoomTakenError: Something closes the space then. Nothing was saved or changed.
+            AlreadyAnEventError: The reservation it replaces already became an event. Nothing was saved.
         """
         state = state or self.moderation_state
-        if (
-            self.area_id is None
-            or self.event_type == self.EventType.STUDIO_HOURS
-            or state not in self.ROOM_HOLDING_STATES
-        ):
+        takes_room = (
+            self.area_id is not None
+            and self.event_type != self.EventType.STUDIO_HOURS
+            and state in self.ROOM_HOLDING_STATES
+        )
+        if not takes_room and self.replaces_id is None:
             self.moderation_state = state
             self.save(**save_kwargs)
             return ROOM_FREE
-        spans = self._spans_to_hold()
+        spans = self._spans_to_hold() if takes_room else []
         with transaction.atomic():
-            lock_floor(self.area_id)
-            held = self._spans_held(state)
-            with taking_room(self.area_id, spans, owner=self._room_owner, held=held, dates=len(spans)) as check:
+            lock_floor(self.area_id, self._replaced_room_id)
+            reservation = self._replaced_reservation()
+            held = self._spans_held(state) if takes_room else []
+            with taking_room(
+                self.area_id,
+                spans,
+                owner=self._room_owner,
+                held=held,
+                dates=len(spans),
+                replacing=reservation.pk if reservation is not None else None,
+            ) as check:
                 self.moderation_state = state
                 self.save(**save_kwargs)
+            if reservation is not None and self._takes_the_time:
+                reservation.release_to_event(by=self.created_by)
         return check
+
+    @property
+    def _replaced_room_id(self) -> int | None:
+        """The Location of the room whose reservation this event replaces, which a changed Location leaves behind."""
+        if self.replaces_id is None:
+            return None
+        return Equipment.objects.filter(reservations=self.replaces_id).values_list("area_id", flat=True).first()
 
     @property
     def live_state(self) -> str:
@@ -13801,6 +13897,7 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         suffix = " (copy)"
         copy.title = f"{self.title[: self.TITLE_MAX_LENGTH - len(suffix)]}{suffix}"
         copy.created_by = by
+        copy.replaces = None
         copy.moderation_state = self.ModerationState.DRAFT
         copy.submitted_by = None
         copy.reviewed_by = None
@@ -14163,7 +14260,11 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         self.reviewed_at = timezone.now()
         self.review_notes = notes
         self.moderation_state = self.ModerationState.DECLINED
-        self.save(update_fields=["reviewed_by", "reviewed_at", "review_notes", "moderation_state", "updated_at"])
+        # A reservation kept while this waited stays as it was, and may be made an event again (#1952).
+        self.replaces = None
+        self.save(
+            update_fields=["reviewed_by", "reviewed_at", "review_notes", "moderation_state", "replaces", "updated_at"]
+        )
         self.clear_request_bells()
         from django.urls import reverse
 
@@ -24021,6 +24122,8 @@ class EquipmentReservation(models.Model):
     # the hours Stop would credit; "" otherwise, so a renderer that never set them shows nothing.
     session_action: str = ""
     session_stop_hours: str = ""
+    # View-attached (#1952): where Make It an Event opens, on the rows that offer it; "" otherwise.
+    make_event_url: str = ""
 
     class Status(models.TextChoices):
         CONFIRMED = "confirmed", "Confirmed"
@@ -24636,7 +24739,54 @@ class EquipmentReservation(models.Model):
             self.status == self.Status.CANCELLED
             and self.cancelled_by_id is not None
             and self.cancelled_by_id != self.member_id
+            and not self.was_made_event
         )
+
+    # --- Make It an Event (#1952, part 4) ---
+
+    #: Why a reservation an event took over was released: what its row says from then on.
+    MADE_EVENT_REASON: ClassVar[str] = "Made into an event."
+
+    @property
+    def was_made_event(self) -> bool:
+        """True once an event took this booking's time; nobody cancelled it."""
+        return self.status == self.Status.CANCELLED and self.cancelled_reason == self.MADE_EVENT_REASON
+
+    @property
+    def is_still_booked(self) -> bool:
+        """Whether it is confirmed and not over yet."""
+        return self.status == self.Status.CONFIRMED and self.ends_at > timezone.now()
+
+    @property
+    def can_become_event(self) -> bool:
+        """Whether an event may take this booking's time: a confirmed one of a whole room, not started yet.
+
+        Never one that took money or credit, since a release gives nothing back, nor a season. Whether an event
+        already has it is ``CommunityEvent.replaces``'s to say.
+        """
+        return (
+            self.status == self.Status.CONFIRMED
+            and self.starts_at > timezone.now()
+            and not (self.is_season or self.amount_paid_cents or self.credit_cents or self.credit_minutes)
+            and self.equipment.reserves_location
+        )
+
+    def release_to_event(self, *, by: User | None) -> None:
+        """Give this booking's time to the event that replaces it, telling nobody: no email, fee or Discord post.
+
+        Only :meth:`CommunityEvent.save_in_room` calls it, with the row locked and the event saved. A member's
+        reservation gets its Activity Feed row, kept off the Discord log; a hold has never had one.
+        """
+        from core.activity_log import OFF_LOG_KEY
+
+        self.status = self.Status.CANCELLED
+        self.cancelled_by = getattr(by, "member", None)
+        self.cancelled_reason = self.MADE_EVENT_REASON
+        self.cancelled_at = timezone.now()
+        self.save(update_fields=["status", "cancelled_by", "cancelled_reason", "cancelled_at"])
+        if not self.is_block:
+            payload = {"note": self.MADE_EVENT_REASON, OFF_LOG_KEY: True}
+            SiteActivity.log(SiteActivity.Kind.RESERVATION_CANCELLED, actor=by, target=self, payload=payload)
 
     @property
     def own_manager_cancel_label(self) -> str:
