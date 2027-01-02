@@ -97,6 +97,7 @@ from membership.markdown import sanitize_page_submission, sanitize_wiki_submissi
 from membership.names import member_label, user_display_name, user_label, user_name_or_email, without_email
 from membership.orientation_pricing import DiscountKind, FirstDiscountScope, OrientationPrice, PriceKind, PriceTerms
 from membership.permission_setup import spec_for
+from membership.services.room_clashes import ROOM_FREE, ROOM_HORIZON, RoomCheck
 from membership.space_open import SpaceUse
 from membership.repeats import (
     BUILDER_ORDINALS,
@@ -4665,6 +4666,23 @@ class _RepeatFieldsMixin:
         # start the page was drawn for.
         return pick, builder if pick == Pick.CUSTOM else base
 
+    def write_repeat(self, event: CommunityEvent, starts: datetime) -> tuple[datetime, str]:
+        """Put the picker's rule on ``event``, unless it is refused; the series' first date, and the refusal or "".
+
+        A rule the picker writes is marked ``CUSTOM`` so the model's save keeps it rather than
+        rebuilding one from the old Repeats choice. A start that is not one of the rule's dates
+        (a Wednesday for "Mondays and Thursdays") moves to the first that is, at the same
+        local time, so every calendar reads the same first date; the picker's note says so first.
+        """
+        local_start = timezone.localtime(starts)
+        rule, problem = self.repeat_rule(local_start)
+        if problem:
+            return starts, problem
+        event.rrule = rule
+        event.recurrence = CommunityEvent.Recurrence.CUSTOM if rule else CommunityEvent.Recurrence.NONE
+        first = first_fitting_start(rule, local_start) if rule else local_start
+        return (starts if first == local_start else first), ""
+
     def repeat_rule(self, local_start: datetime) -> tuple[str, str]:
         """``(rule, problem)`` for the posted picker and ``local_start``; see :func:`rule_for_pick`."""
         pick, builder = self._repeat_posted(local_start)
@@ -4875,6 +4893,8 @@ class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
         self.fields["promo_video_url"].label = "Promo video"
         self.fields["pitch"].label = "One line pitch"
         self.add_hero_crop_field()
+        #: What is at the Location at the posted times (#1952), for the panel under it; None until a post is checked.
+        self.room_check: RoomCheck | None = None
         #: The create-mode gallery uploads, checked in ``clean`` and added by the view after the save.
         self.gallery_files: list[UploadedFile] = []
         setup_location_field(self)
@@ -5098,28 +5118,32 @@ class CommunityEventForm(_RepeatFieldsMixin, _HeroCropMixin, forms.ModelForm):
         return str(self.instance.rrule)
 
     def _clean_repeat(self, cleaned: dict[str, Any], starts: datetime) -> None:
-        """Write the picker's rule on the instance, and begin the series on its first date.
-
-        A rule the picker writes is marked ``CUSTOM`` so the model's save keeps it rather than
-        rebuilding one from the old Repeats choice. A start that is not one of the rule's dates
-        (a Wednesday for "Mondays and Thursdays") moves to the first that is, at the same
-        local time, and the end moves with it, so every calendar reads the same first date;
-        the picker's note said so before the save.
-        """
-        local_start = timezone.localtime(starts)
-        rule, problem = self.repeat_rule(local_start)
+        """Write the picker's rule on the instance, and begin the series on its first date, the end moving with it."""
+        first, problem = self.write_repeat(self.instance, starts)
         if problem:
             self.add_error("repeat", problem)
             return
-        self.instance.rrule = rule
-        self.instance.recurrence = CommunityEvent.Recurrence.CUSTOM if rule else CommunityEvent.Recurrence.NONE
-        if not rule:
-            return
-        first = first_fitting_start(rule, local_start)
-        if first != local_start:
+        if first != starts:
             cleaned["starts_at"] = first
             if cleaned.get("ends_at"):
-                cleaned["ends_at"] += first - local_start
+                cleaned["ends_at"] += first - timezone.localtime(starts)
+
+    def _post_clean(self) -> None:
+        """Once the instance carries a valid post, refuse a Location something else closes then (#1952)."""
+        super()._post_clean()  # type: ignore[misc]  # django-stubs leaves BaseModelForm._post_clean out
+        holds = self.saves_announce or self.submits_for_review or self.instance.holds_room
+        if holds and not self.errors:
+            state = self.instance.live_state if self.saves_announce else None
+            if self.submits_for_review:
+                state = CommunityEvent.ModerationState.PENDING
+            self.refuse_taken_room(self.instance.check_room(state=state))
+
+    def refuse_taken_room(self, check: RoomCheck) -> bool:
+        """Keep what the check found for the page's panel; True, with an error on the form, when it refuses the save."""
+        self.room_check = check
+        if check.refuses:
+            self.add_error(None, check.refusal)
+        return check.refuses
 
     def send_rows(self) -> list[tuple[forms.BoundField, str]]:
         """The reminder and happening-now toggles, each with when it would go out.
@@ -5232,6 +5256,51 @@ class EventRepeatForm(_RepeatFieldsMixin, forms.Form):
         """Check the posted values, then :meth:`repeat_picker`."""
         self.is_valid()
         return self.repeat_picker()
+
+
+class EventRoomForm(EventRepeatForm):
+    """The editor's Location, times and repeat on their own, for the live clash check (#1952). Saves nothing.
+
+    ``event`` is the event being edited, or a new one; the posted values are laid over it in memory, so the
+    answer is the one a save would get.
+    """
+
+    #: No series is older than this; an earlier year is one still being typed.
+    EARLIEST_YEAR: ClassVar[int] = 2000
+
+    ends_at = forms.DateTimeField(required=False, input_formats=["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"])
+
+    def __init__(self, *args: Any, event: CommunityEvent, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.event = event
+        self.fields["area"] = forms.ModelChoiceField(
+            queryset=Location.objects.offered(current_id=event.area_id), required=False
+        )
+
+    def _repeat_stored_rule(self) -> str:
+        """The rule "current" keeps: the event's own, never the one the request names."""
+        return str(self.event.rrule)
+
+    def check(self, *, state: str | None = None) -> RoomCheck:
+        """What is there then; nothing while the Location or the times are missing, wrong or absurd.
+
+        Half typed years reach here (0202, 9999), so a start past the horizon or a stretch longer than it is
+        answered with nothing rather than worked out. The save has its own say. ``state`` is the one the save
+        would put the event in; None keeps its own.
+        """
+        if not self.is_valid():
+            return ROOM_FREE
+        area, starts, ends = (self.cleaned_data[name] for name in ("area", "starts_at", "ends_at"))
+        if area is None or starts is None or ends is None or not timedelta(0) < ends - starts <= ROOM_HORIZON:
+            return ROOM_FREE
+        if not self.EARLIEST_YEAR <= starts.year <= (timezone.now() + ROOM_HORIZON).year:
+            return ROOM_FREE
+        first, problem = self.write_repeat(self.event, starts)
+        if problem:
+            return ROOM_FREE
+        self.event.area = area
+        self.event.starts_at, self.event.ends_at = first, first + (ends - starts)
+        return self.event.check_room(state=state)
 
 
 class EventSendTogglesForm(EventRepeatForm):

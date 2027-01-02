@@ -309,8 +309,9 @@ def reserve(
 ) -> EquipmentReservation:
     """Make a reservation, safely under concurrency: instant, or a request when the equipment needs approval.
 
-    Everything re-validates INSIDE ``transaction.atomic()`` with ``select_for_update``
-    on the Equipment row — the same lock object every competing booking takes — so
+    A room's Location is locked first of all (#1952), before the member and the item, as every save
+    that takes a Location does. Everything re-validates INSIDE ``transaction.atomic()`` with
+    ``select_for_update`` on the Equipment row — the same lock object every competing booking takes — so
     two members can never hold overlapping time. On instant equipment the row is
     CONFIRMED, the member gets the confirmation (with a calendar invite) and the
     managers get the awareness ping. On equipment that needs approval (#748) the row
@@ -347,6 +348,7 @@ def reserve(
     from membership.models import Equipment, EquipmentError, EquipmentReservation
 
     with transaction.atomic():
+        equipment.lock_room()
         _lock_member_first(member, use_dollars=use_dollars)
         locked = Equipment.objects.select_for_update().get(pk=equipment.pk)
         # A donation item read as free sent no amount: the member never saw the amount box.
@@ -428,6 +430,7 @@ def block_time(
     if len(cleaned_reason) > BLOCK_REASON_MAX_LENGTH:
         raise EquipmentError(f"Keep the reason to {BLOCK_REASON_MAX_LENGTH} characters.")
     with transaction.atomic():
+        equipment.lock_room()
         locked = Equipment.objects.select_for_update().get(pk=equipment.pk)
         locked.ensure_blockable(actor, starts_at, ends_at)
         return EquipmentReservation.objects.create(
@@ -842,6 +845,7 @@ def start_reservation_checkout(
     from membership.models import Equipment, EquipmentError, EquipmentReservation
 
     with transaction.atomic():
+        equipment.lock_room()
         _lock_member_first(member, use_dollars=use_dollars)
         locked = Equipment.objects.select_for_update().get(pk=equipment.pk)
         locked.ensure_reservable(member, starts_at, duration_minutes)

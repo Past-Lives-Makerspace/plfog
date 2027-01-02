@@ -235,9 +235,12 @@ def describe_AC4_moving_it_into_a_guild():
         assert "Beta Guild" in html
         assert "No guild" not in html.split("data-guild-move")[1].split("</form>")[0]
 
-    def it_refiles_it_asks_the_lead_and_lands_on_the_new_review_page(client: Client, space: _Space):
+    def it_refiles_it_asks_the_lead_and_lands_on_the_new_review_page(
+        client: Client, space: _Space, django_capture_on_commit_callbacks
+    ):
         client.force_login(space.reviewer_b.user)
-        response = _move(client, space, str(space.guild_b.pk), token=space.gate.token)
+        with django_capture_on_commit_callbacks(execute=True):
+            response = _move(client, space, str(space.guild_b.pk), token=space.gate.token)
         space.offering.refresh_from_db()
         assert space.offering.status == ClassOffering.Status.PENDING
         assert space.offering.category == space.category_of(space.guild_b)
@@ -497,11 +500,14 @@ def describe_AC8_admins():
         assert offering.category == space.category_of(space.guild_b)
         assert offering.approvals.get(decision="").opened_for_guild == space.guild_b
 
-    def it_moves_a_class_out_to_general_which_asks_every_guild(client: Client, space: _Space):
+    def it_moves_a_class_out_to_general_which_asks_every_guild(
+        client: Client, space: _Space, django_capture_on_commit_callbacks
+    ):
         offering = ClassOfferingFactory(ready=True, status="draft", category=space.category_of(space.guild_a))
         offering.submit_for_review()
         client.force_login(space.approver.user)
-        response = client.post(_move_url(offering), {"guild": "none"})
+        with django_capture_on_commit_callbacks(execute=True):
+            response = client.post(_move_url(offering), {"guild": "none"})
         offering.refresh_from_db()
         assert offering.category == space.general
         gate = offering.approvals.get(decision="")
@@ -572,9 +578,12 @@ def describe_move_to_guild():
 
 
 def describe_what_stays_as_it_was():
-    def it_still_asks_the_lead_when_an_admin_refiles_a_pending_class_into_a_guild(space: _Space):
+    def it_still_asks_the_lead_when_an_admin_refiles_a_pending_class_into_a_guild(
+        space: _Space, django_capture_on_commit_callbacks
+    ):
         space.offering.category = space.category_of(space.guild_b)
-        space.offering.save(update_fields=["category", "updated_at"])
+        with django_capture_on_commit_callbacks(execute=True):
+            space.offering.save(update_fields=["category", "updated_at"])
         gate = space.offering.approvals.get(role=ClassApproval.Role.GUILD_LEAD)
         assert Notification.objects.filter(user=space.lead_b.user, url=_review_url(gate)).exists()
 

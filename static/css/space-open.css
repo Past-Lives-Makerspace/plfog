@@ -35,3 +35,65 @@
 .pl-space-open-fields--compact {
     margin-bottom: 0;
 }
+
+/* What else is at a Location at the times wanted (#1952, hub/partials/_room_clash.html): red refuses
+   the save, amber only warns. Under Location on the event and class forms, and on a room's schedule. */
+.pl-clash {
+    margin: 1.5rem 0 0;
+    padding: 1rem 1.25rem;
+    border: 1px solid;
+    border-radius: 10px;
+    overflow-wrap: anywhere;
+}
+
+.pl-clash--taken {
+    border-color: rgba(239, 68, 68, 0.55);
+    background: rgba(239, 68, 68, 0.1);
+}
+
+.pl-clash--open {
+    border-color: rgba(251, 191, 36, 0.55);
+    background: rgba(251, 191, 36, 0.1);
+}
+
+.pl-clash__title {
+    margin: 0;
+    font-weight: 700;
+    color: var(--hub-text);
+}
+
+.pl-clash__list {
+    margin: 0.75rem 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.pl-clash__list li + li {
+    margin-top: 0.75rem;
+}
+
+.pl-clash__list strong {
+    display: block;
+    color: var(--hub-text);
+}
+
+.pl-clash__list span {
+    color: var(--hub-text-muted);
+    font-size: 0.875rem;
+}
+
+.pl-clash__next {
+    margin: 0.75rem 0 0;
+    color: var(--hub-text);
+    font-size: 0.9375rem;
+}
+
+/* The panel's own margin is the gap above it; this is the one below, only while there is a panel. */
+.pl-clash-host > .pl-clash {
+    margin-bottom: 1.5rem;
+}
+
+/* The panel already says what the field's error line says; the line stays for a screen reader's aria-describedby. */
+.pl-clash-field--told .pl-field-errors {
+    display: none;
+}

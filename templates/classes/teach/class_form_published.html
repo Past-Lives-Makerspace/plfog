@@ -80,7 +80,7 @@
     {% endif %}
     <div class="pl-seats-people" data-guidance-target="classes.people-per-signup">{% include "components/form_field.html" with field=form.people_per_signup %}</div>
     {% include "classes/_components/price_options.html" %}
-    {% include "components/form_field.html" with field=form.area %}
+    {% include "classes/_components/room_check.html" %}
     {% include "components/space_open_fields.html" with open_field=form.space_open note_field=form.space_note %}
     </div>
     {# The subtitle is one short line, open like on the composer; it leads the loop so it sits above the description. #}

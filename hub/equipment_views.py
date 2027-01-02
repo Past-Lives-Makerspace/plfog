@@ -87,6 +87,7 @@ from membership.permissions import (
     creatable_equipment_kinds,
     reservable_equipment_ids,
 )
+from membership.services.room_clashes import RoomClash
 
 logger = logging.getLogger("hub")
 
@@ -168,13 +169,30 @@ def _orientation_busy_items(equipment: Equipment, day_start: datetime, day_end: 
     return items
 
 
+def _room_busy_items(equipment: Equipment, day: date) -> list[dict[str, Any]]:
+    """What else takes a whole location that day (#1952) as busy timeline items: "Figure Drawing · Class"."""
+    return [
+        {
+            "kind": "room",
+            "starts_at": clash.activity.starts_at,
+            "ends_at": clash.activity.ends_at,
+            "label": f"{clash.name} · {clash.what}",
+            "reservation": None,
+            "pending": False,
+        }
+        for clash in equipment.room_uses_on(day)
+        if clash.activity.closes_space
+    ]
+
+
 def _day_timeline(equipment: Equipment, selected_day: date) -> list[dict[str, Any]]:
     """The selected day's ordered free/busy segments for the timeline list.
 
     Each open window is split around the day's busy items: confirmed reservations
     (reserver name + purpose are shown to every logged-in member, the locked
-    privacy decision), managers' blocks ("Held · reason", #657) and booked
-    orientation slots ("Orientation · Sam R.", the same visibility norm). Busy
+    privacy decision), managers' blocks ("Held · reason", #657), booked
+    orientation slots ("Orientation · Sam R.", the same visibility norm) and, in a room,
+    the classes, events and other bookings that close it (#1952). Busy
     segments carry ``kind`` so the template can tell them apart; a request awaiting
     approval (#748) is a reservation that also carries ``pending``; one awaiting payment (#749)
     carries ``pending`` and ``held`` too, and reads only "Held".
@@ -196,6 +214,7 @@ def _day_timeline(equipment: Equipment, selected_day: date) -> list[dict[str, An
         )
     ]
     busy_list.extend(_orientation_busy_items(equipment, day_start, day_end))
+    busy_list.extend(_room_busy_items(equipment, selected_day))
     busy_list.sort(key=lambda item: item["starts_at"])
     timeline: list[dict[str, Any]] = []
     for window_start, window_end in equipment.open_intervals_for_day(selected_day):
@@ -369,6 +388,7 @@ def _schedule_context(
         entry["selected"] = entry["date"] == selected_day
 
     timeline: list[dict[str, Any]] = []
+    shared_uses: list[RoomClash] = []
     starts: list[Any] = []
     durations_data: dict[str, list[dict[str, Any]]] = {}
     # The member's hourly credit here (#787); free and donation items show none.
@@ -377,6 +397,7 @@ def _schedule_context(
     dollar_balance = Credit.objects.dollar_balance(member) if member is not None and equipment.is_priced else 0
     if selected_day is not None:
         timeline = _day_timeline(equipment, selected_day)
+        shared_uses = [clash for clash in equipment.room_uses_on(selected_day) if not clash.activity.closes_space]
         starts = equipment.free_starts_for_day(selected_day)
         # Each option carries its span and, on hourly equipment, its total (#749), both worked out here
         # by the model, so the live Total line and the confirm summary never do arithmetic in the browser.
@@ -445,6 +466,8 @@ def _schedule_context(
         "days": days,
         "selected_day": selected_day,
         "timeline": timeline,
+        # What is in a room that day and leaves it open to others (#1952): a warning, never taken time.
+        "shared_uses": shared_uses,
         "starts": starts,
         "durations_data": durations_data,
         "can_book": not blockers and bool(starts),

@@ -38,6 +38,7 @@ from membership.serializers import (
     WikiPageDetailSerializer,
     WikiPageSerializer,
 )
+from membership.services.room_clashes import RoomTakenError
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -123,8 +124,16 @@ class GuildViewSet(viewsets.ReadOnlyModelViewSet):
         "Announced to members as the app's composer does. `announce: false` puts it on the calendars "
         "without the announcement, which is sent later with the announce action.",
     ),
-    update=operation("Replace an event's fields.", ADMIN_TOKEN, "`announce` is ignored."),
-    partial_update=operation("Change an event's fields.", ADMIN_TOKEN, "`announce` is ignored."),
+    update=operation(
+        "Replace an event's fields.",
+        ADMIN_TOKEN,
+        "`announce` is ignored. New times are a 400 when something closes the event's Location then.",
+    ),
+    partial_update=operation(
+        "Change an event's fields.",
+        ADMIN_TOKEN,
+        "`announce` is ignored. New times are a 400 when something closes the event's Location then.",
+    ),
     destroy=operation("Delete an event.", ADMIN_TOKEN),
 )
 class CommunityEventViewSet(viewsets.ModelViewSet):
@@ -166,7 +175,7 @@ class CommunityEventViewSet(viewsets.ModelViewSet):
     @operation(
         "Re-push an event to Google Calendar and Discord.",
         ADMIN_TOKEN,
-        "Idempotent. No body.",
+        "Idempotent. No body. An event not live yet goes live, unless its Location is taken then: a 400.",
         request=None,
         responses=CommunityEventSerializer,
     )
@@ -174,6 +183,11 @@ class CommunityEventViewSet(viewsets.ModelViewSet):
     def sync(self, request: Request, pk: str | None = None) -> Response:
         """Re-push this event to Google Calendar and Discord. Idempotent."""
         event = self.get_object()
+        try:
+            # An event not live yet goes live here, so it takes its Location first (#1952).
+            event.save_in_room(state=event.live_state, update_fields=["moderation_state", "updated_at"])
+        except RoomTakenError as exc:
+            raise ValidationError({"detail": exc.check.refusal}) from exc
         event.schedule_or_go_live(actor=request.user)
         return Response(CommunityEventSerializer(event).data)
 

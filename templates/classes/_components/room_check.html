@@ -1,0 +1,15 @@
+{% comment %}
+A class's Location and, under it, what else is there on its dates (#1952): the composer and the live class's page
+include it in place of the bare field. The panel asks again when the Location or the scheduling model changes, and
+whenever the scheduler's dates do (its pl-first-session event, which also fires once on arrival). The request is
+the form around it, posted to a route that saves nothing. Pass form, and is_admin on an unsaved class.
+{% endcomment %}
+{% if form.instance.pk %}{% url 'classes:teach_class_room_check' pk=form.instance.pk as room_check_url %}{% elif is_admin %}{% url 'classes:admin_new_class_room_check' as room_check_url %}{% else %}{% url 'classes:teach_new_class_room_check' as room_check_url %}{% endif %}
+<div class="pl-clash-field{% if form.room_check.taken %} pl-clash-field--told{% endif %}" data-guidance-target="classes.location">{% include "components/form_field.html" with field=form.area %}</div>
+<div class="pl-clash-host" id="class-room-check" aria-live="polite"
+     hx-post="{{ room_check_url }}"
+     hx-trigger="change from:#id_area, change from:#id_scheduling_model, pl-first-session from:window delay:150ms"
+     hx-target="this"
+     hx-swap="innerHTML"
+     hx-params="not image,gallery_images,hero_image"
+     hx-sync="this:replace">{% if form.room_check %}{% include "hub/partials/_room_clash.html" with check=form.room_check %}{% endif %}</div>

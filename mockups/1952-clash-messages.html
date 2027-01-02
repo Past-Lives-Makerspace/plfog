@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>#1952 mockup · one guide for reservations and events</title>
+<!--
+  #1952 mockup (static; not served by Django). Real stylesheets and class names, so the build can lift the markup.
+  Views: ?view=start · where · taken · details · reviewevent · reviewhold · home · booked · access     Theme: ?theme=light   Phone: ?phone=1   Shot: ?shot=1
+  First <style> is NEW product CSS; the second is mockup only. People and bookings are invented.
+-->
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;700&family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../static/css/hub.css">
+<link rel="stylesheet" href="../static/css/components.css">
+<link rel="stylesheet" href="../static/css/calendar.css">
+<link rel="stylesheet" href="../static/css/locations.css">
+<link rel="stylesheet" href="../static/css/space-open.css">
+<style>
+/* NEW PRODUCT CSS */
+.pl-reserve { max-width: 720px; }
+.pl-reserve__card { padding: 1.5rem; margin-top: 1.5rem; }
+.pl-reserve__card .pl-form-group > input[type="text"], .pl-reserve__card .pl-form-group > select { max-width: 520px; }
+.pl-reserve__when { display: flex; flex-wrap: wrap; gap: 1rem; }
+.pl-reserve__when > .pl-form-group { flex: 0 1 11rem; min-width: 9rem; }
+.pl-reserve__open { margin: 1rem 0 1.5rem; }
+.pl-clash { margin: 1.5rem 0 0; padding: 1rem 1.25rem; border: 1px solid; border-radius: 10px; }
+.pl-clash--taken { border-color: rgba(239, 68, 68, 0.55); background: rgba(239, 68, 68, 0.1); }
+.pl-clash--open { border-color: rgba(251, 191, 36, 0.55); background: rgba(251, 191, 36, 0.1); }
+.pl-clash__title { margin: 0; font-weight: 700; color: var(--hub-text); }
+.pl-clash__list { margin: 0.75rem 0 0; padding: 0; list-style: none; }
+.pl-clash__list strong { display: block; color: var(--hub-text); }
+.pl-clash__list span { color: var(--hub-text-muted); font-size: 0.875rem; }
+.pl-clash__next { margin: 0.75rem 0 0; color: var(--hub-text); font-size: 0.9375rem; }
+.pl-reserve__actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.5rem; }
+.pl-loc-access__people { margin-top: 1.5rem; }
+.pl-loc-access__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem; }
+.pl-loc-access__head h3 { margin: 0; font-size: 1rem; }
+.pl-loc-access__table { width: 100%; margin-top: 1rem; }
+.pl-loc-access__table th:last-child, .pl-loc-access__table td:last-child { width: 4.5rem; text-align: right; }
+  .pl-reserve__when input, .pl-reserve__when select { height: 2.5rem; box-sizing: border-box; }
+@media (max-width: 640px) {
+  .pl-locations-admin__main { min-width: 8rem; }
+  .pl-loc-access__table, .pl-loc-access__table tbody { display: block; }
+  .pl-loc-access__table thead { display: none; }
+  .pl-loc-access__table tr { display: grid !important; grid-template-columns: 1fr auto; align-items: center; padding: 0.75rem 1rem !important; }
+  .pl-loc-access__table td { display: block !important; width: auto !important; padding: 0 !important; }
+  .pl-loc-access__table td:nth-child(2) { grid-row: 2; }
+  .pl-loc-access__table td:last-child { grid-column: 2; grid-row: 1 / 3; }
+  .pl-reserve__actions > * { flex: 1 1 100%; min-height: 48px; }
+  .pl-reserve__when { gap: 0 1rem; }
+  .pl-reserve__when > .pl-form-group { flex: 1 1 8rem; min-width: 0; }
+  .pl-reserve__when > .pl-form-group:first-child { flex-basis: 100%; }
+}
+.pl-reserve-sum { margin: 1rem 0 0; }
+.pl-reserve-sum > div { display: flex; gap: 1rem; padding: 0.625rem 0; border-top: 1px solid var(--hub-border); }
+.pl-reserve-sum dt { flex: 0 0 8rem; color: var(--hub-text-muted); }
+.pl-reserve-sum dd { margin: 0; color: var(--hub-text); }
+.pl-reserve__switch { margin: 1.25rem 0 0; }
+.pl-reserve__day { margin: 1.5rem 0 0; }
+.pl-reserve__day h3 { margin: 0 0 0.75rem; }
+.pl-reserve__photo { display: flex; align-items: center; gap: 0.75rem; }
+.pl-reserve .pl-phase-tabs, .pl-reserve .pl-tab-picker { margin-top: 1.5rem; }
+</style>
+<style>
+/* mockup only */
+.mock-ph { display: none !important; }
+@media (max-width: 640px) { .mock-desk { display: none !important; } .mock-ph { display: block !important; } }
+.v { display: none; }
+.mock-switcher { position: fixed; right: 1rem; bottom: 1rem; z-index: 900; display: flex; gap: .75rem; padding: .5rem .75rem; border-radius: 8px; background: var(--hub-elevated); border: 1px solid var(--hub-border); font-size: .8rem; }
+.mock-switcher a { color: var(--hub-link); }
+html.mock-shot .mock-switcher { display: none; }
+html.mock-phone .hub-sidebar { display: none; }
+html.mock-phone .hub-main-wrapper { margin-left: 0 !important; }
+</style>
+<script>
+var p = new URLSearchParams(location.search), d = document.documentElement, view = p.get('view') || 'classtaken';
+if (p.get('theme') === 'light') { d.setAttribute('data-theme', 'light'); d.classList.remove('dark'); }
+if (p.get('shot')) d.classList.add('mock-shot');
+if (p.get('phone')) d.classList.add('mock-phone');
+document.addEventListener('DOMContentLoaded', function () {
+  document.querySelectorAll('.v').forEach(function (e) { if (e.dataset.v.split(' ').includes(view)) e.style.display = e.dataset.d || 'block'; });
+});
+</script>
+</head>
+<body>
+<nav class="mock-switcher"><a href="?view=start">start</a><a href="?view=where">where</a><a href="?view=taken">taken</a><a href="?view=details">details</a><a href="?view=reviewevent">reviewevent</a><a href="?view=reviewhold">reviewhold</a><a href="?view=home">home</a><a href="?view=booked">booked</a><a href="?view=access">access</a></nav>
+<aside class="hub-sidebar"><nav class="hub-sidebar__nav">
+  <a class="hub-sidebar__link" href="#">Home</a><hr class="hub-sidebar__divider">
+  <a class="hub-sidebar__link hub-sidebar__link--active" href="#">Calendar</a><a class="hub-sidebar__link" href="#">Class Catalog</a><a class="hub-sidebar__link" href="#">Member Directory</a><a class="hub-sidebar__link" href="#">Orientations</a><a class="hub-sidebar__link" href="#">Reservations</a>
+</nav></aside>
+<div class="hub-main-wrapper"><main class="hub-content" id="main-content">
+
+<div class="v" data-v="classtaken"><div class="pl-reserve"><h1 class="hub-page-title">New Class</h1><div class="hub-card pl-reserve__card"><h2 class="hub-detail-label" style="margin:0 0 1rem">Where It Meets</h2><div class="pl-form-group"><span class="pl-form-label">Class dates</span><dl class="pl-reserve-sum" style="margin-top:0"><div><dt>Wed, Jan 13</dt><dd>6:00 PM to 9:00 PM</dd></div><div><dt>Wed, Jan 20</dt><dd>6:00 PM to 9:00 PM</dd></div><div><dt>Wed, Jan 27</dt><dd>6:00 PM to 9:00 PM</dd></div></dl></div><div class="pl-form-group"><label class="pl-form-label">Location</label><select><option>Visual Arts</option></select></div><div class="pl-clash pl-clash--taken" role="alert"><p class="pl-clash__title">Visual Arts is taken on 1 of your 3 dates.</p><ul class="pl-clash__list"><li><strong>Visual Arts Guild Meeting</strong><span>Wed, Jan 13, 6:00 PM to 9:00 PM · Reservation</span></li></ul><p class="pl-clash__next">Change that date or pick another location. You can still save a draft.</p></div><div class="pl-toggle-row pl-reserve__open"><div class="pl-toggle-info"><div class="pl-toggle-label">Space is still open to others while this takes place</div></div><label class="pl-toggle"><input type="checkbox"><span class="pl-toggle__slider"></span></label></div></div><div class="pl-reserve__actions"><button class="pl-btn pl-btn--primary">Submit for Review</button><button class="pl-btn pl-btn--secondary">Save Draft</button></div></div></div><div class="v" data-v="classopen"><div class="pl-reserve"><h1 class="hub-page-title">New Class</h1><div class="hub-card pl-reserve__card"><h2 class="hub-detail-label" style="margin:0 0 1rem">Where It Meets</h2><div class="pl-form-group"><span class="pl-form-label">Class dates</span><dl class="pl-reserve-sum" style="margin-top:0"><div><dt>Wed, Jan 13</dt><dd>6:00 PM to 9:00 PM</dd></div><div><dt>Wed, Jan 20</dt><dd>6:00 PM to 9:00 PM</dd></div><div><dt>Wed, Jan 27</dt><dd>6:00 PM to 9:00 PM</dd></div></dl></div><div class="pl-form-group"><label class="pl-form-label">Location</label><select><option>Common Area</option></select></div><div class="pl-clash pl-clash--open" role="status"><p class="pl-clash__title">You would share the Common Area on 1 of your 3 dates.</p><ul class="pl-clash__list"><li><strong>Small Business Coworking</strong><span>Wed, Jan 20, 5:00 PM to 7:00 PM · Open to others</span></li></ul><p class="pl-clash__next">That is fine if your class can share the space.</p></div><div class="pl-toggle-row pl-reserve__open"><div class="pl-toggle-info"><div class="pl-toggle-label">Space is still open to others while this takes place</div></div><label class="pl-toggle"><input type="checkbox"><span class="pl-toggle__slider"></span></label></div></div><div class="pl-reserve__actions"><button class="pl-btn pl-btn--primary">Submit for Review</button><button class="pl-btn pl-btn--secondary">Save Draft</button></div></div></div><div class="v" data-v="eventedit"><div class="pl-reserve"><h1 class="hub-page-title">Edit Event</h1><div class="hub-card pl-reserve__card"><h2 class="hub-detail-label" style="margin:0 0 1rem">Where and When</h2><div class="pl-form-group"><label class="pl-form-label">Location</label><select><option>Visual Arts</option></select></div><div class="pl-reserve__when"><div class="pl-form-group"><label class="pl-form-label">Date</label><input type="date" value="2027-01-13"></div><div class="pl-form-group"><label class="pl-form-label">Start time</label><select><option>6:00 PM</option></select></div><div class="pl-form-group"><label class="pl-form-label">End time</label><select><option>9:00 PM</option></select></div></div><div class="pl-clash pl-clash--taken" role="alert"><p class="pl-clash__title">Visual Arts is taken from 7:00 PM to 9:00 PM.</p><ul class="pl-clash__list"><li><strong>Figure Drawing</strong><span>Wed, Jan 13, 7:00 PM to 9:00 PM · Class</span></li></ul><p class="pl-clash__next">Pick another time or location. Your other changes are still here.</p></div><div class="pl-toggle-row pl-reserve__open"><div class="pl-toggle-info"><div class="pl-toggle-label">Space is still open to others while this takes place</div></div><label class="pl-toggle"><input type="checkbox"><span class="pl-toggle__slider"></span></label></div></div><div class="pl-reserve__actions"><button class="pl-btn pl-btn--primary">Save</button><button class="pl-btn pl-btn--secondary">Cancel</button></div></div></div></main></div>
+</body></html>

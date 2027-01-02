@@ -95,6 +95,16 @@ from membership.orientation_pricing import (
     percent_off_cents,
     price_terms_check,
 )
+from membership.services.location_activity import ActivityKind, Owner, Span
+from membership.services.room_clashes import (
+    ROOM_FREE,
+    ROOM_HORIZON,
+    RoomCheck,
+    RoomClash,
+    check_room,
+    lock_floor,
+    taking_room,
+)
 from membership.space_open import space_note_field, space_open_field
 
 if TYPE_CHECKING:
@@ -11846,6 +11856,13 @@ class CommunityEventQuerySet(models.QuerySet):
         """Only events live on the calendar (eligible to push to Google)."""
         return self.filter(moderation_state=CommunityEvent.ModerationState.PUBLISHED)
 
+    def holding_rooms(self) -> CommunityEventQuerySet:
+        """Events with a claim on their Location then: live, scheduled, and proposals nobody decided yet (#1952).
+
+        Whether a proposal refuses others is its proposer's access (``location_activity._proposals_that_hold``).
+        """
+        return self.filter(moderation_state__in=CommunityEvent.ROOM_HOLDING_STATES)
+
     def awaiting_review(self) -> CommunityEventQuerySet:
         """Member proposals waiting on a reviewer decision."""
         return self.filter(moderation_state=CommunityEvent.ModerationState.PENDING)
@@ -12026,6 +12043,18 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         # A copy, or a published event taken down: seen only on Manage Events and in the
         # composer, where saving it publishes it (every live surface keys on published()).
         DRAFT = "draft", "Draft"
+
+    #: The states of a proposal nobody has approved or declined yet.
+    UNDECIDED_STATES: ClassVar[tuple[str, ...]] = (ModerationState.PENDING, ModerationState.CHANGES_REQUESTED)
+
+    #: The states of an event that is on, or will be at its announce time: nobody else may take its Location then.
+    LIVE_STATES: ClassVar[tuple[str, ...]] = (ModerationState.PUBLISHED, ModerationState.SCHEDULED)
+
+    #: The states in which an event has a claim on its Location (#1952). A draft and a declined proposal have none.
+    ROOM_HOLDING_STATES: ClassVar[tuple[str, ...]] = (*LIVE_STATES, *UNDECIDED_STATES)
+
+    #: How far ahead a series with no end is checked for clashes when it is saved (#1952).
+    ROOM_CHECK_AHEAD: ClassVar[timedelta] = timedelta(days=366)
 
     #: The tone of the status pill on Manage Events, one per state (``status_tone``).
     STATUS_TONES: dict[str, str] = {
@@ -12611,6 +12640,122 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
             return starts
         return [start for start in starts if timezone.localdate(start) not in skipped]
 
+    # --- Its Location, held for its times (#1952, membership.services.room_clashes) ---
+
+    @property
+    def holds_room(self) -> bool:
+        """Whether it has a claim on its Location at its times. Studio hours are open hours, so they have none."""
+        return (
+            self.area_id is not None
+            and self.event_type != self.EventType.STUDIO_HOURS
+            and self.moderation_state in self.ROOM_HOLDING_STATES
+        )
+
+    def room_spans(self, frm: datetime_type, to: datetime_type) -> list[Span]:
+        """Its times that may overlap ``[frm, to]``: the one a single event has, or a series' dates around it.
+
+        A series' dates are taken to last twice ``ROOM_HORIZON`` at most, so a mistyped end year stays countable.
+        """
+        if not self.is_recurring:
+            return [Span.of(self.starts_at, self.ends_at)]
+        duration = min(self.ends_at - self.starts_at, 2 * ROOM_HORIZON)
+        # A date that began before the stretch can still be running in it, so look back by its length.
+        starts = self.occurrences_in(timezone.localdate(frm - duration), timezone.localdate(to))
+        return [Span.of(start, start + duration) for start in starts]
+
+    def _spans_to_hold(self) -> list[Span]:
+        """The times a save would hold: the event's, or a series' dates from now to a year past its start.
+
+        Never past ``ROOM_HORIZON``, where no check looks.
+        """
+        self.sync_rule()
+        now = timezone.now()
+        horizon = now + ROOM_HORIZON
+        last = min(min(max(now, self.starts_at), horizon) + self.ROOM_CHECK_AHEAD, horizon)
+        return [span.to_the_minute() for span in self.room_spans(now, last)]
+
+    def _spans_held(self, state: str) -> list[Span]:
+        """The times the saved row already holds at the Location this one names, for a save that puts it in ``state``.
+
+        Read from the database, never from this instance, whose state a caller may have changed already. A row
+        that holds its times only as a proposal, or not at all, holds none of them once it goes live; nor does
+        one sent back for changes as it goes in again, since somebody may have taken them meanwhile.
+        """
+        saved = CommunityEvent.objects.with_skips().filter(pk=self.pk).first()
+        if saved is None or not saved.holds_room or saved.area_id != self.area_id:
+            return []
+        goes_live = state in self.LIVE_STATES and saved.moderation_state not in self.LIVE_STATES
+        goes_in_again = (saved.moderation_state, state) == (
+            self.ModerationState.CHANGES_REQUESTED,
+            self.ModerationState.PENDING,
+        )
+        return [] if goes_live or goes_in_again else saved._spans_to_hold()
+
+    @property
+    def _room_owner(self) -> Owner:
+        return Owner(ActivityKind.EVENT, self.pk or 0)
+
+    @property
+    def is_undecided(self) -> bool:
+        """Whether it is a proposal still waiting on a reviewer or on its proposer's changes."""
+        return self.moderation_state in self.UNDECIDED_STATES
+
+    @property
+    def proposer(self) -> Member | None:
+        """The member who proposed it; None when nobody did, or their account has no member."""
+        return getattr(self.submitted_by, "member", None)
+
+    def check_room(self, *, state: str | None = None) -> RoomCheck:
+        """What is at the Location at the times this event, as it now stands unsaved, would newly take.
+
+        ``state`` is the moderation state the save would put it in; None keeps the one it has.
+        """
+        if self.area_id is None or self.event_type == self.EventType.STUDIO_HOURS:
+            return ROOM_FREE
+        spans = self._spans_to_hold()
+        held = self._spans_held(state or self.moderation_state)
+        return check_room(self.area_id, spans, owner=self._room_owner, held=held, dates=len(spans))
+
+    def save_in_room(self, *, state: str | None = None, **save_kwargs: Any) -> RoomCheck:
+        """Save, holding the Location for any time the event newly takes there (#1952).
+
+        Going live takes every time it has (:meth:`_spans_held`), read from the saved row under the floor's lock.
+
+        Args:
+            state: The moderation state the save puts it in; None keeps the one it has.
+            save_kwargs: Passed to :meth:`save`.
+
+        Returns:
+            What it shares the space with, for a warning.
+
+        Raises:
+            RoomTakenError: Something closes the space then. Nothing was saved or changed.
+        """
+        state = state or self.moderation_state
+        if (
+            self.area_id is None
+            or self.event_type == self.EventType.STUDIO_HOURS
+            or state not in self.ROOM_HOLDING_STATES
+        ):
+            self.moderation_state = state
+            self.save(**save_kwargs)
+            return ROOM_FREE
+        spans = self._spans_to_hold()
+        with transaction.atomic():
+            lock_floor(self.area_id)
+            held = self._spans_held(state)
+            with taking_room(self.area_id, spans, owner=self._room_owner, held=held, dates=len(spans)) as check:
+                self.moderation_state = state
+                self.save(**save_kwargs)
+        return check
+
+    @property
+    def live_state(self) -> str:
+        """Where going live puts it: Scheduled while its announce time is ahead, else Published."""
+        if self.publish_at is not None and self.publish_at > timezone.now():
+            return self.ModerationState.SCHEDULED
+        return self.ModerationState.PUBLISHED
+
     @cached_property
     def skipped_dates(self) -> frozenset[date_type]:
         """The local dates of this series that are skipped (#1760); empty for a one-off or an unsaved row.
@@ -12693,8 +12838,14 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
 
         Returns:
             True when ``on`` was skipped and is restored; False when it was not skipped.
+
+        Raises:
+            RoomTakenError: Something took its Location on that date meanwhile (#1952). It stays skipped.
         """
-        deleted, _ = self.skips.filter(date=on).delete()
+        start = self._start_on(on)
+        wanted = [Span.of(start, start + (self.ends_at - self.starts_at))] if self.holds_room else []
+        with taking_room(self.area_id, wanted, owner=self._room_owner):
+            deleted, _ = self.skips.filter(date=on).delete()
         self._forget_skips()
         if deleted:
             self._push_skipped_dates(actor=by)
@@ -13571,13 +13722,10 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         """
         if not announce:
             self.hold_announcement()
-        if self.publish_at is not None and self.publish_at > timezone.now():
-            self.moderation_state = self.ModerationState.SCHEDULED
-            self.save(update_fields=["moderation_state", "updated_at"])
-            return
-        self.moderation_state = self.ModerationState.PUBLISHED
+        self.moderation_state = self.live_state
         self.save(update_fields=["moderation_state", "updated_at"])
-        self.publish(actor=actor, announce=announce)
+        if self.moderation_state == self.ModerationState.PUBLISHED:
+            self.publish(actor=actor, announce=announce)
 
     def publish_scheduled(self, *, actor: User | None = None) -> None:
         """Promote a due SCHEDULED event to live (announce + Google push). Cron-facing.
@@ -13872,6 +14020,9 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
 
         Returns:
             True if the event went live immediately, False if it was queued for review.
+
+        Raises:
+            RoomTakenError: Something closes its Location then (#1952). Nothing was saved.
         """
         from core.models import SiteConfiguration
 
@@ -13883,15 +14034,15 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
         if not editing:
             self.created_by = by
         if not editing and policy == SiteConfiguration.MemberEventPolicy.OPEN:
-            self.moderation_state = self.ModerationState.PUBLISHED
-            self.save()
+            self.save_in_room(state=self.ModerationState.PUBLISHED)
             self.publish(actor=by)
             return True
         # On an edit, persist the form's field changes first — submit_for_review then saves
         # only the moderation fields (update_fields), so an edited title/time would otherwise
         # be dropped for an already-saved row.
         if editing:
-            self.save()
+            self._ensure_reviewable()
+            self.save_in_room(state=self.ModerationState.PENDING)
         self.submit_for_review(submitted_by=by)
         return False
 
@@ -13904,21 +14055,19 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
 
         Raises:
             InvalidEventTransition: If the event is already published or declined.
+            RoomTakenError: Something closes its Location then (#1952).
         """
-        if self.pk is not None and self.moderation_state not in (
-            self.ModerationState.PENDING,
-            self.ModerationState.CHANGES_REQUESTED,
-        ):
-            raise InvalidEventTransition(f"Cannot submit an event in state '{self.moderation_state}' for review.")
-        self.moderation_state = self.ModerationState.PENDING
+        if self.pk is not None:
+            self._ensure_reviewable()
         self.submitted_by = submitted_by
         self.reviewed_by = None
         self.reviewed_at = None
         self.review_notes = ""
         if self.pk is None:
-            self.save()
+            self.save_in_room(state=self.ModerationState.PENDING)
         else:
-            self.save(
+            self.save_in_room(
+                state=self.ModerationState.PENDING,
                 update_fields=[
                     "moderation_state",
                     "submitted_by",
@@ -13926,9 +14075,14 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
                     "reviewed_at",
                     "review_notes",
                     "updated_at",
-                ]
+                ],
             )
         self._emit_submitted()
+
+    def _ensure_reviewable(self) -> None:
+        """Raise :class:`InvalidEventTransition` unless this saved event may enter the review queue (again)."""
+        if self.moderation_state not in (self.ModerationState.PENDING, self.ModerationState.CHANGES_REQUESTED):
+            raise InvalidEventTransition(f"Cannot submit an event in state '{self.moderation_state}' for review.")
 
     def withdraw(self, *, by: User) -> None:
         """The proposer pulls back their own not-yet-published proposal.
@@ -13950,12 +14104,17 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
 
         Raises:
             InvalidEventTransition: If the event is not awaiting a decision.
+            RoomTakenError: Something closes its Location then (#1952). No decision was recorded.
         """
         if self.moderation_state not in (self.ModerationState.PENDING, self.ModerationState.CHANGES_REQUESTED):
             raise InvalidEventTransition(f"Cannot approve an event in state '{self.moderation_state}'.")
         self.reviewed_by = reviewer
         self.reviewed_at = timezone.now()
-        self.save(update_fields=["reviewed_by", "reviewed_at", "updated_at"])
+        # Live in the same save, so nobody takes the Location between the check and the publish below.
+        self.save_in_room(
+            state=self.live_state,
+            update_fields=["reviewed_by", "reviewed_at", "moderation_state", "updated_at"],
+        )
         # Approve-before-schedule: a future publish_at parks the proposal in SCHEDULED
         # (announced only when the cron promotes it); blank/past publishes it now. A member
         # can never self-publish at their chosen time — only the reviewer reaches this branch.
@@ -22196,6 +22355,46 @@ class Equipment(HeroCropMixin, models.Model):
             allowed |= shared
         return allowed
 
+    @classmethod
+    def reservable_by_each(cls, items: Iterable[Equipment], members: Collection[Member]) -> dict[int, set[int]]:
+        """Each member's :meth:`Member.reservable_equipment_ids` over ``items``, by member pk, read in one batch (#1952).
+
+        The same rule (:meth:`reservable_ids`) and the same tiers as :meth:`Member.manageable_equipment_ids`, with
+        every member's roles read together: four queries however many members, none without items.
+        """
+        items, pks = list(items), {member.pk for member in members}
+        if not items:
+            return {pk: set() for pk in pks}
+        runs_all_items = AdminCapability.Capability.EQUIPMENT
+        reserves_locations = AdminCapability.Capability.RESERVE_LOCATIONS
+        duties = set(
+            AdminCapability.objects.filter(
+                member_id__in=pks, capability__in=[runs_all_items, reserves_locations]
+            ).values_list("member_id", "capability")
+        )
+        guilds = set(GuildStaffMembership.objects.filter(member_id__in=pks).values_list("member_id", "guild_id"))
+        guilds |= set(Guild.objects.filter(guild_lead_id__in=pks).values_list("guild_lead_id", "pk"))
+        own = set(
+            EquipmentStaffMembership.objects.filter(member_id__in=pks, equipment__in=items).values_list(
+                "member_id", "equipment_id"
+            )
+        )
+        in_a_guild = {member_pk for member_pk, _guild_pk in guilds}
+
+        def reservable(member: Member) -> set[int]:
+            runs_all = member.is_fog_admin or (member.pk, runs_all_items) in duties
+            return cls.reservable_ids(
+                items,
+                lambda some: {
+                    item.pk
+                    for item in some
+                    if runs_all or (member.pk, item.guild_id) in guilds or (member.pk, item.pk) in own
+                },
+                lambda: member.pk in in_a_guild or (member.pk, reserves_locations) in duties,
+            )
+
+        return {member.pk: reservable(member) for member in members}
+
     @property
     def owning_guild_label(self) -> str:
         """The first Who Can Reserve choice in words: this item's guild by name, or its managers when standalone."""
@@ -22779,10 +22978,51 @@ class Equipment(HeroCropMixin, models.Model):
                 windows.append((start, end))
         return windows
 
+    @cached_property
+    def _room_uses(self) -> dict[date_type, tuple[RoomClash, ...]]:
+        """:meth:`room_uses_on`'s answers, kept so each start the schedule offers does not read them again."""
+        return {}
+
+    def room_uses_on(self, day: date_type) -> tuple[RoomClash, ...]:
+        """What else is in this room on the local ``day`` (#1952), soonest first; empty unless it reserves its Location.
+
+        Classes, events, orientations, other rooms on the same floor and the tools in it. Its own
+        reservations are left out. Read once per day asked about, so a page drawing many starts pays it once.
+        """
+        if self._room_id is None:
+            return ()
+        if day not in self._room_uses:
+            start = timezone.make_aware(datetime_type.combine(day, time_type.min))
+            whole_day = Span.of(start, start + timedelta(days=1))
+            check = check_room(self._room_id, [whole_day], owner=self._room_owner, names_all=True)
+            uses = (*check.taken, *check.shared)
+            self._room_uses[day] = tuple(sorted(uses, key=lambda clash: clash.activity.starts_at))
+        return self._room_uses[day]
+
+    @property
+    def _room_id(self) -> int | None:
+        """The Location this item reserves the whole of; None for a tool."""
+        return self.area_id if self.reserves_location else None
+
+    @property
+    def _room_owner(self) -> Owner:
+        return Owner(ActivityKind.RESERVATION, self.pk)
+
+    def lock_room(self) -> None:
+        """Lock the whole Location this item reserves, before the item's own row; nothing for a tool (#1952)."""
+        lock_floor(self._room_id)
+
+    def _ensure_room_free(self, starts_at: datetime_type, ends_at: datetime_type) -> None:
+        """Raise :class:`EquipmentError` when something that closes the space is in this room then (#1952)."""
+        check = check_room(self._room_id, [Span.of(starts_at, ends_at)], owner=self._room_owner)
+        if check.refuses:
+            raise EquipmentError(check.refusal)
+
     def busy_spans_for_day(self, day: date_type) -> list[tuple[datetime_type, datetime_type]]:
         """Merged busy spans overlapping the local ``day``, sorted.
 
-        The union of confirmed reservations and this equipment's orientation slots
+        The union of confirmed reservations, whatever closes the space of a whole
+        location (#1952) and this equipment's orientation slots
         that hold a seat (a ``PENDING_PAYMENT | REQUESTED | CONFIRMED`` booking): a
         booked orientation on a CNC occupies the CNC. Open, unbooked slots are NOT
         busy, or every posted window would freeze the tool. ``free_intervals_for_day``,
@@ -22799,6 +23039,8 @@ class Equipment(HeroCropMixin, models.Model):
             (slot.starts_at, slot.ends_at)
             for slot in OrientationSlot.objects.holding_seats_on(self, day_start, day_end)
         )
+        uses = [clash.activity for clash in self.room_uses_on(day)]
+        spans.extend((use.starts_at, use.ends_at) for use in uses if use.closes_space)
         merged: list[tuple[datetime_type, datetime_type]] = []
         for start, end in sorted(spans):
             if merged and start <= merged[-1][1]:
@@ -23064,8 +23306,9 @@ class Equipment(HeroCropMixin, models.Model):
         in order: member blockers (active / orientation / guild / closure), the start
         is in the future and inside the horizon, the half hour grid, duration bounds,
         inside open hours, the per-member cap, no overlapping confirmed reservation,
-        and no overlapping booked orientation (checked directly, never through the
-        busy spans, so a stale or crafted POST cannot double book the machine).
+        no overlapping booked orientation (checked directly, never through the
+        busy spans, so a stale or crafted POST cannot double book the machine), and, for an
+        item that reserves its whole Location, nothing there that closes the space (#1952).
 
         Raises:
             EquipmentError: With member-facing copy naming the failed check.
@@ -23100,6 +23343,7 @@ class Equipment(HeroCropMixin, models.Model):
             raise EquipmentError("That time was just taken. Please pick another time.")
         if OrientationSlot.objects.holding_seats_on(self, starts_at, ends_at).exists():
             raise EquipmentError("That time overlaps a booked orientation. Please pick another time.")
+        self._ensure_room_free(starts_at, ends_at)
 
     def _ensure_under_member_cap(self, member: Member) -> None:
         """Raise :class:`EquipmentError` when the member already holds this item's per member limit."""
@@ -23137,6 +23381,7 @@ class Equipment(HeroCropMixin, models.Model):
             raise EquipmentError(self.SEASON_TAKEN_MESSAGE)
         if OrientationSlot.objects.holding_seats_on(self, rest_starts_at, season_ends_at).exists():
             raise EquipmentError("A booked orientation falls inside this season. Please ask a manager.")
+        self._ensure_room_free(rest_starts_at, season_ends_at)
 
     def ensure_blockable(self, actor: Member, starts_at: datetime_type, ends_at: datetime_type) -> None:
         """Raise :class:`EquipmentError` unless ``actor`` may hold [starts_at, ends_at) here (#657).
@@ -23175,6 +23420,7 @@ class Equipment(HeroCropMixin, models.Model):
         slot = OrientationSlot.objects.holding_seats_on(self, starts_at, ends_at).order_by("starts_at").first()
         if slot is not None:
             raise EquipmentError(f"Overlaps a booked orientation, {_clock(slot.starts_at)} to {_clock(slot.ends_at)}.")
+        self._ensure_room_free(starts_at, ends_at)
 
     def _ensure_duration_valid(self, duration_minutes: int) -> None:
         """Raise :class:`EquipmentError` unless the duration is on grid and within bounds."""

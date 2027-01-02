@@ -93,6 +93,8 @@ urlpatterns = [
         views.teach_class_eventbrite_check,
         name="teach_class_eventbrite_check",
     ),
+    path("teach/classes/<int:pk>/room-check/", views.teach_class_room_check, name="teach_class_room_check"),
+    path("teach/classes/new/room-check/", views.teach_new_class_room_check, name="teach_new_class_room_check"),
     path(
         "teach/classes/new/eventbrite-check/",
         views.teach_new_class_eventbrite_check,
@@ -172,6 +174,7 @@ urlpatterns = [
         views.admin_new_class_eventbrite_check,
         name="admin_new_class_eventbrite_check",
     ),
+    path("admin/new/room-check/", views.admin_new_class_room_check, name="admin_new_class_room_check"),
     path("admin/<int:pk>/preview/", views.class_preview, name="class_preview"),
     # The preview's Access control and Reset Link (#1433), and the unlisted link they hand out.
     # share/<token>/ is two segments, so no <slug:> route below can swallow it.

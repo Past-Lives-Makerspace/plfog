@@ -3189,12 +3189,18 @@ class ClassOffering(HeroCropMixin, models.Model):
 
         Args:
             actor: Who submitted, recorded on the activity row so the activity log names them.
+
+        Raises:
+            LifecycleRefused: The class is not a draft.
+            ClassNotReadyError: The readiness checklist has items still owed.
+            RoomTakenError: Something closes its Location on one of its dates (#1952).
         """
         if self.status != self.Status.DRAFT:
             raise LifecycleRefused(f"Only draft classes can be submitted; got {self.status}.")
         items = self.readiness()
         if not all(item.ok for item in items):
             raise ClassNotReadyError(items, "submit")
+        self.ensure_room_free()
         self.status = self.Status.PENDING
         self.save(update_fields=["status", "updated_at"])
         # A resubmission is the same class coming back, not a new one. Two kinds of row
@@ -3215,6 +3221,18 @@ class ClassOffering(HeroCropMixin, models.Model):
         )
         self._notify_reviewer(row)
         return [row]
+
+    def ensure_room_free(self) -> None:
+        """Raise ``RoomTakenError`` when something closes this class's Location on one of its saved dates (#1952)."""
+        from classes import rooms
+
+        rooms.ensure_room_free(self)
+
+    def lock_room(self) -> None:
+        """Lock the class's Location, before its own row, so nobody takes it while this one goes live (#1952)."""
+        from membership.services.room_clashes import lock_floor
+
+        lock_floor(self.area_id)
 
     def _repoint_open_guild_lead_gate(self) -> None:
         """Re-ask the right guild when a class under review is re-filed under another one.
@@ -3247,10 +3265,9 @@ class ClassOffering(HeroCropMixin, models.Model):
         open. A class carried into a guild while its admin gate is open gets a guild lead
         gate beside it; whichever reviewer approves first publishes it and closes the other.
 
-        The notification is sent inline rather than on commit. No caller wraps a category
-        changing save in ``atomic``, so there is nothing to roll back behind it today; a
-        caller that starts to should move this to ``transaction.on_commit`` rather than
-        leave a live link pointing at a row that never existed.
+        The notification goes out on commit, so a save rolled back never leaves a live link
+        pointing at a row that never existed: an edit that takes a Location (#1952) saves inside
+        a transaction.
         """
         if self.status != self.Status.PENDING:
             return
@@ -3263,7 +3280,8 @@ class ClassOffering(HeroCropMixin, models.Model):
         self.approvals.filter(role=ClassApproval.Role.GUILD_LEAD, decision="").delete()
         if not wanted and self.approvals.filter(role=ClassApproval.Role.ADMIN, decision="").exists():
             return
-        self._notify_reviewer(self._open_review_gate())
+        gate = self._open_review_gate()
+        transaction.on_commit(lambda: self._notify_reviewer(gate))
 
     def _open_review_gate(self) -> "ClassApproval":
         """Create the single approval row that opens this class's review.
@@ -3311,6 +3329,7 @@ class ClassOffering(HeroCropMixin, models.Model):
         # One transaction with the decision: if another approval already published the class,
         # the admin row minted here goes with the no-op instead of standing open on a live class.
         with transaction.atomic():
+            self.lock_room()
             row = self.approvals.filter(
                 role=ClassApproval.Role.ADMIN, decision=""
             ).first() or ClassApproval.objects.create(class_offering=self, role=ClassApproval.Role.ADMIN)
@@ -3342,6 +3361,7 @@ class ClassOffering(HeroCropMixin, models.Model):
         if approval is not None:
             approval.refuse_guildless_decision(decision, user)
         with transaction.atomic():
+            self.lock_room()
             if approval is None:
                 approval = ClassApproval.objects.create(class_offering=self, role=role)
             if not approval.decide(decision, user=user, notes=notes):
@@ -3456,12 +3476,15 @@ class ClassOffering(HeroCropMixin, models.Model):
 
         Raises:
             ClassNotReadyError: When :attr:`is_ready` is False, naming every failing item.
+            RoomTakenError: Something closes its Location on one of its dates (#1952).
         """
         items = self.readiness()
         if not all(item.ok for item in items):
             raise ClassNotReadyError(items, "publish")
         # One transaction: a split that fails leaves the class unsplit and unpublished (#823).
         with transaction.atomic():
+            self.lock_room()
+            self.ensure_room_free()
             self._stamp_published(actor, off_activity_log=by_approval)
             self.split_dates_into_runs(actor)
         self._queue_eventbrite_listing()
@@ -6559,6 +6582,9 @@ class ClassApproval(models.Model):
             # row on a class that stays PENDING; the reviewer sees the failing items as a
             # form error.
             raise ValidationError(self.class_offering.readiness_error("publish"))
+        if decision == self.Decision.APPROVED:
+            # Refused here, before this row changes, for the same reason (#1952); publish asks again under the lock.
+            self.class_offering.ensure_room_free()
         self.decision = decision
         self.decided_by = user
         self.notes = notes
@@ -6574,6 +6600,7 @@ class ClassApproval(models.Model):
         # One transaction: a publish that fails (the date split, #823) leaves this gate
         # undecided and the class PENDING, never an APPROVED row on an unpublished class.
         with transaction.atomic():
+            self.class_offering.lock_room()
             # Lock the class, then read it and this gate again: a decision that lost the race
             # finds the class no longer pending, or this gate already decided, and does nothing.
             current_status = (

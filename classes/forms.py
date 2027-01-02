@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
@@ -31,7 +33,7 @@ from core.html_sanitize import clean_rich_body, clean_rich_html
 from core.integrations.eventbrite import EVENTBRITE_RULES, ListingCheck, fee_breakdown
 from core.widgets import PageContentEditorWidget, RichBodyEditorWidget, RichTextEditorWidget
 
-from classes import checkout_visits, class_images
+from classes import checkout_visits, class_images, rooms
 from classes.pricing import (
     CHOICE_PARAM,
     EVENTBRITE_REFUSAL,
@@ -71,6 +73,8 @@ from classes.video_providers import validate_video_url
 from membership.forms import (
     setup_location_field,
 )
+from membership.models import Location
+from membership.services.room_clashes import ROOM_FREE, RoomCheck
 
 
 def _assign_provisional_slug(offering: ClassOffering) -> None:
@@ -1076,6 +1080,79 @@ class _MinimumSignupsMixin:
         )
 
 
+class _RoomMixin:
+    """A class in review or live keeps to dates its Location is free on (#1952, ``classes.rooms``)."""
+
+    #: What is at the Location on the posted dates, for the panel under it; None until a post is checked.
+    room_check: RoomCheck | None = None
+    _room_claim: rooms.ClassRoomClaim
+
+    def accepts_room(
+        self, session_formset: "BaseInlineFormSet[Any, Any, Any] | None", *, going_live: bool = False
+    ) -> bool:
+        """After ``is_valid``: refuse a Location something else closes on a date this save newly takes.
+
+        Args:
+            session_formset: The posted, valid sessions; None when the save leaves the dates alone.
+            going_live: The same request publishes the class, so a draft is held to it too.
+
+        Returns:
+            True when the save may go ahead.
+        """
+        self._room_claim = rooms.edit_claim(self.instance, session_formset, going_live=going_live)  # type: ignore[attr-defined]
+        return not self.refuse_taken_room(self._room_claim.check())
+
+    def refuse_taken_room(self, check: RoomCheck) -> bool:
+        """Keep what the check found for the page's panel; True, with an error on the Location, when it refuses."""
+        self.room_check = check
+        if check.refuses:
+            self.add_error("area", check.refusal)  # type: ignore[attr-defined]
+        return check.refuses
+
+    def taking_room(self) -> AbstractContextManager[RoomCheck]:
+        """Run the save :meth:`accepts_room` passed, only if the dates are still free (``RoomTakenError`` if not)."""
+        return self._room_claim.taking()
+
+
+class ClassRoomForm(forms.Form):
+    """The Location and dates a class form is showing, for the live clash check (#1952). Saves nothing.
+
+    Read off the composer's own field names. The dates are read by plain forms, not the class's own
+    formset, which would look each saved row up again.
+    """
+
+    scheduling_model = forms.ChoiceField(choices=ClassOffering.SchedulingModel.choices, required=False)
+
+    def __init__(self, data: Any, *, offering: ClassOffering | None) -> None:
+        super().__init__(data)
+        self.offering = offering if offering is not None else ClassOffering()
+        self.fields["area"] = forms.ModelChoiceField(
+            queryset=Location.objects.offered(current_id=self.offering.area_id), required=False
+        )
+        # A page with no scheduler (the guild's staff on a live class) posts no dates and keeps the saved ones.
+        self.dates = _PostedDatesFormSet(data, prefix="sessions") if "sessions-TOTAL_FORMS" in data else None
+
+    def check(self) -> RoomCheck:
+        """What is there on the dates shown: every date of a draft, and the changed ones of any other class."""
+        if not self.is_valid() or (self.dates is not None and not self.dates.is_valid()):
+            return ROOM_FREE
+        offering = self.offering
+        is_draft = offering.status == ClassOffering.Status.DRAFT
+        offering.scheduling_model = self.cleaned_data["scheduling_model"] or offering.scheduling_model
+        offering.area = self.cleaned_data["area"]
+        return replace(rooms.edit_claim(offering, self.dates, going_live=is_draft), is_draft=is_draft).check()
+
+
+class _PostedDateForm(forms.Form):
+    """One date of the scheduler, as ``ClassSessionForm`` reads it."""
+
+    starts_at = forms.DateTimeField()
+    ends_at = forms.DateTimeField()
+
+
+_PostedDatesFormSet = forms.formset_factory(_PostedDateForm, extra=0, can_delete=True)
+
+
 class _RichDescriptionMixin:
     """The description is written in the rich-text editor and stored as its sanitized HTML.
 
@@ -1639,6 +1716,7 @@ class ClassOfferingForm(
     _PriceOptionsMixin,
     _PeoplePerSignupMixin,
     _MinimumSignupsMixin,
+    _RoomMixin,
     forms.ModelForm,
 ):
     """The admin composer form. The six ``sale_*`` fields live on :class:`ClassSaleForm`."""
@@ -1764,6 +1842,7 @@ class TeachClassOfferingForm(
     _PeoplePerSignupMixin,
     _MinimumSignupsMixin,
     _GuildTeachersMixin,
+    _RoomMixin,
     forms.ModelForm,
 ):
     """Class form for teaching members — no `is_private`, slug auto-generated.
@@ -2222,6 +2301,7 @@ class TeachPublishedClassForm(
     _MinimumSignupsMixin,
     _RegistrationCutoffMixin,
     _GuildTeachersMixin,
+    _RoomMixin,
     forms.ModelForm,
 ):
     """What may be edited on a LIVE class without re-review.

@@ -166,13 +166,24 @@ Triggered by:
         } catch (e) { /* malformed cookie: ignore */ }
     }
 
-    function drain() { drainDom(); drainCookie(); }
+    // While a boosted navigation is out, the cookie belongs to the page on its way. A small update
+    // landing on the page being left (a live check, a count) must not show it there and lose it.
+    var leaving = null;
+
+    function drain() { drainDom(); if (!leaving) { drainCookie(); } }
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', drain);
     } else {
         drain();
     }
+    document.body.addEventListener('htmx:beforeSend', function (e) {
+        if (e.detail.boosted) { leaving = e.detail.xhr; }
+    });
+    // Fires once the response is swapped in, and on a failed or aborted request too.
+    document.body.addEventListener('htmx:afterRequest', function (e) {
+        if (e.detail.xhr === leaving) { leaving = null; }
+    });
     document.body.addEventListener('htmx:afterSettle', drain);
 })();
 </script>

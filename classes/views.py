@@ -94,6 +94,7 @@ from classes.composer import (
     clamp_step,
     error_summary,
     first_unready_step,
+    step_for_field,
     step_marks,
 )
 from classes.composer_saves import accepts_class_edit, accepts_new_class, save_class_edit, save_new_class
@@ -111,6 +112,7 @@ from classes.forms import (
     ClassCancelForm,
     ClassGuildMoveForm,
     ClassOfferingForm,
+    ClassRoomForm,
     ClassReviewDecisionForm,
     ClassSaleForm,
     ClassSessionFormSet,
@@ -172,6 +174,7 @@ from core.integrations.eventbrite import EVENTBRITE_RULE_PARTS, EventbriteClient
 from core.models import SiteConfiguration
 from core.urls_util import book_absolute_url
 from core.visit_source import stamp_if_blank, stamp_visit_source
+from membership.services.room_clashes import RoomTakenError
 
 logger = logging.getLogger(__name__)
 
@@ -3111,6 +3114,18 @@ def _unready_redirect(url_name: str, offering: ClassOffering, items: Iterable[Re
     return redirect(f"{url}?step={first_unready_step(items)}&missing=1")
 
 
+def _taken_redirect(request: HttpRequest, offering: ClassOffering, exc: RoomTakenError) -> HttpResponse:
+    """Back to the saved class's dates and Location, saying what is there, after a refused submit or publish (#1952)."""
+    messages.error(request, exc.check.refusal)
+    return redirect(f"{reverse('classes:teach_class_edit', kwargs={'pk': offering.pk})}?step={step_for_field('area')}")
+
+
+def _warn_shared_room(request: HttpRequest, form: Any) -> None:
+    """After a save that takes a Location something else leaves open to others, name it (#1952)."""
+    if form.room_check is not None and form.room_check.shared:
+        messages.warning(request, form.room_check.summary)
+
+
 def _missing_context(items: Iterable[ReadinessItem], verb: str) -> dict[str, Any]:
     """The Still Missing notice: the failing readiness items and the verb (submit or publish) they block."""
     return {"missing_items": [item for item in items if not item.ok], "missing_verb": verb}
@@ -3345,15 +3360,9 @@ def teach_class_create(request: HttpRequest) -> HttpResponse:
             _mark_composer_saved(request, offering)
             submit_now = request.POST.get("action") == "submit"
             if submit_now:
-                try:
-                    offering.submit_for_review(cast("User", request.user))
-                except ClassNotReadyError as exc:
-                    # The draft is saved; the refusal lands where the gap is, not on step 1.
-                    messages.error(request, exc.messages[0])
-                    return _unready_redirect("classes:teach_class_edit", offering, exc.items)
-                messages.success(request, _submitted_message(offering))
-                if offering.needs_photo_nudge:
-                    messages.info(request, _PHOTO_NUDGE_MESSAGE)
+                refused = _submit_saved_draft(request, offering)
+                if refused is not None:
+                    return refused
             else:
                 messages.success(request, "Draft saved.")
             return _composer_redirect("classes:teach_class_edit", offering.pk, request)
@@ -3540,6 +3549,36 @@ def admin_new_class_eventbrite_check(request: HttpRequest) -> HttpResponse:
     return _eventbrite_check(request, None)
 
 
+def _class_room_check(request: HttpRequest, offering: ClassOffering | None) -> HttpResponse:
+    """What else is at the Location on the dates the page shows (#1952), for the panel under it; nothing is saved."""
+    check = ClassRoomForm(request.POST, offering=offering).check()
+    return render(request, "hub/partials/_room_clash.html", {"check": check})
+
+
+@require_POST
+@class_screen_required
+def teach_class_room_check(request: HttpRequest, pk: int) -> HttpResponse:
+    """The clash check on a saved class, for whoever may edit it (the composer's own door)."""
+    access: ClassAccess = request.class_access  # type: ignore[attr-defined]
+    if not access.can_edit:
+        raise Http404("This class is not editable by this viewer.")
+    return _class_room_check(request, request.class_offering)  # type: ignore[attr-defined]
+
+
+@require_POST
+@teaching_member_required
+def teach_new_class_room_check(request: HttpRequest) -> HttpResponse:
+    """The clash check on the instructor composer's unsaved new class."""
+    return _class_room_check(request, None)
+
+
+@require_POST
+@classes_admin_access_required
+def admin_new_class_room_check(request: HttpRequest) -> HttpResponse:
+    """The clash check on the admin composer's unsaved new class."""
+    return _class_room_check(request, None)
+
+
 def _instructor_composer(request: HttpRequest, pk: int) -> HttpResponse:
     """The composer as the class's instructor (or its guild's staff) sees it."""
     teaching_member: Member = request.user.member
@@ -3579,23 +3618,17 @@ def _instructor_composer(request: HttpRequest, pk: int) -> HttpResponse:
         and formset.is_valid()
         and faq_formset.is_valid()
         and form.accepts_eventbrite_listing(cast("User", request.user), faq_formset)
+        and form.accepts_room(formset)
+        and _save_instructor_edit(form, formset, faq_formset)
     ):
-        offering = form.save()  # type: ignore[assignment]  # django-stubs infers an annotated row type for offering
-        formset.save()
-        offering.apply_scheduling_model()
-        faq_formset.save()
+        offering = form.instance  # type: ignore[assignment]  # django-stubs infers an annotated row type for offering
         _mark_composer_saved(request, offering)
+        _warn_shared_room(request, form)
         submit_now = request.POST.get("action") == "submit"
         if submit_now and offering.status == ClassOffering.Status.DRAFT:
-            try:
-                offering.submit_for_review(cast("User", request.user))
-            except ClassNotReadyError as exc:
-                # Everything typed is saved; the refusal lands where the gap is, not on the POST's step.
-                messages.error(request, exc.messages[0])
-                return _unready_redirect("classes:teach_class_edit", offering, exc.items)
-            messages.success(request, _submitted_message(offering))
-            if offering.needs_photo_nudge:
-                messages.info(request, _PHOTO_NUDGE_MESSAGE)
+            refused = _submit_saved_draft(request, offering)
+            if refused is not None:
+                return refused
         elif offering.status == ClassOffering.Status.DRAFT:
             messages.success(request, "Draft saved.")
         else:
@@ -3610,6 +3643,38 @@ def _instructor_composer(request: HttpRequest, pk: int) -> HttpResponse:
         offering=offering,
         faq_formset=faq_formset,
     )
+
+
+def _submit_saved_draft(request: HttpRequest, offering: ClassOffering) -> HttpResponse | None:
+    """Submit the draft the composer just saved and say so; on a refusal, where to send the instructor instead.
+
+    Everything typed is saved by now, so a refusal lands where the gap is, not on the POST's step.
+    """
+    try:
+        offering.submit_for_review(cast("User", request.user))
+    except ClassNotReadyError as exc:
+        messages.error(request, exc.messages[0])
+        return _unready_redirect("classes:teach_class_edit", offering, exc.items)
+    except RoomTakenError as exc:
+        return _taken_redirect(request, offering, exc)
+    messages.success(request, _submitted_message(offering))
+    if offering.needs_photo_nudge:
+        messages.info(request, _PHOTO_NUDGE_MESSAGE)
+    return None
+
+
+def _save_instructor_edit(form: TeachClassOfferingForm, formset: Any, faq_formset: Any) -> bool:
+    """Save an instructor's valid edit; False, the form saying why, when somebody took its Location first (#1952)."""
+    try:
+        with form.taking_room():
+            offering = form.save()
+            formset.save()
+            offering.apply_scheduling_model()
+            faq_formset.save()
+    except RoomTakenError as exc:
+        form.refuse_taken_room(exc.check)
+        return False
+    return True
 
 
 _CLOSED_WHILE_EDITING = (
@@ -3693,6 +3758,20 @@ def _render_closed_class_post(request: HttpRequest, offering: ClassOffering, tea
     )
 
 
+def _save_published_edit(form: TeachPublishedClassForm, formset: Any, faq_formset: Any) -> bool:
+    """Save a live class's valid edit; False, the form saying why, when somebody took its Location first (#1952)."""
+    try:
+        with form.taking_room():
+            form.save()
+            if formset is not None:
+                formset.save()
+            faq_formset.save()
+    except RoomTakenError as exc:
+        form.refuse_taken_room(exc.check)
+        return False
+    return True
+
+
 def _teach_published_class_edit(request: HttpRequest, offering: ClassOffering, teaching_member: Member) -> HttpResponse:
     """The published class edit page: every field, plus FAQ and gallery, with no re-review (#1067).
 
@@ -3745,11 +3824,11 @@ def _teach_published_class_edit(request: HttpRequest, offering: ClassOffering, t
         and faq_formset.is_valid()
         and form.accepts_eventbrite_listing(cast("User", request.user), faq_formset)
         and form.accepts_registration_close(formset)
+        and form.accepts_room(formset)
+        and _save_published_edit(form, formset, faq_formset)
     ):
-        saved = form.save()
-        if formset is not None:
-            formset.save()
-        faq_formset.save()
+        saved = form.instance
+        _warn_shared_room(request, form)
         saved.mark_eventbrite_edit_saved()
         if saved.announce_new_dates(dates_before, actor=cast("User", request.user)):
             messages.success(request, "Class updated. Everyone signed up is getting the new dates by email.")
@@ -3837,6 +3916,8 @@ def teach_class_submit(request: HttpRequest, pk: int) -> HttpResponse:
     except ClassNotReadyError as exc:
         messages.error(request, exc.messages[0])
         return _unready_redirect("classes:teach_class_edit", offering, exc.items)
+    except RoomTakenError as exc:
+        return _taken_redirect(request, offering, exc)
     except LifecycleRefused as exc:
         messages.info(request, str(exc))
         return redirect("classes:teach_class_detail", pk=offering.pk)
@@ -5450,7 +5531,9 @@ def admin_class_create(request: HttpRequest) -> HttpResponse:
         gallery_files = request.FILES.getlist("gallery_images")
         publish_now = request.POST.get("action") == "publish"
         preflight = _create_form_readiness(form, session_formset, gallery_files) if publish_now else []
-        if all(item.ok for item in preflight):
+        if all(item.ok for item in preflight) and (
+            not publish_now or form.accepts_room(session_formset, going_live=True)
+        ):
             offering = save_new_class(form, session_formset)
             try:
                 offering.add_gallery_images(gallery_files)
@@ -5636,14 +5719,21 @@ def _admin_composer(request: HttpRequest, pk: int) -> HttpResponse:
     dates_before = offering.date_lines if request.method == "POST" else []
     user = cast("User", request.user)
     if request.method == "POST" and accepts_class_edit(form, session_formset, faq_formset, user):
-        runs = save_class_edit(form, session_formset, faq_formset, actor=user, dates_before=dates_before)
+        try:
+            runs = save_class_edit(form, session_formset, faq_formset, actor=user, dates_before=dates_before)
+        except RoomTakenError as exc:
+            form.refuse_taken_room(exc.check)
+            return _render_admin_composer(request, offering, form, session_formset, faq_formset)
         _mark_composer_saved(request, offering)
+        _warn_shared_room(request, form)
         if request.POST.get("action") == "publish":
             try:
                 lifecycle_actions.publish_draft(offering, user)
             except ClassNotReadyError as exc:
                 messages.error(request, exc.messages[0])
                 return _unready_redirect("classes:teach_class_edit", offering, exc.items)
+            except RoomTakenError as exc:
+                return _taken_redirect(request, offering, exc)
             except LifecycleRefused as exc:
                 messages.error(request, str(exc))
                 return _composer_redirect("classes:teach_class_edit", offering.pk, request)
@@ -5653,7 +5743,13 @@ def _admin_composer(request: HttpRequest, pk: int) -> HttpResponse:
         if request.POST.get("step"):
             return _composer_redirect("classes:teach_class_edit", offering.pk, request)
         return redirect("classes:teach_class_detail", pk=offering.pk)
+    return _render_admin_composer(request, offering, form, session_formset, faq_formset)
 
+
+def _render_admin_composer(
+    request: HttpRequest, offering: ClassOffering, form: ClassOfferingForm, session_formset: Any, faq_formset: Any
+) -> HttpResponse:
+    """The admin composer's page on a saved class, unbound or after a refused save."""
     shown = _saved_row(form, offering)
     return render(
         request,

@@ -1,0 +1,11 @@
+{# What else is at the Location at the times wanted (#1952): red when it refuses the save, amber when it only warns, nothing when the Location is free. Pass check, a membership.services.room_clashes.RoomCheck. #}
+{% if check.shown %}
+<div class="pl-clash pl-clash--{% if check.taken %}taken{% else %}open{% endif %}" role="{% if check.taken %}alert{% else %}status{% endif %}" data-room-clash="{% if check.taken %}taken{% else %}open{% endif %}">
+  <p class="pl-clash__title">{{ check.title }}</p>
+  <ul class="pl-clash__list">
+    {% for clash in check.listed %}<li><strong>{{ clash.name }}</strong><span>{{ clash.when }} · {{ clash.what }}</span></li>{% endfor %}
+    {% if check.unlisted %}<li><span>And {{ check.unlisted }} more.</span></li>{% endif %}
+  </ul>
+  <p class="pl-clash__next">{{ check.next_step }}</p>
+</div>
+{% endif %}

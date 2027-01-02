@@ -254,7 +254,9 @@ def describe_opening_a_guild_lead_gate():
         assert row.opened_for_guild_id is None
 
     def describe_when_the_instructor_refiles_the_class_while_the_gate_is_open():
-        def it_closes_the_old_gate_and_opens_one_for_the_new_guild(db, settings, admin_user):
+        def it_closes_the_old_gate_and_opens_one_for_the_new_guild(
+            db, settings, admin_user, django_capture_on_commit_callbacks
+        ):
             """The invitation must not outlive the question.
 
             ``awaiting_guild_lead`` scopes by the class's current guild, so leaving the old
@@ -271,7 +273,8 @@ def describe_opening_a_guild_lead_gate():
             mail.outbox.clear()
 
             offering.category = CategoryFactory(guild=other_guild)
-            offering.save(update_fields=["category"])
+            with django_capture_on_commit_callbacks(execute=True):
+                offering.save(update_fields=["category"])
             offering.refresh_from_db()
 
             assert not ClassApproval.objects.filter(pk=old_gate.pk).exists()
