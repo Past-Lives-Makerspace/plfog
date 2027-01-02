@@ -127,8 +127,8 @@
         {% if member.about_me and member|is_public:"about_me" %}
         <p class="directory-card__about">{{ member.about_me }}</p>
         {% endif %}
-        {% with email_visible=member|is_public:"email" phone_visible=member|is_public:"phone" discord_visible=member|is_public:"discord_handle" %}
-        {% if email_visible and member.primary_email or phone_visible and member.phone or discord_visible and member.discord_handle or member.visible_contacts or shops_on and member.has_open_shop %}
+        {% with email_visible=member|is_public:"email" phone_visible=member|is_public:"phone" discord_visible=member|is_public:"discord_handle" birthday_visible=member|is_public:"birthday" %}
+        {% if email_visible and member.primary_email or phone_visible and member.phone or discord_visible and member.discord_handle or birthday_visible and member.birthday and request.user.is_authenticated or member.visible_contacts or shops_on and member.has_open_shop %}
         <div class="directory-card__contact">
             {% if member.primary_email and email_visible %}
             <div class="directory-card__contact-row">
@@ -147,6 +147,13 @@
             <div class="directory-card__contact-row">
                 <span class="directory-card__contact-label">Discord</span>
                 <span>{{ member.discord_handle }}</span>
+            </div>
+            {% endif %}
+            {# Signed-in viewers only, even when the directory is open to the public; the year never shows (#1956). #}
+            {% if member.birthday and birthday_visible and request.user.is_authenticated %}
+            <div class="directory-card__contact-row" data-directory-birthday>
+                <span class="directory-card__contact-label">Birthday</span>
+                <span>{{ member.birthday }}</span>
             </div>
             {% endif %}
             {% for contact in member.visible_contacts|by_kind:"website" %}

@@ -125,6 +125,9 @@ def delete_own_account(member: "Member") -> None:
         member.discord_linked_at = None
         member.pronouns = ""
         member.about_me = ""
+        member.birth_month = None
+        member.birth_day = None
+        member.birth_year = None
         member.billing_name = ""
         member.emergency_contact_name = ""
         member.emergency_contact_phone = ""
@@ -153,6 +156,9 @@ def delete_own_account(member: "Member") -> None:
                 "discord_linked_at",
                 "pronouns",
                 "about_me",
+                "birth_month",
+                "birth_day",
+                "birth_year",
                 "billing_name",
                 "emergency_contact_name",
                 "emergency_contact_phone",

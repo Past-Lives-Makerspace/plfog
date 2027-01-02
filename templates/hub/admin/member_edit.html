@@ -48,6 +48,11 @@
               {% endif %}
             </dd>
           </div>
+          {# Admins see the whole birthday whatever the member's switch says (#1956). #}
+          <div data-member-birthday>
+            <dt>Birthday</dt>
+            <dd>{% if member.birthday %}{{ member.birthday_with_year }}{% else %}<span class="hub-text-muted">Not given</span>{% endif %}</dd>
+          </div>
         </dl>
       </div>
 

@@ -170,6 +170,14 @@ def describe_delete_own_account():
             member.refresh_from_db()
             assert member.name_at_deletion == "Jane Doe"
 
+        def it_clears_the_birthday():
+            member = _linked_member(birth_month=3, birth_day=14, birth_year=1990)
+
+            delete_own_account(member)
+
+            member.refresh_from_db()
+            assert (member.birth_month, member.birth_day, member.birth_year) == (None, None, None)
+
         def it_clears_the_discord_link_timestamp():
             member = _linked_member()
 
