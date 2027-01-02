@@ -70,11 +70,14 @@ def _admin() -> User:
 
 
 def _hold_posts(page: Page) -> list[Route]:
-    """Park every POST the page sends; the caller lets them through with ``route.continue_()``."""
+    """Park every save the page sends; the caller lets them through with ``route.continue_()``.
+
+    The live clash check under a class's Location posts too (#1952), on arrival: it is not a save, so it goes on.
+    """
     held: list[Route] = []
 
     def _park(route: Route) -> None:
-        if route.request.method == "POST":
+        if route.request.method == "POST" and "/room-check/" not in route.request.url:
             held.append(route)
         else:
             route.continue_()
