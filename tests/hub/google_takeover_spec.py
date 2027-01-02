@@ -328,7 +328,10 @@ def describe_who_gets_edit():
         _user(client, who, admin=who == "admin", capability=capability)
         row = _row(feeds["public"], _at(1, 9, 12))
         google.master = _item(_at(1, 9, 12))
-        assert f'href="{_edit_url(row)}"' in client.get(reverse("hub_community_calendar")).content.decode()
+        page = client.get(reverse("hub_community_calendar")).content.decode()
+        menu = page[page.index('aria-label="Actions for Food Bank"') :]
+        assert f'href="{_edit_url(row)}"' in menu
+        assert "pl-row-menu__item--danger" not in menu  # Google's event is not ours to delete from here
         assert client.get(_edit_url(row)).status_code == 200
 
     @pytest.mark.parametrize("capability", ["", AdminCapability.Capability.EVENT_CREATOR])
@@ -360,6 +363,7 @@ def describe_who_gets_edit():
         google.master = _item(_at(1, 9, 12), summary="Secret Party", visibility="private")
         page = client.get(reverse("hub_community_calendar")).content.decode()
         assert "Busy" in page
+        assert "Actions for Busy" not in page
         assert _edit_url(row) not in page
         assert client.get(_edit_url(row)).status_code == 403
 

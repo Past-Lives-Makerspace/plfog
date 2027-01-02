@@ -1,0 +1,8 @@
+{% comment %}
+An event card's "..." menu (#1953), inside components/row_actions.html: Edit, and Delete opening the card's confirm.
+Reads edit_url, and delete_confirm_id where the viewer may delete here (a Google-made event has none).
+{% endcomment %}
+<a href="{{ edit_url }}" class="pl-row-menu__item" role="menuitem">Edit</a>
+{% if delete_confirm_id %}
+<button type="button" class="pl-row-menu__item pl-row-menu__item--danger" role="menuitem" @click="closeAndRefocus(); $dispatch('open-confirm', '{{ delete_confirm_id }}')">Delete</button>
+{% endif %}

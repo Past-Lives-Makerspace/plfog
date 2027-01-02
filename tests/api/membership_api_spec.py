@@ -6,6 +6,7 @@ import pytest
 from rest_framework import status
 
 from membership.models import CommunityEvent, GuildAnnouncement, Member
+from membership.serializers import CommunityEventSerializer
 from tests.membership.factories import (
     CommunityEventFactory,
     GuildAnnouncementFactory,
@@ -242,6 +243,23 @@ def describe_CommunityEventViewSet():
                 )
             assert response.status_code == status.HTTP_200_OK
             mock_sog.assert_not_called()
+
+        def it_keeps_the_google_and_discord_copies_a_job_made_meanwhile(admin_client):
+            event = CommunityEventFactory(title="Before")
+            made = {"google_event_id": "gid", "google_calendar_id": "cal", "discord_event_id": "d1"}
+
+            def a_job_finishes_first(instance, validated_data):
+                CommunityEvent.objects.filter(pk=event.pk).update(**made)
+                return update(serializer, instance, validated_data)
+
+            update = CommunityEventSerializer.update
+            serializer = CommunityEventSerializer()
+            with patch.object(CommunityEventSerializer, "update", side_effect=a_job_finishes_first):
+                response = admin_client.patch(f"/api/v1/events/{event.id}/", {"title": "After"}, format="json")
+            assert response.status_code == status.HTTP_200_OK
+            event.refresh_from_db()
+            assert event.title == "After"
+            assert {name: getattr(event, name) for name in made} == made
 
     def describe_sync_action():
         def it_requires_fog_admin(member_client):

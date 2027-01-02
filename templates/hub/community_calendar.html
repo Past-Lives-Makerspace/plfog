@@ -237,24 +237,19 @@
         </p>
         <div style="display:flex; flex-direction:column; gap:1rem;">
             {% for event in scheduled_events %}
-            {% with confirm_id="scheduled-"|add:event.pk|stringformat:"s"|add:"-delete" %}
-            <div class="hub-card" style="padding:1rem; background:var(--hub-surface); display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; flex-wrap:wrap;">
-                <div style="flex:1; min-width:220px;">
-                    <div style="font-weight:600; display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-                        {{ event.title }}
-                        <span class="hub-badge">Scheduled for {{ event.publish_at_display }}</span>
-                    </div>
-                    <div class="hub-text-muted" style="font-size:0.8125rem; margin-top:0.25rem;">
-                        {{ event.badge_label }} · {{ event.starts_at|date:"D, M j · g:i A" }}{% if event.is_recurring %} · {{ event.repeat_label }}{% endif %}
-                    </div>
+            {% with delete_confirm_id=event.pk|stringformat:"s"|add:"-scheduled-delete" menu_label="Actions for "|add:event.title %}
+            {% url 'hub_event_edit' event.pk as edit_url %}
+            {% url 'hub_event_delete' event.pk as delete_url %}
+            <div class="hub-card pl-scheduled-events__item">
+                <div class="pl-scheduled-events__head">
+                    <span class="pl-scheduled-events__title">{{ event.title }}</span>
+                    <span class="hub-badge">Scheduled for {{ event.publish_at_display }}</span>
                 </div>
-                <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
-                    <a href="{% url 'hub_event_edit' event.pk %}" class="hub-btn hub-btn--sm">Edit</a>
-                    <button type="button" class="pl-btn pl-btn--danger pl-btn--sm"
-                            @click="$dispatch('open-confirm', '{{ confirm_id }}')">Delete</button>
-                    {% url 'hub_event_delete' event.pk as delete_url %}
-                    {% include "components/confirm_modal.html" with confirm_id=confirm_id confirm_title="Cancel this scheduled event?" confirm_message="It'll be removed before it's ever announced. This can't be undone." confirm_action_url=delete_url confirm_button_text="Cancel event" %}
+                <div class="hub-text-muted" style="font-size:0.8125rem; margin-top:0.25rem;">
+                    {{ event.badge_label }} · {{ event.starts_at|date:"D, M j · g:i A" }}{% if event.is_recurring %} · {{ event.repeat_label }}{% endif %}
                 </div>
+                <div class="pl-calendar-list__menu">{% include "components/row_actions.html" with menu_include="hub/partials/_event_menu.html" %}</div>
+                {% include "components/confirm_modal.html" with confirm_id=delete_confirm_id confirm_title="Cancel this scheduled event?" confirm_message="It'll be removed before it's ever announced. This can't be undone." confirm_action_url=delete_url confirm_button_text="Cancel event" %}
             </div>
             {% endwith %}
             {% endfor %}

@@ -210,9 +210,10 @@ def describe_sync_flag():
         _admin("flagadmin")
         client.login(username="flagadmin", password="pass")
         CommunityEventFactory(community=True, title="Managed Event")
-        resp = client.get(reverse("hub_community_calendar"))
-        assert b"pl-calendar-list__manage" in resp.content
-        assert b"Managed Event" in resp.content
+        page = client.get(reverse("hub_community_calendar")).content.decode()
+        menu = page[page.index('aria-label="Actions for Managed Event"') :]
+        assert ">Edit</a>" in menu
+        assert "pl-row-menu__item--danger" in menu
 
     def it_shows_the_flag_on_the_calendar_grid_list_too(client: Client, settings):
         from core.models import SiteConfiguration
