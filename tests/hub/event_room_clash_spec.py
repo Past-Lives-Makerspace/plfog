@@ -240,8 +240,8 @@ def describe_the_live_check():
 
     def it_keeps_the_events_own_rule_for_current_whatever_the_request_names(client, admin, area):
         a_class(area, at(18, plus=7), at(20, plus=7))
-        event = an_event(area, at(10), at(12), recurrence="custom", rrule="FREQ=WEEKLY;INTERVAL=2;WKST=SU")
-        fields = {"repeat": "current", "repeat_current": "FREQ=DAILY"}
+        event = an_event(area, at(10), at(12), recurrence="custom", rrule="FREQ=WEEKLY;INTERVAL=2")
+        fields = {"repeat": "current", "repeat_current": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA,SU"}
         html = _ask(client, area, "hub_saved_event_room_check", [event.pk], **fields).content.decode()
         assert html.strip() == ""
         new = _ask(client, area, **fields).content.decode()

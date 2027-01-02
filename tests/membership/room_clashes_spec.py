@@ -393,7 +393,7 @@ def describe_how_far_it_looks():
     def it_checks_every_date_of_a_daily_event_and_refuses_more_than_one_check_takes(area):
         a_class(area, at(19, plus=200), at(21, plus=200))
         event = an_event(area, at(18), at(20))
-        event.rrule, event.recurrence = "FREQ=DAILY", CommunityEvent.Recurrence.CUSTOM
+        event.rrule, event.recurrence = "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA,SU", CommunityEvent.Recurrence.CUSTOM
         assert len(event.check_room().taken) == 1
         minutes = [Span.of(at(8) + timedelta(minutes=n), at(8) + timedelta(minutes=n + 1)) for n in range(1001)]
         check = check_room(area.pk, minutes, owner=NEW)
@@ -401,7 +401,7 @@ def describe_how_far_it_looks():
         assert check.refusal == "That is too many dates to check at once. Keep it to 1000 or fewer."
 
     def it_counts_every_date_a_daily_event_meets_but_keeps_only_the_few_it_names(area):
-        an_event(area, at(19), at(21), recurrence="custom", rrule="FREQ=DAILY")
+        an_event(area, at(19), at(21), recurrence="custom", rrule="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA,SU")
         spans = [Span.of(at(18, plus=days), at(20, plus=days)) for days in range(300)]
         check = check_room(area.pk, spans, owner=Owner(ActivityKind.CLASS, 0), dates=300)
         assert (check.taken_total, check.taken_dates, len(check.taken), check.unlisted) == (300, 300, 5, 295)
