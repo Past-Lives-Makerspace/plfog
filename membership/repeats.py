@@ -4,8 +4,9 @@ A repeating :class:`~membership.models.CommunityEvent` stores its rule in ``rrul
 rule's body without the ``RRULE:`` prefix, such as ``FREQ=MONTHLY;BYDAY=-1WE``. The rule
 is read here three ways: :func:`expand` turns it into dates for ``occurrences_in``,
 :class:`RepeatRule` parses it for the Discord mapping and :meth:`RepeatRule.describe`
-words it for every label. A series repeats forever, so a rule never carries ``UNTIL`` or
-``COUNT``.
+words it for every label. A rule never carries ``UNTIL`` or ``COUNT``: a series that stops
+keeps its last date beside the rule (``series_ends_on``), and :func:`rule_from_ical` splits
+a rule read from a calendar that way.
 
 :func:`rule_for_choice` builds the rule from the composer's Repeats choice and the start,
 the same dates the choice has always produced, until the picker writes the rule itself.
@@ -16,11 +17,12 @@ from __future__ import annotations
 import calendar
 import re
 from dataclasses import dataclass, replace
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import cast
 
 from dateutil.rrule import rrule, rrulestr
 from django.db.models import TextChoices
+from django.utils import timezone
 
 WEEKDAY_CODES: tuple[str, ...] = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 WEEKDAY_NAMES: tuple[str, ...] = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -67,7 +69,7 @@ class RepeatRule:
 
         Raises:
             ValueError: For a part outside :data:`_PARTS` (``UNTIL`` and ``COUNT`` among them:
-                a series repeats forever), a frequency outside :data:`FREQUENCY_UNITS`, or a
+                the last date is kept apart), a frequency outside :data:`FREQUENCY_UNITS`, or a
                 value that does not parse.
         """
         parts: dict[str, str] = {}
@@ -152,6 +154,60 @@ def rule_for_choice(choice: str, local_start: datetime) -> str:
     interval = {"monthly": 1, "every_2_months": 2, "every_3_months": 3, "every_6_months": 6}[choice]
     interval_part = "" if interval == 1 else f"INTERVAL={interval};"
     return f"FREQ=MONTHLY;{interval_part}BYDAY={ordinal}{weekday}"
+
+
+def rule_from_ical(ical_rule: str, local_start: datetime) -> tuple[str, date | None]:
+    """A calendar's own ``RRULE`` body as the rule an event stores, and the series' last date (#1953).
+
+    Google leaves out what the start already says (a yearly rule names no month) and adds what
+    an event keeps elsewhere or not at all (``UNTIL``, ``COUNT``, ``WKST``). The parts left out
+    are written in, every day becomes a weekly rule on all seven, and an end becomes the last
+    local date. ``WKST`` is dropped: it moves dates only for a rule repeating every few weeks on
+    several days, which the caller catches by comparing the dates (:mod:`hub.google_takeover`).
+
+    Returns:
+        ``(rule, last date)``, the date None for a series that never stops.
+
+    Raises:
+        ValueError: When an event's rule cannot say it (every 3 days, the last workday of the month).
+    """
+    parts = dict(piece.split("=", 1) for piece in ical_rule.upper().split(";") if "=" in piece)
+    parts.pop("WKST", None)
+    until, count, position = (parts.pop(key, "") for key in ("UNTIL", "COUNT", "BYSETPOS"))
+    if parts.get("FREQ") == "DAILY" and parts.get("INTERVAL", "1") == "1":
+        parts["FREQ"] = "WEEKLY"
+        parts.setdefault("BYDAY", ",".join(WEEKDAY_CODES))
+    if position:
+        if parts.get("BYDAY") not in WEEKDAY_CODES:
+            raise ValueError(f"Unsupported BYSETPOS rule: {ical_rule!r}")
+        parts["BYDAY"] = f"{position}{parts['BYDAY']}"
+    if "BYDAY" not in parts and "BYMONTHDAY" not in parts:
+        if parts.get("FREQ") == "WEEKLY":
+            parts["BYDAY"] = WEEKDAY_CODES[local_start.weekday()]
+        else:
+            parts["BYMONTHDAY"] = str(local_start.day)
+    if parts.get("FREQ") == "YEARLY":
+        parts.setdefault("BYMONTH", str(local_start.month))
+    if parts.get("INTERVAL") == "1":
+        del parts["INTERVAL"]
+    order = ("FREQ", "INTERVAL", "BYMONTH", "BYMONTHDAY", "BYDAY")
+    keys = [*order, *(key for key in parts if key not in order)]
+    rule = ";".join(f"{key}={parts[key]}" for key in keys if key in parts).replace("+", "")
+    RepeatRule.parse(rule)
+    if count:
+        return rule, list(_series(f"{rule};COUNT={count}", local_start))[-1].date()
+    return rule, _last_date(until, local_start) if until else None
+
+
+def _last_date(until: str, local_start: datetime) -> date:
+    """The last local date an ``UNTIL`` leaves room for: its own, or the day before when it falls
+    earlier in the day than the series starts."""
+    if "T" not in until:
+        return datetime.strptime(until, "%Y%m%d").date()
+    moment = datetime.strptime(until.removesuffix("Z"), "%Y%m%dT%H%M%S")
+    if until.endswith("Z"):
+        moment = timezone.localtime(moment.replace(tzinfo=UTC)).replace(tzinfo=None)
+    return moment.date() if moment.time() >= local_start.time() else moment.date() - timedelta(days=1)
 
 
 def _series(rule: str, local_start: datetime) -> rrule:

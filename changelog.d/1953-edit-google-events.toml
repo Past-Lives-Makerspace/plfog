@@ -1,0 +1,20 @@
+bump = "minor"
+audience = ["admins", "guild-staff"]
+date = "2027-01-01"
+feature = "calendar.events"
+guidance = "shots"
+target = "calendar.events-tab"
+title = "Google Calendar events can be changed in the portal"
+changes = [
+  "On the Calendar's Events tab, each event you can manage has a ... menu in its top right corner, with Edit and Delete in place of the two buttons.",
+  "Events made in Google Calendar have the menu too, for admins and Calendar Administrators. Edit opens the event here, filled in, so you can add a video link or change anything else.",
+  "Once you save it, the event is edited here and not in Google Calendar. It keeps its repeat, its cancelled dates and its place on Discord, and nobody is notified.",
+  "Guild leads and staff get the same menu on the events from their guild's own Google Calendar, on their guild's page under Guild Calendar.",
+]
+requests = [91]
+
+[[shots]]
+caption = "On the Calendar's Events tab, press the ... on an event made in Google Calendar, then Edit."
+
+[[shots]]
+caption = "Change what you need and press Save. From then on, edit this event here."

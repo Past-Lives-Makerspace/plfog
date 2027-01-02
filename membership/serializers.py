@@ -153,6 +153,23 @@ class CommunityEventSerializer(serializers.ModelSerializer):
             data["event_type"] = CommunityEvent.EventType.COMMUNITY.value
         return super().to_internal_value(data)
 
+    def update(self, instance: CommunityEvent, validated_data: dict[str, Any]) -> CommunityEvent:
+        """Save the edit without putting old Google or Discord ids back (:meth:`CommunityEvent.save_edit`)."""
+        for name, value in validated_data.items():
+            setattr(instance, name, value)
+        instance.save_edit()
+        return instance
+
+    def validate_google_calendar_target(self, target: str) -> str:
+        """Refuse a change of calendar the event's Google copy cannot take, as the composer does (#1953)."""
+        from core.integrations.google_calendar import audience_hold
+
+        if self.instance is not None and target != self.instance.google_calendar_target:
+            hold = audience_hold(self.instance)
+            if hold:
+                raise serializers.ValidationError(hold)
+        return target
+
     def validate(self, attrs: dict) -> dict:
         instance = self.instance
         event_type = attrs.get("event_type", instance.event_type if instance else CommunityEvent.EventType.COMMUNITY)
@@ -174,6 +191,14 @@ class CommunityEventSerializer(serializers.ModelSerializer):
         ends_at = attrs.get("ends_at")
         if starts_at and ends_at and ends_at <= starts_at:
             raise serializers.ValidationError({"ends_at": "ends_at must be after starts_at."})
+        if instance is not None and any(
+            name in attrs and attrs[name] != getattr(instance, name) for name in ("starts_at", "ends_at", "recurrence")
+        ):
+            from core.integrations.google_calendar import schedule_hold
+
+            hold = schedule_hold(instance)
+            if hold:
+                raise serializers.ValidationError({"starts_at": hold})
         return attrs
 
 

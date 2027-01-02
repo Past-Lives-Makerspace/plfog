@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
     from classes.models import Category, ClassOffering
     from membership.models import (
+        CalendarEvent,
         CommunityEvent,
         Equipment,
         EquipmentReservation,
@@ -896,6 +897,23 @@ def can_edit_event(request: HttpRequest, event: CommunityEvent) -> bool:
     if is_own_open_proposal(request, event) or can_administer_events(request):
         return True
     guild = event.guild
+    return guild is not None and can_edit_guild(request, guild)
+
+
+def can_edit_calendar_entry(request: HttpRequest, entry: CalendarEvent) -> bool:
+    """True when this request may edit an event made in Google Calendar, which makes it a portal event (#1953).
+
+    Whoever :func:`can_administer_events`, plus a guild's own leadership (:func:`can_edit_guild`)
+    for an event on that guild's calendar. Never a class date, and never an event the calendar
+    shows only as busy: what it is called is private.
+    """
+    from membership.models import CalendarEvent
+
+    if entry.source == CalendarEvent.Source.CLASSES or entry.is_busy_only:
+        return False
+    if can_administer_events(request):
+        return True
+    guild = entry.guild
     return guild is not None and can_edit_guild(request, guild)
 
 

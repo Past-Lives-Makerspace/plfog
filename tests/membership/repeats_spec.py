@@ -30,6 +30,7 @@ from membership.repeats import (
     quick_picks,
     rule_for_choice,
     rule_for_pick,
+    rule_from_ical,
     sentence_for,
 )
 from tests.membership.factories import CommunityEventFactory
@@ -54,6 +55,46 @@ def _with_rule(rule: str, start: datetime) -> CommunityEvent:
     CommunityEvent.objects.filter(pk=event.pk).update(rrule=rule)
     event.rrule = rule
     return event
+
+
+def describe_rule_from_ical():
+    """A rule read from Google Calendar, as an event stores it (#1953). The start is Thursday, January 7, 6 PM."""
+
+    @pytest.mark.parametrize(
+        ("ical", "rule"),
+        [
+            ("FREQ=WEEKLY;WKST=SU;INTERVAL=2;BYDAY=TH", "FREQ=WEEKLY;INTERVAL=2;BYDAY=TH"),
+            ("FREQ=WEEKLY;INTERVAL=1", "FREQ=WEEKLY;BYDAY=TH"),
+            ("FREQ=DAILY", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA,SU"),
+            ("FREQ=DAILY;BYDAY=MO,TH", "FREQ=WEEKLY;BYDAY=MO,TH"),
+            ("FREQ=MONTHLY;BYDAY=+1TH", "FREQ=MONTHLY;BYDAY=1TH"),
+            ("FREQ=MONTHLY;BYDAY=TH;BYSETPOS=-1", "FREQ=MONTHLY;BYDAY=-1TH"),
+            ("FREQ=MONTHLY", "FREQ=MONTHLY;BYMONTHDAY=7"),
+            ("FREQ=YEARLY", "FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=7"),
+        ],
+    )
+    def it_writes_in_what_google_leaves_to_the_start(ical, rule):
+        assert rule_from_ical(ical, _at(2027, 1, 7)) == (rule, None)
+
+    @pytest.mark.parametrize(
+        ("end", "last"),
+        [
+            ("COUNT=3", date(2027, 1, 21)),
+            ("UNTIL=20270121", date(2027, 1, 21)),
+            ("UNTIL=20270122T075959Z", date(2027, 1, 21)),  # 11:59 PM on the 21st in Portland
+            ("UNTIL=20270121T235959", date(2027, 1, 21)),
+            ("UNTIL=20270121T200000Z", date(2027, 1, 20)),  # noon, before that day's 6 PM start
+        ],
+    )
+    def it_keeps_an_end_as_the_last_local_date(end, last):
+        assert rule_from_ical(f"FREQ=WEEKLY;BYDAY=TH;{end}", _at(2027, 1, 7)) == ("FREQ=WEEKLY;BYDAY=TH", last)
+
+    @pytest.mark.parametrize(
+        "ical", ["FREQ=DAILY;INTERVAL=3", "FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=-1", "FREQ=WEEKLY;BYDAY=TH;BYHOUR=18"]
+    )
+    def it_refuses_what_an_event_cannot_say(ical):
+        with pytest.raises(ValueError, match="Unsupported"):
+            rule_from_ical(ical, _at(2027, 1, 7))
 
 
 def _days(starts: list[datetime]) -> list[date]:

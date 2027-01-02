@@ -668,20 +668,6 @@ def community_event_entries(fetch_from: date, fetch_to: date, guild: Guild | Non
     return entries
 
 
-def pushed_uids() -> set[str]:
-    """The iCal UIDs of everything FOG itself pushed to Google, for an ``exclude(uid__in=...)``.
-
-    The calendars FOG pushes to are the ones the general feeds read back, so a pushed event, or a
-    pushed class date since #1512, returns as a ``CalendarEvent`` under its Google UID. The Events
-    tab and Home's Next Council Meeting (#1513) drop that echo with the one rule every other reader
-    of the general feed uses (``hub.calendar_service.pushed_google_uids``), so nothing of ours is
-    listed twice.
-    """
-    from hub.calendar_service import pushed_google_uids
-
-    return pushed_google_uids()
-
-
 def upcoming_calendar_events() -> list[Any]:
     """Every upcoming event on the shared Community Calendar as one sorted list.
 
@@ -693,6 +679,7 @@ def upcoming_calendar_events() -> list[Any]:
     to a single upcoming row (its next hit), so admins get one Edit/Delete affordance
     per event rather than one per occurrence.
     """
+    from hub.calendar_service import our_feed_rows
     from membership.models import CalendarEvent, CommunityEvent
 
     now = timezone.now()
@@ -701,13 +688,10 @@ def upcoming_calendar_events() -> list[Any]:
     horizon = today + timedelta(days=_EVENTS_TAB_HORIZON_DAYS)
 
     # General / class iCal rows still upcoming, minus the iCal echo of any event or
-    # class date FOG itself pushed to Google (``pushed_uids``) — the same de-dup the grid
+    # class date FOG itself pushed to Google (``our_feed_rows``) — the same de-dup the grid
     # applies, so nothing of ours is listed twice.
     entries: list[Any] = list(
-        CalendarEvent.objects.on_shared_calendar()
-        .upcoming()
-        .exclude(uid__in=pushed_uids())
-        .select_related("guild", "feed")
+        CalendarEvent.objects.on_shared_calendar().upcoming().exclude(our_feed_rows()).select_related("guild", "feed")
     )
 
     # One entry per published CommunityEvent, anchored on its next (or in-progress) occurrence.

@@ -72,6 +72,11 @@ def describe_import_source_uid_uniqueness():
         with pytest.raises(IntegrityError), transaction.atomic():
             CommunityEventFactory(import_source_uid="uid-1@google.com")
 
+    def it_allows_one_uid_on_two_calendars(db):
+        for source in ("google:a@group", "guild:1"):
+            CommunityEventFactory(import_source=source, import_source_uid="uid-1@google.com")
+        assert CommunityEvent.objects.filter(import_source_uid="uid-1@google.com").count() == 2
+
 
 def describe_announce_suppression():
     def it_does_not_announce_a_studio_hours_row(db):

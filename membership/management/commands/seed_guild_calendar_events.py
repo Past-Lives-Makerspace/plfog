@@ -62,7 +62,10 @@ class Command(BaseCommand):
         # Preload every already-imported UID in one query, then dedupe in memory — no per-VEVENT
         # exists() round-trip. Newly created UIDs are added so a repeat within this file is skipped.
         existing_uids = set(
-            CommunityEvent.objects.exclude(import_source_uid="").values_list("import_source_uid", flat=True)
+            CommunityEvent.objects.exclude(import_source_uid="")
+            # A UID on a guild's own calendar (#1953) says nothing of the Public calendar read here.
+            .exclude(import_source__startswith="guild:")
+            .values_list("import_source_uid", flat=True)
         )
         rows: list[tuple[str, str, str, str, str]] = []
         created = 0

@@ -138,28 +138,75 @@ def _parse_ical_events(raw_bytes: bytes, window_start: datetime, window_end: dat
     return events
 
 
+def fetch_ical(url: str) -> bytes:
+    """The raw iCal document at ``url``."""
+    with urllib.request.urlopen(url, timeout=10) as response:
+        return response.read()
+
+
 def _fetch_and_parse(url: str, window_start: datetime, window_end: datetime) -> list[dict[str, Any]]:
     """Fetch an iCal URL and return parsed event dicts expanded over the window."""
-    with urllib.request.urlopen(url, timeout=10) as response:
-        raw = response.read()
-    return _parse_ical_events(raw, window_start, window_end)
+    return _parse_ical_events(fetch_ical(url), window_start, window_end)
 
 
 def pushed_google_uids() -> set[str]:
     """iCal UIDs of everything we ourselves pushed to Google Calendar: events, and class dates since #1512.
 
     The Member/Public calendars we push to are the same calendars the general feeds
-    re-import, so our own copies come back in the feed under their UID. Importing those
-    copies would double-list every pushed event or class date (and the Discord mirror
-    would then make each a Scheduled Event too), so every reader of the general feed skips
-    them: the import, the echo purge, the Discord mirror, the #calendar announcer, the
-    Calendar page and the ICS export.
+    re-import, so our own copies come back in the feed under their UID. These UIDs are ours on
+    whichever calendar they turn up. An event made in Google and since edited here (#1953)
+    keeps the UID Google gave it, and so does each date of it that is an event of its own here.
+    That UID names them on their own calendar alone, so it is not among these:
+    :func:`our_feed_rows` and :func:`_our_uids_on` add it there.
     """
     from classes.models import ClassSession
 
-    events = CommunityEvent.objects.pushed().values_list("google_ical_uid", flat=True)
+    made_there = CommunityEvent.objects.filter(import_source__startswith="google:").values("import_source_uid")
+    events = (
+        CommunityEvent.objects.pushed()
+        .exclude(google_ical_uid__in=made_there)
+        .values_list("google_ical_uid", flat=True)
+    )
     sessions = ClassSession.objects.pushed().values_list("google_ical_uid", flat=True)
     return set(events) | set(sessions)
+
+
+def _originals() -> set[tuple[str, str]]:
+    """Each event made in Google that is a portal event now, as ``(calendar, UID)`` (:attr:`CalendarEvent.origin`).
+
+    On the calendar it was edited on, and on the one it is on since: an event moved to the
+    makerspace's other calendar keeps its UID there.
+    """
+    edited = CommunityEvent.objects.exclude(import_source="")
+    made_there = edited.filter(import_source__startswith="google:").values("import_source_uid")
+    now_on = CommunityEvent.objects.pushed().filter(google_ical_uid__in=made_there)
+    return set(edited.values_list("import_source", "import_source_uid")) | {
+        (f"google:{calendar_id}", uid)
+        for calendar_id, uid in now_on.values_list("google_calendar_id", "google_ical_uid")
+    }
+
+
+def _our_uids_on(origin: str) -> set[str]:
+    """The UIDs of ours one calendar (:attr:`CalendarEvent.origin`) may hold: what we pushed, and the originals
+    on that very calendar that are portal events now."""
+    return pushed_google_uids() | {uid for calendar, uid in _originals() if calendar == origin}
+
+
+def our_feed_rows() -> Q:
+    """The feed rows that are copies of our own events and class dates, for an ``exclude``.
+
+    Listing one would double-list the event (and the Discord mirror would then make it a
+    Scheduled Event too), so every reader of the feeds leaves them out: the echo purge, the
+    Discord mirror, the #calendar announcer, the Calendar page, the Events tab, Home's Next
+    Council Meeting and the ICS export. The import skips them by the same rule.
+    """
+    ours = Q(uid__in=pushed_google_uids())
+    by_calendar: dict[str, list[str]] = {}
+    for origin, uid in _originals():
+        by_calendar.setdefault(origin, []).append(uid)
+    for origin, uids in by_calendar.items():
+        ours |= Q(pk__in=CalendarEvent.objects.from_origin(origin, *uids).values("pk"))
+    return ours
 
 
 def _upsert_events(
@@ -174,15 +221,15 @@ def _upsert_events(
     Uniqueness is per-``(guild, feed, uid, recurrence_id)`` so each occurrence of a recurring
     series gets its own row, and two ``CalendarFeed`` rows whose upstream calendars happen to
     share a UID don't clobber each other. Echoes of our own Google-pushed events and class
-    dates (see :func:`pushed_google_uids`) are skipped, not imported.
+    dates (see :func:`our_feed_rows`) are skipped, not imported.
 
     When ``window`` (the span this fetch expanded over) is given, in-window rows the fetch no
     longer returned (a rescheduled occurrence, an event deleted upstream) are pruned
     afterward — see :func:`_prune_stale_occurrences`.
     """
     now = timezone.now()
-    echo_uids = pushed_google_uids()
-    events = [evt for evt in events if evt["uid"] not in echo_uids]
+    our_uids = _our_uids_on(CalendarEvent(source=source, guild=guild, feed=feed).origin)
+    events = [evt for evt in events if evt["uid"] not in our_uids]
     kept_pks: list[int] = []
     fetched_uids: set[str] = set()
     for evt in events:
@@ -384,12 +431,12 @@ def sync_discord_feed_events() -> int:
 
     client = DiscordScheduledEventsClient.from_settings()
     now = timezone.now()
-    echo_uids = pushed_google_uids()
+    ours = our_feed_rows()
     if not client.enabled:
         # Echo rows with no live future Discord copy need no API call to clean up —
         # purge them even while Discord sync is off, so they don't linger on the
         # calendar waiting for the toggle.
-        _purge_echoed_feed_events(echo_uids, now)
+        _purge_echoed_feed_events(ours, now)
         return 0
 
     push_set = list(
@@ -398,7 +445,7 @@ def sync_discord_feed_events() -> int:
             start_dt__gte=now,
             start_dt__lte=now + _DISCORD_PUSH_HORIZON,
         )
-        .exclude(uid__in=echo_uids)
+        .exclude(ours)
         .order_by("start_dt")[:_DISCORD_PUSH_CAP]
     )
     failures: list[str] = []
@@ -434,7 +481,7 @@ def sync_discord_feed_events() -> int:
         except DiscordEventsError as exc:
             failures.append(f"'{event.title}': {exc}")
 
-    _purge_echoed_feed_events(echo_uids, now)
+    _purge_echoed_feed_events(ours, now)
 
     if failures:
         raise DiscordEventsError(f"{len(failures)} Discord event push(es) failed; first: {failures[0]}")
@@ -518,16 +565,30 @@ def _delete_feed_event_copy(client: DiscordScheduledEventsClient, event: Calenda
     event.save(update_fields=["discord_event_id", "discord_payload_hash"])
 
 
-def _purge_echoed_feed_events(echo_uids: set[str], now: datetime) -> None:
-    """Delete feed rows that are echoes of our own Google-pushed events and class dates.
+def _purge_echoed_feed_events(ours: Q, now: datetime) -> None:
+    """Delete the general feed rows in ``ours`` (:func:`our_feed_rows`): echoes of our own events and class dates.
 
     Only rows with no live future Discord copy are removed: a future row still holding a
     ``discord_event_id`` means its Discord delete failed this run, so it survives to
     retry next sweep; a past row's Discord copy is already finished and needs no delete.
     """
-    CalendarEvent.objects.filter(source=CalendarEvent.Source.GENERAL, uid__in=echo_uids).filter(
+    CalendarEvent.objects.filter(ours, source=CalendarEvent.Source.GENERAL).filter(
         Q(discord_event_id="") | Q(start_dt__lt=now)
     ).delete()
+
+
+def retire_feed_rows(origin: str, uid: str) -> None:
+    """Drop the feed rows of an event that became a portal event, and the Discord copies they still hold (#1953).
+
+    Each date of a feed series has its own Discord event, and the portal event took over the
+    soonest (:func:`hub.google_takeover.take_over`), so the later ones go. A row whose Discord
+    delete failed stays for the nightly mirror to retry; every reader already leaves it out.
+    Only the calendar it was edited on: the same UID on another calendar is another event.
+    """
+    now = timezone.now()
+    rows = CalendarEvent.objects.from_origin(origin, uid)
+    _delete_stale_discord_copies(list(rows), now)
+    rows.filter(Q(discord_event_id="") | Q(start_dt__lt=now)).delete()
 
 
 def sync_local_class_events() -> int:

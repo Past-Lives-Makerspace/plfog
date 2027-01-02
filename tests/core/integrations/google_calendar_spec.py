@@ -11,6 +11,8 @@ from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from googleapiclient.errors import HttpError
 
@@ -171,52 +173,267 @@ def describe_push_community_event():
             assert event.sync_state == CommunityEvent.SyncState.SYNCED
 
     def describe_target_change_after_push():
-        @pytest.fixture
-        def moved_event():
-            _enable_config()
-            return CommunityEventFactory(
-                google_calendar_target=CommunityEvent.GoogleCalendarTarget.MEMBER,
-                google_event_id="oldid",
-                google_ical_uid="oldid@google.com",
-                google_calendar_id=PUBLIC_CALENDAR_ID,
-            )
+        """The event changes calendar: the same one, never a second, and no members-only word on the public calendar."""
 
-        def it_deletes_the_old_copy_and_inserts_fresh_on_the_new_calendar(moved_event):
-            insert = MagicMock(return_value={"id": "newid", "iCalUID": "newid@google.com"})
-            delete = MagicMock()
-            client = _fake_client(insert_event=insert, delete_event=delete)
-            with patch.object(gc.GoogleCalendarClient, "from_settings", return_value=client):
-                gc.push_community_event(moved_event)
-            delete.assert_called_once_with(PUBLIC_CALENDAR_ID, "oldid")
-            client.update_event.assert_not_called()
-            assert insert.call_args.args[0] == MEMBER_CALENDAR_ID
-            assert moved_event.google_event_id == "newid"
-            assert moved_event.google_ical_uid == "newid@google.com"
-            assert moved_event.google_calendar_id == MEMBER_CALENDAR_ID
-            assert moved_event.sync_state == CommunityEvent.SyncState.SYNCED
+        class Calendars:
+            """Two Google calendars as the client sees them; ``refuse`` holds the next answers that are errors."""
 
-        def it_tolerates_an_already_gone_copy_on_the_old_calendar(moved_event):
+            enabled = True
+
+            def __init__(self, held_on: str) -> None:
+                self.where: dict[str, str] = {"oldid": held_on}
+                self.text: dict[str, str] = {"oldid": "before"}
+                self.calls: list[tuple[str, str]] = []
+                self.public_read: list[str] = []
+                self.refuse: dict[str, list[int]] = {}
+                self.loses_answer = False
+
+            def _answer(self, verb: str, calendar_id: str, event_id: str | None = None) -> None:
+                self.calls.append((verb, calendar_id))
+                status = self.refuse.get(verb, [0]).pop(0) if self.refuse.get(verb) else 0
+                if not status and event_id is not None and self.where.get(event_id) != calendar_id:
+                    status = 404
+                if status:
+                    error = gc.GoogleCalendarError(f"status {status}")
+                    error.__cause__ = _http_error(status)
+                    raise error
+
+            def _resource(self, event_id: str) -> dict:
+                if self.where[event_id] == PUBLIC_CALENDAR_ID:
+                    self.public_read.append(self.text[event_id])
+                return {"id": event_id, "iCalUID": f"{event_id}@google.com"}
+
+            def update_event(self, calendar_id: str, event_id: str, body: dict) -> dict:
+                self._answer("update", calendar_id, event_id)
+                self.text[event_id] = body["summary"]
+                return self._resource(event_id)
+
+            def move_event(self, calendar_id: str, event_id: str, destination: str) -> dict:
+                self._answer("move", calendar_id, event_id)
+                self.where[event_id] = destination
+                if self.loses_answer:
+                    self.loses_answer = False
+                    raise gc.GoogleCalendarError("timed out")
+                return self._resource(event_id)
+
+            def get_event(self, calendar_id: str, event_id: str) -> dict:
+                self._answer("get", calendar_id, event_id)
+                return self._resource(event_id)
+
+            def insert_event(self, calendar_id: str, body: dict) -> dict:
+                self._answer("insert", calendar_id)
+                self.where["newid"], self.text["newid"] = calendar_id, body["summary"]
+                return self._resource("newid")
+
+        def _gone() -> gc.GoogleCalendarError:
             gone = gc.GoogleCalendarError("not found")
             gone.__cause__ = _http_error(404)
-            insert = MagicMock(return_value={"id": "newid", "iCalUID": "newid@google.com"})
-            client = _fake_client(insert_event=insert, delete_event=MagicMock(side_effect=gone))
-            with patch.object(gc.GoogleCalendarClient, "from_settings", return_value=client):
-                gc.push_community_event(moved_event)
-            assert insert.call_args.args[0] == MEMBER_CALENDAR_ID
-            assert moved_event.google_event_id == "newid"
-            assert moved_event.sync_state == CommunityEvent.SyncState.SYNCED
+            return gone
 
-        def it_keeps_the_stored_ids_and_marks_failed_when_the_old_delete_fails(moved_event):
-            boom = gc.GoogleCalendarError("boom")
-            boom.__cause__ = _http_error(500)
-            client = _fake_client(delete_event=MagicMock(side_effect=boom))
+        def _going(target: str) -> tuple[CommunityEvent, Calendars]:
+            _enable_config()
+            member = target == "member"
+            held_on = PUBLIC_CALENDAR_ID if member else MEMBER_CALENDAR_ID
+            event = CommunityEventFactory(
+                title="after",
+                google_calendar_target=target,
+                google_event_id="oldid",
+                google_ical_uid="oldid@google.com",
+                google_calendar_id=held_on,
+            )
+            return event, Calendars(held_on)
+
+        def _push(event: CommunityEvent, calendars: Calendars) -> tuple[bool, list[str]]:
+            """Push and save, and say what Google was asked for."""
+            calendars.calls.clear()
+            with patch.object(gc.GoogleCalendarClient, "from_settings", return_value=calendars):
+                took = event.push_to_google()
+            event.refresh_from_db()
+            return took, [verb for verb, _calendar in calendars.calls]
+
+        def _finished(event: CommunityEvent, calendars: Calendars, calendar_id: str) -> None:
+            assert (event.sync_state, event.google_event_id, event.google_calendar_id) == (
+                "synced",
+                "oldid",
+                calendar_id,
+            )
+            assert calendars.where == {"oldid": calendar_id}  # one event, no second copy
+            assert calendars.text == {"oldid": "after"}
+
+        def it_moves_before_it_updates_when_going_to_members():
+            event, calendars = _going("member")
+            assert _push(event, calendars) == (True, ["move", "update"])
+            _finished(event, calendars, MEMBER_CALENDAR_ID)
+            assert "after" not in calendars.public_read  # members-only words never reached the public calendar
+
+        def it_updates_before_it_moves_when_going_public():
+            event, calendars = _going("public")
+            assert _push(event, calendars) == (True, ["update", "move"])
+            _finished(event, calendars, PUBLIC_CALENDAR_ID)
+            assert "before" not in calendars.public_read
+
+        @pytest.mark.parametrize(
+            ("target", "verb", "first", "took", "held_on", "retry"),
+            [
+                ("member", "move", ["move"], False, PUBLIC_CALENDAR_ID, ["move", "update"]),
+                ("member", "update", ["move", "update"], True, MEMBER_CALENDAR_ID, ["update"]),
+                ("public", "update", ["update"], False, MEMBER_CALENDAR_ID, ["update", "move"]),
+                ("public", "move", ["update", "move"], True, MEMBER_CALENDAR_ID, ["update", "move"]),
+            ],
+        )
+        def it_marks_a_refused_step_failed_and_the_retry_finishes_it(target, verb, first, took, held_on, retry):
+            event, calendars = _going(target)
+            calendars.refuse = {verb: [500]}
+            assert _push(event, calendars) == (took, first)
+            assert (event.sync_state, event.google_calendar_id) == ("failed", held_on)
+            assert calendars.where == {"oldid": held_on}
+            if target == "member":
+                assert "after" not in calendars.public_read
+            assert _push(event, calendars) == (True, retry)
+            _finished(event, calendars, MEMBER_CALENDAR_ID if target == "member" else PUBLIC_CALENDAR_ID)
+
+        @pytest.mark.parametrize(
+            ("target", "retry"),
+            [("member", ["move", "get", "update"]), ("public", ["update", "move", "get", "update"])],
+        )
+        def it_finds_an_event_whose_move_was_never_answered(target, retry):
+            event, calendars = _going(target)
+            calendars.loses_answer = True
+            _push(event, calendars)
+            assert event.sync_state == "failed"
+            assert _push(event, calendars) == (True, retry)
+            _finished(event, calendars, MEMBER_CALENDAR_ID if target == "member" else PUBLIC_CALENDAR_ID)
+
+        def it_follows_an_event_whose_lost_move_is_taken_back():
+            # Sent public, the answer lost, and set back to members before the retry.
+            event, calendars = _going("public")
+            calendars.loses_answer = True
+            _push(event, calendars)
+            assert calendars.where == {"oldid": PUBLIC_CALENDAR_ID}
+            event.google_calendar_target = CommunityEvent.GoogleCalendarTarget.MEMBER
+            event.title = "private again"
+            event.save()
+            calendars.public_read.clear()
+            assert _push(event, calendars) == (True, ["update", "get", "move", "update"])
+            assert calendars.where == {"oldid": MEMBER_CALENDAR_ID}
+            assert (event.sync_state, event.google_calendar_id) == ("synced", MEMBER_CALENDAR_ID)
+            assert "private again" not in calendars.public_read
+
+        def it_follows_a_lost_move_however_the_row_was_marked_since():
+            # A worker killed after the move, or the sync switched off in between, leaves no FAILED to go by.
+            event, calendars = _going("public")
+            calendars.where["oldid"] = PUBLIC_CALENDAR_ID
+            event.google_calendar_target, event.sync_state = "member", CommunityEvent.SyncState.SYNCED
+            event.save()
+            assert _push(event, calendars) == (True, ["update", "get", "move", "update"])
+            assert calendars.where == {"oldid": MEMBER_CALENDAR_ID}
+
+        def it_deletes_an_event_whose_move_was_never_answered():
+            event, calendars = _going("public")
+            calendars.loses_answer = True
+            _push(event, calendars)
+            deleted = []
+
+            def delete_event(calendar_id: str, event_id: str) -> None:
+                calendars._answer("delete", calendar_id, event_id)
+                deleted.append(calendar_id)
+
+            calendars.delete_event = delete_event
+            with patch.object(gc.GoogleCalendarClient, "from_settings", return_value=calendars):
+                event.remove_from_google()
+            assert deleted == [PUBLIC_CALENDAR_ID]
+
+        def it_counts_a_copy_on_neither_calendar_as_deleted():
+            event, _calendars = _going("public")
+            client = _fake_client(delete_event=MagicMock(side_effect=_gone()))
+            gc.delete_event_copy(client, event)
+            # Both calendars, because a lost move may have taken it there; neither has it.
+            assert [call.args[0] for call in client.delete_event.call_args_list] == [
+                MEMBER_CALENDAR_ID,
+                PUBLIC_CALENDAR_ID,
+            ]
+
+        def it_pushes_what_is_stored_now_not_what_a_job_read_earlier():
+            # A retry job reads the row as public; before it pushes, an editor takes it back to members.
+            event, calendars = _going("public")
+            event.sync_state = CommunityEvent.SyncState.FAILED
+            event.save()
+            read_by_the_job = CommunityEvent.objects.get(pk=event.pk)
+            event.google_calendar_target = CommunityEvent.GoogleCalendarTarget.MEMBER
+            event.title = "for members"
+            event.save()
+            _push(event, calendars)
+            _push(read_by_the_job, calendars)
+            assert calendars.where == {"oldid": MEMBER_CALENDAR_ID}
+            assert calendars.text == {"oldid": "for members"}
+            assert calendars.public_read == []
+
+        def it_keeps_the_copy_a_job_made_while_the_event_was_open_for_editing():
+            _enable_config()
+            event = CommunityEventFactory(title="before", sync_state=CommunityEvent.SyncState.PENDING)
+            open_in_the_composer = CommunityEvent.objects.get(pk=event.pk)
+            client = _fake_client()
             with patch.object(gc.GoogleCalendarClient, "from_settings", return_value=client):
-                gc.push_community_event(moved_event)  # must not raise
-            client.insert_event.assert_not_called()
-            client.update_event.assert_not_called()
-            assert moved_event.google_event_id == "oldid"
-            assert moved_event.google_calendar_id == PUBLIC_CALENDAR_ID
-            assert moved_event.sync_state == CommunityEvent.SyncState.FAILED
+                event.push_to_google()
+                open_in_the_composer.title = "after"
+                open_in_the_composer.save_edit()
+                open_in_the_composer.push_to_google()
+            client.insert_event.assert_called_once()
+            assert client.update_event.call_args.args[1] == "gid"
+            event.refresh_from_db()
+            assert (event.title, event.google_event_id) == ("after", "gid")
+
+        def it_makes_an_event_deleted_by_hand_on_its_own_calendar_again():
+            _enable_config()
+            event = CommunityEventFactory(
+                google_event_id="oldid", google_calendar_id=PUBLIC_CALENDAR_ID, sync_state="synced"
+            )
+            client = _fake_client(update_event=MagicMock(side_effect=gc.GoogleCalendarGone("deleted")))
+            client.get_event = MagicMock(side_effect=gc.GoogleCalendarGone("deleted"))
+            with patch.object(gc.GoogleCalendarClient, "from_settings", return_value=client):
+                assert event.push_to_google() is True
+            assert (event.google_event_id, event.sync_state) == ("gid", "synced")
+
+        def it_pushes_nothing_for_an_event_taken_down_or_deleted_meanwhile():
+            event, calendars = _going("public")
+            CommunityEvent.objects.filter(pk=event.pk).update(moderation_state="draft")
+            assert _push(event, calendars) == (False, [])
+            stale = CommunityEvent.objects.get(pk=event.pk)
+            CommunityEvent.objects.all().delete()
+            with patch.object(gc.GoogleCalendarClient, "from_settings", return_value=calendars):
+                assert stale.push_to_google() is False
+
+        @pytest.mark.postgres_only
+        def it_holds_the_row_while_google_answers():
+            event, calendars = _going("public")
+            with CaptureQueriesContext(connection) as ran:
+                _push(event, calendars)
+            assert any("FOR UPDATE" in query["sql"] for query in ran.captured_queries)
+
+        def it_makes_no_second_copy_when_a_refused_move_reads_as_not_found():
+            event, calendars = _going("member")
+            calendars.refuse = {"move": [404]}
+            assert _push(event, calendars) == (False, ["move", "get", "get"])
+            assert (event.sync_state, calendars.where) == ("failed", {"oldid": PUBLIC_CALENDAR_ID})
+
+        def it_waits_when_google_cannot_say_where_the_event_is():
+            event, calendars = _going("member")
+            calendars.refuse = {"move": [404], "get": [500]}
+            assert _push(event, calendars) == (False, ["move", "get"])
+            assert calendars.where == {"oldid": PUBLIC_CALENDAR_ID}
+
+        @pytest.mark.parametrize("target", ["member", "public"])
+        def it_makes_an_event_deleted_by_hand_again(target):
+            event, calendars = _going(target)
+            calendars.where.clear()
+            assert _push(event, calendars)[0] is True
+            assert calendars.calls[-1][0] == "insert"
+            assert (event.google_event_id, event.sync_state) == ("newid", "synced")
+
+        def it_counts_a_cancelled_copy_as_deleted():
+            client = _fake_client()
+            client.get_event = MagicMock(return_value={"id": "x", "status": "cancelled"})
+            assert gc._copy_on(client, "cal", "x") is None
 
     def describe_failure():
         def it_marks_failed_with_a_truncated_error_and_never_raises():
@@ -437,6 +654,7 @@ def describe_GoogleCalendarClient():
             assert client.enabled is True
             sa.Credentials.from_service_account_info.assert_called_once()
             assert build.call_args.kwargs["cache_discovery"] is False
+            assert build.call_args.kwargs["http"].http.timeout == 8
 
         def it_accepts_base64_encoded_creds(settings):
             settings.GOOGLE_CALENDAR_SYNC_ENABLED = True
@@ -460,18 +678,36 @@ def describe_GoogleCalendarClient():
             service.events.return_value.insert.return_value.execute.return_value = {"id": "abc"}
             client = gc.GoogleCalendarClient(service=service)
             assert client.insert_event("cal", {"summary": "x"}) == {"id": "abc"}
+            assert service.events.return_value.insert.call_args.kwargs["sendUpdates"] == "none"
 
         def it_returns_the_resource_on_update():
             service = MagicMock()
-            service.events.return_value.update.return_value.execute.return_value = {"id": "abc"}
+            service.events.return_value.patch.return_value.execute.return_value = {"id": "abc"}
             client = gc.GoogleCalendarClient(service=service)
-            assert client.update_event("cal", "abc", {"summary": "x"}) == {"id": "abc"}
+            body = {"summary": "x", "location": "", "start": {"dateTime": "2027-01-07T18:00:00-08:00"}}
+            assert client.update_event("cal", "abc", body) == {"id": "abc"}
+            service.events.return_value.update.assert_not_called()
+            service.events.return_value.patch.assert_called_once_with(
+                calendarId="cal",
+                eventId="abc",
+                body={"summary": "x", "location": None, "start": {"date": None, **body["start"]}},
+                sendUpdates="none",
+                supportsAttachments=True,
+            )
+
+        def it_refuses_to_call_a_deleted_event_updated():
+            service = MagicMock()
+            service.events.return_value.patch.return_value.execute.return_value = {"id": "abc", "status": "cancelled"}
+            with pytest.raises(gc.GoogleCalendarGone) as caught:
+                gc.GoogleCalendarClient(service=service).update_event("cal", "abc", {"summary": "x"})
+            assert gc._is_gone(caught.value)
 
         def it_deletes_without_returning():
             service = MagicMock()
             service.events.return_value.delete.return_value.execute.return_value = ""
             client = gc.GoogleCalendarClient(service=service)
             assert client.delete_event("cal", "abc") is None
+            assert service.events.return_value.delete.call_args.kwargs["sendUpdates"] == "none"
 
         def it_wraps_httperror_as_googlecalendarerror():
             service = MagicMock()
@@ -580,6 +816,32 @@ def describe_find_event():
         service = MagicMock()
         service.events.return_value.list.return_value.execute.return_value = {}
         assert gc.GoogleCalendarClient(service).find_event("cal", "uid") is None
+
+
+def describe_find_master():
+    def it_picks_the_series_over_its_changed_dates():
+        service = MagicMock()
+        listed = {"items": [{"id": "e1_2", "recurringEventId": "e1"}, {"id": "e1"}]}
+        service.events.return_value.list.return_value.execute.return_value = listed
+        assert gc.GoogleCalendarClient(service).find_master("cal", "uid") == {"id": "e1"}
+        service.events.return_value.list.assert_called_once_with(calendarId="cal", iCalUID="uid", maxResults=250)
+
+    def it_returns_none_when_nothing_matches():
+        service = MagicMock()
+        service.events.return_value.list.return_value.execute.return_value = {}
+        assert gc.GoogleCalendarClient(service).find_master("cal", "uid") is None
+
+
+def describe_list_instances():
+    def it_reads_every_page_up_to_the_moment_asked_for():
+        service = MagicMock()
+        pages = [{"items": [{"id": "a"}], "nextPageToken": "p2"}, {"items": [{"id": "b"}]}]
+        service.events.return_value.instances.return_value.execute.side_effect = pages
+        until = timezone.now()
+        assert gc.GoogleCalendarClient(service).list_instances("cal", "e1", until=until) == [{"id": "a"}, {"id": "b"}]
+        calls = [call.kwargs for call in service.events.return_value.instances.call_args_list]
+        asked = {"calendarId": "cal", "eventId": "e1", "timeMax": until.isoformat(), "maxResults": 2500}
+        assert calls == [{**asked, "pageToken": None}, {**asked, "pageToken": "p2"}]
 
 
 @pytest.mark.django_db

@@ -1,12 +1,12 @@
 {% extends "hub/base.html" %}
 {% load static %}
-{% block title %}{% if event.pk %}Edit{% else %}Add{% endif %} event{% if guild %} · {{ guild.name }}{% endif %}{% endblock %}
+{% block title %}{% if event.pk or from_google %}Edit{% else %}Add{% endif %} event{% if guild %} · {{ guild.name }}{% endif %}{% endblock %}
 {% block back_url %}{{ cancel_url }}{% endblock %}
 {% block content %}
 {# Quill and the rich editor init, once, above the description field (core.widgets.RichBodyEditorWidget). #}
 {% include "_components/rich_editor_assets.html" %}
 <div x-data="{}">
-  <h1 class="hub-page-title">{% if event.pk %}Edit event{% else %}Add event{% endif %}{% if guild %} · {{ guild.name }}{% endif %}</h1>
+  <h1 class="hub-page-title">{% if event.pk or from_google %}Edit event{% else %}Add event{% endif %}{% if guild %} · {{ guild.name }}{% endif %}</h1>
 
   {% if google_sync_enabled and event.pk %}
   <div style="margin-bottom:0.75rem;">
@@ -21,6 +21,19 @@
   </div>
   {% endif %}
 
+  {% if from_google and form %}
+  {# An event made in Google Calendar (#1953): the save is what moves it here. #}
+  <div class="hub-card pl-nudge" style="margin-top:1rem;" data-from-google data-guidance-target="calendar.google-event-note">
+    <p class="pl-nudge__lead" style="margin-bottom:0;">This event was made in Google Calendar. Once you save it here, make changes here and not in Google Calendar.{% if event.series_ends_on and event.is_recurring %} It repeats until {{ event.series_ends_on|date:"M j, Y" }}.{% endif %}</p>
+  </div>
+  {% elif from_google %}
+  <div class="hub-card pl-nudge" style="margin-top:1rem;" data-google-refusal>
+    <p class="pl-nudge__lead">{{ google_refusal }}</p>
+    <a href="{{ cancel_url }}" class="pl-btn pl-btn--secondary">Back to the Calendar</a>
+  </div>
+  {% endif %}
+
+  {% if form %}
   {% comment %}
   scheduleLater drives the schedule toggle's reveal; hasAnnounceAt follows the "Announce at"
   input. Together they keep the Save button naming what the save will do: a cleared time
@@ -156,6 +169,7 @@
       {% endif %}
     </div>
   </form>
+  {% endif %}
   {% if skip_dates_url %}{% include "hub/partials/_event_skip_dates_forms.html" %}{% endif %}
   {% if delete_url %}
     {% include "components/confirm_modal.html" with confirm_id="delete-event" confirm_title="Delete this event?" confirm_message=delete_confirm_message confirm_action_url=delete_url confirm_button_text="Delete event" %}

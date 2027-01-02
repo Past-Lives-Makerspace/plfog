@@ -248,6 +248,10 @@ Wherever a page lists members to a guild's lead, its staff or an admin, each one
 - Such a page also includes `hub/partials/_member_guild_modal.html` once: an option that belongs to a guild asks which one when the viewer runs several.
 - Show it only when `runs_member_actions(request)` is true; `actionable_members(request)` is who a viewer may open it for.
 
+### Event card menu (`hub/partials/_event_menu.html`)
+
+An event card the viewer may manage carries the "..." in its top right corner, never buttons under the event (#1953): the Calendar's Events tab, its scheduled events and a guild page's calendar list. Edit, then Delete, which opens the card's confirm; an event made in Google Calendar has Edit alone. A new option on an event card goes in this menu. A card with nothing to offer has no menu.
+
 ### Confirm Modal (`components/confirm_modal.html`)
 
 For destructive actions (delete, void, deactivate).

@@ -150,6 +150,7 @@ from membership.permissions import (
     EventCreateMode,
     actionable_members,
     can_administer_events,
+    can_edit_calendar_entry,
     can_create_events,
     can_edit_event,
     can_fine,
@@ -172,8 +173,9 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from billing.models import Product
+    from hub.google_takeover import Original
     from hub.guild_tools import GuildToolsGuilds
-    from membership.models import OrientationAvailabilityBlock, OrientationBooking, OrientationSlot
+    from membership.models import CalendarEvent, OrientationAvailabilityBlock, OrientationBooking, OrientationSlot
     from membership.orientation_pricing import OrientationPrice
 
 logger = logging.getLogger("hub")
@@ -8824,7 +8826,7 @@ def guild_event_edit(request: HttpRequest, pk: int, event_pk: int | None = None)
             event.guild = guild
             if is_new:
                 event.created_by = request.user
-            event.save()
+            event.save_edit()
             event.add_gallery_images(form.gallery_files)
             # The form's flags are what the page told the editor a save would do: a new or
             # still-SCHEDULED event routes through schedule_or_go_live (a future publish_at
@@ -8975,7 +8977,7 @@ def _save_as_the_page_promised(
     user: User = request.user  # type: ignore[assignment]  # callers are @login_required
     if is_new:
         event.created_by = user
-    event.save()
+    event.save_edit()
     if form.saves_announce:
         event.schedule_or_go_live(actor=user, announce=form.announces)
     elif form.announced:
@@ -9064,6 +9066,130 @@ def event_edit(request: HttpRequest, event_pk: int | None = None) -> HttpRespons
             **skip_dates,
         },
     )
+
+
+@login_required
+def calendar_entry_edit(request: HttpRequest, pk: int) -> HttpResponse:
+    """The event composer over an event made in Google Calendar: ``/calendar/entries/<pk>/edit/`` (#1953).
+
+    For whoever :func:`can_edit_calendar_entry` lets in, 403 otherwise. Opening it reads the
+    event from Google and writes nothing; saving makes it a portal event
+    (:func:`hub.google_takeover.take_over`) and announces nothing. An event someone already
+    saved here opens as that portal event instead.
+    """
+    from hub.google_takeover import AlreadyTakenOver, portal_event_for
+    from membership.models import CalendarEvent
+
+    entry = CalendarEvent.objects.select_related("guild", "feed").filter(pk=pk).first()
+    if entry is None:
+        # The daily refresh, or someone's save, replaced the row since the page with this link was drawn.
+        messages.info(request, "That event has changed since. Open it again from the Calendar.")
+        return redirect(reverse("hub_community_calendar") + "?tab=events")
+    if not can_edit_calendar_entry(request, entry):
+        return HttpResponse("Forbidden", status=403)
+    taken = portal_event_for(entry)
+    if taken is not None:
+        return _open_taken_over(request, taken)
+    try:
+        return _google_event_composer(request, entry)
+    except AlreadyTakenOver as exc:
+        return _open_taken_over(request, exc.event)
+
+
+def _google_event_composer(request: HttpRequest, entry: CalendarEvent) -> HttpResponse:
+    """Open the composer on ``entry`` as Google has it now, or save it (see :func:`calendar_entry_edit`).
+
+    When Google cannot be read or does not take the save, the page says so and keeps what was typed.
+    """
+    from hub.google_takeover import OriginalUnavailable, draft_event, read_original, take_over
+    from membership.models import CommunityEvent
+
+    guild = entry.guild  # only a guild's own calendar sets one on a row this view serves
+    done_url = (
+        reverse("hub_guild_detail", args=[guild.slug])
+        if guild is not None
+        else reverse("hub_community_calendar") + "?tab=events"
+    )
+    refusal = ""
+    form: CommunityEventForm | None
+    try:
+        original = read_original(entry)
+    except OriginalUnavailable as exc:
+        refusal = str(exc)
+        event = CommunityEvent(rrule=_posted_repeat_rule(request))
+        # Opening it leaves nothing to fill a form in with; a save keeps the form as posted.
+        form = _google_event_form(request, event, guild, refusal) if request.method == "POST" else None
+    else:
+        event = draft_event(entry, original)
+        form = _google_event_form(request, event, guild, original=original)
+        if request.method == "POST" and form.is_valid():
+            event = form.save(commit=False)
+            form.apply_hero_crop_to_instance(event)
+            try:
+                take_over(entry, original, event, by=cast(User, request.user))
+            except OriginalUnavailable as exc:
+                # Rolled back: the page goes back to an event with no row of its own.
+                event = draft_event(entry, original)
+                form = _google_event_form(request, event, guild, str(exc), original=original)
+            else:
+                event.add_gallery_images(form.gallery_files)
+                messages.success(request, "Event saved.")
+                return redirect(done_url)
+    return render(
+        request,
+        "hub/community_event_edit.html",
+        {
+            **_get_hub_context(request),
+            "guild": guild,
+            "event": event,
+            "form": form,
+            "from_google": True,
+            "google_refusal": refusal,
+            "cancel_url": done_url,
+            "google_sync_enabled": _google_sync_enabled(),
+            **_event_photo_context(),
+            **event_media_context(event),
+        },
+    )
+
+
+def _google_event_form(
+    request: HttpRequest,
+    event: CommunityEvent,
+    guild: Guild | None,
+    refusal: str = "",
+    *,
+    original: Original | None = None,
+) -> CommunityEventForm:
+    """The composer's form over a Google-made ``event``, holding what was posted; ``refusal`` is why it was not saved.
+
+    ``original``, when it could be read, says what must stay as it is there (guests, mostly).
+    """
+    scope: dict[str, Any] = (
+        {"guild": guild} if guild is not None else {"guild_choices": _event_guild_choices(request, event)}
+    )
+    if original is not None:
+        scope |= {"audience_hold": original.audience_hold, "schedule_hold": original.schedule_hold}
+    posted = (request.POST, request.FILES) if request.method == "POST" else ()
+    form = CommunityEventForm(*posted, instance=event, can_choose_audience=True, from_google=True, **scope)
+    if refusal:
+        form.add_error(None, refusal)
+    return form
+
+
+def _open_taken_over(request: HttpRequest, event: CommunityEvent) -> HttpResponse:
+    """Send the editor of a Google-made event on to the portal event it already became (#1953)."""
+    messages.info(request, "This event is now edited in the portal. Here it is, with the latest changes.")
+    return redirect(reverse("hub_event_edit", args=[event.pk]))
+
+
+def _posted_repeat_rule(request: HttpRequest) -> str:
+    """The stored rule the composer's repeat picker posted back, or ``""`` for none or one that does not parse."""
+    from hub.forms import EventRepeatForm
+
+    form = EventRepeatForm(request.POST)
+    form.is_valid()
+    return form._repeat_stored_rule()
 
 
 @login_required
@@ -9702,9 +9828,9 @@ def _get_calendar_context(
     # Echo de-dup: hide the iCal copy of any event or class date FOG itself pushed to Google
     # (the daily read re-imports it as a CalendarEvent whose UID matches a stored
     # google_ical_uid), so nothing of ours shows twice on the calendar.
-    from hub.calendar_service import pushed_google_uids
+    from hub.calendar_service import our_feed_rows
 
-    events_qs = events_qs.exclude(uid__in=pushed_google_uids())
+    events_qs = events_qs.exclude(our_feed_rows())
     # CalendarEvent rows, optionally merged with synthetic guild entries (classes/orientations)
     # that duck-type CalendarEvent — hence the Any element type.
     all_events: list[Any] = list(events_qs.select_related("guild", "feed").order_by("start_dt"))
@@ -9750,11 +9876,17 @@ def _get_calendar_context(
     # manager when sync is on — never for a plain member.
     sync_flag_visible = _google_sync_enabled() and _viewing_as_admin(request)
 
+    # A guild's own feed shows on no Events tab (#1719), so its leads edit those events from here (#1953).
+    from hub.google_takeover import editable_entry_pks
+
+    editable = editable_entry_pks(request, all_events, guild) if guild is not None else set()
+
     return {
         **calendar_window_context(
             all_events, window, week_offset=week_offset, month_offset=month_offset, event_page=event_page
         ),
         "sync_flag_visible": sync_flag_visible,
+        "google_editable_pks": editable,
         "legend_guilds": legend_guilds,
         "calendar_feeds": calendar_feeds,
         "source_colors": source_colors,
@@ -9874,6 +10006,7 @@ def community_calendar(request: HttpRequest) -> HttpResponse:
     from django.core.paginator import Paginator
 
     from hub.calendar_entries import calendar_subscribe_links, upcoming_calendar_events
+    from hub.google_takeover import editable_entry_pks
     from membership.models import CommunityEvent
 
     ctx = _get_hub_context(request)
@@ -9891,6 +10024,8 @@ def community_calendar(request: HttpRequest) -> HttpResponse:
     events_paginator = Paginator(upcoming_calendar_events(), CALENDAR_PAGE_SIZE)
     cal_ctx["events_page_obj"] = events_paginator.get_page(request.GET.get("events_page", 1))
     cal_ctx["events_can_manage"] = can_manage
+    # The Events tab alone offers Edit on a Google-made event here; the grid's own lists offer none (#1953).
+    cal_ctx["events_tab_google_pks"] = editable_entry_pks(request, cal_ctx["events_page_obj"])
     # Managers only: site-wide events parked in SCHEDULED are invisible on the public list and
     # aren't in my_proposals (a direct create sets created_by, not submitted_by), so a
     # manager could never find them to edit/cancel — surface them in their own section.
@@ -9982,7 +10117,7 @@ def calendar_export_ics(request: HttpRequest) -> HttpResponse:
     """Download a combined iCal file of the shared calendar's upcoming events (guild feeds stay off, #1719)."""
     from membership.models import CalendarEvent, CommunityEvent
 
-    from hub.calendar_service import pushed_google_uids
+    from hub.calendar_service import our_feed_rows
 
     now = dj_timezone.now()
     horizon = now + timedelta(days=90)
@@ -9991,7 +10126,7 @@ def calendar_export_ics(request: HttpRequest) -> HttpResponse:
     events = (
         CalendarEvent.objects.on_shared_calendar()
         .filter(start_dt__gte=now, start_dt__lte=horizon)
-        .exclude(uid__in=pushed_google_uids())
+        .exclude(our_feed_rows())
         .select_related("guild")
         .order_by("start_dt")
     )

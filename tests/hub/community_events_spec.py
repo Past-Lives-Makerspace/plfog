@@ -1162,6 +1162,17 @@ def describe_events_tab_visibility():
         assert reverse("hub_event_edit", args=[live.pk]) not in page
         assert reverse("hub_event_delete", args=[live.pk]) not in page
         assert "pl-scheduled-events" not in page
+        assert "Actions for Open Mic Night" not in page
+
+    def it_gives_each_scheduled_event_a_confirm_of_its_own(client: Client):
+        _granted_user("cal_two", AdminCapability.Capability.EVENTS_APPROVER)
+        soon = {"moderation_state": "scheduled", "publish_at": timezone.now() + timedelta(days=3)}
+        parked = [CommunityEventFactory(community=True, title=title, **soon) for title in ("First", "Second")]
+        client.login(username="cal_two", password="pass")
+        page = client.get(reverse("hub_community_calendar")).content.decode()
+        for event in parked:
+            assert f"$dispatch('open-confirm', '{event.pk}-scheduled-delete')" in page
+            assert f'aria-label="Actions for {event.title}"' in page
 
 
 @pytest.mark.django_db
