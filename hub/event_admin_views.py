@@ -29,6 +29,7 @@ from hub.event_exports import stream_event_guests_csv
 from hub.event_lifecycle import EVENT_FACETS
 from hub.forms import EventStaffGuestForm
 from hub.permission_setup_views import page_setups
+from hub.reserve_guide import guide_url
 from hub.toast import trigger_toast
 from hub.view_as import events_admin_access_required
 from hub.views import _event_delete_confirm_message, _event_edit_url, _get_hub_context, _google_sync_enabled
@@ -129,7 +130,7 @@ def hub_admin_events(request: HttpRequest) -> HttpResponse:
             "mine_clear_url": _url_without("mine"),
             "search_preserved_fields": list(search_preserved.items()),
             "search_clear_url": _url_without("q"),
-            "add_url": reverse("hub_event_add"),
+            "add_url": guide_url("event", origin="manage-events"),
             **table,
             **page_setups(request, AdminCapability.Capability.EVENTS_APPROVER),
         },

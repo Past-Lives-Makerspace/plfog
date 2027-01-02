@@ -377,7 +377,7 @@ def describe_the_composer():
 
     def it_renders_the_create_mode_input_for_a_new_event(client: Client):
         _admin(client, "render_admin2")
-        html = client.get(reverse("hub_event_add")).content.decode()
+        html = client.get(reverse("hub_event_add"), follow=True).content.decode()
         assert 'id="gallery-create"' in html
         assert 'name="gallery_images"' in html
         assert 'data-help-key="teach.class-gallery"' not in html
@@ -389,5 +389,8 @@ def describe_the_composer():
         user = _user_with_role("render_lead")
         guild = GuildFactory(guild_lead=user.member)
         client.login(username="render_lead", password="pass")
-        assert 'name="gallery_images"' in client.get(reverse("hub_propose_event")).content.decode()
-        assert 'name="gallery_images"' in client.get(reverse("hub_guild_event_add", args=[guild.pk])).content.decode()
+        assert 'name="gallery_images"' in client.get(reverse("hub_propose_event"), follow=True).content.decode()
+        assert (
+            'name="gallery_images"'
+            in client.get(reverse("hub_guild_event_add", args=[guild.pk]), follow=True).content.decode()
+        )

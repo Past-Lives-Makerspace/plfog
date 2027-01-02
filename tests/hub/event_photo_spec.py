@@ -118,8 +118,8 @@ def describe_uploading_a_photo():
         user = _user_with_role("lead2")
         guild = GuildFactory(guild_lead=user.member)
         client.login(username="lead2", password="pass")
-        guild_html = client.get(reverse("hub_guild_event_add", args=[guild.pk])).content.decode()
-        propose_html = client.get(reverse("hub_propose_event")).content.decode()
+        guild_html = client.get(reverse("hub_guild_event_add", args=[guild.pk]), follow=True).content.decode()
+        propose_html = client.get(reverse("hub_propose_event"), follow=True).content.decode()
         assert 'enctype="multipart/form-data"' in guild_html
         assert 'enctype="multipart/form-data"' in propose_html
 

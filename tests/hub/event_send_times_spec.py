@@ -193,18 +193,16 @@ def describe_what_a_save_does():
 
 @pytest.mark.django_db
 def describe_the_save_button():
-    def _page(client: Client, event: CommunityEvent | None = None) -> bytes:
+    def _page(client: Client, event: CommunityEvent) -> bytes:
         user = _user_with_role("send_lead")
         guild = GuildFactory(guild_lead=user.member)
         client.login(username="send_lead", password="pass")
-        if event is None:
-            return client.get(reverse("hub_guild_event_add", args=[guild.pk])).content
         event.guild = guild
         event.save()
         return client.get(reverse("hub_guild_event_edit", args=[guild.pk, event.pk])).content
 
-    def it_says_save_and_announce_on_a_new_event(client: Client):
-        content = _page(client)
+    def it_says_save_and_announce_on_a_draft(client: Client):
+        content = _page(client, CommunityEventFactory(moderation_state=State.DRAFT))
         assert _save_label(content) == "Save and announce"
         # The label it switches to once a time is set. Anchored on the attribute: the changelog
         # renders on every page and says "Save and schedule" too.

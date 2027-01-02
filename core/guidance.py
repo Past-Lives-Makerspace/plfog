@@ -133,7 +133,7 @@ PAGE_NAMES = {
     "hub_equipment_manage": "Reservations › Manage",
     "hub_guild_detail": "Guild Page",
     "hub_guild_edit": "Guild Settings",
-    "hub_guild_event_add": "Add Event",
+    "hub_reserve": "Reserve or Create an Event",
     "hub_guild_orientations": "Guild Settings › Orientations",
     "hub_guild_voting": "Guild Voting",
     "hub_home": "Home",
@@ -177,6 +177,7 @@ TAB_NAMES = {
     "discord": "Discord",
     "content": "FAQ",
     "emails": "Email Log",
+    "event": "Create an Event",
     "events": "Events",
     "general": "General",
     "guilds": "Guilds",
@@ -203,6 +204,7 @@ TAB_NAMES = {
     "students": "My Past Students",
     "studio_hours": "Studio Hours",
     "welcome_email": "Welcome Email",
+    "where": "Where and When",
     "wiki": "Wiki",
 }
 
@@ -267,6 +269,43 @@ def _managed_item_slug(member: Member) -> dict[str, Any]:
     if not mine:
         raise ValueError(f"Member {member.pk} manages no item")
     return {"slug": mine[0].slug}
+
+
+def _may_make_events(member: Member) -> bool:
+    """Whether the guide (#1952) offers ``member`` Create an event, by their own roles."""
+    from core.models import SiteConfiguration
+    from membership.models import AdminCapability
+
+    Capability = AdminCapability.Capability
+    return (
+        member.is_fog_admin
+        or member.staffed_guilds.exists()
+        or member.has_admin_capability(Capability.EVENT_CREATOR)
+        or member.has_admin_capability(Capability.EVENTS_APPROVER)
+        or SiteConfiguration.load().member_event_policy != SiteConfiguration.MemberEventPolicy.DISABLED
+    )
+
+
+def _makes_events(member: Member) -> dict[str, Any]:
+    """The guide (#1952) for somebody it offers Create an event; ``ValueError`` for anyone else, so the entry is left out."""
+    if not _may_make_events(member):
+        raise ValueError(f"Member {member.pk} may not create an event")
+    return {}
+
+
+def _uses_the_guide(member: Member) -> dict[str, Any]:
+    """The guide (#1952) for somebody its button shows to: they may create an event or reserve a room.
+
+    Raises ``ValueError`` for anyone else, so the entry is left out.
+    """
+    from membership.models import Equipment
+
+    if _may_make_events(member):
+        return {}
+    rooms = list(Equipment.objects.active().exclude(kind=Equipment.Kind.TOOL).select_related("guild"))
+    if member.status != member.Status.ACTIVE or not member.reservable_equipment_ids(rooms):
+        raise ValueError(f"Member {member.pk} may neither create an event nor reserve a room")
+    return {}
 
 
 def _a_taught_class(member: Member) -> dict[str, Any]:
@@ -832,6 +871,22 @@ _GUIDANCE_LIST = (
         ),
         summary="Reserve a piece of guild equipment for a time.",
     ),
+    # The guide (#1952): one page to reserve a room, open a tool or create an event.
+    Guidance(
+        key="calendar.reserve-guide",
+        audiences=("members", "guild-staff", "admins"),
+        title="Reserve or Create an Event",
+        keywords=("book a room", "room", "space", "hold", "add event", "new event", "propose an event", "meeting"),
+        summary="Reserve a room for a time, or create an event, in one place.",
+        url_name="hub_reserve",
+        url_kwargs=_uses_the_guide,
+        steps=(
+            "Press Reserve or Create an Event on the Calendar, Reservations or your guild's page.",
+            "Pick what you would like to do, then the room, the date and the time. You see what else is there that day.",
+            "For an event, add its details. Nothing is saved until you press the button on Review.",
+            "A reservation shows on the Calendar with what it is for. Members are not notified.",
+        ),
+    ),
     # Rooms and who can reserve them (#1952): the item manage page's Who Can Reserve tab.
     Guidance(
         key="reservations.who-can-reserve",
@@ -1080,15 +1135,16 @@ _GUIDANCE_LIST = (
             "RSVP with one tap and say how many you are bringing. Anyone can RSVP with a name and an email.",
         ),
     ),
-    # The clash check under Location (#1952), on the event and class forms; it opens the staffer's guild event form.
+    # The clash check under Location (#1952), on the event and class forms; it opens the guide's second step.
     Guidance(
         key="calendar.taken-locations",
         audiences=("instructors", "guild-staff"),
         title="Taken Locations",
         keywords=("location", "room", "clash", "conflict", "double booked", "overlap"),
         summary="See what else is in a Location before you put a class or an event there.",
-        url_name="hub_guild_event_add",
-        url_kwargs=_staffed_guild_pk,
+        url_name="hub_reserve",
+        query={"what": "event", "step": "where"},
+        url_kwargs=_makes_events,
         steps=(
             "Pick a Location and a time on an event or a class. What else is there then shows right under it.",
             "Red means it is taken. Pick another time or Location. A class still saves as a draft.",

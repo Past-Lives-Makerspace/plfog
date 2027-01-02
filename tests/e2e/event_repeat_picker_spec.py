@@ -13,6 +13,7 @@ from django.urls import reverse
 from playwright.sync_api import expect
 
 from membership.models import CommunityEvent
+from tests.e2e.guide_steps import NEXT, SAVE, open_event_details
 from tests.membership.factories import GuildFactory, MembershipPlanFactory
 
 LEAD_EMAIL = "repeat-picker-lead@example.com"
@@ -27,9 +28,9 @@ def _seed_lead() -> int:
     return GuildFactory(guild_lead=user.member).pk
 
 
-def _type_start(page, value: str) -> None:
-    # Filling a datetime input already fires change; the picker re-draws once the start settles.
-    page.fill("#id_starts_at", value)
+def _open_picker(page) -> None:
+    """Event Details of a new event on December 30 2037, 6 PM; the picker re-draws once the start settles."""
+    open_event_details(page, "2037-12-30T18:00", "2037-12-30T20:00")
     page.wait_for_load_state("networkidle")
 
 
@@ -38,9 +39,8 @@ def describe_the_repeat_picker():
         guild_pk = _seed_lead()
         login_via_code(LEAD_EMAIL)
         page.goto(live_server.url + reverse("hub_guild_event_add", args=[guild_pk]))
+        _open_picker(page)
         page.fill("#id_title", "Woodshop Guild meeting")
-        page.fill("#id_ends_at", "2037-12-30T20:00")
-        _type_start(page, "2037-12-30T18:00")
         # The quick picks name the start's day: the last Wednesday of December.
         expect(page.locator(f"{PICK} option[value='monthly_last']")).to_have_text("Monthly on the last Wednesday")
         expect(page.locator(f"{PICK} option[value='weekly']")).to_have_text("Weekly on Wednesday")
@@ -60,8 +60,9 @@ def describe_the_repeat_picker():
         expect(page.locator(SUMMARY)).to_contain_text("Every 2 weeks on Monday and Thursday")
         expect(page.locator(SUMMARY)).to_contain_text("so the series starts Thu, Dec 31.")
 
-        page.locator("#event-save").click()
-        page.wait_for_url(lambda url: "/add/" not in url)
+        page.locator(NEXT).click()
+        page.locator(SAVE).click()
+        page.wait_for_url(lambda url: "/reserve/" not in url)
         event = CommunityEvent.objects.get(guild_id=guild_pk)
         assert event.rrule == "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH"
 
@@ -77,7 +78,7 @@ def describe_the_repeat_picker():
         guild_pk = _seed_lead()
         login_via_code(LEAD_EMAIL)
         page.goto(live_server.url + reverse("hub_guild_event_add", args=[guild_pk]))
-        _type_start(page, "2037-12-30T18:00")
+        _open_picker(page)
         expect(page.locator(f"{PICK} option[value='weekly']")).to_have_text("Weekly on Wednesday")
         page.select_option(PICK, "custom")
         page.select_option("#id_repeat_unit", "MONTHLY")

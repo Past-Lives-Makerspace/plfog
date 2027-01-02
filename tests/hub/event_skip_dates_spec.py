@@ -115,7 +115,7 @@ def describe_the_card():
         client.login(username="lead", password="pass")
         assert (
             "data-event-skipped-dates"
-            not in client.get(reverse("hub_guild_event_add", args=[guild.pk])).content.decode()
+            not in client.get(reverse("hub_guild_event_add", args=[guild.pk]), follow=True).content.decode()
         )
 
 

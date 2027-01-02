@@ -84,23 +84,23 @@ def _messages(response) -> list[str]:
 def describe_the_composer_switch():
     def it_is_offered_to_an_admin_adding_an_event(client: Client):
         _login_admin(client)
-        html = client.get(reverse("hub_event_add")).content.decode()
+        html = client.get(reverse("hub_event_add"), follow=True).content.decode()
         assert _TOGGLE in html
         assert "data-quiet-publish" in html
         assert "Announce now on Manage Events" in html  # the help bubble says how to send it later
 
     def it_is_offered_to_a_calendar_administrator(client: Client):
         _login_granted(client, "quiet_approver", AdminCapability.Capability.EVENTS_APPROVER)
-        assert _TOGGLE in client.get(reverse("hub_event_add")).content.decode()
+        assert _TOGGLE in client.get(reverse("hub_event_add"), follow=True).content.decode()
 
     def it_is_offered_to_an_admin_on_a_guild_composer(client: Client):
         _login_admin(client, "quiet_guild_admin")
         guild = GuildFactory()
-        assert _TOGGLE in client.get(reverse("hub_guild_event_add", args=[guild.pk])).content.decode()
+        assert _TOGGLE in client.get(reverse("hub_guild_event_add", args=[guild.pk]), follow=True).content.decode()
 
     def it_is_hidden_from_a_granted_event_creator(client: Client):
         _login_granted(client, "quiet_creator", AdminCapability.Capability.EVENT_CREATOR)
-        response = client.get(reverse("hub_event_add"))
+        response = client.get(reverse("hub_event_add"), follow=True)
         assert response.status_code == 200
         assert _TOGGLE not in response.content.decode()
         assert response.context["form"].offers_quiet_publish is False
@@ -109,7 +109,7 @@ def describe_the_composer_switch():
         user = _user("quiet_lead")
         guild = GuildFactory(guild_lead=user.member)
         client.login(username="quiet_lead", password="pass")
-        assert _TOGGLE not in client.get(reverse("hub_guild_event_add", args=[guild.pk])).content.decode()
+        assert _TOGGLE not in client.get(reverse("hub_guild_event_add", args=[guild.pk]), follow=True).content.decode()
 
     def it_is_hidden_on_a_live_event(client: Client):
         _login_admin(client, "quiet_live_admin")

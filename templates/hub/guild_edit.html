@@ -398,7 +398,7 @@ confirm modal carries its own POST form, and template content can't nest a form.
       Schedule your guild's meetings and events. They show on the Calendar and the guild's own calendar, and members get a heads-up when a new one goes up.
     </p>
     <div style="margin-bottom:1.5rem;">
-      <a href="{% url 'hub_guild_event_add' guild.pk %}" class="pl-btn pl-btn--primary">+ Add event</a>
+      <a href="{% url 'hub_reserve' %}?what=event&amp;guild={{ guild.pk }}" class="pl-btn pl-btn--primary">Reserve or Create an Event</a>
     </div>
     {% if events %}
     <div style="display:flex; flex-direction:column; gap:1rem;">

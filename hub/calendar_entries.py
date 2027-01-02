@@ -413,22 +413,27 @@ def confirmed_reservation_entries(
 
     A reservation reads "Laser cutter · Sam R.", or "Laser cutter · Reserved" when
     ``name_reservers`` is off (a signed out visitor on the public Calendar). A request
-    awaiting approval, a cancelled reservation and a manager's block (#657) are absent. A
+    awaiting approval, a cancelled reservation and a manager's block on a tool (#657) are absent.
+    A room or space reads what it is for, "Visual Arts · Guild Meeting" (#1952), a hold included. A
     season reservation (#1095) is an all day entry once in every week it covers
     (:func:`_season_entries`), since the grid draws an entry on its first day only. One query.
     """
     from django.db.models import Q
 
-    from membership.models import EquipmentReservation
+    from membership.models import Equipment, EquipmentReservation
 
     def reserver(reservation: EquipmentReservation) -> str:
-        return reservation.member.short_name if name_reservers else "Reserved"
+        if not name_reservers:
+            return "Reserved"
+        in_a_room = reservation.equipment.kind != Equipment.Kind.TOOL
+        return (reservation.purpose if in_a_room else "") or reservation.member.short_name
 
     window_starts_at = timezone.make_aware(datetime.combine(fetch_from, time.min))
     window_ends_at = timezone.make_aware(datetime.combine(fetch_to + timedelta(days=1), time.min))
     rows = list(
         EquipmentReservation.objects.confirmed()
-        .reservations()  # a manager's block stays off the calendar feed (#657)
+        # A manager's block on a tool stays off the calendar feed (#657); a room held for something is on it (#1952).
+        .exclude(kind=EquipmentReservation.Kind.BLOCK, equipment__kind=Equipment.Kind.TOOL)
         .filter(equipment__in=items)
         .filter(
             # A time slot starts in the window; a season (#1095) only has to overlap it.

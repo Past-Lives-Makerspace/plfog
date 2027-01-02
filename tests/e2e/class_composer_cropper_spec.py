@@ -30,6 +30,7 @@ from playwright.sync_api import expect
 from classes.factories import ClassOfferingFactory, InstructorFactory, UserFactory
 from classes.models import ClassOffering
 from membership.models import Member
+from tests.e2e.guide_steps import open_event_details
 from tests.membership.factories import MembershipPlanFactory
 
 EMAIL = "cropper-teacher@example.com"
@@ -857,6 +858,7 @@ def describe_the_box_with_no_saved_crop():
         _seed_instructor()
         login_via_code(EMAIL)
         page.goto(f"{live_server.url}{reverse('hub_propose_event')}")
+        open_event_details(page, "2037-12-30T18:00", "2037-12-30T20:00")
         page.locator('#hero-upload-zone input[type="file"]').set_input_files(
             str(_png(tmp_path / "event.png", 1200, 1200))
         )

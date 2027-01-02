@@ -789,7 +789,7 @@ def describe_guild_edit_tabs():
         assert b">Links</button>" in response.content
         # The formerly-standalone sections now render inline on the same page.
         assert b"+ Add meeting notes" in response.content
-        assert b"+ Add event" in response.content
+        assert b"Reserve or Create an Event" in response.content
         orientations_page = reverse("hub_guild_orientations", args=[guild.pk])
         assert f'<a href="{orientations_page}" class="vote-tab"'.encode() in response.content
         assert b"section = 'orientations'" not in response.content

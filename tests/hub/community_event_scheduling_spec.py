@@ -200,7 +200,7 @@ def describe_edit_page_template_state():
         user = _user_with_role("tmpl_lead")
         guild = GuildFactory(guild_lead=user.member)
         client.login(username="tmpl_lead", password="pass")
-        resp = client.get(reverse("hub_guild_event_add", args=[guild.pk]))
+        resp = client.get(reverse("hub_guild_event_add", args=[guild.pk]), follow=True)
         content = resp.content
         assert b"Announcements &amp; reminders" in content
         assert b"Schedule the announcement for later" in content

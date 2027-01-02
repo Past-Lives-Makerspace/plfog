@@ -1,0 +1,179 @@
+/* "Reserve or Create an Event" (#1952, templates/hub/reserve_guide.html). The cards, step bar, day list and
+   clash message are the hub's own; this is only how the guide lays them out. */
+.pl-reserve {
+    max-width: 720px;
+}
+
+.pl-reserve__title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.625rem;
+    scroll-margin-top: 5rem;
+}
+
+.pl-reserve .pl-phase-tabs,
+.pl-reserve .pl-tab-picker {
+    margin-top: 1.5rem;
+    margin-bottom: 0;
+}
+
+.pl-reserve__card {
+    padding: 1.5rem;
+    margin-top: 1.5rem;
+}
+
+/* A group that belongs to one answer: a fieldset for its disabled, not for its looks. */
+.pl-reserve__only {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.pl-reserve__card .pl-form-group > input[type="text"],
+.pl-reserve__card .pl-form-group > input[type="url"],
+.pl-reserve__card .pl-form-group > select {
+    max-width: 520px;
+}
+
+.pl-reserve__only + .pl-reserve__only,
+.pl-form-group + .pl-reserve__only {
+    margin-top: 1.25rem;
+}
+
+/* The two cards after Event Details in the same step. */
+.pl-reserve__only > .hub-card + .hub-card {
+    margin-top: 1.5rem;
+}
+
+.pl-reserve__when {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-top: 1.25rem;
+}
+
+/* The two times sit in the same row as the date. */
+.pl-reserve__times {
+    display: contents;
+}
+
+.pl-reserve__when .pl-form-group {
+    flex: 0 1 11rem;
+    min-width: 9rem;
+    margin-bottom: 0;
+}
+
+.pl-reserve__when input,
+.pl-reserve__when select {
+    box-sizing: border-box;
+    width: 100%;
+    height: 2.5rem;
+}
+
+.pl-reserve [data-time-error],
+.pl-reserve [data-where-error] {
+    margin-top: 0.75rem;
+}
+
+.pl-reserve__later {
+    margin-top: 1.25rem;
+}
+
+.pl-reserve__end-day {
+    max-width: 11rem;
+    margin-top: 1rem;
+}
+
+.pl-reserve__day:not(:empty) {
+    margin-top: 1.5rem;
+}
+
+.pl-reserve__day-title {
+    margin: 0 0 0.75rem;
+}
+
+.pl-reserve__open {
+    margin-top: 1.5rem;
+}
+
+.pl-reserve__open .pl-space-open-fields {
+    margin-bottom: 0;
+}
+
+.pl-reserve__open .pl-form-group {
+    margin-top: 1rem;
+}
+
+/* The shared Event page card's boxes, sized to what they hold here too. */
+.pl-reserve .pl-event-page-card input[type="text"] {
+    max-width: 520px;
+}
+
+.pl-reserve .pl-event-page-card input[type="number"] {
+    max-width: 6rem;
+}
+
+.pl-reserve__leaves {
+    margin: 1.5rem 0 0;
+    color: var(--hub-text-muted);
+}
+
+.pl-reserve__photos {
+    margin: 0 0 1.25rem;
+}
+
+.pl-reserve__heading {
+    margin: 0;
+}
+
+.pl-reserve-sum {
+    margin: 1rem 0 0;
+}
+
+.pl-reserve-sum > div {
+    display: flex;
+    gap: 1rem;
+    padding: 0.625rem 0;
+    border-top: 1px solid var(--hub-border);
+}
+
+.pl-reserve-sum dt {
+    flex: 0 0 8rem;
+    color: var(--hub-text-muted);
+}
+
+.pl-reserve-sum dd {
+    min-width: 0;
+    margin: 0;
+    color: var(--hub-text);
+    overflow-wrap: anywhere;
+}
+
+.pl-reserve__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 1.5rem;
+}
+
+@media (max-width: 640px) {
+    .pl-reserve__actions > * {
+        flex: 1 1 100%;
+        min-height: 48px;
+    }
+
+    .pl-reserve__when > .pl-form-group {
+        flex: 1 1 100%;
+    }
+
+    .pl-reserve__times > .pl-form-group {
+        flex: 1 1 8rem;
+        min-width: 0;
+    }
+
+    .pl-reserve-sum dt {
+        flex-basis: 7.5rem;
+    }
+}

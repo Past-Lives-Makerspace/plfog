@@ -82,7 +82,7 @@ def describe_create():
         _member("vidf1")
         _set_policy(SiteConfiguration.MemberEventPolicy.OPEN)
         client.login(username="vidf1", password="pass")
-        resp = client.get(reverse("hub_propose_event"))
+        resp = client.get(reverse("hub_propose_event"), follow=True)
         assert b"Video link" in resp.content
 
     def it_saves_a_video_url_on_the_proposal(client: Client):
@@ -124,7 +124,7 @@ def describe_create():
         _member("g2")
         _set_policy(SiteConfiguration.MemberEventPolicy.APPROVAL)
         client.login(username="g2", password="pass")
-        resp = client.get(reverse("hub_propose_event"))
+        resp = client.get(reverse("hub_propose_event"), follow=True)
         assert "google_calendar_target" not in resp.context["form"].fields
         assert "event_type" not in resp.context["form"].fields
 
@@ -142,8 +142,8 @@ def describe_create():
         GuildFactory(name="Metals", guild_lead=user.member)
         _set_policy(SiteConfiguration.MemberEventPolicy.APPROVAL)
         client.login(username="g3", password="pass")
-        html = client.get(reverse("hub_propose_event")).content.decode()
-        assert "Who is the audience?" in html
+        html = client.get(reverse("hub_propose_event"), follow=True).content.decode()
+        assert "Who is it for?" in html
         assert "What kind of event is this?" in html
 
     def it_lets_a_guild_lead_propose_their_guilds_meeting(client: Client):
@@ -169,7 +169,7 @@ def describe_create():
         GuildFactory(name="Someone Elses")
         _set_policy(SiteConfiguration.MemberEventPolicy.APPROVAL)
         client.login(username="g5", password="pass")
-        resp = client.get(reverse("hub_propose_event"))
+        resp = client.get(reverse("hub_propose_event"), follow=True)
         assert list(resp.context["form"].fields["guild"].queryset) == [mine]
 
     def it_offers_a_plain_member_every_active_guild(client: Client):
@@ -178,7 +178,7 @@ def describe_create():
         GuildFactory(name="Retired Guild", is_active=False)
         _set_policy(SiteConfiguration.MemberEventPolicy.APPROVAL)
         client.login(username="g6", password="pass")
-        resp = client.get(reverse("hub_propose_event"))
+        resp = client.get(reverse("hub_propose_event"), follow=True)
         assert list(resp.context["form"].fields["guild"].queryset) == [open_to_all]
 
     def it_re_renders_with_errors_on_an_invalid_submission(client: Client):
@@ -264,11 +264,11 @@ def describe_my_proposals_surface():
         resp = client.get(reverse("hub_community_calendar"))
         assert b"Someone Elses" not in resp.content
 
-    def it_shows_the_empty_state_on_the_propose_page(client: Client):
+    def it_shows_the_empty_state_when_a_posted_proposal_is_refused(client: Client):
         _member("mp3")
         _set_policy(SiteConfiguration.MemberEventPolicy.APPROVAL)
         client.login(username="mp3", password="pass")
-        resp = client.get(reverse("hub_propose_event"))
+        resp = client.post(reverse("hub_propose_event"), data=_payload(title=""))
         assert b"You haven't proposed any events yet." in resp.content
 
 

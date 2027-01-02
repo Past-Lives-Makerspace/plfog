@@ -1,0 +1,204 @@
+{% extends "hub/base.html" %}
+{% load guidance static tab_picker %}
+{% block title %}Reserve or Create an Event{% endblock %}
+{% block back_url %}{{ guide.cancel_url }}{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'css/reserve.css' %}">
+{% endblock %}
+{% comment %}
+The guide (#1952, part 3; hub/reserve_views.py): reserve a room or space, open a tool, or create an event. One form
+in four steps; plReserveGuide (static/js/reserve_guide.js) shows one at a time, draws the day and the clash message
+from hub_reserve_day, and writes Review. Only the button on Review saves. Each step is a pane numbered
+data-composer-step, which static/js/composer_validation.js reads, and what belongs to one answer sits in a fieldset
+that is disabled while another is picked, so it is neither checked nor posted.
+
+form is the event form of whoever is asking (None when they may create none), room_form the reservation.
+{% endcomment %}
+{% block content %}
+{# Quill and the rich editor init, once, above the description field (core.widgets.RichBodyEditorWidget). #}
+{% include "_components/rich_editor_assets.html" %}
+<div class="pl-reserve" x-data="plReserveGuide()" data-config="{{ config_json }}"
+     data-road="{% if form.submits_for_review or road.is_proposal %}review{% else %}direct{% endif %}"
+     data-guild="{{ road.guild.name|default:'' }}"
+     @submit.capture="submitting($event)" @change="changed($event)" @input="typed()" @keydown.enter="entered($event)">
+  <div class="pl-reserve__title" x-ref="top">
+    <h1 class="hub-page-title">Reserve or Create an Event</h1>
+    {% whats_new_button "calendar" %}
+  </div>
+
+  {% tab_picker "Steps" %}
+  <div class="pl-phase-tabs" role="tablist" aria-label="Steps">
+    {% for number, title in tabs %}
+    {% if number > 2 %}<template x-if="hasStep({{ number }})">{% endif %}
+    <button type="button" class="pl-phase-tab" role="tab" data-step-tab="{{ number }}"{% if number == config.phase %} aria-selected="true"{% endif %}
+            :aria-selected="phase === {{ number }}" :aria-invalid="errorSteps.includes({{ number }})"
+            :class="{ 'pl-phase-tab--active': phase === {{ number }}, 'pl-phase-tab--done': done({{ number }}), 'pl-phase-tab--error': errorSteps.includes({{ number }}) }"
+            @click="goTo({{ number }})">{% if number == 4 %}<span x-text="hasStep(3) ? '4. Review' : '3. Review'">4. Review</span>{% else %}{{ number }}. {{ title }}{% endif %}<span class="pl-phase-tab__mark" aria-hidden="true" x-show="done({{ number }})" x-cloak>&#10003;</span><span class="pl-phase-tab__mark" aria-hidden="true" x-show="errorSteps.includes({{ number }})" x-cloak>&#9679;</span></button>
+    {% if number > 2 %}</template>{% endif %}
+    {% endfor %}
+  </div>
+  {% endtab_picker %}
+
+  {# novalidate: the browser cannot point at a box inside a hidden step; composer_validation.js does, reading the same attributes, and the server is the gate. #}
+  <form method="post" enctype="multipart/form-data" x-ref="form" novalidate data-pl-busy-submit
+        @htmx:after-request="if ($event.target === $refs.form &amp;&amp; !$event.detail.successful) saving = false">
+    {% csrf_token %}
+
+    {# ── 1. Start ── #}
+    <div class="hub-card pl-reserve__card" data-composer-step="1" x-show="phase === 1"{% if config.phase != 1 %} x-cloak{% endif %}>
+      <div class="pl-form-group">
+        <span class="pl-form-label" id="reserve-what-label">What would you like to do?</span>
+        <div class="pl-radio-group" role="radiogroup" aria-labelledby="reserve-what-label" data-guidance-target="reservations.what">
+          {% for value, label, hint in guide.choices %}
+          <label class="pl-radio-option"><input type="radio" name="what" value="{{ value }}" x-model="what" required{% if value == config.what %} checked{% endif %}><span class="pl-radio-option__label">{{ label }}<span class="pl-radio-option__hint">{{ hint }}</span></span></label>
+          {% endfor %}
+        </div>
+      </div>
+      {% if form.google_calendar_target %}
+      <fieldset class="pl-reserve__only" :disabled="what !== 'event'" x-show="what === 'event'"{% if config.what != 'event' %} x-cloak{% endif %}>
+        {% include "components/radio_group.html" with field=form.google_calendar_target choice_hints=audience_hints field_hint=" " %}
+      </fieldset>
+      {% endif %}
+    </div>
+
+    {# ── 2. Where and When ── #}
+    <div class="hub-card pl-reserve__card" data-composer-step="2" x-show="phase === 2"{% if config.phase != 2 %} x-cloak{% endif %}>
+      {% if form %}
+      <fieldset class="pl-reserve__only" :disabled="what !== 'event'" x-show="what === 'event'"{% if config.what != 'event' %} x-cloak{% endif %} data-guidance-target="calendar.event-location">
+        <div class="pl-form-group">
+          <label class="pl-form-label" for="id_area">Location</label>
+          {# Blank means Somewhere Else, so the first line, also blank, is told apart by data-pick. #}
+          <select name="area" id="id_area" x-ref="area" @change="placeChanged()">
+            <option value="" data-pick>Pick a location</option>
+            {% for option in form.area %}{% if option.data.value %}<option value="{{ option.data.value }}"{% if option.data.selected %} selected{% endif %}>{{ option.choice_label }}</option>{% endif %}{% endfor %}
+            <option value=""{% if form.is_bound and not form.area.value %} selected{% endif %}>{{ form.area.field.empty_label }}</option>
+          </select>
+          {% for error in form.area.errors %}<p class="pl-field-error">{{ error }}</p>{% endfor %}
+          <p class="pl-field-hint">Pick Somewhere Else for an online or outside event.</p>
+        </div>
+      </fieldset>
+      {% endif %}
+      {% if guide.rooms %}
+      <fieldset class="pl-reserve__only" :disabled="what !== 'room'" x-show="what === 'room'"{% if config.what != 'room' %} x-cloak{% endif %}>
+        <div class="pl-form-group">
+          <label class="pl-form-label" for="id_item">Location</label>
+          <select name="item" id="id_item" x-ref="room" required @change="placeChanged()">
+            <option value="" data-pick>Pick a room or space</option>
+            {% for room in guide.rooms %}<option value="{{ room.equipment.pk }}" data-url="{{ room.page_url }}"{% if room.opens_own_page %} data-own="1"{% endif %}{% if room.equipment.pk|stringformat:"s" == room_form.item.value|stringformat:"s" %} selected{% endif %}>{{ room.equipment.name }}</option>{% endfor %}
+          </select>
+          {% for error in room_form.item.errors %}<p class="pl-field-error">{{ error }}</p>{% endfor %}
+          <p class="pl-field-hint">Rooms and spaces you can reserve.</p>
+        </div>
+      </fieldset>
+      {% endif %}
+      {% if guide.tools %}
+      <fieldset class="pl-reserve__only" :disabled="what !== 'tool'" x-show="what === 'tool'"{% if config.what != 'tool' %} x-cloak{% endif %}>
+        <div class="pl-form-group">
+          <label class="pl-form-label" for="id_tool">Tool</label>
+          <select name="item" id="id_tool" x-ref="tool" required @change="placeChanged()">
+            <option value="" data-pick>Pick a tool</option>
+            {% for tool in guide.tools %}<option value="{{ tool.equipment.pk }}" data-url="{{ tool.page_url }}">{{ tool.equipment.name }}</option>{% endfor %}
+          </select>
+          <p class="pl-field-hint">Its page opens next, with its schedule.</p>
+        </div>
+      </fieldset>
+      {% endif %}
+
+      <div class="pl-reserve__when" data-guidance-target="reservations.when">
+        <div class="pl-form-group">
+          <label class="pl-form-label" for="reserve-day">Date</label>
+          <input type="date" id="reserve-day" name="day" x-model="day" :required="!leaves()" @change="syncTimes()" @click="(() => { try { $el.showPicker() } catch (e) {} })()">
+        </div>
+        <fieldset class="pl-reserve__only pl-reserve__times" :disabled="leaves()" x-show="!leaves()">
+          <div class="pl-form-group">
+            <label class="pl-form-label" for="reserve-start">Start time</label>
+            <select id="reserve-start" name="start" x-model="start" required @change="syncTimes()">
+              <option value="">Pick a time</option>
+              {% for value, label in times %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="pl-form-group">
+            <label class="pl-form-label" for="reserve-end">End time</label>
+            <select id="reserve-end" name="end" x-ref="end" x-model="end" required @change="syncTimes()">
+              <option value="">Pick a time</option>
+              {% for value, label in times %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+            </select>
+          </div>
+        </fieldset>
+      </div>
+      {# What the forms read, written from the three controls above (static/js/reserve_guide.js). #}
+      <input type="hidden" name="starts_at" id="id_starts_at" x-ref="starts" value="{{ config.startsAt }}">
+      <input type="hidden" name="ends_at" id="id_ends_at" x-ref="ends" value="{{ config.endsAt }}">
+      {% for error in time_errors %}<p class="pl-field-error" data-time-error>{{ error }}</p>{% endfor %}
+      {% if form %}
+      {# An event may run past midnight or over several days, as on today's form. #}
+      <fieldset class="pl-reserve__only pl-reserve__later" :disabled="what !== 'event'" x-show="what === 'event'"{% if config.what != 'event' %} x-cloak{% endif %}>
+        <div class="pl-toggle-row">
+          <div class="pl-toggle-info"><div class="pl-toggle-label">It ends on another day</div></div>
+          <label class="pl-toggle"><input type="checkbox" id="reserve-later" x-model="endsLater" @change="$nextTick(() => syncTimes())"><span class="pl-toggle__slider"></span><span class="sr-only">It ends on another day</span></label>
+        </div>
+        <div class="pl-form-group pl-reserve__end-day" x-show="endsLater" x-cloak>
+          <label class="pl-form-label" for="reserve-end-day">End date</label>
+          <input type="date" id="reserve-end-day" name="end_day" x-model="endDay" :required="endsLater" :disabled="!endsLater" @change="syncTimes()" @click="(() => { try { $el.showPicker() } catch (e) {} })()">
+        </div>
+      </fieldset>
+      {% endif %}
+
+      {# The day at that place and what clashes with the time picked, asked again whenever either changes. #}
+      <div class="pl-reserve__day" x-ref="day" aria-live="polite" data-url="{% url 'hub_reserve_day' %}" hx-sync="this:replace">{% if panel %}{% include "hub/partials/_reserve_day.html" %}{% endif %}</div>
+      {% if where_error %}<p class="pl-field-error" data-where-error role="alert">{{ where_error }}</p>{% endif %}
+
+      <div class="pl-reserve__open" x-show="!leaves()">
+        {% include "components/space_open_fields.html" with open_field=space_form.space_open note_field=space_form.space_note %}
+      </div>
+      <p class="pl-reserve__leaves" x-show="leaves() &amp;&amp; what === 'room'" x-cloak>This one is booked on its own page, which opens next.</p>
+    </div>
+
+    {# ── 3. Event Details: every other field of the event form. ── #}
+    {% if form %}
+    <fieldset class="pl-reserve__only" data-composer-step="3" :disabled="what !== 'event'" x-show="phase === 3"{% if config.phase != 3 %} x-cloak{% endif %}>
+      <div class="hub-card pl-reserve__card">
+        {% if details_errors %}<div class="pl-form-group" data-form-errors>{% for error in details_errors %}<p class="pl-field-error">{{ error }}</p>{% endfor %}</div>{% endif %}
+        {% if lost_photos %}<p class="pl-field-hint pl-reserve__photos" data-lost-photos>Pick your photos again. A browser can't keep them when a save is refused.</p>{% endif %}
+        {% include "components/form_field.html" with field=form.title %}
+        {% if form.event_type %}{% include "components/radio_group.html" with field=form.event_type choice_hints=kind_hints %}{% endif %}
+        {% if form.guild %}{% include "components/form_field.html" with field=form.guild field_hint=guild_hint %}{% endif %}
+        {# The repeat picker (#1780); the reminder toggles listen to this stable wrapper, since the picker inside re-draws itself. #}
+        <div id="event-repeat-host" class="pl-repeat-host">{% include "hub/partials/_event_repeat_field.html" with picker=form.repeat_picker %}</div>
+        {% include "components/form_field.html" with field=form.location field_hint="Which table or corner, a street address, or a video link. Optional." %}
+        {% include "hub/partials/_event_story_fields.html" %}
+      </div>
+      {% include "hub/partials/_event_page_card.html" with form=form %}
+      {# A proposal is announced by the site's rule, not by a time its author picks, so it is asked nothing here. #}
+      {% if not road.is_proposal %}{% include "hub/partials/_event_announce_card.html" %}{% endif %}
+    </fieldset>
+    {% endif %}
+
+    {# ── 4. Review ── #}
+    <div class="hub-card pl-reserve__card" data-composer-step="4" x-show="phase === 4"{% if config.phase != 4 %} x-cloak{% endif %} data-guidance-target="reservations.review">
+      <h2 class="hub-detail-label pl-reserve__heading" x-show="heading" x-text="heading"></h2>
+      <fieldset class="pl-reserve__only" :disabled="what !== 'room'" x-show="what === 'room'"{% if config.what != 'room' %} x-cloak{% endif %}>
+        {% include "components/form_field.html" with field=room_form.purpose %}
+      </fieldset>
+      <dl class="pl-reserve-sum">
+        <template x-for="row in rows" :key="row.name"><div><dt x-text="row.name"></dt><dd x-text="row.value"></dd></div></template>
+      </dl>
+      {% if form.submits_for_review or road.is_proposal and not road.publishes_proposal %}
+      {# Who reviews it follows the guild: its lead or staff, or the admins and Calendar Administrators for a makerspace wide one. #}
+      <p class="pl-reserve__leaves" id="event-review-note" x-show="what === 'event'"{% if config.what != 'event' %} x-cloak{% endif %}>Your event goes to a reviewer before it appears on the calendar: the guild's lead or staff if you pick a guild, otherwise an admin or a Calendar Administrator.</p>
+      {% endif %}
+    </div>
+
+    <div class="pl-reserve__actions">
+      <button type="button" class="pl-btn pl-btn--primary" x-show="phase !== 4" :disabled="asking" @click="next()" x-text="nextLabel()" data-reserve-next>Next</button>
+      <button type="submit" class="pl-btn pl-btn--primary" x-show="phase === 4" x-cloak data-pl-busy data-reserve-save><span x-text="saveLabel()">Save</span></button>
+      <button type="button" class="pl-btn pl-btn--secondary" x-show="phase !== 1" x-cloak @click="back()" data-reserve-back>Back</button>
+      <a href="{{ guide.cancel_url }}" class="pl-btn pl-btn--secondary" x-show="phase === 1">Cancel</a>
+    </div>
+  </form>
+</div>
+{# Body scripts, run again on every boosted arrival: each guards itself (FRONTEND.md, Scripts under hx-boost). #}
+{% include "components/busy_submit.html" %}
+<script src="{% static 'js/hero_cropper.js' %}" defer></script>
+<script src="{% static 'js/composer_validation.js' %}" defer></script>
+{% endblock %}

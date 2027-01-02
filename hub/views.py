@@ -1040,6 +1040,7 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
     # the guild has the tab on, for a linked Member (a user with no Member would see every card
     # read "Membership inactive").
     from hub.equipment_views import _equipment_queryset, reservation_cards
+    from hub.reserve_guide import guide_url, shows_guild_button
 
     guild_reservation_cards = (
         reservation_cards(member, _equipment_queryset().on_guild_page(guild), request=request)
@@ -1123,6 +1124,8 @@ def guild_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "orientation_all_done": orientation_all_done,
             "show_orientation": show_orientation,
             "show_reservations": bool(guild_reservation_cards),
+            # The guide (#1952), this guild already chosen, for whoever may use it here.
+            "guide_url": guide_url(guild=guild, origin="guild-page") if shows_guild_button(request, guild) else "",
             "reservation_cards": guild_reservation_cards,
             "cubby_tab": cubby_tab,
             **_members_tab_context(request, guild),
@@ -8802,11 +8805,42 @@ def _event_guild_choices(request: HttpRequest, event: CommunityEvent) -> QuerySe
     return Guild.objects.filter(allowed).order_by("name")
 
 
+def save_guild_event(request: HttpRequest, guild: Guild, form: CommunityEventForm, *, is_new: bool) -> bool:
+    """Save a guild event from its valid form, by someone who may edit ``guild``: the guild's own page and the guide.
+
+    The form's flags are what the page told the editor a save would do: a new or still-SCHEDULED
+    event routes through ``schedule_or_go_live`` (a future ``publish_at`` parks it, a cleared or
+    back-dated one publishes now: no strand); a live event only re-pushes to Google and Discord,
+    never re-announces. False when somebody took the event's Location first and nothing was saved.
+    """
+    user: User = request.user  # type: ignore[assignment]  # callers are @login_required
+    event = form.save(commit=False)
+    form.apply_hero_crop_to_instance(event)
+    event.guild = guild
+    if is_new:
+        event.created_by = user
+    state = event.live_state if form.saves_announce else None
+    if not _save_event(request, event, form, lambda: event.save_in_room(state=state)):
+        return False
+    event.add_gallery_images(form.gallery_files)
+    if form.saves_announce:
+        event.schedule_or_go_live(actor=user, announce=form.announces)
+    elif form.announced:
+        event.push_to_google(actor=user)
+        event.push_to_discord(actor=user)
+    if event.moderation_state == event.ModerationState.SCHEDULED:
+        messages.success(request, f"Event scheduled for {event.publish_at_display}.")
+    else:
+        messages.success(request, "Event saved.")
+    return True
+
+
 @login_required
 def guild_event_edit(request: HttpRequest, pk: int, event_pk: int | None = None) -> HttpResponse:
     """Add (no ``event_pk``) or edit a guild event. Editor only.
 
-    Edit/delete fetch the event **scoped to this guild** so a lead of guild A cannot
+    A new event is made in the guide (#1952), so opening this address goes there; a form posted here
+    still saves. Edit/delete fetch the event **scoped to this guild** so a lead of guild A cannot
     mutate guild B's event by supplying B's ``event_pk`` with A's ``pk``. Creating a new
     event announces it once; editing does not re-announce.
     """
@@ -8819,6 +8853,8 @@ def guild_event_edit(request: HttpRequest, pk: int, event_pk: int | None = None)
         return forbidden
     event = get_object_or_404(CommunityEvent, pk=event_pk, guild=guild) if event_pk is not None else CommunityEvent()
     is_new = event.pk is None
+    if is_new and request.method != "POST":
+        return redirect(_guide_url("event", guild=guild))
     skip_dates = _skip_dates_context(
         event, reverse("hub_guild_event_skip_dates", args=[guild.pk, event.pk]) if event.pk else ""
     )
@@ -8840,29 +8876,8 @@ def guild_event_edit(request: HttpRequest, pk: int, event_pk: int | None = None)
             can_choose_audience=can_choose_audience,
             can_publish_quietly=can_publish_quietly,
         )
-        if form.is_valid():
-            event = form.save(commit=False)
-            form.apply_hero_crop_to_instance(event)
-            event.guild = guild
-            if is_new:
-                event.created_by = request.user
-            state = event.live_state if form.saves_announce else None
-            if _save_event(request, event, form, lambda: event.save_in_room(state=state)):
-                event.add_gallery_images(form.gallery_files)
-                # The form's flags are what the page told the editor a save would do: a new or
-                # still-SCHEDULED event routes through schedule_or_go_live (a future publish_at
-                # parks it, a cleared/back-dated one publishes now: no strand); a live event only
-                # re-pushes to Google and Discord (never re-announces).
-                if form.saves_announce:
-                    event.schedule_or_go_live(actor=request.user, announce=form.announces)
-                elif form.announced:
-                    event.push_to_google(actor=request.user)
-                    event.push_to_discord(actor=request.user)
-                if event.moderation_state == CommunityEvent.ModerationState.SCHEDULED:
-                    messages.success(request, f"Event scheduled for {event.publish_at_display}.")
-                else:
-                    messages.success(request, "Event saved.")
-                return redirect(f"{reverse('hub_guild_edit', args=[guild.pk])}?tab=events")
+        if form.is_valid() and save_guild_event(request, guild, form, is_new=is_new):
+            return redirect(f"{reverse('hub_guild_edit', args=[guild.pk])}?tab=events")
     else:
         form = CommunityEventForm(
             instance=event,
@@ -9040,11 +9055,49 @@ def _save_as_the_page_promised(
     return True
 
 
+def save_calendar_event(request: HttpRequest, form: CommunityEventForm, *, is_new: bool) -> bool:
+    """Save an event from the Calendar's valid form, direct or review first as the form says: its page and the guide.
+
+    False when somebody took the event's Location first and nothing was saved.
+    """
+    if form.review_first:
+        # Always the approval path, whatever SiteConfiguration.member_event_policy says: the
+        # policy governs members without the grant (a proposal), while the grant promises a
+        # review, so an OPEN policy must not let a holder's event publish itself.
+        return save_proposal(request, form, policy=SiteConfiguration.MemberEventPolicy.APPROVAL, editing=not is_new)
+    event = form.save(commit=False)
+    form.apply_hero_crop_to_instance(event)
+    if not _save_as_the_page_promised(request, event, form, is_new=is_new):
+        return False
+    # An unsaved event's gallery rode the form (checked in its clean); a saved one's
+    # posts straight to the gallery routes, so this list is empty on an edit.
+    event.add_gallery_images(form.gallery_files)
+    return True
+
+
+def save_proposal(request: HttpRequest, form: CommunityEventForm, *, policy: str, editing: bool) -> bool:
+    """Save a proposal from its valid form under ``policy``, its gallery too; False when its Location was just taken."""
+    event = form.save(commit=False)
+    form.apply_hero_crop_to_instance(event)
+    if not _propose(request, event, form, policy=policy, editing=editing):
+        return False
+    event.add_gallery_images(form.gallery_files)
+    return True
+
+
+def _guide_url(what: str, *, guild: Guild | None = None) -> str:
+    """The guide (#1952) with what an old address knew already chosen."""
+    from hub.reserve_guide import guide_url
+
+    return guide_url(what, guild=guild)
+
+
 @login_required
 def event_edit(request: HttpRequest, event_pk: int | None = None) -> HttpResponse:
     """The Calendar's event composer: ``/events/add/`` and ``/events/<pk>/edit/``.
 
-    Adding needs :func:`can_create_events`, editing :func:`can_edit_event`; 403 otherwise.
+    A new event is made in the guide (#1952), so opening ``/events/add/`` goes there; a form posted
+    to it still saves. Adding needs :func:`can_create_events`, editing :func:`can_edit_event`; 403 otherwise.
     In ``DIRECT`` mode (an admin or a Calendar Administrator) a save announces, schedules or
     re-pushes exactly as before. In ``REVIEW`` mode (a "Can create events" holder adding an
     event, or the author of their own open proposal) the form is review-first and a save
@@ -9065,6 +9118,8 @@ def event_edit(request: HttpRequest, event_pk: int | None = None) -> HttpRespons
     if mode is None:
         return HttpResponse("Forbidden", status=403)
     is_new = event.pk is None
+    if is_new and request.method != "POST":
+        return redirect(_guide_url("event"))
     review_first = mode == EventCreateMode.REVIEW
     cancel_url = reverse("hub_community_calendar") + "?tab=events"
     skip_dates = _skip_dates_context(event, reverse("hub_event_skip_dates", args=[event.pk]) if event.pk else "")
@@ -9072,24 +9127,8 @@ def event_edit(request: HttpRequest, event_pk: int | None = None) -> HttpRespons
 
     if request.method == "POST":
         form = CommunityEventForm(request.POST, request.FILES, instance=event, **form_kwargs)
-        if form.is_valid():
-            event = form.save(commit=False)
-            form.apply_hero_crop_to_instance(event)
-            if review_first:
-                # Always the approval path, whatever SiteConfiguration.member_event_policy
-                # says: the policy governs members without the grant (the propose page),
-                # while the grant promises a review, so an OPEN policy must
-                # not let a holder's event publish itself.
-                saved = _propose(
-                    request, event, form, policy=SiteConfiguration.MemberEventPolicy.APPROVAL, editing=not is_new
-                )
-            else:
-                saved = _save_as_the_page_promised(request, event, form, is_new=is_new)
-            if saved:
-                # An unsaved event's gallery rode the form (checked in its clean); a saved one's
-                # posts straight to the gallery routes, so this list is empty on an edit.
-                event.add_gallery_images(form.gallery_files)
-                return redirect(cancel_url)
+        if form.is_valid() and save_calendar_event(request, form, is_new=is_new):
+            return redirect(cancel_url)
     else:
         form = CommunityEventForm(instance=event, **form_kwargs)
 
@@ -9277,10 +9316,17 @@ def propose_event_edit(request: HttpRequest, pk: int) -> HttpResponse:
     return redirect(reverse("hub_event_edit", args=[pk]))
 
 
+def proposal_form_kwargs(request: HttpRequest, event: CommunityEvent) -> dict[str, Any]:
+    """The :class:`CommunityEventForm` kwargs for a proposal: lead or staff are asked the audience, and any guild goes."""
+    _, can_choose_audience = editable_meeting_scopes(request)
+    return {"can_choose_audience": can_choose_audience, "guild_choices": _event_guild_choices(request, event)}
+
+
 @login_required
 def propose_event(request: HttpRequest) -> HttpResponse:
-    """Member "Propose an event" page: a new proposal under the member-event policy.
+    """A member's new proposal under the member-event policy: posted here or, from the guide (#1952), there.
 
+    Opening the address goes to the guide; this page is drawn only for a posted form that was refused.
     The policy decides the outcome: ``DISABLED`` → off to Host a Class, where a member's
     own session belongs; ``OPEN`` → publish immediately; ``APPROVAL`` → submit to the
     review queue. Editing a proposal happens in the Calendar's composer
@@ -9294,27 +9340,15 @@ def propose_event(request: HttpRequest) -> HttpResponse:
     if policy == SiteConfiguration.MemberEventPolicy.DISABLED:
         messages.info(request, "Members now run their own sessions as classes. Host a Class to get yours started.")
         return redirect("classes:teach_overview")
+    if request.method != "POST":
+        return redirect(_guide_url("event"))
     event = CommunityEvent()
 
     cancel_url = reverse("hub_community_calendar") + "?tab=events"
 
-    _, can_choose_audience = editable_meeting_scopes(request)
-    guild_choices = _event_guild_choices(request, event)
-    form_kwargs: dict[str, Any] = {
-        "can_choose_audience": can_choose_audience,
-        "guild_choices": guild_choices,
-    }
-
-    if request.method == "POST":
-        form = CommunityEventForm(request.POST, request.FILES, instance=event, **form_kwargs)
-        if form.is_valid():
-            event = form.save(commit=False)
-            form.apply_hero_crop_to_instance(event)
-            if _propose(request, event, form, policy=policy, editing=False):
-                event.add_gallery_images(form.gallery_files)
-                return redirect(cancel_url)
-    else:
-        form = CommunityEventForm(instance=event, **form_kwargs)
+    form = CommunityEventForm(request.POST, request.FILES, instance=event, **proposal_form_kwargs(request, event))
+    if form.is_valid() and save_proposal(request, form, policy=policy, editing=False):
+        return redirect(cancel_url)
 
     ctx = _get_hub_context(request)
     # The same cut as the Calendar's Events tab: a published proposal is on the Calendar and a
@@ -9971,9 +10005,12 @@ def community_calendar(request: HttpRequest) -> HttpResponse:
     site_config = SiteConfiguration.load()
     policy = site_config.member_event_policy
     cal_ctx["member_can_propose"] = policy != SiteConfiguration.MemberEventPolicy.DISABLED
-    # A Calendar Administrator or a "Can create events" holder gets the same "+ Add event"
-    # button as an admin, whatever the policy says; the composer decides what a save does.
     cal_ctx["can_create_events"] = can_create_events(request)
+    # The guide's button (#1952): a signed out visitor sees it while the site takes proposals, as they saw
+    # Propose an event, and signs in on the way.
+    from hub.reserve_guide import shows_button
+
+    cal_ctx["shows_guide"] = cal_ctx["member_can_propose"] or (request.user.is_authenticated and shows_button(request))
     cal_ctx["google_sync_enabled"] = _google_sync_enabled()
     # The Subscribe menu: the makerspace's Member/Public Google Calendars in both link forms
     # (webcal for Apple Calendar, Google's add link), one row per configured calendar.
