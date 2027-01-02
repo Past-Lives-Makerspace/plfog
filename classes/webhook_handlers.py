@@ -29,6 +29,7 @@ from classes.models import (
     EXPIRED_HOLD_CANCEL_REASON,
     FAILED_PAYMENT_CANCEL_REASON,
     SELF_CANCEL_REASON,
+    WENT_BACK_CANCEL_REASON,
     ClassOffering,
     ClassPriceOption,
     DiscountCode,
@@ -55,6 +56,7 @@ _ORPHAN_SEAT_ALREADY_CONFIRMED = "this signup was already confirmed, so the paym
 _ORPHAN_SEAT_TAKEN_BY_ANOTHER_SIGNUP = "seat already held by another signup for this email"
 _ORPHAN_SELF_CANCELLED = "the registrant cancelled this signup before paying, so the payment bought no seat"
 _ORPHAN_OPTION_HAS_NO_ROOM = "it paid for a price option that has no room left in the class"
+_ORPHAN_CLASS_FILLED_AFTER_BACK = "the buyer went back without paying, and the class filled before this payment landed"
 
 
 def handle_checkout_session_completed(event: dict[str, Any]) -> None:
@@ -403,6 +405,9 @@ def _apply_paid_session(registration: Registration, session: dict[str, Any], pay
         # be spent already. Confirming would sell the seat for the card part alone (#1490 part 4).
         _record_orphaned_payment(registration, session, reason=_ORPHAN_SELF_CANCELLED)
         return "orphaned"
+    if _filled_after_going_back(registration):
+        _record_orphaned_payment(registration, session, reason=_ORPHAN_CLASS_FILLED_AFTER_BACK)
+        return "orphaned"
     if not _match_paid_option(registration, session):
         _record_orphaned_payment(registration, session, reason=_ORPHAN_OPTION_HAS_NO_ROOM)
         return "orphaned"
@@ -410,6 +415,19 @@ def _apply_paid_session(registration: Registration, session: dict[str, Any], pay
         return "confirmed"
     _record_orphaned_payment(registration, session, reason=_ORPHAN_SEAT_TAKEN_BY_ANOTHER_SIGNUP)
     return "orphaned"
+
+
+def _filled_after_going_back(registration: Registration) -> bool:
+    """Whether the seat of a signup its buyer went back from has been sold since (#1951).
+
+    Back frees the seat at once, so a payment that still lands on the closed Checkout may find the class
+    full, and is then the admins' to settle, never one seat too many. A class with price options counts its
+    places in :func:`_match_paid_option`. The caller holds the class locked.
+    """
+    if registration.cancellation_reason != WENT_BACK_CANCEL_REASON or registration.consumes_seat:
+        return False
+    offering = registration.class_offering
+    return not offering.has_price_options and offering.spots_remaining == 0
 
 
 def _match_paid_option(registration: Registration, session: dict[str, Any]) -> bool:

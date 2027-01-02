@@ -139,6 +139,7 @@ from classes.forms import (
 from classes.models import (
     CAPACITY_CONSUMING_REGISTRATION_STATUSES,
     READINESS_MIN_DESCRIPTION_CHARS,
+    WENT_BACK_CANCEL_REASON,
     Category,
     CategoryInUse,
     CheckoutCount,
@@ -2036,13 +2037,16 @@ def register_success(request: HttpRequest, class_slug: str, pk: int) -> HttpResp
 
 
 def register_cancelled(request: HttpRequest, class_slug: str, pk: int) -> HttpResponse:
-    """User backed out of Stripe Checkout — clean up the unpaid registration, or every seat of an unpaid order.
+    """User backed out of Stripe Checkout — cancel the unpaid registration, or every seat of an unpaid order.
+
+    The row stays, cancelled, as an expired checkout's does, so the Checkout page can list the abandoned cart
+    (#1951). Its seat and any credit it held are free at once, and nobody is emailed, the waitlist included.
 
     A group order (#1671) comes back with ``order=<first seat's pk>`` rather than a token, since the
     first seat may be someone else's. Only a browser that made it may let it go, and every PENDING seat
     sharing its Checkout goes, each on its own so its seat change is pushed. The Checkout is expired
-    first (best effort), so going Back to it cannot charge a card for seats that no longer exist; a
-    payment that lands anyway alerts the admins (``send_unmatched_class_payment_alert``).
+    first (best effort), so going Back to it cannot charge a card for seats already let go; a payment that
+    lands anyway takes the seat again, or alerts the admins when the class filled meanwhile.
     """
     offering = _register_run(class_slug, pk)
     token = request.GET.get("reg", "").strip()
@@ -2052,9 +2056,9 @@ def register_cancelled(request: HttpRequest, class_slug: str, pk: int) -> HttpRe
             status=Registration.Status.PENDING,
             class_offering=offering,
         ):
-            # Closed first, so browser Back to the Stripe page cannot pay for a signup that is gone.
+            # Closed first, so browser Back to the Stripe page cannot pay for a signup that was let go.
             row.expire_checkout_session_best_effort()
-            row.delete_unpaid()
+            row.release_hold(reason=WENT_BACK_CANCEL_REASON, promote_waitlist=False)
     order = request.GET.get("order", "").strip()
     if order.isdigit() and int(order) in request.session.get(_SESSION_REGISTRATION_KEY, []):
         lead = Registration.objects.filter(pk=int(order), class_offering=offering).first()
@@ -2068,7 +2072,8 @@ def register_cancelled(request: HttpRequest, class_slug: str, pk: int) -> HttpRe
             )
             if seats:
                 seats[0].expire_checkout_session_best_effort()  # the order's one Checkout
-            _delete_order(seats)
+            for seat in seats:
+                seat.release_hold(reason=WENT_BACK_CANCEL_REASON, promote_waitlist=False)
     return render(
         request,
         "classes/public/register_cancelled.html",

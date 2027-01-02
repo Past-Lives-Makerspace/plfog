@@ -122,9 +122,10 @@ def _percentages(object_position: str) -> tuple[float, float]:
 
 
 def _width(page, selector: str) -> float:
-    box = page.locator(selector).bounding_box()
-    assert box is not None, f"{selector} has no box"
-    return box["width"]
+    """The element's laid out width, waited for: Cropper swaps its container as it redraws, so one read can find no box."""
+    return page.wait_for_function(
+        "selector => document.querySelector(selector)?.getBoundingClientRect().width", arg=selector
+    ).json_value()
 
 
 def _boxed_geometry(photo) -> tuple[float, float, float, float, float]:

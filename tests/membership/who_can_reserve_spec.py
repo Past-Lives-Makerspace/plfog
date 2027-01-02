@@ -290,7 +290,7 @@ def describe_the_permission():
         [email] = [e for e in mail.outbox if e.subject.startswith("You have been granted")]
         assert email.subject == "You have been granted Permission to Reserve Locations"
         assert AdminCapability.DESCRIPTIONS[Cap.RESERVE_LOCATIONS] in " ".join(str(email.body).split())
-        assert "/equipment/" in email.body
+        assert "/reservations/" in email.body
 
     def it_survives_its_guild_being_deleted():
         guild = GuildFactory()

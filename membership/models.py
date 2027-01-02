@@ -21977,7 +21977,7 @@ class EquipmentQuerySet(models.QuerySet["Equipment"]):
         return self.prefetch_related(models.Prefetch("staff_memberships", queryset=roster, to_attr="staff_roster"))
 
 
-#: Words under ``/equipment/`` taken by fixed routes (``hub/urls.py``), never given to an item as its slug.
+#: Words under ``/reservations/`` taken by fixed routes (``hub/urls.py``), never given to an item as its slug.
 RESERVED_EQUIPMENT_SLUGS = frozenset({"add", "bookings"})
 
 
@@ -22724,7 +22724,7 @@ class Equipment(HeroCropMixin, models.Model):
         """A URL slug derived from the equipment name, suffixed (``-2``, ``-3``…) to stay unique.
 
         A name that slugifies to one of :data:`RESERVED_EQUIPMENT_SLUGS` takes a suffix too, so the
-        item's page is never shadowed by the fixed ``/equipment/<word>/`` routes.
+        item's page is never shadowed by the fixed ``/reservations/<word>/`` routes.
         """
         from django.utils.text import slugify
 

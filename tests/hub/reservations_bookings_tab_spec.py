@@ -39,9 +39,9 @@ from tests.membership.factories import (
 
 pytestmark = pytest.mark.django_db
 
-PAGE = "/equipment/"
-PARTIAL = "/equipment/bookings/"
-TAB = "/equipment/?view=bookings"
+PAGE = "/reservations/"
+PARTIAL = "/reservations/bookings/"
+TAB = "/reservations/?view=bookings"
 _SESSION = {"id": "cs_res_tab_1", "url": "https://checkout.stripe.example/cs_res_tab_1"}
 
 
@@ -176,7 +176,7 @@ def describe_a_member_who_manages_nothing():
         modal_start = content.index(f'action="{_cancel_url(mine)}"')
         modal = content[modal_start : content.index("</form>", modal_start)]
         assert 'hx-boost="false"' in modal
-        assert 'name="next" value="/equipment/?view=bookings"' in modal
+        assert 'name="next" value="/reservations/?view=bookings"' in modal
         assert 'name="reason"' not in modal
 
     def it_offers_pay_late_fee_and_no_cancel_once_started(client: Client):
@@ -411,7 +411,7 @@ def describe_the_staff_row_menu():
         )
         content = _tab(client, show="all")
         assert f"'waive-fee-{unpaid.pk}'" in _row(content, unpaid_on)
-        assert 'name="next" value="/equipment/?view=bookings&amp;show=all"' in content
+        assert 'name="next" value="/reservations/?view=bookings&amp;show=all"' in content
         assert reverse("billing_late_fee_refund_form", args=[paid.pk]) not in content
         assert 'id="refund-modal-body"' not in content
         manager.admin_capabilities.create(capability=AdminCapability.Capability.REFUNDS)

@@ -1,0 +1,18 @@
+bump = "minor"
+date = "2027-01-01"
+audience = ["admins"]
+feature = "admin.checkout"
+guidance = "shots"
+target = "checkout.abandoned-carts"
+title = "See who started to buy a class and did not pay"
+changes = [
+  "Admins: the Checkout page lists abandoned carts: who reached the payment page and did not pay, for which class, how much, and whether they came back and paid.",
+  "By Class shows which classes people open and which they finish. Week by Week shows whether it is getting better.",
+  "Abandoned carts go back to October 2026. Someone who presses Back on the payment page is listed from today.",
+]
+
+[[shots]]
+caption = "Abandoned Carts shows the newest first. Press Show all for the rest."
+
+[[shots]]
+caption = "By Class and Week by Week are further down the page."

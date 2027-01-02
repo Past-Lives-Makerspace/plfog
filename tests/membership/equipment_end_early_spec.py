@@ -375,10 +375,10 @@ def describe_the_bookings_tab_menu():
         router = _router()
         member = _login(client, "tabender")
         booking = _in_progress(router, member)
-        content = client.get("/equipment/", {"view": "bookings"}).content.decode()
+        content = client.get("/reservations/", {"view": "bookings"}).content.decode()
         assert "data-end-early-menu-item" in content
         assert f"reservation-end-early-{booking.pk}" in content
-        next_url = "/equipment/?view=bookings"
+        next_url = "/reservations/?view=bookings"
         response = client.post(_end_url(booking), {"next": next_url})
         assert response.status_code == 302
         assert response.url == next_url
@@ -390,7 +390,7 @@ def describe_the_bookings_tab_menu():
         router = _router(early_end_credit=False)
         member = _login(client, "tabrefused")
         booking = _in_progress(router, member)
-        response = client.post(_end_url(booking), {"next": "/equipment/?view=bookings"})
+        response = client.post(_end_url(booking), {"next": "/reservations/?view=bookings"})
         assert _messages(response) == ["Ending early isn't turned on for this equipment."]
 
 
@@ -428,7 +428,7 @@ def describe_review_findings():
             ends_at=EquipmentReservation.end_early_mark(timezone.now()) + timedelta(minutes=90),
         )
         booking.end_early(member)
-        content = client.get("/equipment/", {"view": "bookings", "show": "all"}).content.decode()
+        content = client.get("/reservations/", {"view": "bookings", "show": "all"}).content.decode()
         row = content.split(f'data-reservation-row="{booking.pk}"', 1)[1].split("</tr>", 1)[0]
         assert "data-credit-unused-menu-item" not in row
 
@@ -439,12 +439,12 @@ def describe_review_findings():
         own = _in_progress(router, manager)
         other = _in_progress(_router(name="Other Mossgate"), _member("someoneelse"))
         EquipmentStaffMembershipFactory(equipment=other.equipment, member=manager)
-        content = client.get("/equipment/", {"view": "bookings"}).content.decode()
+        content = client.get("/reservations/", {"view": "bookings"}).content.decode()
         own_row = content.split(f'data-reservation-row="{own.pk}"', 1)[1].split("</tr>", 1)[0]
         other_row = content.split(f'data-reservation-row="{other.pk}"', 1)[1].split("</tr>", 1)[0]
         assert "data-end-early-menu-item" in own_row
         assert "data-credit-unused-menu-item" in own_row
         assert "data-end-early-menu-item" not in other_row
         assert f"reservation-end-early-{own.pk}" in content
-        response = client.post(_end_url(own), {"next": "/equipment/?view=bookings"})
+        response = client.post(_end_url(own), {"next": "/reservations/?view=bookings"})
         assert _messages(response)[-1].startswith("Ended. ")

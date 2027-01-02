@@ -114,7 +114,7 @@ def _started(equipment: Equipment, member: Member, *, hours: int = 8, **kwargs: 
 
 
 def _tab(client: Client, **params: str) -> str:
-    response = client.get("/equipment/", {"view": "bookings", **params})
+    response = client.get("/reservations/", {"view": "bookings", **params})
     assert response.status_code == 200
     return response.content.decode()
 
@@ -319,7 +319,7 @@ def describe_credit_unused_time():
         _manager_of(client, router)
         booking = _started(router, _member("eighthour"))
         mail.outbox.clear()
-        next_url = "/equipment/?view=bookings&show=all"
+        next_url = "/reservations/?view=bookings&show=all"
 
         response = client.post(
             _credit_url(router),
@@ -542,7 +542,7 @@ def describe_review_round_one():
         _manager_of(client, router)
         credited = _credited(router, _member("postcancel"))
         url = reverse("hub_equipment_reservation_cancel", args=[router.slug, credited.pk])
-        client.post(url, {"reason": "Broken", "next": "/equipment/?view=bookings"})
+        client.post(url, {"reason": "Broken", "next": "/reservations/?view=bookings"})
         credited.refresh_from_db()
         assert credited.status == EquipmentReservation.Status.CONFIRMED
 

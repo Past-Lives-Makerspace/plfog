@@ -725,7 +725,7 @@ def describe_orientation_schedule_card():
     def it_404s_the_removed_window_endpoint(client: Client):
         equipment = EquipmentFactory()
         _login(client, "sc_old_url", fog_role=Member.FogRole.ADMIN)
-        response = client.post(f"/equipment/{equipment.slug}/manage/orientation/hours/", {})
+        response = client.post(f"/reservations/{equipment.slug}/manage/orientation/hours/", {})
         assert response.status_code == 404
 
 

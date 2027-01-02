@@ -21,7 +21,7 @@ from django.utils import timezone
 
 from classes import checkout_visits, views
 from classes.factories import ClassSessionFactory, DiscountCodeFactory, RegistrationFactory
-from classes.models import CheckoutCount, ClassOffering, Registration
+from classes.models import CheckoutCount, ClassCheckoutCount, ClassOffering, Registration
 from classes.webhook_handlers import handle_checkout_session_completed
 from tests.classes.seat_orders import (
     BUYER,
@@ -106,9 +106,69 @@ def describe_the_stored_rows():
                 return 0
             return real(self, **kwargs)
 
+        class_record_id = paid_class().class_record_id
         with patch.object(models.QuerySet, "update", misses_once):
-            CheckoutCount.objects.add(date(2027, 1, 5), [Part.OPENED])
+            CheckoutCount.objects.add(date(2027, 1, 5), [Part.OPENED], class_record_id)
         assert _counts() == {"opened": 5}
+
+
+def describe_the_counts_by_class():
+    def _by_class(offering: ClassOffering) -> dict[str, int]:
+        return dict(ClassCheckoutCount.objects.filter(class_record=offering.class_record).values_list("part", "count"))
+
+    def it_holds_a_date_a_part_a_class_and_a_count_and_nothing_else():
+        fields = {field.name for field in ClassCheckoutCount._meta.get_fields()}
+        assert fields == {"id", "day", "part", "class_record", "count"}
+        assert dict(ClassCheckoutCount._meta.get_field("part").choices or []) == dict(Part.choices)
+
+    def it_reads_as_a_total():
+        row = ClassCheckoutCount(
+            day=date(2027, 1, 5), part=Part.WAIVER, count=3, class_record=paid_class(title="Weaving").class_record
+        )
+        assert str(row) == "Weaving, Waiver on 2027-01-05: 3"
+
+    def it_counts_each_class_apart_and_the_page_together(client: Client):
+        first, second = paid_class(), paid_class(title="Weaving")
+        _report(client, first, "details")
+        _report(client, second, "opened")
+        _report(Client(), second, "opened")
+        assert _by_class(first) == _parts("opened", "details")
+        assert _by_class(second) == {"opened": 2}
+        assert _counts() == {"opened": 3, "details": 1}
+
+    def it_counts_every_date_of_a_class_as_one(client: Client):
+        offering = paid_class()
+        _report(client, offering, "opened")
+        _report(Client(), paid_class(slug="another-date", class_record=offering.class_record), "opened")
+        assert _by_class(offering) == {"opened": 2}
+
+    def it_leaves_the_reasons_to_the_page(client: Client):
+        offering = paid_class()
+        _report(client, offering, "next", "not_signed")
+        assert _by_class(offering) == _parts(*TO_NEXT) and _counts()["not_signed"] == 1
+
+    @patch(CHECKOUT, return_value=checkout_session())
+    def it_counts_a_paid_sign_up_for_its_class(
+        mock_checkout: Any, client: Client, django_capture_on_commit_callbacks: Any
+    ):
+        offering = paid_class()
+        client.post(offering.register_path, _signup())
+        _pay(paid_event(mock_checkout), django_capture_on_commit_callbacks)
+        assert _by_class(offering) == _parts(*ALL_PARTS)
+
+    def it_goes_with_its_class_and_leaves_the_page_whole(client: Client):
+        offering = paid_class()
+        _report(client, offering, "opened")
+        offering.delete()
+        assert not ClassCheckoutCount.objects.exists() and _counts() == {"opened": 1}
+
+    def it_still_counts_beside_the_release_before_it(client: Client):
+        """The old code adds to the page's total alone while a deploy is under way."""
+        offering = paid_class()
+        _report(client, offering, "opened")
+        CheckoutCount.objects.filter(key=Part.OPENED).update(count=models.F("count") + 1)
+        _report(Client(), offering, "opened")
+        assert _counts() == {"opened": 3} and _by_class(offering) == {"opened": 2}
 
 
 def describe_a_visit():
@@ -465,6 +525,15 @@ def describe_one_visitor_signing_up_again():
         for event in events:
             _pay(event, django_capture_on_commit_callbacks)
         assert _counts() == _parts(*ALL_PARTS, times=2)
+
+    def it_goes_on_with_the_visit_after_going_back_and_picking_other_dates(client: Client):
+        offering = paid_class()
+        _checkout(client, offering, 1)
+        token = offering.registrations.get().self_serve_token
+        with patch("billing.stripe_utils.expire_checkout_session"):
+            client.get(reverse("classes:register_cancelled", kwargs=offering.register_kwargs), {"reg": token})
+        _checkout(client, _dates(offering), 2)
+        assert _counts() == _parts(*TO_PAYMENT)
 
     def it_counts_a_class_taken_again_on_the_day_it_is_taken_again(
         client: Client, monkeypatch: pytest.MonkeyPatch, django_capture_on_commit_callbacks: Any

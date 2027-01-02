@@ -1,0 +1,17 @@
+/* The Checkout page's print sheet (#1937, #1951), over reports.css and checkout-report.css: every abandoned cart is
+   listed, so it may run past one Letter page. The margin moves from the sheet to the page, so each page has one. */
+.pl-report-sheet .pl-checkout-answer { padding: 0; }
+.pl-report-sheet .pl-checkout-answer .pl-checkout-answer__headline { margin-bottom: 0.04in; font-size: 14pt; }
+.pl-report-sheet .pl-checkout-answer__detail { font-size: 9.5pt; }
+.pl-report-sheet .pl-report-sheet__foot span:last-child { flex: none; }
+.pl-report-sheet .pl-checkout-table { margin-top: 0.06in; font-size: 8.5pt; }
+.pl-report-sheet .pl-checkout-table th { padding: 0 0.1in 0.03in 0; font-size: 7.5pt; }
+.pl-report-sheet .pl-checkout-table td { padding: 0.04in 0.1in 0.04in 0; }
+.pl-report-sheet .pl-checkout-table tr { break-inside: avoid; }
+.pl-report-sheet .pl-checkout-table thead { display: table-header-group; }
+.pl-report-sheet .pl-checkout-sheet-list { break-inside: auto; }
+.pl-report-sheet .pl-checkout-weeks { margin-top: 0.1in; }
+@page { size: letter; margin: 0.5in; }
+@media print {
+    .pl-report-sheet { width: auto; min-height: 0; padding: 0; }
+}

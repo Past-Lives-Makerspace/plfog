@@ -1440,8 +1440,8 @@ def send_orphaned_payment_alert(
         )
     elif not offering.live_registration_for_email(registration.email):
         why = (
-            "The signup was let go before this payment landed, and the class has no room left for the price option "
-            "it was for, so it bought no seat."
+            "The signup was let go before this payment landed, and the class has no room left for it, so it "
+            "bought no seat."
         )
     else:
         why = "That seat already belongs to another live signup for the same person, so this payment could not be applied."
@@ -1467,8 +1467,7 @@ def send_orphaned_payment_alert(
 def send_unmatched_class_payment_alert(session: dict[str, Any], *, registration_id: str) -> None:
     """Alert the admins that a class Checkout was paid for a signup that no longer exists.
 
-    Back from Stripe deletes an unpaid signup, and an admin can delete one by hand; a tab left open
-    on that Checkout can still be paid. The money then has no row to land on, so the
+    An admin can delete an unpaid signup by hand; a tab left open on that Checkout can still be paid. The money then has no row to land on, so the
     ``classes.orphaned_payment_alert`` event forces this email to every Admin, keyed on the payment.
     """
     from core.events.senders import emit_flat_email

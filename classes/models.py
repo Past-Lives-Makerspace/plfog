@@ -8115,6 +8115,11 @@ still leaves a live session alone — the age only decides who gets asked about.
 EXPIRED_HOLD_CANCEL_REASON = "The checkout for this signup expired before it was paid."
 # Same event, reached through Stripe's delayed-notification failure rather than a timeout.
 FAILED_PAYMENT_CANCEL_REASON = "The delayed payment for this signup did not go through."
+# Stamped on a signup whose buyer pressed Back on the payment page (#1951).
+WENT_BACK_CANCEL_REASON = "The buyer went back from the payment page without paying."
+#: The ways a signup that reached the payment page ends unpaid: an abandoned cart (#1951). An order its own
+#: browser started again is not one, since the order that replaced it goes on.
+ABANDONED_CART_REASONS = (EXPIRED_HOLD_CANCEL_REASON, FAILED_PAYMENT_CANCEL_REASON, WENT_BACK_CANCEL_REASON)
 # Stamped on a signup its registrant cancelled from their own page. A payment landing on it
 # afterwards never brings it back: they said they are not coming, and its held credit is gone.
 SELF_CANCEL_REASON = "self-serve"
@@ -8257,6 +8262,18 @@ class RegistrationQuerySet(models.QuerySet["Registration"]):
         """
         cutoff = (now or timezone.now()) - ABANDONED_HOLD_SWEEP_AGE
         return self.filter(status=RegistrationStatus.PENDING, registered_at__lt=cutoff)
+
+    def abandoned_carts(self) -> "RegistrationQuerySet":
+        """Signups that reached the payment page and ended unpaid (#1951); ``cancelled_at`` is when.
+
+        One row per seat: the seats of a group order share their ``stripe_session_id``. A payment that
+        landed after the signup was let go is on its row, so that one was paid and is not here.
+        """
+        return self.filter(
+            status=RegistrationStatus.CANCELLED,
+            cancellation_reason__in=ABANDONED_CART_REASONS,
+            stripe_payment_id="",
+        ).exclude(stripe_session_id="")
 
     def release_abandoned_holds(self, *, now: datetime | None = None) -> tuple[int, int]:
         """Sweep abandoned class checkouts — Stripe-verified, never on age alone.
@@ -8429,6 +8446,14 @@ class Registration(models.Model):
         help_text=(
             "The part of amount_paid_cents paid with dollar credit (#1490 part 4); the card paid the rest. "
             "Held while the signup is PENDING and given back if its checkout is abandoned."
+        ),
+    )
+    released_credit_cents = models.PositiveIntegerField(
+        default=0,
+        db_default=0,
+        help_text=(
+            "The credit this signup was holding when it was cancelled unpaid, all given back (#1951). The card "
+            "would have paid the rest of amount_paid_cents. 0 on a signup cancelled before this was kept."
         ),
     )
     hand_paid_cents = models.PositiveIntegerField(
@@ -8730,6 +8755,12 @@ class Registration(models.Model):
         """Where money mail goes: Stripe's receipt, a payment link and the refund receipt."""
         gift = self.gift_or_none
         return gift.buyer_email if gift is not None else self.email
+
+    @property
+    def payer_name(self) -> str:
+        """The full name of whoever pays for this seat, or their email when it has no name."""
+        gift = self.gift_or_none
+        return (gift.buyer_name if gift is not None else self.full_name) or self.payer_email
 
     @property
     def payer_first_name(self) -> str:
@@ -9259,7 +9290,7 @@ class Registration(models.Model):
         except Exception:
             logger.info("Could not expire the Checkout session for registration %s (best effort).", self.pk)
 
-    def release_hold(self, *, reason: str) -> bool:
+    def release_hold(self, *, reason: str, promote_waitlist: bool = True) -> bool:
         """Free the seat an unfinished checkout is holding — by cancelling, never deleting.
 
         The orientation flow deletes its abandoned holds, and that is right there: an
@@ -9270,6 +9301,9 @@ class Registration(models.Model):
         ``uq_registration_seat_email`` stops counting a CANCELLED row, so the registrant
         whose checkout ran out is free to sign up again — and keeps the record of what
         happened.
+
+        ``promote_waitlist=False`` frees the seat without emailing the next person waiting, for Back from
+        the payment page, which emails nobody (#1951).
 
         Returns:
             ``True`` when this call is what released the seat. ``False`` when the row had
@@ -9287,7 +9321,8 @@ class Registration(models.Model):
             # Every caller releases a checkout that is already dead (expired, failed, or expired by the
             # restart itself), so there is no open page left to close.
             self.cancel(reason=reason, expire_session=False, promote_waitlist=False)
-        self.class_offering.promote_next_from_waitlist()
+        if promote_waitlist:
+            self.class_offering.promote_next_from_waitlist()
         return True
 
     def return_to_waitlist(self) -> None:
@@ -9514,8 +9549,8 @@ class Registration(models.Model):
                 # An unfinished checkout's credit was only ever a hold, so it goes back (#1490 part 4).
                 from billing.credit_spend import release_registration_hold
 
-                release_registration_hold(self)
-                update_fields.append("credit_cents")
+                self.released_credit_cents = release_registration_hold(self)
+                update_fields += ["credit_cents", "released_credit_cents"]
             self.save(update_fields=update_fields)
         if was_pending and expire_session:
             self.expire_checkout_session_best_effort()
@@ -10852,30 +10887,49 @@ class InstructorResource(models.Model):
         return self.label
 
 
-class CheckoutCountManager(models.Manager["CheckoutCount"]):
+class _DailyCountManager[CountT: models.Model](models.Manager[CountT]):
+    """Adding one to a row that counts something per day."""
+
+    def add_one(self, **row: Any) -> None:
+        """Add one to the row ``row`` names, making it when it is the first; call inside a transaction."""
+        counted = self.filter(**row)
+        if counted.update(count=F("count") + 1):
+            return
+        try:
+            with transaction.atomic():
+                self.create(**row, count=1)
+        except IntegrityError:  # another visitor wrote the day's first one meanwhile
+            counted.update(count=F("count") + 1)
+
+
+class CheckoutCountManager(_DailyCountManager["CheckoutCount"]):
     """Adding to the daily totals (#1937)."""
 
-    def add(self, day: date_type, keys: Iterable[str]) -> None:
-        """Add one to each of ``keys`` on ``day``, all of them or none.
+    def add(self, day: date_type, keys: Iterable[str], class_record_id: int) -> None:
+        """Add one to each of ``keys`` on ``day``, and to the class's own count of each part, all of them or none.
 
         Callers pass the keys in the order :class:`CheckoutCount` lists them, so two visitors counted
         at once take the rows in the same order and never wait on each other in a circle.
         """
+        keys = list(keys)
         with transaction.atomic():
             for key in keys:
-                row = self.filter(day=day, key=key)
-                if row.update(count=F("count") + 1):
-                    continue
-                try:
-                    with transaction.atomic():
-                        self.create(day=day, key=key, count=1)
-                except IntegrityError:  # another visitor wrote the day's first one meanwhile
-                    row.update(count=F("count") + 1)
+                self.add_one(day=day, key=key)
+            for key in keys:
+                if key in CheckoutCount.Part.values:
+                    ClassCheckoutCount.objects.add_one(day=day, part=key, class_record_id=class_record_id)
 
     def totals(self, first: date_type, last: date_type) -> dict[str, int]:
         """Each part's and reason's total from ``first`` to ``last``, both days included; one with none is absent."""
         rows = self.filter(day__gte=first, day__lte=last).order_by().values("key").annotate(total=Sum("count"))
         return {row["key"]: row["total"] for row in rows}
+
+    def by_day(self, first: date_type, last: date_type) -> dict[date_type, dict[str, int]]:
+        """Each day's totals from ``first`` to ``last``, both included; a day with none is absent."""
+        days: dict[date_type, dict[str, int]] = {}
+        for day, key, count in self.filter(day__gte=first, day__lte=last).values_list("day", "key", "count"):
+            days.setdefault(day, {})[key] = count
+        return days
 
     def began_on(self) -> date_type | None:
         """The first day anything was counted, None before that."""
@@ -10886,8 +10940,9 @@ class CheckoutCountManager(models.Manager["CheckoutCount"]):
 class CheckoutCount(models.Model):
     """How many visitors reached one part of the class sign-up form, or were stopped for one reason, on one day (#1937).
 
-    A total and nothing else: no visitor, account, class or address is stored, here or beside it. What
-    counts, and when, is ``classes/checkout_visits.py``; the report is ``hub/checkout_report.py``.
+    A total and nothing else: no visitor, account or address is stored, here or beside it. What counts, and
+    when, is ``classes/checkout_visits.py``; the report is ``hub/checkout_report.py``. The same parts
+    counted for each class are :class:`ClassCheckoutCount`.
     """
 
     class Part(models.TextChoices):
@@ -10951,3 +11006,34 @@ class CheckoutCount(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_key_display()} on {self.day}: {self.count}"
+
+
+class ClassCheckoutCount(models.Model):
+    """How many visitors reached one part of one class's sign-up form on one day (#1951).
+
+    Beside :class:`CheckoutCount`, never in place of it: that one counts every class together since the first
+    day, and stays whole when a class is deleted and these rows go with it. A total, so it names nobody.
+    """
+
+    day = models.DateField(help_text="The day the visits counted here opened the form, in Portland time.")
+    part = models.CharField(
+        max_length=20, choices=CheckoutCount.Part.choices, help_text="The part of the form reached."
+    )
+    class_record = models.ForeignKey(
+        ClassRecord,
+        on_delete=models.CASCADE,
+        related_name="checkout_counts",
+        help_text="The class whose form it was, on any of its dates.",
+    )
+    count = models.PositiveIntegerField(help_text="How many visitors that day. A total, never who.")
+
+    objects = _DailyCountManager["ClassCheckoutCount"]()
+
+    class Meta:
+        ordering = ["-day", "class_record", "part"]
+        constraints = [
+            models.UniqueConstraint(fields=["day", "part", "class_record"], name="unique_class_checkout_count")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.class_record}, {self.get_part_display()} on {self.day}: {self.count}"

@@ -115,7 +115,7 @@ _NAV_MARKERS: dict[str, tuple[bytes, bytes]] = {
     "leadership": (b'href="/leadership/" class="hub-sidebar__link', b"Leadership Directory"),
     "spaces": (b'href="/spaces/" class="hub-sidebar__link', b"Spaces"),
     "orientations": (b'href="/orientations/" class="hub-sidebar__link', b"Orientations"),
-    "equipment": (b'href="/equipment/" class="hub-sidebar__link', b"Reservations"),
+    "equipment": (b'href="/reservations/" class="hub-sidebar__link', b"Reservations"),
     "voting": (b'href="/manage/voting/" class="hub-sidebar__link', b"Guild Voting"),
     "wiki": (b'href="/wiki/" class="hub-sidebar__link', b"Member Wiki"),
     "my_tab": (b'href="/tab/" class="hub-sidebar__link', b"My Tab"),
@@ -261,12 +261,12 @@ def describe_both_sidebar_blocks():
 
         _login_admin(client)
         admin_body = _sidebar(client)
-        assert entry_after_orientations(admin_body) == b"/equipment/"
+        assert entry_after_orientations(admin_body) == b"/reservations/"
         assert b'data-help-key="nav.orientations"' in admin_body
         client.logout()
         _login_member(client, "navmember_orientations")
         member_body = _sidebar(client)
-        assert entry_after_orientations(member_body) == b"/equipment/"
+        assert entry_after_orientations(member_body) == b"/reservations/"
         assert b'data-help-key="nav.orientations"' in member_body
 
 

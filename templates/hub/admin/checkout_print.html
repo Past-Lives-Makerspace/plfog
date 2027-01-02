@@ -7,11 +7,12 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Lato:wght@400;700;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="{% static 'css/reports.css' %}">
 <link rel="stylesheet" href="{% static 'css/checkout-report.css' %}">
+<link rel="stylesheet" href="{% static 'css/checkout-report-print.css' %}">
 </head>
 <body class="pl-report-print-body">
 {% comment %}
-The Checkout page's Print / Save as PDF (#1937, report standard): one forced light Letter sheet, no site navigation,
-no buttons or tooltips. The same sentence, tiles and lists as the page. It opens the print dialog on load.
+The Checkout page's Print / Save as PDF (#1937, report standard): forced light Letter pages, no site navigation,
+no buttons or tooltips. The same sentence, tiles and lists as the page, with every abandoned cart. It opens the print dialog on load.
 {% endcomment %}
 {% include "components/report/icons.html" with page_icons="hub/partials/_checkout_report_symbols.html" %}
 {% with report_key="checkout" %}
@@ -23,11 +24,14 @@ no buttons or tooltips. The same sentence, tiles and lists as the page. It opens
   {% if page.is_empty %}
   {% include "hub/partials/_checkout_report_empty.html" with print=True %}
   {% else %}
-  <div class="pl-report-sheet__section pl-checkout-answer" data-checkout-answer>
-    <p class="pl-checkout-answer__headline">{{ page.answer.headline }}</p>
-    <p class="pl-checkout-answer__detail">{{ page.answer.detail }}</p>
-  </div>
+  <div class="pl-report-sheet__section pl-checkout-answer" data-checkout-answer>{% include "hub/partials/_checkout_report_answer.html" %}</div>
   {% include "components/report/tiles.html" %}
+  <section class="pl-report-sheet__section pl-checkout-sheet-list pl-report--6">
+    <h2 class="pl-report-sheet__h">Abandoned Carts</h2>
+    <p class="pl-report-sheet__sub">{{ page.carts.sub }}</p>
+    {% if page.carts.carts %}{% include "hub/partials/_checkout_report_carts.html" with print=True %}{% endif %}
+  </section>
+  {% if page.is_counted %}
   <div class="pl-report-sheet__cols">
     <section class="pl-report-sheet__section pl-report--{{ page.steps.slot }}">
       <h2 class="pl-report-sheet__h">{{ page.steps.title }}</h2>
@@ -36,6 +40,21 @@ no buttons or tooltips. The same sentence, tiles and lists as the page. It opens
     </section>
     {% include "components/report/print_section.html" with rank=page.reasons %}
   </div>
+  {% endif %}
+  {% if page.classes %}
+  <section class="pl-report-sheet__section pl-checkout-sheet-list pl-report--4">
+    <h2 class="pl-report-sheet__h">By Class</h2>
+    <p class="pl-report-sheet__sub">Which classes people open and which they finish.</p>
+    {% include "hub/partials/_checkout_report_classes.html" %}
+  </section>
+  {% endif %}
+  {% if page.is_counted %}
+  <section class="pl-report-sheet__section">
+    <h2 class="pl-report-sheet__h">Week by Week</h2>
+    <p class="pl-report-sheet__sub">Is it getting better?</p>
+    {% include "hub/partials/_checkout_report_weeks.html" with print=True %}
+  </section>
+  {% endif %}
   {% endif %}
   <footer class="pl-report-sheet__foot"><span>{% include "hub/partials/_checkout_report_note.html" %}</span><span>Printed {{ printed_on|date:"F j, Y" }}</span></footer>
 </main>

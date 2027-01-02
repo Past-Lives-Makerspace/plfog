@@ -153,7 +153,7 @@ def describe_url_for():
             guild = lead.staffed_guilds.get()
             EquipmentFactory(name="Anvil", guild=guild)
             EquipmentFactory(name="Studio", guild=guild, kind="room")
-            assert url_for("reservations.who-can-reserve", lead) == "/equipment/studio/manage/?tab=access"
+            assert url_for("reservations.who-can-reserve", lead) == "/reservations/studio/manage/?tab=access"
 
         def it_hides_it_from_a_member_who_manages_nothing():
             EquipmentFactory()
