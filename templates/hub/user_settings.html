@@ -73,6 +73,7 @@
                   about_me: {% if profile_form.show_about_me.value %}true{% else %}false{% endif %},
                   profile_photo: {% if profile_form.show_profile_photo.value %}true{% else %}false{% endif %},
                   skills: {% if profile_form.show_skills.value %}true{% else %}false{% endif %},
+                  birthday: {% if profile_form.show_birthday.value %}true{% else %}false{% endif %},
                 },
               }">
         {# Deliberately the heading row, NOT the whole pane — contact-methods and skills are annotated inside it (§6.8 non-overlap rule). #}
@@ -97,6 +98,9 @@
                   email: '{{ user.email|escapejs }}',
                   discord_handle: '{{ profile_form.discord_handle.value|default_if_none:""|escapejs }}',
                   about_me: '{{ profile_form.about_me.value|default_if_none:""|escapejs }}',
+                  birth_month: '{{ profile_form.birth_month.value|default_if_none:""|escapejs }}',
+                  birth_day: '{{ profile_form.birth_day.value|default_if_none:""|escapejs }}',
+                  birth_year: '{{ profile_form.birth_year.value|default_if_none:""|escapejs }}',
                   name_shown: '{{ profile_form.name_shown_to_members.value|default_if_none:"preferred"|escapejs }}',
                 },
                 legalName: '{{ member.full_legal_name|escapejs }}',
@@ -110,6 +114,14 @@
                   const shown = this.fields.name_shown === 'initial' && words.length > 1 ? words[0] + ' ' + words[words.length - 1][0] + '.' : legal;
                   if (legal.toLowerCase().startsWith(preferred.toLowerCase() + ' ')) return shown;
                   return preferred + ' (' + shown + ')';
+                },
+                {# Mirrors Member.birthday: the month and day, never the year, and nothing for a date the save refuses. #}
+                birthday() {
+                  const month = Number(this.fields.birth_month), day = Number(this.fields.birth_day);
+                  const typed = String(this.fields.birth_year).trim(), year = typed ? Number(typed) : 2000;
+                  const born = new Date(year, month - 1, day);
+                  if (!month || !day || !(year >= 1900) || born.getMonth() !== month - 1 || born > new Date()) return '';
+                  return born.toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
                 },
                 photoUrl: '{% if member.display_photo %}{{ member.display_photo.url }}{% endif %}',
                 forceListed: {% if member.must_be_listed_in_directory %}true{% else %}false{% endif %},
@@ -242,6 +254,7 @@
                     {% endcomment %}
                     {% include "hub/partials/_discord_connect_cta.html" with member=member id_suffix="profile" %}
                     {% include "hub/partials/_profile_field_with_visibility.html" with field=profile_form.about_me key="about_me" label="About me" %}
+                    {% include "hub/partials/_profile_birthday_row.html" %}
 
                     {% if profile_form.non_field_errors %}
                     <ul class="hub-field-errors">
@@ -257,6 +270,7 @@
                         </h3>
                         <ul class="pl-profile-never__list">
                             <li>If you set a preferred name, your full legal name, unless you choose to show it above</li>
+                            <li>Your birth year</li>
                             <li>Billing name &amp; payment info</li>
                             <li>Emergency contact details</li>
                             <li>Account status, role, internal notes</li>
@@ -308,6 +322,9 @@
                                         </template>
                                         <template x-if="isVisible('discord_handle') && fields.discord_handle">
                                             <div class="pl-profile-preview__contact-row"><span>Discord</span><span x-text="fields.discord_handle"></span></div>
+                                        </template>
+                                        <template x-if="isVisible('birthday') && birthday()">
+                                            <div class="pl-profile-preview__contact-row" data-preview-birthday><span>Birthday</span><span x-text="birthday()"></span></div>
                                         </template>
                                     </div>
                                 </div>

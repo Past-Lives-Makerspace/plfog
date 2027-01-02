@@ -50,6 +50,7 @@ from django.db.models import (
 from django.db.models.functions import Coalesce, Greatest, Lower
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.functional import cached_property
 from django.utils.html import escape, format_html, strip_tags
 from django.utils.safestring import SafeString
@@ -952,6 +953,15 @@ class Member(HeroCropMixin):
         help_text="Free text pronouns shown in the member directory (e.g. she/her, they/them).",
     )
     about_me = models.TextField(blank=True, help_text="Short bio shown in the member directory.")
+    birth_month = models.PositiveSmallIntegerField(
+        null=True, blank=True, help_text="Month of their birthday, 1 to 12. Set together with the day."
+    )
+    birth_day = models.PositiveSmallIntegerField(
+        null=True, blank=True, help_text="Day of their birthday, 1 to 31. Set together with the month."
+    )
+    birth_year = models.PositiveSmallIntegerField(
+        null=True, blank=True, help_text="Birth year, optional. Only the member and admins ever see it."
+    )
     profile_photo = models.ImageField(
         upload_to="members/profile/",
         blank=True,
@@ -1110,8 +1120,8 @@ class Member(HeroCropMixin):
         blank=True,
         help_text=(
             "Per-field public/hidden flags for the member directory card. "
-            "Keys: pronouns, phone, email, discord_handle, about_me, profile_photo, skills. "
-            "Missing key means public (default-on)."
+            "Keys: pronouns, phone, email, discord_handle, about_me, profile_photo, skills, birthday. "
+            "Missing key means public (default-on), except birthday, where it means hidden."
         ),
     )
 
@@ -1324,7 +1334,11 @@ class Member(HeroCropMixin):
         "about_me",
         "profile_photo",
         "skills",
+        "birthday",
     )
+
+    #: Toggleable fields that stay hidden until the member turns them on (#1956).
+    DIRECTORY_HIDDEN_BY_DEFAULT: frozenset[str] = frozenset({"birthday"})
 
     MAX_SKILLS = 15
 
@@ -1971,9 +1985,25 @@ class Member(HeroCropMixin):
         """Return True if a directory-toggleable field should appear on this member's card.
 
         Defaults to True (public) when the key is missing — existing members aren't
-        accidentally hidden after this feature ships.
+        accidentally hidden after this feature ships. A field in
+        :attr:`DIRECTORY_HIDDEN_BY_DEFAULT` is the opposite: no saved choice means hidden.
         """
-        return bool(self.directory_visibility.get(field_name, True))
+        return bool(self.directory_visibility.get(field_name, field_name not in self.DIRECTORY_HIDDEN_BY_DEFAULT))
+
+    @property
+    def birthday(self) -> str:
+        """Their birthday with no year, such as "March 14", or "" when none is on file (#1956)."""
+        if self.birth_month is None or self.birth_day is None:
+            return ""
+        # Any leap year does, so February 29 formats.
+        return date_format(date_type(2000, self.birth_month, self.birth_day), "F j")
+
+    @property
+    def birthday_with_year(self) -> str:
+        """The whole birthday, such as "March 14, 1990", for admins only: no other member may see the year."""
+        if not self.birthday or self.birth_year is None:
+            return self.birthday
+        return f"{self.birthday}, {self.birth_year}"
 
     @property
     def approved_skills(self) -> list[MemberSkill]:

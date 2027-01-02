@@ -67,6 +67,9 @@ def describe_profile_settings_form():
             "phone",
             "discord_handle",
             "about_me",
+            "birth_month",
+            "birth_day",
+            "birth_year",
             "profile_photo",
             "show_in_directory",
             "name_shown_to_members",
@@ -83,6 +86,7 @@ def describe_profile_settings_form():
             "show_about_me",
             "show_profile_photo",
             "show_skills",
+            "show_birthday",
         ]
 
     def describe_marketing_opt_in():
@@ -151,6 +155,7 @@ def describe_profile_settings_form():
             "about_me": False,
             "profile_photo": False,
             "skills": False,
+            "birthday": False,
         }
         assert saved.is_public("phone") is True
         assert saved.is_public("about_me") is False
