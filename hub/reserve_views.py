@@ -144,7 +144,6 @@ def _render(
         "errorSteps": steps,
         "startsAt": typed.get("starts_at", ""),
         "endsAt": typed.get("ends_at", ""),
-        "spaceTouched": refused is not None,
         "proposalPublishes": road is not None and road.publishes_proposal,
     }
     return render(

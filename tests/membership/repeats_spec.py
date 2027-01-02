@@ -522,6 +522,7 @@ def describe_preview():
             sentence="Every 2 weeks on Monday and Thursday",
             next_dates=("Thu, Dec 31", "Mon, Jan 11", "Thu, Jan 14"),
             note="Wed, Dec 30 is not a Monday or Thursday, so the series starts Thu, Dec 31.",
+            first_date=date(2037, 12, 31),
         )
 
     def it_names_the_day_of_the_month_a_start_misses():

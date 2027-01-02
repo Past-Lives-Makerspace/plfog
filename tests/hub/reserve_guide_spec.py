@@ -163,6 +163,12 @@ def describe_start():
         assert f'<option value="{common.pk}"' in response.content.decode()
         assert 'name="google_calendar_target"' not in response.content.decode()
 
+    def it_starts_an_event_closed_to_others_like_a_reservation(client, guild, studio):
+        _staff(client, guild)
+        response = client.get(GUIDE)
+        for form in ("form", "room_form"):
+            assert response.context[form]["space_open"].value() is False
+
     def it_offers_an_approved_member_the_shared_rooms(client, studio):
         shared = a_room(LocationFactory(name="Dock"), name="Dock", who_can_reserve=Access.APPROVED)
         _sign_in(client).set_admin_capability(Capability.RESERVE_LOCATIONS, True)

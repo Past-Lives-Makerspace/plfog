@@ -16,7 +16,14 @@
   var DETAILS = 3;
   var REVIEW = 4;
   var NEXT_LABELS = { 1: 'Next: Where and When', 2: 'Next: Event Details', 3: 'Next: Review' };
-  var DEFAULT_OPEN = { event: true, room: false };
+
+  function daysBetween(from, to) {
+    return Math.round((Date.parse(to + 'T00:00Z') - Date.parse(from + 'T00:00Z')) / 86400000);
+  }
+
+  function daysAfter(iso, count) {
+    return new Date(Date.parse(iso + 'T00:00Z') + count * 86400000).toISOString().slice(0, 10);
+  }
 
   function shortDay(iso) {
     var parts = iso.split('-').map(Number);
@@ -42,13 +49,11 @@
       endDay: '',
       endsLater: false,
       place: { name: '', url: '', own: false, somewhereElse: false, picked: false },
-      spaceTouched: false,
       scheduleLater: false,
       hasAnnounceAt: false,
       quiet: false,
       saving: false,
       proposalPublishes: false,
-      settingSpace: false,
       asking: false,
       rows: [],
       heading: '',
@@ -60,7 +65,6 @@
         this.errorSteps = config.errorSteps;
         if (config.errorSteps.length) this.reached = this.lastStep();
         this.proposalPublishes = config.proposalPublishes;
-        this.spaceTouched = config.spaceTouched;
         this.readTimes(config.startsAt, config.endsAt);
         var announce = this.field('publish_at');
         this.scheduleLater = this.hasAnnounceAt = Boolean(announce && announce.value);
@@ -69,7 +73,6 @@
         this.$watch('what', () => this.$nextTick(() => this.whatChanged()));
         this.$nextTick(() => {
           this.readPlace();
-          this.defaultSpace();
           if (this.phase === REVIEW) this.summarize();
           if (this.place.picked && !this.$refs.day.firstElementChild) this.ask();
         });
@@ -119,23 +122,12 @@
         this.reached = this.phase;
         this.errorSteps = [];
         this.readPlace();
-        this.defaultSpace();
         this.syncTimes();
       },
 
       placeChanged() {
         this.readPlace();
         this.ask();
-      },
-
-      // The switch starts where today's forms start it, an event open and a reservation closed, until somebody sets it.
-      defaultSpace() {
-        var box = this.field('space_open');
-        if (this.spaceTouched || !box || !(this.what in DEFAULT_OPEN) || box.checked === DEFAULT_OPEN[this.what]) return;
-        box.checked = DEFAULT_OPEN[this.what];
-        this.settingSpace = true;
-        box.dispatchEvent(new Event('change', { bubbles: true }));
-        this.settingSpace = false;
       },
 
       syncTimes() {
@@ -164,7 +156,6 @@
         var name = event.target.name || '';
         if (name === 'publish_at') this.hasAnnounceAt = event.target.value !== '';
         if (name === 'announcement_held') this.quiet = event.target.checked;
-        if (name === 'space_open' && !this.settingSpace) this.spaceTouched = true;
         // A repeat can put a later date over something, so the same check hears it.
         if (name.indexOf('repeat') === 0) this.ask();
       },
@@ -310,8 +301,16 @@
       when() {
         if (!this.day || !this.start || !this.end) return '';
         var later = this.what === 'event' && this.endsLater && this.endDay && this.endDay !== this.day;
-        return shortDay(this.day) + ', ' + clock(this.start) + ' to ' +
-          (later ? shortDay(this.endDay) + ', ' : '') + clock(this.end);
+        var first = this.firstDay();
+        return shortDay(first) + ', ' + clock(this.start) + ' to ' +
+          (later ? shortDay(daysAfter(first, daysBetween(this.day, this.endDay))) + ', ' : '') + clock(this.end);
+      },
+
+      // A series whose rule skips the date picked begins on its first date that fits; the repeat's own summary names it.
+      firstDay() {
+        var repeat = this.what === 'event' && this.field('repeat');
+        var sentence = this.$root.querySelector('.pl-repeat__sentence');
+        return (repeat && repeat.value !== 'none' && sentence && sentence.dataset.firstDate) || this.day;
       },
 
       announcement() {

@@ -411,6 +411,8 @@ class Preview:
     sentence: str
     next_dates: tuple[str, ...] = ()
     note: str = ""
+    #: The series' own first date when it is not the start's, for a page that shows when the event is.
+    first_date: date | None = None
 
 
 def preview(rule: str, local_start: datetime | None, today: date) -> Preview:
@@ -423,12 +425,18 @@ def preview(rule: str, local_start: datetime | None, today: date) -> Preview:
         return Preview(sentence=parsed.describe())
     upcoming = next_starts(rule, local_start, max(today, local_start.date()), 3)
     first = next_starts(rule, local_start, local_start.date(), 1)
-    note = ""
+    note, moved_to = "", None
     if first and first[0].date() != local_start.date():
+        moved_to = first[0].date()
         day = local_start.date()
         on = f"{day:%b} {day.day}" if parsed.by_month_day and not parsed.by_month else _short(day)
         note = f"{on} is not {_misfit(parsed)}, so the series starts {_short(first[0].date())}."
-    return Preview(sentence=parsed.describe(), next_dates=tuple(_short(found.date()) for found in upcoming), note=note)
+    return Preview(
+        sentence=parsed.describe(),
+        next_dates=tuple(_short(found.date()) for found in upcoming),
+        note=note,
+        first_date=moved_to,
+    )
 
 
 def first_fitting_start(rule: str, local_start: datetime) -> datetime:

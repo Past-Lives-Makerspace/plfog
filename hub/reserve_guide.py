@@ -196,7 +196,9 @@ class EventRoad:
 
     def form(self, *args: Any) -> CommunityEventForm:
         """The event form as this road asks it, blank or holding a post."""
-        form = CommunityEventForm(*args, instance=CommunityEvent(), initial=self.initial, **self.form_kwargs)
+        # Closed until they open it: whoever reserves a room here means to have it, for an event as for a hold.
+        event = CommunityEvent(space_open=False)
+        form = CommunityEventForm(*args, instance=event, initial=self.initial, **self.form_kwargs)
         # What a Location means here: blank is a real answer, said in words.
         form.fields["area"].empty_label = "Somewhere Else"  # type: ignore[attr-defined]  # a ModelChoiceField
         form.fields["space_open"].help_text = RoomReservationForm.SPACE_HINT

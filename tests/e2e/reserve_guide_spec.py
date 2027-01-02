@@ -154,6 +154,8 @@ def describe_the_guide():
         expect(page.locator("#event-send-toggles")).to_contain_text("before each date")
         page.wait_for_timeout(100)  # htmx wires the swapped in toggles a moment after they show
         page.locator("#id_repeat").select_option("none")
+        expect(page.locator("#event-send-toggles")).not_to_contain_text("before each date")
+        page.wait_for_timeout(100)
         page.locator(".pl-toggle-row", has_text="Remind 1d").locator(".pl-toggle").click()
         expect(page.locator("#event-send-toggles")).to_contain_text("1 day before it starts:")
         _capture(page, "details")
@@ -168,6 +170,7 @@ def describe_the_guide():
         review = page.locator('[data-composer-step="4"]')
         expect(review).to_contain_text("Visual Arts Guild Meeting")
         expect(review).to_contain_text(f"{label()}, 4:00 PM to 6:00 PM")
+        expect(review).to_contain_text("Closed to others")
         expect(review).to_contain_text("Members")
         expect(review).to_contain_text("1 day before")
         expect(page.locator(SAVE)).to_have_text("Reserve and Announce")
@@ -268,6 +271,25 @@ def describe_the_guide():
         expect(page).to_have_url(
             f"{live_server.url}{reverse('hub_equipment_detail', args=[press.slug])}?day={timezone.localdate()}"
         )
+
+    def it_reviews_the_date_a_series_really_starts(live_server, page, login_via_code, world: Guild):
+        login_via_code("keeper@example.com")
+        page.goto(live_server.url + reverse("hub_reserve") + "?what=event&step=where")
+        page.locator("#id_area").select_option(label="Somewhere Else")
+        _pick_time(page, "18:00", "20:00")
+        page.locator(NEXT).click()
+        page.locator("#id_title").fill("Night Pour")
+        page.locator("#id_repeat").select_option("custom")
+        page.locator('select[name="repeat_unit"]').select_option("WEEKLY")
+        days = page.locator('input[name="repeat_days"]')
+        days.nth(the_day(1).weekday()).check(force=True)
+        days.nth(the_day().weekday()).uncheck(force=True)
+        expect(page.locator("#event-repeat-summary")).to_contain_text("so the series starts")
+        page.locator(NEXT).click()
+        expect(page.locator('[data-composer-step="4"]')).to_contain_text(f"{label(1)}, 6:00 PM to 8:00 PM")
+        page.locator(SAVE).click()
+        expect(page.locator(".plt-toast")).to_contain_text("Event saved.")
+        assert CommunityEvent.objects.get(title="Night Pour").starts_at == at(18, plus=1)
 
     def it_takes_an_event_that_ends_on_another_day(live_server, page, login_via_code, world: Guild):
         login_via_code("keeper@example.com")
