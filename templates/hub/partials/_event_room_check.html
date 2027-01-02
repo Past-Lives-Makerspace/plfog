@@ -1,0 +1,13 @@
+{% comment %}
+The event forms' Location and, under it, what else is there (#1952): asks hub_event_room_check again whenever the Location, a
+time or the repeat changes, and on arrival when a Location is already chosen. A refused save draws it from
+the form's own check. The times and repeat are read where the editor's other live parts read them.
+{% endcomment %}
+<div data-guidance-target="calendar.event-location">{% include "components/form_field.html" with field=form.area %}</div>
+<div class="pl-clash-host" id="event-room-check" aria-live="polite"
+     hx-get="{% if event.pk %}{% url 'hub_saved_event_room_check' event.pk %}{% else %}{% url 'hub_event_room_check' %}{% endif %}"
+     hx-trigger="{% if form.area.value and not form.room_check %}load, {% endif %}change from:#id_area, change from:#id_starts_at, change from:#id_ends_at, change from:#event-repeat-host"
+     hx-include="#id_area, #id_starts_at, #id_ends_at, #event-repeat-host"
+     hx-target="this"
+     hx-swap="innerHTML"
+     hx-sync="this:replace">{% if form.room_check %}{% include "hub/partials/_room_clash.html" with check=form.room_check %}{% endif %}</div>

@@ -74,6 +74,7 @@ from classes.models import (
     is_locked_class_faq,
 )
 from core.images import gallery_focus_point
+from membership.services.room_clashes import RoomTakenError
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -353,7 +354,10 @@ def save_class(
     )
     if not accepts_class_edit(form, session_formset, faq_formset, user):
         raise ValidationError(_errors(form, session_formset, faq_formset))
-    save_class_edit(form, session_formset, faq_formset, actor=user, dates_before=dates_before)
+    try:
+        save_class_edit(form, session_formset, faq_formset, actor=user, dates_before=dates_before)
+    except RoomTakenError as exc:
+        raise ValidationError({"area": [exc.check.refusal]}) from exc
     return list(faq_formset.new_objects)
 
 

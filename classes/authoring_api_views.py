@@ -74,6 +74,7 @@ from classes.serializers import (
     ManagedSaleWriteSerializer,
     ManagedSessionWriteSerializer,
 )
+from membership.services.room_clashes import RoomTakenError
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import User
@@ -411,6 +412,8 @@ class ManagedClassViewSet(viewsets.GenericViewSet):
             step(offering, self._user())
         except ClassNotReadyError as exc:
             return _refused(exc.messages[0], exc.items)
+        except RoomTakenError as exc:
+            return _refused(exc.check.refusal)
         except DjangoValidationError as exc:
             # Approve's readiness refusal carries no checklist of its own; read it.
             return _refused(exc.messages[0], offering.readiness())

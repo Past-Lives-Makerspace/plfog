@@ -133,6 +133,7 @@ PAGE_NAMES = {
     "hub_equipment_manage": "Reservations › Manage",
     "hub_guild_detail": "Guild Page",
     "hub_guild_edit": "Guild Settings",
+    "hub_guild_event_add": "Add Event",
     "hub_guild_orientations": "Guild Settings › Orientations",
     "hub_guild_voting": "Guild Voting",
     "hub_home": "Home",
@@ -1078,6 +1079,22 @@ _GUIDANCE_LIST = (
             "Every event has its own page with the photo, the date, the place, Get directions and how many people are going.",
             "RSVP with one tap and say how many you are bringing. Anyone can RSVP with a name and an email.",
         ),
+    ),
+    # The clash check under Location (#1952), on the event and class forms; it opens the staffer's guild event form.
+    Guidance(
+        key="calendar.taken-locations",
+        audiences=("instructors", "guild-staff"),
+        title="Taken Locations",
+        keywords=("location", "room", "clash", "conflict", "double booked", "overlap"),
+        summary="See what else is in a Location before you put a class or an event there.",
+        url_name="hub_guild_event_add",
+        url_kwargs=_staffed_guild_pk,
+        steps=(
+            "Pick a Location and a time on an event or a class. What else is there then shows right under it.",
+            "Red means it is taken. Pick another time or Location. A class still saves as a draft.",
+            "Yellow means what is there is open to others, so you can go ahead and share the space.",
+        ),
+        target="calendar.event-location",
     ),
     # Classes
     Guidance(

@@ -1,0 +1,23 @@
+bump = "minor"
+date = "2027-01-01"
+audience = ["instructors", "guild-staff", "admins"]
+title = "See when a Location is taken before you book it"
+feature = "calendar.taken-locations"
+guidance = "shots"
+target = "calendar.event-location"
+changes = [
+  "Pick a Location and time for a class or an event, and you now see what else is there: other classes, events, orientations and reservations.",
+  "If something there closes the space, you pick another time or Location. A class still saves as a draft, but it can't be submitted, approved or published until the dates are free.",
+  "If what is there is open to others, you get a heads up and can go ahead.",
+  "A room on Reservations shows classes and events as taken, so nobody reserves over them.",
+  "Anything that already overlaps stays as it is. You can still change its title, photos and everything else.",
+]
+
+[[shots]]
+caption = "Pick a Location on your event. If it is taken then, you see what is there and when."
+
+[[shots]]
+caption = "On a class, it says how many of your dates are taken. You can still press Save Draft."
+
+[[shots]]
+caption = "Yellow means what is there is open to others. You can go ahead."

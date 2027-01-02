@@ -1059,6 +1059,8 @@ urlpatterns = [
     # The editor's reminder toggles with fresh send times, for the guild and admin surfaces alike.
     path("events/send-toggles/", views.event_send_toggles, name="hub_event_send_toggles"),
     path("events/repeat/", views.event_repeat, name="hub_event_repeat"),
+    path("events/room-check/", views.event_room_check, name="hub_event_room_check"),
+    path("events/<int:event_pk>/room-check/", views.event_room_check, name="hub_saved_event_room_check"),
     # Shared by all three composers — the photo field's own delete endpoint.
     path("events/<int:event_pk>/photo/delete/", views.event_photo_delete, name="hub_event_photo_delete"),
     # The hero upload and the gallery routes the composers' photo tools post to (#831 part 3),

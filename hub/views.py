@@ -167,6 +167,7 @@ from membership.permissions import sidebar_guilds
 from membership.permissions import can_manage_orientations as _can_manage_orientations
 from membership.permissions import editable_meeting_scopes
 from membership.services.account_deletion import delete_own_account
+from membership.services.room_clashes import RoomCheck, RoomTakenError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -8751,11 +8752,32 @@ def _skip_dates_post(request: HttpRequest, event: CommunityEvent, composer_url: 
 
     user: User = request.user  # type: ignore[assignment]  # callers are @login_required
     form = EventSkipDatesForm(request.POST, event=event)
-    if form.is_valid():
-        messages.success(request, form.save(by=user))
-    else:
+    if not form.is_valid():
         messages.error(request, form.refusal)
+        return redirect(composer_url)
+    try:
+        messages.success(request, form.save(by=user))
+    except RoomTakenError as exc:
+        messages.error(request, exc.check.refusal)
     return redirect(composer_url)
+
+
+def _save_event(
+    request: HttpRequest, event: CommunityEvent, form: CommunityEventForm, save: Callable[[], RoomCheck]
+) -> bool:
+    """Run ``save``, which takes the event's Location; False when somebody took it first (#1952).
+
+    The form then carries the refusal, so the page comes back with everything typed. A save that
+    shares the space with something says so.
+    """
+    try:
+        check = save()
+    except RoomTakenError as exc:
+        form.refuse_taken_room(exc.check)
+        return False
+    if check.shared:
+        messages.warning(request, check.summary)
+    return True
 
 
 def _event_guild_choices(request: HttpRequest, event: CommunityEvent) -> QuerySet[Guild]:
@@ -8824,22 +8846,23 @@ def guild_event_edit(request: HttpRequest, pk: int, event_pk: int | None = None)
             event.guild = guild
             if is_new:
                 event.created_by = request.user
-            event.save()
-            event.add_gallery_images(form.gallery_files)
-            # The form's flags are what the page told the editor a save would do: a new or
-            # still-SCHEDULED event routes through schedule_or_go_live (a future publish_at
-            # parks it, a cleared/back-dated one publishes now: no strand); a live event only
-            # re-pushes to Google and Discord (never re-announces).
-            if form.saves_announce:
-                event.schedule_or_go_live(actor=request.user, announce=form.announces)
-            elif form.announced:
-                event.push_to_google(actor=request.user)
-                event.push_to_discord(actor=request.user)
-            if event.moderation_state == CommunityEvent.ModerationState.SCHEDULED:
-                messages.success(request, f"Event scheduled for {event.publish_at_display}.")
-            else:
-                messages.success(request, "Event saved.")
-            return redirect(f"{reverse('hub_guild_edit', args=[guild.pk])}?tab=events")
+            state = event.live_state if form.saves_announce else None
+            if _save_event(request, event, form, lambda: event.save_in_room(state=state)):
+                event.add_gallery_images(form.gallery_files)
+                # The form's flags are what the page told the editor a save would do: a new or
+                # still-SCHEDULED event routes through schedule_or_go_live (a future publish_at
+                # parks it, a cleared/back-dated one publishes now: no strand); a live event only
+                # re-pushes to Google and Discord (never re-announces).
+                if form.saves_announce:
+                    event.schedule_or_go_live(actor=request.user, announce=form.announces)
+                elif form.announced:
+                    event.push_to_google(actor=request.user)
+                    event.push_to_discord(actor=request.user)
+                if event.moderation_state == CommunityEvent.ModerationState.SCHEDULED:
+                    messages.success(request, f"Event scheduled for {event.publish_at_display}.")
+                else:
+                    messages.success(request, "Event saved.")
+                return redirect(f"{reverse('hub_guild_edit', args=[guild.pk])}?tab=events")
     else:
         form = CommunityEventForm(
             instance=event,
@@ -8960,22 +8983,51 @@ def _event_composer_kwargs(request: HttpRequest, event: CommunityEvent, *, revie
     }
 
 
+def _propose(
+    request: HttpRequest, event: CommunityEvent, form: CommunityEventForm, *, policy: str, editing: bool
+) -> bool:
+    """Send a valid proposal on its way (:meth:`CommunityEvent.propose`) and say where it went.
+
+    False when somebody took the event's Location first (#1952): nothing was saved.
+    """
+    user: User = request.user  # type: ignore[assignment]  # callers are @login_required
+    shares = form.room_check
+    try:
+        published = event.propose(
+            by=user,
+            guild=form.cleaned_data["guild"],
+            policy=policy,
+            editing=editing,
+            event_type=form.resolved_event_type(),
+        )
+    except RoomTakenError as exc:
+        form.refuse_taken_room(exc.check)
+        return False
+    if shares is not None and shares.shared:
+        messages.warning(request, shares.summary)
+    messages.success(request, "Your event is live on the Calendar." if published else _PROPOSAL_SUBMITTED_MESSAGE)
+    return True
+
+
 def _save_as_the_page_promised(
     request: HttpRequest, event: CommunityEvent, form: CommunityEventForm, *, is_new: bool
-) -> None:
+) -> bool:
     """The full composer's save: persist, then do what the Save button said (see guild_event_edit).
 
     A new or still-SCHEDULED event routes through ``schedule_or_go_live`` (a future
     ``publish_at`` parks it, a cleared or back-dated one publishes now), quietly when the
     admin ticked "Publish without announcing to members"; a live event only
-    re-pushes to Google and Discord, never re-announces; a pending one just saves.
+    re-pushes to Google and Discord, never re-announces; a pending one just saves. False when
+    somebody took the event's Location first (:func:`_save_event`) and nothing was saved.
     """
     from membership.models import CommunityEvent
 
     user: User = request.user  # type: ignore[assignment]  # callers are @login_required
     if is_new:
         event.created_by = user
-    event.save()
+    state = event.live_state if form.saves_announce else None
+    if not _save_event(request, event, form, lambda: event.save_in_room(state=state)):
+        return False
     if form.saves_announce:
         event.schedule_or_go_live(actor=user, announce=form.announces)
     elif form.announced:
@@ -8985,6 +9037,7 @@ def _save_as_the_page_promised(
         messages.success(request, f"Event scheduled for {event.publish_at_display}.")
     else:
         messages.success(request, "Event saved.")
+    return True
 
 
 @login_required
@@ -9001,7 +9054,6 @@ def event_edit(request: HttpRequest, event_pk: int | None = None) -> HttpRespons
     """
     from membership.models import CommunityEvent
 
-    user: User = request.user  # type: ignore[assignment]  # @login_required guarantees User
     if event_pk is None:
         event = CommunityEvent()
         mode = event_create_mode(request)
@@ -9028,20 +9080,16 @@ def event_edit(request: HttpRequest, event_pk: int | None = None) -> HttpRespons
                 # says: the policy governs members without the grant (the propose page),
                 # while the grant promises a review, so an OPEN policy must
                 # not let a holder's event publish itself.
-                event.propose(
-                    by=user,
-                    guild=form.cleaned_data["guild"],
-                    policy=SiteConfiguration.MemberEventPolicy.APPROVAL,
-                    editing=not is_new,
-                    event_type=form.resolved_event_type(),
+                saved = _propose(
+                    request, event, form, policy=SiteConfiguration.MemberEventPolicy.APPROVAL, editing=not is_new
                 )
-                messages.success(request, _PROPOSAL_SUBMITTED_MESSAGE)
             else:
-                _save_as_the_page_promised(request, event, form, is_new=is_new)
-            # An unsaved event's gallery rode the form (checked in its clean); a saved one's
-            # posts straight to the gallery routes, so this list is empty on an edit.
-            event.add_gallery_images(form.gallery_files)
-            return redirect(cancel_url)
+                saved = _save_as_the_page_promised(request, event, form, is_new=is_new)
+            if saved:
+                # An unsaved event's gallery rode the form (checked in its clean); a saved one's
+                # posts straight to the gallery routes, so this list is empty on an edit.
+                event.add_gallery_images(form.gallery_files)
+                return redirect(cancel_url)
     else:
         form = CommunityEventForm(instance=event, **form_kwargs)
 
@@ -9106,6 +9154,34 @@ def event_repeat(request: HttpRequest) -> HttpResponse:
     from hub.forms import EventRepeatForm
 
     return render(request, "hub/partials/_event_repeat_field.html", {"picker": EventRepeatForm(request.GET).picker()})
+
+
+def _may_open_an_event_form(request: HttpRequest) -> bool:
+    """Whether this request may add an event somewhere: the Calendar's form, a guild's, or Propose an Event."""
+    if can_create_events(request) or editable_meeting_scopes(request)[1]:
+        return True
+    policy = SiteConfiguration.load().member_event_policy
+    return policy != SiteConfiguration.MemberEventPolicy.DISABLED and _get_member(request) is not None
+
+
+@login_required
+def event_room_check(request: HttpRequest, event_pk: int | None = None) -> HttpResponse:
+    """What else is at the Location at the times being typed (#1952), for the panel under it. Writes nothing.
+
+    For whoever may save the form that asks: :func:`can_edit_event` on a saved event, else
+    :func:`_may_open_an_event_form`; 403 otherwise.
+    """
+    from hub.forms import EventRoomForm
+    from membership.models import CommunityEvent
+
+    event = CommunityEvent() if event_pk is None else get_object_or_404(CommunityEvent, pk=event_pk)
+    allowed = _may_open_an_event_form(request) if event_pk is None else can_edit_event(request, event)
+    if not allowed:
+        return HttpResponse("Forbidden", status=403)
+    sends_for_review = event.pk is not None and _event_edit_mode(request, event) == EventCreateMode.REVIEW
+    state = CommunityEvent.ModerationState.PENDING if sends_for_review else None
+    check = EventRoomForm(request.GET, event=event).check(state=state)
+    return render(request, "hub/partials/_room_clash.html", {"check": check})
 
 
 @login_required
@@ -9234,19 +9310,9 @@ def propose_event(request: HttpRequest) -> HttpResponse:
         if form.is_valid():
             event = form.save(commit=False)
             form.apply_hero_crop_to_instance(event)
-            published = event.propose(
-                by=user,
-                guild=form.cleaned_data.get("guild"),
-                policy=policy,
-                editing=False,
-                event_type=form.resolved_event_type(),
-            )
-            event.add_gallery_images(form.gallery_files)
-            if published:
-                messages.success(request, "Your event is live on the Calendar.")
-            else:
-                messages.success(request, _PROPOSAL_SUBMITTED_MESSAGE)
-            return redirect(cancel_url)
+            if _propose(request, event, form, policy=policy, editing=False):
+                event.add_gallery_images(form.gallery_files)
+                return redirect(cancel_url)
     else:
         form = CommunityEventForm(instance=event, **form_kwargs)
 
@@ -9397,6 +9463,8 @@ def event_review_decision(request: HttpRequest, pk: int) -> HttpResponse:
             messages.success(request, "Proposal declined.")
     except InvalidEventTransition:
         messages.info(request, "That event was already handled.")
+    except RoomTakenError as exc:
+        messages.error(request, exc.check.refusal)
     return redirect(next_url or reverse("hub_event_review_queue"))
 
 

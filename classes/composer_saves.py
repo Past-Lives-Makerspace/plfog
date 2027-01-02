@@ -64,7 +64,7 @@ def save_new_class(form: ClassOfferingForm, session_formset: Any) -> ClassOfferi
 def accepts_class_edit(
     form: ClassOfferingForm, session_formset: Any, faq_formset: BaseClassFaqFormSet, user: User
 ) -> bool:
-    """Whether an edit may be saved: every form valid, Eventbrite's rules and the registration close hold.
+    """Whether an edit may be saved: every form valid, Eventbrite's rules, the registration close and its Location hold.
 
     Args:
         form: The class form bound to the class.
@@ -78,6 +78,7 @@ def accepts_class_edit(
         and faq_formset.is_valid()
         and form.accepts_eventbrite_listing(user, faq_formset)
         and form.accepts_registration_close(session_formset)
+        and form.accepts_room(session_formset)
     )
 
 
@@ -101,17 +102,22 @@ def save_class_edit(
 
     Returns:
         The runs a live single class's later dates became (#823); empty when none did.
+
+    Raises:
+        RoomTakenError: Somebody took the class's Location since :func:`accepts_class_edit` (#1952).
+            Nothing was saved.
     """
-    offering = form.save()
-    runs: list[ClassOffering] = []
-    # One transaction: a split that fails leaves no new dates on an unsplit live class.
-    with transaction.atomic():
-        session_formset.save()
-        offering.apply_scheduling_model()
-        faq_formset.save()
-        if offering.status == ClassOffering.Status.PUBLISHED:
-            # A live single class given several dates becomes one run per date on this save (#823).
-            runs = offering.split_dates_into_runs(actor)
-            offering.announce_new_dates(dates_before, actor=actor)
+    with form.taking_room():
+        offering = form.save()
+        runs: list[ClassOffering] = []
+        # One transaction: a split that fails leaves no new dates on an unsplit live class.
+        with transaction.atomic():
+            session_formset.save()
+            offering.apply_scheduling_model()
+            faq_formset.save()
+            if offering.status == ClassOffering.Status.PUBLISHED:
+                # A live single class given several dates becomes one run per date on this save (#823).
+                runs = offering.split_dates_into_runs(actor)
+                offering.announce_new_dates(dates_before, actor=actor)
     offering.mark_eventbrite_edit_saved()
     return runs

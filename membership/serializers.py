@@ -12,6 +12,7 @@ from membership.models import (
     MembershipPlan,
     WikiPage,
 )
+from membership.services.room_clashes import RoomTakenError
 
 
 class MembershipPlanSerializer(serializers.ModelSerializer):
@@ -175,6 +176,19 @@ class CommunityEventSerializer(serializers.ModelSerializer):
         if starts_at and ends_at and ends_at <= starts_at:
             raise serializers.ValidationError({"ends_at": "ends_at must be after starts_at."})
         return attrs
+
+    def update(self, instance: CommunityEvent, validated_data: dict[str, Any]) -> CommunityEvent:
+        """Save the change, holding the event's Location for any new time as the event form does (#1952).
+
+        A new event needs no such check: this API has no Location field, so it starts with none.
+        """
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        try:
+            instance.save_in_room()
+        except RoomTakenError as exc:
+            raise serializers.ValidationError({"non_field_errors": [exc.check.refusal]}) from exc
+        return instance
 
 
 class GuildAnnouncementSerializer(serializers.ModelSerializer):

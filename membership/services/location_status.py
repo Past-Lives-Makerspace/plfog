@@ -3,20 +3,10 @@
 One function, :func:`guild_location_statuses`, feeds the light on the guild page: green while
 nothing is on now, yellow while everything on now leaves the space open to others, red while
 anything on now closes it. The booking's own "space still open" checkbox decides; seats are
-never read. It reads four sources, each in one query whatever the number of locations:
+never read. What is on comes from
+``membership.services.location_activity``, the reader the clash check shares.
 
-- sessions of published classes (``ClassOffering.area``); a private class counts but is named
-  only "Private class",
-- orientation slots that are not cancelled and hold at least one active booking
-  (``OrientationType.area``; a slot takes its type's location),
-- published events, a repeating one through :meth:`CommunityEvent.occurrences_in`
-  (``CommunityEvent.area``); studio hours are left out, because they are the guild's own
-  open hours rather than something that takes the area away from members,
-- confirmed equipment reservations (``Equipment.area``; a reservation takes its equipment's).
-
-A location also counts what happens in the locations it shares space with. The title shown is
-the class title, the orientation type's name, the event title, or "Reserved: <equipment>";
-never a member's name.
+A location also counts what happens in the locations it shares space with.
 """
 
 from __future__ import annotations
@@ -25,20 +15,13 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from django.db.models import Exists, F, OuterRef, Prefetch, Q
-from django.db.models import TextChoices
+from django.db.models import Prefetch, TextChoices
 from django.utils import timezone
+
+from membership.services.location_activity import AreaActivity, Span, activities_in
 
 if TYPE_CHECKING:
     from membership.models import Guild, Location
-
-#: What a private class is called on the light. It still takes the area, but its title stays off the
-#: guild page, as it stays off every public surface.
-PRIVATE_CLASS_TITLE = "Private class"
-
-#: The longest a class session can run and still be a session. Legacy "pick your date" classes store
-#: their whole booking window (a month) as one session; that is a date range, not the room in use.
-LONGEST_CLASS_SESSION = timedelta(hours=12)
 
 
 class Light(TextChoices):
@@ -47,18 +30,6 @@ class Light(TextChoices):
     FREE = "free", "Available"
     OPEN = "open", "On now, open to others"
     CLOSED = "closed", "On now, closed to others"
-
-
-@dataclass(frozen=True)
-class AreaActivity:
-    """One thing using a location for a stretch of time."""
-
-    location_id: int
-    title: str
-    starts_at: datetime
-    ends_at: datetime
-    space_open: bool
-    space_note: str
 
 
 @dataclass(frozen=True)
@@ -92,122 +63,6 @@ def _time_label(when: datetime, now: datetime) -> str:
     if local.date() == timezone.localtime(now).date():
         return clock
     return f"{local.strftime('%b %-d')}, {clock}"
-
-
-def _class_activities(area_ids: set[int], now: datetime) -> list[AreaActivity]:
-    """Sessions of published classes on now; demo classes follow the catalog gate."""
-    from classes.models import DEMO_SLUG_PREFIX, ClassOffering, ClassSession
-    from core.models import SiteConfiguration
-
-    sessions = ClassSession.objects.filter(
-        class_offering__area_id__in=area_ids,
-        class_offering__status=ClassOffering.Status.PUBLISHED,
-        starts_at__lte=now,
-        ends_at__gt=now,
-        ends_at__lte=F("starts_at") + LONGEST_CLASS_SESSION,
-    ).select_related("class_offering")
-    if not SiteConfiguration.load().display_demo_classes:
-        sessions = sessions.exclude(class_offering__slug__startswith=DEMO_SLUG_PREFIX)
-    return [
-        AreaActivity(
-            location_id=session.class_offering.area_id,  # type: ignore[arg-type]  # filtered non null above
-            title=PRIVATE_CLASS_TITLE if session.class_offering.is_private else session.class_offering.title,
-            starts_at=session.starts_at,
-            ends_at=session.ends_at,
-            space_open=session.class_offering.space_open,
-            space_note=session.class_offering.space_note,
-        )
-        for session in sessions
-    ]
-
-
-def _orientation_activities(area_ids: set[int], now: datetime) -> list[AreaActivity]:
-    """Uncancelled orientation slots with at least one active booking, on now."""
-    from membership.models import OrientationBooking, OrientationSlot
-
-    booked = OrientationBooking.objects.active().filter(slot=OuterRef("pk"))
-    slots = (
-        OrientationSlot.objects.filter(
-            orientation_type__area_id__in=area_ids,
-            is_cancelled=False,
-            starts_at__lte=now,
-            ends_at__gt=now,
-        )
-        .filter(Exists(booked))
-        .select_related("orientation_type")
-    )
-    return [
-        AreaActivity(
-            location_id=slot.orientation_type.area_id,  # type: ignore[arg-type]  # filtered non null above
-            title=slot.orientation_type.name,
-            starts_at=slot.starts_at,
-            ends_at=slot.ends_at,
-            space_open=slot.space_open,
-            space_note=slot.space_note,
-        )
-        for slot in slots
-    ]
-
-
-def _event_activities(area_ids: set[int], now: datetime) -> list[AreaActivity]:
-    """Published events on now; a repeating one is expanded by its own occurrences_in."""
-    from membership.models import CommunityEvent
-
-    events = (
-        CommunityEvent.objects.published()
-        .with_skips()
-        .exclude(event_type=CommunityEvent.EventType.STUDIO_HOURS)
-        .filter(area_id__in=area_ids)
-        .filter(Q(rrule="", starts_at__lte=now, ends_at__gt=now) | (~Q(rrule="") & Q(starts_at__lte=now)))
-    )
-    # An occurrence that began yesterday evening can still be running now, so the expansion
-    # starts a day back; overlap with the window is what decides.
-    first_day = timezone.localtime(now).date() - timedelta(days=1)
-    last_day = timezone.localtime(now).date()
-    activities: list[AreaActivity] = []
-    for event in events:
-        duration = event.ends_at - event.starts_at
-        starts = event.occurrences_in(first_day, last_day) if event.is_recurring else [event.starts_at]
-        for start in starts:
-            end = start + duration
-            if start <= now < end:
-                activities.append(
-                    AreaActivity(
-                        location_id=event.area_id,  # type: ignore[arg-type]  # filtered non null above
-                        title=event.title,
-                        starts_at=start,
-                        ends_at=end,
-                        space_open=event.space_open,
-                        space_note=event.space_note,
-                    )
-                )
-    return activities
-
-
-def _reservation_activities(area_ids: set[int], now: datetime) -> list[AreaActivity]:
-    """Confirmed equipment reservations and blocks on now. The member who reserved is never read.
-
-    A manager's block (#657) keeps the area busy too, titled "Held" so it never reads as a member's booking.
-    A season reservation (#1095) is left out: a bed held for months says nothing about who is there now.
-    """
-    from membership.models import EquipmentReservation
-
-    reservations = (
-        EquipmentReservation.objects.confirmed()
-        .filter(equipment__area_id__in=area_ids, is_season=False, starts_at__lte=now, ends_at__gt=now)
-        .select_related("equipment")
-    )
-    return [
-        AreaActivity(
-            location_id=reservation.equipment.area_id,  # type: ignore[arg-type]  # filtered non null above
-            title=f"{'Held' if reservation.is_block else 'Reserved'}: {reservation.equipment.name}",
-            starts_at=reservation.starts_at,
-            ends_at=reservation.ends_at,
-            space_open=reservation.space_open,
-            space_note=reservation.space_note,
-        )
-        for reservation in reservations
-    ]
 
 
 def _status_for(location: Location, activities: list[AreaActivity], now: datetime) -> LocationStatus:
@@ -252,12 +107,8 @@ def guild_location_statuses(guild: Guild, now: datetime | None = None) -> list[L
         for location in locations
     }
     area_ids = set().union(*covered.values())
-    activities = [
-        *_class_activities(area_ids, now),
-        *_orientation_activities(area_ids, now),
-        *_event_activities(area_ids, now),
-        *_reservation_activities(area_ids, now),
-    ]
+    # The shortest stretch that starts now: on at this very moment, its own start included.
+    activities = activities_in(area_ids, [Span.of(now, now + timedelta.resolution)], held=False)
     return [
         _status_for(
             location,

@@ -59,11 +59,11 @@ on day taps, week arrows, bookings, and cancels, so every list stays fresh.
     <h3 class="hub-detail-label" style="margin:1rem 0 0.5rem;">{{ selected_day|date:"l, F j" }}</h3>
     <ul class="pl-equip-timeline">
       {% for segment in timeline %}
-      <li class="pl-equip-slot {% if segment.is_free %}pl-equip-slot--free{% elif segment.kind == "orientation" %}pl-equip-slot--orientation{% else %}pl-equip-slot--busy{% endif %}{% if segment.pending %} pl-equip-slot--pending{% endif %}"{% if segment.kind == "block" %} data-held-slot{% endif %}{% if segment.pending %} data-pending-slot{% endif %}>
+      <li class="pl-equip-slot {% if segment.is_free %}pl-equip-slot--free{% elif segment.kind == "orientation" %}pl-equip-slot--orientation{% else %}pl-equip-slot--busy{% endif %}{% if segment.pending %} pl-equip-slot--pending{% endif %}"{% if segment.kind == "block" %} data-held-slot{% endif %}{% if segment.kind == "room" %} data-room-slot{% endif %}{% if segment.pending %} data-pending-slot{% endif %}>
         <span class="pl-equip-slot__when">{{ segment.starts_at|time:"g:i A" }} to {{ segment.ends_at|time:"g:i A" }}</span>
         {% if segment.is_free %}
         <span class="pl-equip-slot__label">Open</span>
-        {% elif segment.kind == "orientation" or segment.kind == "block" %}
+        {% elif segment.kind == "orientation" or segment.kind == "block" or segment.kind == "room" %}
         <span class="pl-equip-slot__label">{{ segment.label }}</span>
         {% elif segment.held %}
         {# A priced reservation awaiting payment (#749) holds the time; nobody's name until it is paid. #}
@@ -80,6 +80,13 @@ on day taps, week arrows, bookings, and cancels, so every list stays fresh.
       <li class="pl-equip-slot pl-equip-slot--free"><span class="hub-text-muted">No open hours this day.</span></li>
       {% endfor %}
     </ul>
+    {% if shared_uses %}
+    {# What leaves the room open to others that day (#1952): said, never taken off the times offered. #}
+    <div class="pl-clash pl-clash--open" role="status" data-room-shared>
+      <p class="pl-clash__title">You may share {{ equipment.name }} that day.</p>
+      <ul class="pl-clash__list">{% for clash in shared_uses %}<li><strong>{{ clash.name }}</strong><span>{{ clash.when }} · {{ clash.what }}</span></li>{% endfor %}</ul>
+    </div>
+    {% endif %}
     {% if has_orientations %}
     <p class="hub-text-muted pl-equip-timeline__note">Orientations booked on this {{ equipment.get_kind_display|lower }} show here too.</p>
     {% endif %}
