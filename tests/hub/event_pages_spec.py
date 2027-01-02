@@ -661,7 +661,7 @@ def describe_the_composer_content_fields():
 
     def it_renders_the_rich_editor_the_hero_field_and_the_promo_video(client: Client):
         _admin(client, "composer_admin1")
-        html = client.get(reverse("hub_event_add")).content.decode()
+        html = client.get(reverse("hub_event_add"), follow=True).content.decode()
         assert "rich-editor-init.js" in html
         assert 'data-rte-for="id_description"' in html
         assert 'class="pl-rte-source"' in html
@@ -703,7 +703,7 @@ def describe_the_composer_content_fields():
         config.save()
         _user_with_role("composer_member")
         client.login(username="composer_member", password="pass")
-        html = client.get(reverse("hub_propose_event")).content.decode()
+        html = client.get(reverse("hub_propose_event"), follow=True).content.decode()
         assert 'data-rte-for="id_description"' in html
         assert "data-hero-image-field" in html
         assert 'name="promo_video_url"' in html
@@ -1241,7 +1241,7 @@ def describe_the_event_page_composer_card():
     def it_renders_in_the_direct_composer(client: Client):
         _user_with_role("page_card_admin", fog_role=Member.FogRole.ADMIN)
         client.login(username="page_card_admin", password="pass")
-        html = client.get(reverse("hub_event_add")).content.decode()
+        html = client.get(reverse("hub_event_add"), follow=True).content.decode()
         assert "data-event-page-card" in html
         assert 'name="rsvp_goal"' in html and 'name="pitch"' in html
 
@@ -1251,7 +1251,7 @@ def describe_the_event_page_composer_card():
         config.save()
         _user_with_role("page_card_member")
         client.login(username="page_card_member", password="pass")
-        html = client.get(reverse("hub_propose_event")).content.decode()
+        html = client.get(reverse("hub_propose_event"), follow=True).content.decode()
         assert "data-event-page-card" in html
         assert 'name="rsvp_goal"' in html and 'name="pitch"' in html
 

@@ -76,7 +76,8 @@ def _saved(guild: Guild) -> CommunityEvent:
 def describe_the_composer():
     def it_puts_repeats_under_the_start_and_end(client: Client):
         guild = _lead(client, "rp_order")
-        content = client.get(reverse("hub_guild_event_add", args=[guild.pk])).content.decode()
+        event = CommunityEventFactory(guild=guild)
+        content = client.get(reverse("hub_guild_event_edit", args=[guild.pk, event.pk])).content.decode()
         assert content.index('id="id_ends_at"') < content.index('id="id_repeat"') < content.index('id="id_area"')
 
     def it_offers_the_quick_picks_for_the_events_start(client: Client):
@@ -98,12 +99,12 @@ def describe_the_composer():
         config.member_event_policy = SiteConfiguration.MemberEventPolicy.OPEN
         config.save()
         client.login(username="rp_propose", password="pass")
-        content = client.get(reverse("hub_propose_event")).content
+        content = client.get(reverse("hub_propose_event"), follow=True).content
         assert _options(content) == ["Does not repeat", "Weekly", "Monthly", "Annually", "Custom…"]
 
     def it_lets_the_reminder_times_follow_the_picker(client: Client):
         guild = _lead(client, "rp_toggles")
-        content = client.get(reverse("hub_guild_event_add", args=[guild.pk])).content
+        content = client.get(reverse("hub_guild_event_add", args=[guild.pk]), follow=True).content
         assert b"change from:#event-repeat-host" in content
         assert b'hx-include="#id_starts_at, #event-repeat-host, #id_publish_at, #event-send-toggles"' in content
 

@@ -1,0 +1,53 @@
+{% comment %}
+When an event is announced and which reminders go out, for the event page's own form and the guide's Event Details
+step. Nothing for a review first form: approving is what announces. Reads form and event, and needs an Alpine scope
+holding scheduleLater and hasAnnounceAt.
+{% endcomment %}
+{% if not form.review_first %}
+<div class="hub-card" style="padding:1.5rem; margin-bottom:1.5rem;">
+  <h2 class="hub-detail-label" style="margin-top:0; margin-bottom:0.5rem;">Announcements &amp; reminders</h2>
+  <p class="hub-text-muted" style="font-size:0.8125rem; margin-top:0; margin-bottom:1.25rem;">
+    {% if form.announced %}Choose whether members get a nudge before it starts.{% else %}Choose when this event's announcement goes out, and whether members get a nudge before it starts.{% endif %}
+  </p>
+
+  {% if form.announced %}
+  {# Already announced: the form has no publish_at, so there is nothing to schedule and no toggle that reads as "announce on save". #}
+  <div class="pl-toggle-row" id="event-announced">
+    <div class="pl-toggle-info">
+      <div class="pl-toggle-label">Announcement</div>
+      <div class="pl-toggle-desc">{% if form.went_out_on_schedule %}Went out {{ event.publish_at_display }}.{% else %}This event is live.{% endif %} Saving changes won't announce it again.</div>
+    </div>
+    <span class="pl-status-badge pl-status-badge--ok">Live</span>
+  </div>
+  {% else %}
+  {# When should this go out? A presentational Alpine toggle (state on the form); publish_at is the real field. #}
+  <div class="pl-toggle-row">
+    <div class="pl-toggle-info">
+      <div class="pl-toggle-label">Schedule the announcement for later</div>
+      <div class="pl-toggle-desc">{% if form.in_review %}Off announces it as soon as it's approved.{% else %}Off announces as soon as you save.{% endif %} On lets you pick a date and time.</div>
+    </div>
+    <label class="pl-toggle">
+      {# Clearing the time fires its change event, so the Save label and the reminder times follow. #}
+      <input type="checkbox" x-model="scheduleLater"
+             @change="if (!scheduleLater) { const input = document.getElementById('{{ form.publish_at.id_for_label }}'); input.value = ''; input.dispatchEvent(new Event('change', { bubbles: true })) }">
+      <span class="pl-toggle__slider"></span>
+    </label>
+  </div>
+
+  <div x-show="scheduleLater" class="pl-reveal">
+    {% include "components/form_field.html" with field=form.publish_at field_hint="We'll announce it — Discord, the bell, and the calendar — at this time. Until then it stays hidden." %}
+  </div>
+
+  {% if form.offers_quiet_publish %}
+  {# Admins and Calendar Administrators only (CommunityEventForm._setup_quiet_publish_field); Announce now on Manage Events sends it later. #}
+  <div data-quiet-publish>
+    {% include "components/toggle.html" with field=form.announcement_held toggle_label=form.announcement_held.label toggle_description="Off announces it the usual way." toggle_help="It goes on the Calendar, Google Calendar and Discord Events, but members get no Discord post, bell, email or reminder until someone presses Announce now on Manage Events." %}
+  </div>
+  {% endif %}
+  {% endif %}
+
+  {# Reminders and the happening-now ping, each saying when it goes out. #}
+  <p class="hub-text-muted" style="font-size:0.8125rem; margin:1.25rem 0 0.5rem;">Remind members before it starts:</p>
+  {% include "hub/partials/_event_send_toggles.html" with send_rows=form.send_rows in_review=form.in_review %}
+</div>
+{% endif %}

@@ -736,6 +736,7 @@ def hub_equipment_index(request: HttpRequest) -> HttpResponse:
     :func:`hub_equipment_bookings`.
     """
     from billing import payouts
+    from hub.reserve_guide import shows_button
 
     member = _get_member(request)
     pane = request.GET.get("view", "")
@@ -771,6 +772,7 @@ def hub_equipment_index(request: HttpRequest) -> HttpResponse:
             "query": query,
             "is_filtered": bool(guild_filter or kind_filter or query),
             "can_create": can_create_equipment(request),
+            "shows_guide": shows_button(request),
             "pane": pane,
             "calendar": reservations_calendar_context() if pane == "calendar" else None,
             "calendar_key": CALENDAR_KEY,

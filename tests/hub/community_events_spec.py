@@ -19,8 +19,7 @@ from hub.forms import CommunityEventForm
 from membership.models import AdminCapability, CommunityEvent, Guild, GuildStaffMembership, Member
 from tests.membership.factories import CommunityEventFactory, GuildFactory, MembershipPlanFactory
 
-ADD_HREF = b'href="/events/add/"'
-PROPOSE_HREF = b'href="/events/propose/"'
+GUIDE_HREF = b'href="/reserve/"'
 TAB_SENTINEL = b"tab === 'events'"
 SYNC_COPY = b"synced to the shared Past Lives Google Calendar"
 _MEMBER = CommunityEvent.GoogleCalendarTarget.MEMBER
@@ -479,9 +478,9 @@ def describe_lead_create_and_edit():
         user = _user_with_role("c1c")
         guild = GuildFactory(guild_lead=user.member)
         client.login(username="c1c", password="pass")
-        html = client.get(reverse("hub_guild_event_add", args=[guild.pk])).content.decode()
+        html = client.get(reverse("hub_guild_event_add", args=[guild.pk]), follow=True).content.decode()
         assert "What kind of event is this?" in html
-        assert "Who is the audience?" in html
+        assert "Who is it for?" in html
 
     def it_creates_a_guild_meeting_from_the_guild_tab_with_the_defaults(client: Client):
         # A lead adding the monthly meeting and changing nothing gets a guild meeting, which
@@ -490,7 +489,7 @@ def describe_lead_create_and_edit():
         guild = GuildFactory(guild_lead=user.member)
         client.login(username="c1d", password="pass")
         add_url = reverse("hub_guild_event_add", args=[guild.pk])
-        assert client.get(add_url).context["form"]["event_type"].value() == "guild_meeting"
+        assert client.get(add_url, follow=True).context["form"]["event_type"].value() == "guild_meeting"
         with patch.object(CommunityEvent, "announce"):
             client.post(add_url, data=_event_payload(title="Monthly Meeting", event_type="guild_meeting"))
         event = CommunityEvent.objects.get(title="Monthly Meeting")
@@ -555,13 +554,13 @@ def describe_admin_authoring():
     def it_lets_an_admin_open_the_add_page(client: Client):
         _user_with_role("ad1", fog_role=Member.FogRole.ADMIN)
         client.login(username="ad1", password="pass")
-        assert client.get(reverse("hub_event_add")).status_code == 200
+        assert client.get(reverse("hub_event_add"), follow=True).status_code == 200
 
     def it_asks_an_admin_both_questions(client: Client):
         _user_with_role("adq", fog_role=Member.FogRole.ADMIN)
         client.login(username="adq", password="pass")
-        html = client.get(reverse("hub_event_add")).content.decode()
-        assert "Who is the audience?" in html
+        html = client.get(reverse("hub_event_add"), follow=True).content.decode()
+        assert "Who is it for?" in html
         assert "What kind of event is this?" in html
 
     def it_lists_every_active_guild_for_an_admin(client: Client):
@@ -569,7 +568,7 @@ def describe_admin_authoring():
         live = GuildFactory(name="Live Guild")
         GuildFactory(name="Retired Guild", is_active=False)
         client.login(username="adg", password="pass")
-        resp = client.get(reverse("hub_event_add"))
+        resp = client.get(reverse("hub_event_add"), follow=True)
         assert list(resp.context["form"].fields["guild"].queryset) == [live]
 
     def it_keeps_a_deactivated_guild_in_the_picker_for_its_own_event(client: Client):
@@ -634,7 +633,7 @@ def describe_admin_authoring():
     def it_renders_the_video_link_field_on_the_add_page(client: Client):
         _user_with_role("ad1v", fog_role=Member.FogRole.ADMIN)
         client.login(username="ad1v", password="pass")
-        resp = client.get(reverse("hub_event_add"))
+        resp = client.get(reverse("hub_event_add"), follow=True)
         assert b"Video link" in resp.content
 
     def it_creates_a_community_event_with_a_video_url(client: Client):
@@ -717,7 +716,7 @@ def describe_granted_event_creators():
         _granted_user("creator_get", AdminCapability.Capability.EVENT_CREATOR)
         _set_policy(SiteConfiguration.MemberEventPolicy.DISABLED)
         client.login(username="creator_get", password="pass")
-        resp = client.get(reverse("hub_event_add"))
+        resp = client.get(reverse("hub_event_add"), follow=True)
         assert resp.status_code == 200
         html = resp.content.decode()
         assert 'name="title"' in html
@@ -832,7 +831,7 @@ def describe_granted_event_creators():
         user = _granted_user("approver_add", AdminCapability.Capability.EVENTS_APPROVER)
         _set_policy(SiteConfiguration.MemberEventPolicy.DISABLED)
         client.login(username="approver_add", password="pass")
-        resp = client.get(reverse("hub_event_add"))
+        resp = client.get(reverse("hub_event_add"), follow=True)
         assert resp.status_code == 200
         assert resp.context["form"].review_first is False
         assert 'name="publish_at"' in resp.content.decode()
@@ -877,8 +876,8 @@ def describe_granted_event_creators():
         note_tag = '<p class="pl-form-note hub-text-muted" id="event-review-note">'
         html = client.get(reverse("hub_event_edit", args=[guild_proposal.pk])).content.decode()
         assert "Lantern Makers lead or staff" in html.split(note_tag, 1)[1][:200]
-        html = client.get(reverse("hub_event_add")).content.decode()
-        assert "Calendar Administrator" in html.split(note_tag, 1)[1][:260]
+        html = client.get(reverse("hub_event_add"), follow=True).content.decode()
+        assert "Calendar Administrator" in html.split('id="event-review-note"', 1)[1][:360]
 
 
 @pytest.mark.django_db
@@ -1106,20 +1105,20 @@ def describe_member_facing_surfaces():
 def describe_events_tab_visibility():
     def it_shows_the_list_read_only_to_a_plain_member(client: Client):
         _user_with_role("v1")
-        CommunityEventFactory(community=True, title="Open Mic Night")
+        event = CommunityEventFactory(community=True, title="Open Mic Night")
         client.login(username="v1", password="pass")
         resp = client.get(reverse("hub_community_calendar"))
         assert resp.status_code == 200
         assert b"Open Mic Night" in resp.content
-        assert reverse("hub_event_add").encode() not in resp.content
+        assert reverse("hub_event_edit", args=[event.pk]).encode() not in resp.content
 
     def it_shows_management_controls_to_an_admin(client: Client):
         _user_with_role("v2", fog_role=Member.FogRole.ADMIN)
         CommunityEventFactory(community=True, title="Open Mic Night")
         client.login(username="v2", password="pass")
         resp = client.get(reverse("hub_community_calendar"))
-        assert b"+ Add event" in resp.content
-        assert reverse("hub_event_add").encode() in resp.content
+        assert b"Reserve or Create an Event" in resp.content
+        assert GUIDE_HREF in resp.content
 
     def it_shows_a_calendar_administrator_edit_and_delete_that_both_work(client: Client):
         _granted_user("cal_manager", AdminCapability.Capability.EVENTS_APPROVER)
@@ -1171,32 +1170,28 @@ def describe_header_cta():
         client.login(username="hc_admin", password="pass")
         resp = client.get(reverse("hub_community_calendar"))
         assert resp.status_code == 200
-        assert ADD_HREF in resp.content
-        assert b"+ Add event" in resp.content
+        assert GUIDE_HREF in resp.content
+        assert b"Reserve or Create an Event" in resp.content
 
     def it_shows_propose_for_member_when_policy_open(client: Client):
         _user_with_role("hc_member")
         _set_policy(SiteConfiguration.MemberEventPolicy.APPROVAL)
         client.login(username="hc_member", password="pass")
         resp = client.get(reverse("hub_community_calendar"))
-        assert PROPOSE_HREF in resp.content
-        assert b"+ Propose an event" in resp.content
-        assert ADD_HREF not in resp.content
+        assert GUIDE_HREF in resp.content
 
     def it_shows_propose_to_a_logged_out_visitor(client: Client):
         # /calendar/ is public and member_can_propose doesn't check auth; default policy is APPROVAL.
         resp = client.get(reverse("hub_community_calendar"))
         assert resp.status_code == 200
-        assert PROPOSE_HREF in resp.content
-        assert b"+ Propose an event" in resp.content
+        assert GUIDE_HREF in resp.content
 
     def it_hides_cta_when_policy_disabled_and_not_admin(client: Client):
         _user_with_role("hc_disabled")
         _set_policy(SiteConfiguration.MemberEventPolicy.DISABLED)  # default is APPROVAL — must set explicitly
         client.login(username="hc_disabled", password="pass")
         resp = client.get(reverse("hub_community_calendar"))
-        assert ADD_HREF not in resp.content
-        assert PROPOSE_HREF not in resp.content
+        assert GUIDE_HREF not in resp.content
 
     def it_points_a_member_at_host_a_class_when_policy_disabled(client: Client):
         _user_with_role("hc_host")
@@ -1221,9 +1216,9 @@ def describe_header_cta():
         )
         client.login(username="hc_once", password="pass")
         resp = client.get(reverse("hub_community_calendar"))
-        assert resp.content.count(PROPOSE_HREF) == 1
+        assert resp.content.count(GUIDE_HREF) == 1
         # The one CTA lives in the header, above the tab bar — so it shows on the default Calendar tab.
-        assert resp.content.index(PROPOSE_HREF) < resp.content.index(TAB_SENTINEL)
+        assert resp.content.index(GUIDE_HREF) < resp.content.index(TAB_SENTINEL)
 
 
 @pytest.mark.django_db
@@ -1272,7 +1267,7 @@ def describe_edit_page_delete_button():
     def it_hides_delete_when_creating(client: Client):
         _user_with_role("dele3", fog_role=Member.FogRole.ADMIN)
         client.login(username="dele3", password="pass")
-        resp = client.get(reverse("hub_event_add"))
+        resp = client.get(reverse("hub_event_add"), follow=True)
         assert resp.status_code == 200
         html = resp.content.decode()
         assert "delete-event" not in html

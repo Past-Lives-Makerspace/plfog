@@ -454,7 +454,9 @@ def describe_equipment_index():
             # 35 since SiteConfiguration is read once per request (#1436).
             # 37: the My Tab credit pill (#1490 part 3) and the Piece sales switch (#1484) each read once.
             # 38: the guilds whose unpaid fine closes their equipment to the viewer (#1676), one read for the grid.
-            with django_assert_num_queries(38):
+            # 41: whether the guide's button shows (#1952), three fixed reads: the viewer's two event
+            # permissions and the guilds they staff.
+            with django_assert_num_queries(41):
                 assert client.get(url).status_code == 200
 
         def it_answers_an_empty_grid_without_the_member_lookups(django_assert_num_queries):

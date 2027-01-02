@@ -459,10 +459,10 @@ def describe_community_calendar_view():
 
 
 def describe_the_add_event_button_for_granted_members():
-    """A "Can create events" holder and a Calendar Administrator get the admin's "+ Add event"
-    button, even while the member-event policy is disabled; a plain member still does not."""
+    """A "Can create events" holder and a Calendar Administrator get the admin's button, the guide,
+    even while the member-event policy is disabled; a plain member still does not."""
 
-    ADD_HREF = 'href="/events/add/"'
+    ADD_HREF = 'href="/reserve/"'
 
     def _disable_member_events() -> None:
         config = SiteConfiguration.load()
@@ -475,7 +475,6 @@ def describe_the_add_event_button_for_granted_members():
         _disable_member_events()
         body = client.get("/calendar/").content.decode()
         assert ADD_HREF in body
-        assert 'href="/events/propose/"' not in body
 
     def it_shows_the_button_to_a_calendar_administrator(client: Client):
         user = _logged_in_user(client, username="cal_approver")

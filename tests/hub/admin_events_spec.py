@@ -245,9 +245,9 @@ def describe_the_columns():
         assert _rows(client.get(f"{LIST_URL}?sort=starts_at&dir=asc")) == [sooner.pk, later.pk]
         assert _rows(client.get(f"{LIST_URL}?sort=bogus")) == [later.pk, sooner.pk]
 
-    def it_links_add_event_to_the_composer(client: Client):
+    def it_links_the_guide(client: Client):
         _admin(client)
-        assert f'href="{reverse("hub_event_add")}"' in client.get(LIST_URL).content.decode()
+        assert 'href="/reserve/?what=event&amp;from=manage-events"' in client.get(LIST_URL).content.decode()
 
 
 def describe_the_query_count():

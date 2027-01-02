@@ -1,0 +1,16 @@
+{# The guide's Where and When answer (#1952): the day at the place picked, then what clashes with the time picked. Pass panel, a hub.reserve_guide.DayPanel. #}
+{% if panel.day %}
+<h3 class="hub-detail-label pl-reserve__day-title">{{ panel.place }} on {{ panel.day|date:"l, F j" }}</h3>
+<ul class="pl-equip-timeline" data-reserve-day>
+  {% for row in panel.rows %}
+  <li class="pl-equip-slot {% if row.is_free %}pl-equip-slot--free{% else %}pl-equip-slot--busy{% endif %}"><span class="pl-equip-slot__when">{{ row.when }}</span><span class="pl-equip-slot__label">{{ row.label }}</span></li>
+  {% empty %}
+  <li class="pl-equip-slot"><span class="pl-equip-slot__label">{{ panel.empty_line }}</span></li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% if panel.problem %}
+<div class="pl-clash pl-clash--taken" role="alert" data-room-clash="taken"><p class="pl-clash__title">{{ panel.problem }}</p></div>
+{% else %}
+{% include "hub/partials/_room_clash.html" with check=panel.check %}
+{% endif %}

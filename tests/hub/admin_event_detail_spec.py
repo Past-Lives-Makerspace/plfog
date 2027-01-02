@@ -384,16 +384,14 @@ def describe_the_composers_save_button():
     unpublished goes back on the calendars without a second announcement, so it never reads
     "Save and announce" right after the Unpublish modal promised otherwise."""
 
-    def _save_button(client: Client, event: CommunityEvent | None) -> tuple[str, str]:
-        url = reverse("hub_event_add") if event is None else reverse("hub_event_edit", args=[event.pk])
-        body = client.get(url).content.decode()
+    def _save_button(client: Client, event: CommunityEvent) -> tuple[str, str]:
+        body = client.get(reverse("hub_event_edit", args=[event.pk])).content.decode()
         match = re.search(r'id="event-save"([^>]*)>(.*?)</button>', body, re.S)
         assert match is not None
         return match.group(2).strip(), match.group(1)
 
-    def it_announces_a_new_event_and_a_fresh_draft(client: Client):
+    def it_announces_a_fresh_draft(client: Client):
         _admin(client)
-        assert _save_button(client, None)[0] == "Save and announce"
         fresh = CommunityEventFactory(community=True, moderation_state=States.DRAFT)
         label, attrs = _save_button(client, fresh)
         assert label == "Save and announce"
@@ -423,14 +421,14 @@ def describe_the_composers_save_button():
 
 
 def describe_an_announced_draft():
-    def it_is_off_the_propose_pages_own_list(client: Client):
+    def it_is_off_the_calendars_list_of_their_proposals(client: Client):
         user = _admin(client)
         config = SiteConfiguration.load()
         config.member_event_policy = SiteConfiguration.MemberEventPolicy.APPROVAL
         config.save(update_fields=["member_event_policy"])
         CommunityEventFactory(community=True, moderation_state=States.DRAFT, submitted_by=user)
         pending = CommunityEventFactory(community=True, pending=True, submitted_by=user)
-        assert list(client.get(reverse("hub_propose_event")).context["my_proposals"]) == [pending]
+        assert list(client.get(reverse("hub_community_calendar")).context["my_proposals"]) == [pending]
 
     def it_gets_a_delete_warning_that_knows_it_was_announced(client: Client):
         _admin(client)

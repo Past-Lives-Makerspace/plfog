@@ -159,7 +159,7 @@ def describe_event_forms():
     def it_renders_the_picker_beside_the_free_text_on_the_editor(client: Client):
         user = _login(client, "loc_lead_page")
         guild = GuildFactory(guild_lead=user.member)
-        html = client.get(reverse("hub_guild_event_add", args=[guild.pk])).content.decode()
+        html = client.get(reverse("hub_guild_event_add", args=[guild.pk]), follow=True).content.decode()
         assert html.index('name="area"') < html.index('name="location"')
         assert "Address or room details" in html
 

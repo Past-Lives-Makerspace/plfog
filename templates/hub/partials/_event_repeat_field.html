@@ -75,7 +75,7 @@ not fit, or what is refused) when a control in it changes, so focus stays where 
       {% if picker.errors %}
       <ul class="pl-field-errors" id="id_repeat_error">{% for error in picker.errors %}<li class="pl-field-error">{{ error }}</li>{% endfor %}</ul>
       {% elif picker.preview.sentence %}
-      <div class="pl-repeat__sentence">{{ picker.preview.sentence }}</div>
+      <div class="pl-repeat__sentence"{% if picker.preview.first_date %} data-first-date="{{ picker.preview.first_date|date:'Y-m-d' }}"{% endif %}>{{ picker.preview.sentence }}</div>
       {% if picker.preview.next_dates %}<div class="pl-repeat__next">Next: {% for on in picker.preview.next_dates %}<strong>{{ on }}</strong>{% if not forloop.last %} · {% endif %}{% endfor %}</div>{% endif %}
       {% if picker.preview.note %}<div class="pl-repeat__note">{{ picker.preview.note }}</div>{% endif %}
       {% endif %}

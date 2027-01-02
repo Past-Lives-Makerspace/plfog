@@ -58,6 +58,7 @@ Rules:
 | `calendar_pages.py`, `calendar_window.py`, `calendar_entries.py`, `hour_grid.py` | list/calendar pages; all calendar date arithmetic lives in `calendar_window.py` |
 | `calendar_service.py` | nightly `sync_all_sources` |
 | `discord_calendar_posts.py`, `discord_class_posts.py`, `discord_info_post.py`, `discord_commands.py`, `discord_views.py` | Discord posts, slash commands, account linking |
+| `reserve_guide.py`, `reserve_views.py` | the guide, Reserve or Create an Event (#1952) under `/reserve/`: what Start offers, its one POST, its day check. Every new event is made there. `EventRoad` picks the form and save of the page that person would have used (`save_guild_event`, `save_calendar_event`, `save_proposal` in `views.py`, which the old addresses still call for a POST), so a change to how an event saves goes in those three, never in the guide. A room is booked with `block_time` by its managers and `reserve` by everyone else |
 | `event_admin_views.py`, `event_lifecycle.py`, `event_exports.py`, `event_media_views.py` | Manage Events, its chips, guest CSV, event composer media |
 | `fine_views.py`, `fine_forms.py` | fines (#1676): the form, its live amount and history fragments, the fine's page and photo, and each move, Pay and work instead of paying included, and the violation register (`hub_violation_register`, a card on Admin Tools); rules in `billing/fines.py`. Fine Member in the member Actions menu opens the form, a plain link and never Pick a Guild |
 | `feedback_views.py` | admin Feedback inbox |

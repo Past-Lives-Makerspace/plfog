@@ -5874,7 +5874,7 @@ class AdminCapability(models.Model):
         Capability.EVENT_CREATOR: PermissionGuide(
             "Event Creator",
             DESCRIPTIONS[Capability.EVENT_CREATOR],
-            "Press Add Event on the Calendar, fill in the event and save it. It is announced once it "
+            "Press Reserve or Create an Event on the Calendar, pick Create an event, fill it in and save it. It is announced once it "
             "has been reviewed.",
             (GuidePage("Add an Event", "hub_event_add"),),
         ),
@@ -23011,6 +23011,24 @@ class Equipment(HeroCropMixin, models.Model):
     def lock_room(self) -> None:
         """Lock the whole Location this item reserves, before the item's own row; nothing for a tool (#1952)."""
         lock_floor(self._room_id)
+
+    def check_times(self, starts_at: datetime_type, ends_at: datetime_type) -> RoomCheck:
+        """What is in this room then, for a page to say before the save (#1952); nothing for a tool or a shared space.
+
+        Its own reservations are named too: the engine's overlap check refuses those, :meth:`_ensure_room_free` the rest.
+        """
+        anyone = Owner(ActivityKind.RESERVATION, 0)
+        return check_room(self._room_id, [Span.of(starts_at, ends_at)], owner=anyone)
+
+    def books_by_time_alone(self, access_state: str) -> bool:
+        """Whether a member in ``access_state`` needs only a time here (#1952): the guide books it itself.
+
+        False when there is anything else to do first or to say: an orientation, the agreement, a payment, an
+        approval, a fee or fine, a closure or a whole season. Its own page does each of those.
+        """
+        return access_state == self.AccessState.OK and not (
+            self.requires_approval or self.is_priced or self.has_season or self.is_closed
+        )
 
     def _ensure_room_free(self, starts_at: datetime_type, ends_at: datetime_type) -> None:
         """Raise :class:`EquipmentError` when something that closes the space is in this room then (#1952)."""

@@ -94,7 +94,8 @@ def describe_event_edit_share_card():
     def it_shows_a_placeholder_for_a_new_unsaved_event(client: Client):
         _user, guild = _lead_of("ev_share_lead2")
         client.login(username="ev_share_lead2", password="pass")
-        resp = client.get(reverse("hub_guild_event_add", args=[guild.pk]))
+        # The old page is drawn for a posted form it refused; a new event is made in the guide, which has no QR at all.
+        resp = client.post(reverse("hub_guild_event_add", args=[guild.pk]), data={"title": ""})
         assert resp.status_code == 200
         body = resp.content.decode()
         assert "appear here once this event is published" in body

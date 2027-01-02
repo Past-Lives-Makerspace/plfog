@@ -9,9 +9,8 @@
 {% endblock %}
 
 {% block content %}
-{% if can_create %}
-{% url 'hub_equipment_add' as add_url %}
-{% include "components/page_header.html" with title="Reservations" description="Book a room, a space, or a tool you are trained on." action_url=add_url action_label="+ Add" action_class="pl-btn pl-btn--primary" new_key="guild.machine-sessions" %}
+{% if can_create or shows_guide %}
+{% include "components/page_header.html" with title="Reservations" description="Book a room, a space, or a tool you are trained on." action_include="hub/partials/_reservations_actions.html" new_key="guild.machine-sessions" %}
 {% else %}
 {% include "components/page_header.html" with title="Reservations" description="Book a room, a space, or a tool you are trained on." new_key="guild.machine-sessions" %}
 {% endif %}

@@ -38,6 +38,7 @@ from . import (
     orientations_views,
     own_password,
     permission_setup_views,
+    reserve_views,
     search_views,
     spotlight_views,
     staff_onboarding_views,
@@ -610,6 +611,9 @@ urlpatterns = [
     ),
     # Equipment directory (equipment-reservations spec §6 — PR 1). /add/ must stay above <slug>/.
     path("reservations/", equipment_views.hub_equipment_index, name="hub_equipment_index"),
+    # "Reserve or Create an Event" (#1952): the guide and its live day check.
+    path("reserve/", reserve_views.hub_reserve, name="hub_reserve"),
+    path("reserve/day/", reserve_views.hub_reserve_day, name="hub_reserve_day"),
     path("reservations/add/", equipment_views.hub_equipment_add, name="hub_equipment_add"),
     path("reservations/bookings/", equipment_views.hub_equipment_bookings, name="hub_equipment_bookings"),
     path(

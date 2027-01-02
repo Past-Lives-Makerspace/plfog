@@ -20,6 +20,7 @@ from playwright.sync_api import expect
 from classes.factories import CategoryFactory
 from membership.models import CommunityEvent, Member
 from tests.e2e.guidance import shoot
+from tests.e2e.guide_steps import NEXT, SAVE, pick_time
 from tests.membership.factories import GuildFactory, GuildStaffMembershipFactory, LocationFactory, MembershipPlanFactory
 from classes.spec.room_uses import a_class, a_room, an_event, at, the_day
 
@@ -107,13 +108,15 @@ def describe_a_staffers_event():
     def it_warns_on_a_new_event_and_still_saves_it(live_server, page, login_via_code, world):
         login_via_code("keeper@example.com")
         page.goto(live_server.url + reverse("hub_guild_event_add", args=[world["guild"].pk]))
-        page.locator("#id_title").fill("Zine Table")
-        page.locator("#id_starts_at").fill(f"{at(18, plus=7):%Y-%m-%dT%H:%M}")
-        page.locator("#id_ends_at").fill(f"{at(20, plus=7):%Y-%m-%dT%H:%M}")
+        page.locator(NEXT).click()
+        pick_time(page, f"{at(18, plus=7):%Y-%m-%dT%H:%M}", f"{at(20, plus=7):%Y-%m-%dT%H:%M}")
         page.locator("#id_area").select_option(str(world["common"].pk))
         expect(page.locator('[data-room-clash="open"]')).to_contain_text("You would share the Common Area")
         _capture(page, "event-new-open", "[data-room-clash]")
-        page.locator("#event-save").click()
+        page.locator(NEXT).click()
+        page.locator("#id_title").fill("Zine Table")
+        page.locator(NEXT).click()
+        page.locator(SAVE).click()
         expect(page).to_have_url(f"{live_server.url}{reverse('hub_guild_edit', args=[world['guild'].pk])}?tab=events")
         assert CommunityEvent.objects.filter(title="Zine Table", area=world["common"]).exists()
 

@@ -50,6 +50,7 @@ HEAD_ORDER = (
     "js/social_submit.js",
     "js/social_share.js",
     "js/social_calendar.js",
+    "js/reserve_guide.js",
     "js/alpine.min.js",
     "js/biometric-auth.js",
     "js/app-store-badges.js",

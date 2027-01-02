@@ -9717,6 +9717,54 @@ class EquipmentBlockForm(SpaceUseFields, forms.Form):
         return cleaned
 
 
+#: How the guide (#1952) and the event form post a date and time.
+LOCAL_DATETIME_FORMATS = ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"]
+
+
+class RoomReservationForm(SpaceUseFields, forms.Form):
+    """The guide's reservation of a room or space (#1952): which one, when, and what for.
+
+    Shape only. ``rooms`` is what this person may reserve, so naming another is refused here; hours, limits and
+    overlaps are the booking services', under their lock. The times are posted as the event form posts them.
+    """
+
+    item = forms.ModelChoiceField(
+        queryset=Equipment.objects.none(),
+        label="Location",
+        error_messages={
+            "required": "Pick a room or space.",
+            "invalid_choice": "You can't reserve that one. Pick another.",
+        },
+    )
+    starts_at = forms.DateTimeField(
+        input_formats=LOCAL_DATETIME_FORMATS, error_messages={"required": "Pick a date and a start time."}
+    )
+    ends_at = forms.DateTimeField(
+        input_formats=LOCAL_DATETIME_FORMATS, error_messages={"required": "Pick an end time."}
+    )
+    purpose = forms.CharField(
+        max_length=80,
+        label="What is it for?",
+        help_text="Members see this on the Calendar.",
+        error_messages={"required": "Say what it is for."},
+    )
+
+    #: The line under the guide's Space switch, for an event as well.
+    SPACE_HINT: ClassVar[str] = "Off means you have the room to yourselves."
+
+    def __init__(self, *args: Any, rooms: QuerySet[Equipment], **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        cast(forms.ModelChoiceField, self.fields["item"]).queryset = rooms
+        self.fields["space_open"].help_text = self.SPACE_HINT
+
+    def clean(self) -> dict[str, Any]:
+        cleaned = cast(dict[str, Any], super().clean())
+        starts, ends = cleaned.get("starts_at"), cleaned.get("ends_at")
+        if starts and ends and ends <= starts:
+            self.add_error("ends_at", "End time must be after the start.")
+        return cleaned
+
+
 class EquipmentCreditForm(forms.Form):
     """The manage tab's Give Credit card (#787): a member, the hours, an optional note.
 

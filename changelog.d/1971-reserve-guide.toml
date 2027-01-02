@@ -1,0 +1,25 @@
+bump = "minor"
+date = "2027-01-02"
+audience = ["members", "guild-staff", "admins"]
+title = "Reserve a room or create an event in one place"
+feature = "calendar.reserve-guide"
+guidance = "shots"
+changes = [
+  "Reserve or Create an Event is one short guide. Pick what you would like to do, then the room and time, and review it before anything is saved.",
+  "It opens from the Calendar, Reservations, your guild's page and settings, and Manage Events, and replaces + Add event and + Propose an event there.",
+  "You see that room's day as you pick a time, and it tells you when the room is taken.",
+  "You can reserve a room without announcing anything. The Calendar shows the room and what it is for.",
+  "The guide offers only what you can already do: rooms you can reserve, and events if you can add or propose one.",
+]
+
+[[shots]]
+caption = "Pick what you would like to do, then press Next: Where and When."
+
+[[shots]]
+caption = "Pick the location, date and time. You see that day, and a red box when the room is taken."
+
+[[shots]]
+caption = "For an event, add a title and the rest of the details."
+
+[[shots]]
+caption = "Check it on Review. Nothing is saved until you press the button."

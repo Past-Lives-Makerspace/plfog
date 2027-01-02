@@ -137,6 +137,8 @@
             <span>Donate</span>
         </a>
         {% endif %}
+        {# The guide (#1952), this guild chosen: for whoever edits the guild or may reserve one of its rooms. #}
+        {% if guide_url %}<a href="{{ guide_url }}" class="pl-btn pl-btn--secondary" data-guild-guide>Reserve or Create an Event</a>{% endif %}
         {% whats_new_button "guild" %}{% walkthrough_button "guild-lead" guild %}
         {% include "hub/partials/_guild_join_cta.html" %}
     </div>

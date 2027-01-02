@@ -1,0 +1,3 @@
+{# The Reservations page's header buttons: the guide (#1952) for whoever may use it, and + Add for whoever adds items. #}
+{% if shows_guide %}<a href="{% url 'hub_reserve' %}?from=reservations" class="pl-btn pl-btn--primary">Reserve or Create an Event</a>{% endif %}
+{% if can_create %}<a href="{% url 'hub_equipment_add' %}" class="pl-btn {% if shows_guide %}pl-btn--secondary{% else %}pl-btn--primary{% endif %}">+ Add</a>{% endif %}
