@@ -7,7 +7,7 @@ guidance = "shots"
 target = "reservations.make-event"
 changes = [
   "Reserved a room and now want people to come? Press Make It an Event on your reservation. The room, time and purpose are kept.",
-  "Saving the event releases the reservation in the same step. Nobody gets a cancellation email and there is no late fee.",
+  "Saving the event replaces the reservation in the same step. Nobody gets a cancellation email and there is no late fee.",
   "If your event needs review, the room stays yours while you wait. Review says what happens to your reservation.",
   "The guide offers it too, on Review, before you reserve.",
   "It shows for people who can add or propose an event, on a whole room that has not started. Paid and season reservations do not have it.",
@@ -20,4 +20,4 @@ caption = "Open the room you reserved and press Make It an Event."
 caption = "Event Details opens with your purpose as the title. Add the rest."
 
 [[shots]]
-caption = "Check it on Review. It says when your reservation is released."
+caption = "Check it on Review. It says what happens to your reservation."

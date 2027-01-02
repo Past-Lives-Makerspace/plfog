@@ -197,6 +197,12 @@ def describe_where_it_is_offered():
 
 
 def describe_opening_it():
+    def it_opens_for_a_superuser_without_the_admin_role(client, room, owner, booking):
+        boss = _person("boss")
+        boss.user.is_superuser = True
+        boss.user.save()
+        assert _as(client, boss).get(_guide(booking)).context["config"]["reservation"] == booking.pk
+
     def it_opens_event_details_with_the_room_time_and_purpose(client, room, owner, booking):
         _policy(Policy.APPROVAL)
         response = _as(client, owner).get(_guide(booking))

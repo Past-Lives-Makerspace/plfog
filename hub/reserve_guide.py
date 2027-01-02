@@ -440,6 +440,10 @@ class Guide:
         is_theirs = booking.member_id == self.member.pk or can_manage_equipment(self.request, booking.equipment)
         return booking if is_theirs else None
 
+    @property
+    def _manages_booking(self) -> bool:
+        return self.booking is not None and can_manage_equipment(self.request, self.booking.equipment)
+
     def event_made(self) -> CommunityEvent | None:
         """The event that booking already became, or waits to become; asked afresh each time."""
         return None if self.booking is None else CommunityEvent.objects.filter(replaces=self.booking).first()
@@ -455,7 +459,8 @@ class Guide:
         # Closed until they open it: whoever reserves a room here means to have it, for an event as for a hold.
         event = CommunityEvent(space_open=False)
         if self.converts is not None:
-            event.take_over(self.converts, by=cast(Member, self.member))
+            # ``booking`` asked the request who manages the room, which also counts a superuser without the Admin role.
+            event.take_over(self.converts, by=cast(Member, self.member), manages=self._manages_booking)
         return event
 
     def locations_held_while_waiting(self) -> list[int]:

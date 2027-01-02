@@ -12734,15 +12734,22 @@ class CommunityEvent(StaffRequestMixin, HeroCropMixin, models.Model):
 
     # --- Make It an Event: taking over a reservation's time (#1952, part 4) ---
 
-    def take_over(self, reservation: EquipmentReservation, *, by: Member) -> None:
+    def take_over(self, reservation: EquipmentReservation, *, by: Member, manages: bool | None = None) -> None:
         """Fill this new event in from ``reservation`` and mark it to take that booking's place when it is saved.
 
         Writes nothing: :meth:`save_in_room` releases the reservation, after checking it again under the lock.
 
+        Args:
+            reservation: The booking whose place the event takes.
+            by: Who is making the event.
+            manages: Whether they manage the room, as a view's ``view_as`` aware answer; None asks their roles.
+
         Raises:
             EquipmentError: ``by`` neither holds the reservation nor manages its room, or it may not become an event.
         """
-        if by.pk != reservation.member_id and not by.can_manage_equipment(reservation.equipment):
+        if manages is None:
+            manages = by.can_manage_equipment(reservation.equipment)
+        if by.pk != reservation.member_id and not manages:
             raise EquipmentError("Only whoever reserved it or a manager of the room can make it an event.")
         if not reservation.can_become_event:
             raise EquipmentError("This reservation can't be made an event.")

@@ -189,8 +189,8 @@ form is the event form of whoever is asking (None when they may create none), ro
       {% endif %}
       {% if converts %}
       {# Where the reservation this event was made from goes, whatever location or time it has now. #}
-      <p class="pl-reserve__leaves" data-release="now" x-show="releasesNow()" x-cloak>The reservation of {{ converts.equipment.name }} on {{ converts.request_span }} is released when you save.</p>
-      <p class="pl-reserve__leaves" data-release="later" x-show="!releasesNow()" x-cloak>The reservation of {{ converts.equipment.name }} on {{ converts.request_span }} stays until this event is approved, and is released then.</p>
+      <p class="pl-reserve__leaves" data-release="now" x-show="releasesNow()" x-cloak>This event replaces the reservation of {{ converts.equipment.name }} on {{ converts.request_span }} when you save.</p>
+      <p class="pl-reserve__leaves" data-release="later" x-show="!releasesNow()" x-cloak>The reservation of {{ converts.equipment.name }} on {{ converts.request_span }} stays until this event is approved. Then the event replaces it.</p>
       {% endif %}
       {% if form.submits_for_review or road.is_proposal and not road.publishes_proposal %}
       {# Who reviews it follows the guild: its lead or staff, or the admins and Calendar Administrators for a makerspace wide one. #}

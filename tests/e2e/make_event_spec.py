@@ -133,7 +133,7 @@ def describe_make_it_an_event():
         review = page.locator('[data-composer-step="4"]')
         expect(review).to_contain_text(f"{label()}, 6:00 PM to 9:00 PM")
         expect(page.locator('[data-release="now"]')).to_have_text(
-            f"The reservation of Visual Arts on {label()}, 6:00 PM to 9:00 PM is released when you save."
+            f"This event replaces the reservation of Visual Arts on {label()}, 6:00 PM to 9:00 PM when you save."
         )
         expect(page.locator('[data-release="later"]')).to_be_hidden()
         _capture(page, "review-event")
