@@ -6,6 +6,8 @@ save keeps everything typed, and the live check never writes, never leaks and is
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from unittest.mock import patch
 
 import pytest
@@ -142,6 +144,14 @@ def describe_editing_an_event():
     def it_saves_a_new_title_on_one_that_already_overlaps(client, admin, area, taken):
         event = an_event(area, at(18), at(20), community=True)
         response = client.post(reverse("hub_event_edit", args=[event.pk]), _payload(area, at(18), at(20)))
+        assert response.status_code == 302
+        event.refresh_from_db()
+        assert event.title == "Ink Social"
+
+    def it_saves_a_new_title_when_the_stored_times_carry_seconds(client, admin, area, taken):
+        ends_at = at(20) - timedelta(seconds=1)
+        event = an_event(area, at(18), ends_at, community=True)
+        response = client.post(reverse("hub_event_edit", args=[event.pk]), _payload(area, at(18), ends_at))
         assert response.status_code == 302
         event.refresh_from_db()
         assert event.title == "Ink Social"

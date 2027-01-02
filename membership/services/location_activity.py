@@ -52,14 +52,17 @@ def _utc(when: datetime) -> datetime:
 
 
 class Span(NamedTuple):
-    """A stretch of time ``[starts_at, ends_at)``, in UTC so two spans compare and hash by the instant."""
+    """A stretch of time ``[starts_at, ends_at)``, in UTC so two spans compare and hash by the instant.
+
+    :meth:`of` drops seconds: a form posts whole minutes, so a stored 8:59:59 PM must equal the 8:59 PM it posts back.
+    """
 
     starts_at: datetime
     ends_at: datetime
 
     @classmethod
     def of(cls, starts_at: datetime, ends_at: datetime) -> Self:
-        return cls(_utc(starts_at), _utc(ends_at))
+        return cls(_utc(starts_at).replace(second=0, microsecond=0), _utc(ends_at).replace(second=0, microsecond=0))
 
     def overlaps(self, starts_at: datetime, ends_at: datetime) -> bool:
         """Whether the two share any time; one ending exactly when the other starts does not."""
@@ -167,10 +170,11 @@ def _orientation_activities(area_ids: set[int], windows: Sequence[Span], *, held
 def _proposals_that_hold(events: Sequence[CommunityEvent]) -> set[int]:
     """The pks of the undecided proposals whose proposer was trusted with the room they ask for (#1952).
 
-    The room is the item that reserves the event's whole Location, or one sharing its floor, and the proposer an
-    active member its Who Can Reserve setting lets in by role: its managers, or guild staff and approved members.
-    A room open to every member trusts nobody in particular, and a proposal skips its length, horizon, limit and
-    payment rules, so there a proposal holds nothing, as where no item reserves the Location.
+    The room is the item that reserves the event's whole Location; only where there is none does one sharing its
+    floor count, so access to the room next door never holds this one. The proposer is an active member its Who Can
+    Reserve setting lets in by role: its managers, or guild staff and approved members. A room open to every member
+    trusts nobody in particular, and a proposal skips its length, horizon, limit and payment rules, so there a
+    proposal holds nothing, as where no item reserves the Location.
     A fixed number of queries however many proposals, and none without one.
     """
     from membership.models import Equipment, Location, Member
@@ -188,16 +192,17 @@ def _proposals_that_hold(events: Sequence[CommunityEvent]) -> set[int]:
         floors[location_id].add(linked_id)
     everywhere = set().union(*floors.values())
     rooms = list(
-        Equipment.objects.filter(reserves_location=True, is_active=True, area_id__in=everywhere)
-        .exclude(who_can_reserve=Equipment.ReserveAccess.EVERYONE)
-        .select_related("guild")
+        Equipment.objects.filter(reserves_location=True, is_active=True, area_id__in=everywhere).select_related("guild")
     )
-    allowed = Equipment.reservable_by_each(rooms, {proposer for _event, proposer in asked})
-    return {
-        event.pk
-        for event, proposer in asked
-        if any(room.area_id in floors[event.area_id] and room.pk in allowed[proposer.pk] for room in rooms)
-    }
+    room_at = {room.area_id: room for room in rooms}  # one per Location: uq_equipment_whole_location
+    trusting = [room for room in rooms if room.who_can_reserve != Equipment.ReserveAccess.EVERYONE]
+    allowed = Equipment.reservable_by_each(trusting, {proposer for _event, proposer in asked})
+
+    def asks_for(event: CommunityEvent) -> set[int]:
+        own = room_at.get(event.area_id)
+        return {own.pk} if own is not None else {room.pk for room in rooms if room.area_id in floors[event.area_id]}
+
+    return {event.pk for event, proposer in asked if asks_for(event) & allowed[proposer.pk]}
 
 
 def _event_activities(area_ids: set[int], windows: Sequence[Span], *, held: bool) -> list[AreaActivity]:

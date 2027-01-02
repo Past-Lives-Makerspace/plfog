@@ -281,6 +281,17 @@ def describe_an_undecided_proposal():
         (clash,) = _check(area).taken
         assert clash.what == "Event in Gallery"
 
+    @pytest.mark.parametrize("own", [Access.OWNING_GUILD, Access.EVERYONE])
+    def it_goes_by_the_locations_own_room_not_one_next_door(area, own):
+        gallery = LocationFactory(name="Gallery")
+        gallery.shares_space_with.add(area)
+        a_room(area, who_can_reserve=own)
+        a_room(gallery, who_can_reserve=Access.APPROVED)
+        outsider = _person("plover")
+        outsider.set_admin_capability(AdminCapability.Capability.RESERVE_LOCATIONS, True)
+        _proposed(area, outsider)
+        assert (_check(area).taken, _check(area).shared_total) == ((), 1)
+
     def it_says_where_a_proposal_on_the_same_floor_is(area):
         gallery = LocationFactory(name="Gallery")
         area.shares_space_with.add(gallery)
